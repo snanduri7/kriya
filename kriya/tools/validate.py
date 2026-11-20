@@ -566,6 +566,9 @@ class PolymorphicValidator:
         # (_verification_gate) is followed by a check that the repository
         # content and candidate are exactly what was bound.
         self.tree_binding: Any = None
+        # MAVEN-SPOTLESS-CHECK-ATTRIBUTION-001: the current work unit's authorized-writer set (GenerationState.all_files_written), handed over by the candidate
+        # gate together with the bound tree. None on every other validator (baseline, replay, acceptance, recovery): nothing is attributed to a candidate there.
+        self.candidate_write_paths: Optional[frozenset] = None
         # FS-1A: the structured report destination of the test gate now
         # running (run_tests); the adapters pass it to the runner and record
         # the runner process on it.

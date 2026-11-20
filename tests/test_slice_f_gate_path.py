@@ -112,3 +112,36 @@ def test_a_source_failure_still_enters_the_self_correction_loop(tmp_path):
     result = _gate(tmp_path, {"success": False, "output": f"Maven compilation failed:\n[ERROR] {tg.APP}:[5,73] cannot find symbol"})
     assert [seam["seam"] for seam in result["seams"]].count("run_self_correction_loop") == 1
     assert result["outcome"]["raised"] == "QualityGateFailure" and result["outcome"]["type"] != "verification_infrastructure_failure"
+
+
+# -- MAVEN-SPOTLESS-CHECK-ATTRIBUTION-001: the candidate gate hands its authorized-writer set to the classifier ------------------------------------
+def _spotless_rejection(path: str) -> dict:
+    """The Spotless ``check`` block measured in Brownfield B1 run 2 (tests/fixtures/maven_compile/b1_run2_spotless_check.json), naming ``path`` of this one-module project."""
+    return {"returncode": 1, "timeout": False, "stderr": "", "stdout": (
+        "[INFO] BUILD FAILURE\n"
+        "[ERROR] Failed to execute goal com.diffplug.spotless:spotless-maven-plugin:3.10.2:check (default) on project app: The following files had format violations:\n"
+        f"[ERROR]     {path}\n[ERROR]         @@ -3,3 +3,3 @@\n[ERROR]         -public·class·App\n[ERROR]         +public·class·App·{{\n"
+        "[ERROR] Run 'mvn spotless:apply' to fix these violations.\n[ERROR] -> [Help 1]\n")}
+
+
+def _app_run(tmp_path, monkeypatch, oracle):
+    for key, value in kg.GIT_ENV.items():
+        monkeypatch.setenv(key, value)
+    run = tg._jvm_run(tmp_path, autonomous=True, target=tg.APP, oracle=oracle)
+    return run, (getattr(run["outcome"].result, "legacy_result", None) or {})
+
+
+def test_a_spotless_rejection_of_a_file_this_candidate_wrote_reaches_the_developer_through_the_real_gate(tmp_path, monkeypatch):
+    """FIRST RED at 5850b21 (stopped as MAVEN_COMPILE_NO_DIAGNOSTICS with one Developer call). The provenance is the gate's own ``state.all_files_written``: nothing in
+    this test tells the validator what the candidate wrote."""
+    run, legacy = _app_run(tmp_path, monkeypatch, _Scripted(_spotless_rejection(tg.APP), None))
+    assert run["developer_calls"] > 1                                                   # the Developer was asked to repair (a no-verdict leaves exactly 1)
+    assert [call["goals"][0] for call in run["maven"]].count("clean") >= 2               # ... and the repaired candidate was built again
+    assert legacy.get("failure_category") != "environment_failure" and legacy.get("environment_failure") in (None, "")
+
+
+def test_a_spotless_rejection_of_a_file_this_candidate_did_not_write_stays_an_infrastructure_stop(tmp_path, monkeypatch):
+    run, legacy = _app_run(tmp_path, monkeypatch, _Scripted(*[_spotless_rejection(tg.APP_TEST)] * 3))
+    assert run["developer_calls"] == 1
+    assert legacy["quality_gates_passed"] is False and legacy["failure_category"] == "environment_failure"
+    assert f"({MAVEN_COMPILE_NO_DIAGNOSTICS})" in legacy["environment_failure"]

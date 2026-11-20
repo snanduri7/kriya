@@ -340,3 +340,244 @@ def test_f9_protections_are_intact(tmp_path):
     with patch.object(PolymorphicValidator, "_run_maven_cmd", return_value=_run(0, "[INFO] BUILD SUCCESS")):
         assert validator.run_compile_check(CHANGED)["success"] is True
     assert os.path.exists(classes / "App.class")
+
+
+# -- MAVEN-SPOTLESS-CHECK-ATTRIBUTION-001 (owner GO 2026-11-20): Brownfield B1 run 2 ----------------------------------------------------------------
+# MEASURED (run 20261120T211853-8ccffd1d at 5850b21): Spotless 3.10.2 `check` rejected the one file the candidate wrote; the output has no `File.java:[l,c]` line, so the
+# gate reported MAVEN_COMPILE_NO_DIAGNOSTICS (infrastructure, terminal) and the Developer never saw the formatter's diagnostics. The recorded output below is that run's.
+SPOTLESS = json.loads((Path(__file__).parent / "fixtures" / "maven_compile" / "b1_run2_spotless_check.json").read_text(encoding="utf-8"))
+SPOTLESS_OUT = SPOTLESS["output"]
+UTIL = "maven-resolver-util"
+SPOTLESS_PATH = SPOTLESS["module_path"]
+SPOTLESS_FILE = f"{UTIL}/{SPOTLESS_PATH}"
+OTHER_FILE = f"{UTIL}/src/main/java/org/eclipse/aether/util/Other.java"
+GOAL_LINE = ("[ERROR] Failed to execute goal com.diffplug.spotless:spotless-maven-plugin:3.10.2:check (default) on project maven-resolver-util: "
+             "The following files had format violations:")
+PATH_LINE = f"[ERROR]     {SPOTLESS_PATH}"
+END_LINE = "[ERROR] Run 'mvn spotless:apply' to fix these violations."
+
+
+def _module_pom(artifact_id, modules=()):
+    listed = "".join(f"<module>{name}</module>" for name in modules)
+    return (f"<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion><groupId>g</groupId><artifactId>{artifact_id}</artifactId>"
+            f"<version>1</version>{'<packaging>pom</packaging><modules>' + listed + '</modules>' if modules else ''}</project>")
+
+
+def _reactor(root, sources, modules=(UTIL, "maven-resolver-api")):
+    """A two-module reactor (``<module directory>`` named after its artifactId unless given as ``directory=artifactId``) holding ``sources``."""
+    root.mkdir(parents=True, exist_ok=True)
+    directories = [entry.split("=")[0] for entry in modules]
+    (root / "pom.xml").write_text(_module_pom("maven-resolver", directories), encoding="utf-8")
+    for entry in modules:
+        directory, _, artifact_id = entry.partition("=")
+        (root / directory).mkdir(exist_ok=True)
+        (root / directory / "pom.xml").write_text(_module_pom(artifact_id or directory), encoding="utf-8")
+    for rel, text in sources.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    return root
+
+
+def _trees(tmp_path, *, baseline=None, candidate=None, modules=(UTIL, "maven-resolver-api")):
+    base = _reactor(tmp_path / "base", {SPOTLESS_FILE: "class Old {}\n", OTHER_FILE: "class Other {}\n"} if baseline is None else baseline, modules)
+    cand = _reactor(tmp_path / "cand", {SPOTLESS_FILE: "class New\n{\n}\n", OTHER_FILE: "class Other {}\n"} if candidate is None else candidate, modules)
+    return base, cand
+
+
+def _context(base, cand, files=(SPOTLESS_FILE,), written=(SPOTLESS_FILE,)):
+    return de.MavenCandidateContext(str(cand), str(base) if base is not None else None, tuple(files), tuple(written) if written is not None else None)
+
+
+def _spotless_gate(base, cand, output=SPOTLESS_OUT, *, files=(SPOTLESS_FILE,), written=(SPOTLESS_FILE,), raw_written=None, rc=1):
+    """The real validator and Maven adapter; only the ``mvn`` process seam answers (with the recorded output). ``written``: the authorized-writer set the candidate
+    gate hands its validator (None: a validator no candidate gate prepared)."""
+    calls = []
+    validator = PolymorphicValidator(str(cand), original_workspace_path=str(base) if base is not None else None, autonomy_cfg=AppConfig().autonomy)
+    if written is not None:
+        validator.candidate_write_paths = frozenset(written)
+    if raw_written is not None:
+        validator.candidate_write_paths = raw_written               # not the frozenset the gate hands over: never read as provenance
+    with patch.object(PolymorphicValidator, "_run_maven_cmd", return_value=_run(rc, output)), \
+            patch.object(PolymorphicValidator, "_run_cmd_with_timeout", new=_javac_sentinel(calls)):
+        got = validator.run_compile_check(list(files))
+    assert calls == []
+    return got
+
+
+def _replaced(old, new, text=SPOTLESS_OUT):
+    assert text.count(old) == 1, old                       # the mutation is applied exactly once, never vacuously
+    return text.replace(old, new)
+
+
+def test_the_recorded_b1_run2_output_is_the_measured_block():
+    import hashlib
+    assert hashlib.sha256(SPOTLESS_OUT.encode("utf-8")).hexdigest() == SPOTLESS["output_sha256"]
+    lines = SPOTLESS_OUT.split("\n")
+    assert lines.count(GOAL_LINE) == 1 and lines.count(PATH_LINE) == 1 and lines.count(END_LINE) == 1
+    assert not de._MAVEN_LOCATED_SOURCE_ERROR_RE.search(SPOTLESS_OUT)                       # noqa: SLF001 - why the old classifier had no located evidence
+    assert de.maven_spotless_check_rejection(SPOTLESS_OUT) == de.MavenFormatterRejection(UTIL, (SPOTLESS_PATH,))
+
+
+@pytest.mark.parametrize("baseline_has_the_file", [True, False], ids=["modified", "new_file"])
+def test_b1_run2_candidate_owned_spotless_rejection_is_a_repairable_candidate_failure(tmp_path, baseline_has_the_file):
+    """FIRST RED at 5850b21: this exact output through the real adapter gave environment_reason_code MAVEN_COMPILE_NO_DIAGNOSTICS."""
+    base, cand = _trees(tmp_path, baseline=None if baseline_has_the_file else {OTHER_FILE: "class Other {}\n"})
+    got = _spotless_gate(base, cand)
+    assert got["success"] is False                                                           # the failed build stays a failure: never a PASS
+    assert "environment_reason_code" not in got                                              # ... and is not an infrastructure stop
+    assert got["output"].startswith("Maven compilation failed:")
+    for evidence in (GOAL_LINE, PATH_LINE, "[ERROR]         -import·java.util.ArrayList;", END_LINE):
+        assert evidence in got["output"]                                                     # the formatter's diagnostics reach the repair request intact
+
+
+def test_without_candidate_context_the_same_output_stays_a_no_verdict(tmp_path):
+    base, cand = _trees(tmp_path)
+    assert _maven(SPOTLESS_OUT) == MAVEN_COMPILE_NO_DIAGNOSTICS
+    assert classify_compile_failure("maven", 1, False, SPOTLESS_OUT, candidate_context=_context(base, cand)) is None       # the positive twin of every control below
+    assert classify_compile_failure("gradle", 1, False, SPOTLESS_OUT, candidate_context=_context(base, cand)) == GRADLE_COMPILE_NO_DIAGNOSTICS
+    assert classify_compile_failure("maven", 1, False, SPOTLESS_OUT, candidate_context=_context(base, cand, written=None)) == MAVEN_COMPILE_NO_DIAGNOSTICS
+    assert classify_compile_failure("maven", 1, False, SPOTLESS_OUT, candidate_context=_context(base, cand, written=())) == MAVEN_COMPILE_NO_DIAGNOSTICS
+    assert PolymorphicValidator(str(cand), autonomy_cfg=AppConfig().autonomy).candidate_write_paths is None      # no validator carries provenance unless a candidate gate set it
+
+
+def _same_bytes(tmp_path):
+    return _trees(tmp_path, candidate={SPOTLESS_FILE: "class Old {}\n", OTHER_FILE: "class Other {}\n"}) + ({},)
+
+
+def _not_in_gate_files(tmp_path):
+    return _trees(tmp_path) + ({"files": (OTHER_FILE,)},)
+
+
+def _differs_from_baseline_but_is_not_a_current_candidate_write(tmp_path):
+    return _trees(tmp_path) + ({"written": (OTHER_FILE,)},)          # e.g. an external edit, or Kriya's own correction: the bytes differ, the provenance does not name it
+
+
+def _written_by_a_prior_unit_only(tmp_path):
+    return _trees(tmp_path) + ({"written": ()},)                    # this unit wrote nothing: an earlier unit's difference is never this candidate's
+
+
+def _missing_provenance(tmp_path):
+    return _trees(tmp_path) + ({"written": None},)
+
+
+def _provenance_of_the_wrong_type(tmp_path):
+    return _trees(tmp_path) + ({"written": None, "raw_written": [SPOTLESS_FILE]},)
+
+
+def _no_baseline(tmp_path):
+    return (None, _trees(tmp_path)[1], {})
+
+
+def _baseline_is_the_built_tree(tmp_path):
+    cand = _trees(tmp_path)[1]
+    return (cand, cand, {})
+
+
+def _ambiguous_module(tmp_path):
+    return _trees(tmp_path, modules=(UTIL, "maven-resolver-api", f"copy={UTIL}")) + ({},)
+
+
+def _unknown_module(tmp_path):
+    return _trees(tmp_path, modules=(f"{UTIL}=some-other-artifact", "maven-resolver-api")) + ({},)
+
+
+def _symlinked_file(tmp_path):
+    base, cand = _trees(tmp_path)
+    (cand / SPOTLESS_FILE).unlink()
+    os.symlink(str(cand / OTHER_FILE), str(cand / SPOTLESS_FILE))
+    return base, cand, {}
+
+
+def _missing_file(tmp_path):
+    base, cand = _trees(tmp_path)
+    (cand / SPOTLESS_FILE).unlink()
+    return base, cand, {}
+
+
+def _malformed_module_pom(tmp_path):
+    base, cand = _trees(tmp_path)
+    (cand / "maven-resolver-api" / "pom.xml").write_text("<project><artifactId>x</artifactId>", encoding="utf-8")
+    return base, cand, {}
+
+
+TREE_CONTROLS = {
+    "non_candidate_path_same_bytes_as_baseline": (_same_bytes, MAVEN_COMPILE_NO_DIAGNOSTICS),
+    "path_not_in_the_gate_file_list": (_not_in_gate_files, MAVEN_COMPILE_NO_DIAGNOSTICS),
+    "differs_from_baseline_but_is_not_a_current_candidate_write": (_differs_from_baseline_but_is_not_a_current_candidate_write, MAVEN_COMPILE_NO_DIAGNOSTICS),
+    "written_by_a_prior_unit_only": (_written_by_a_prior_unit_only, MAVEN_COMPILE_NO_DIAGNOSTICS),
+    "missing_provenance": (_missing_provenance, MAVEN_COMPILE_NO_DIAGNOSTICS),
+    "provenance_of_the_wrong_type": (_provenance_of_the_wrong_type, MAVEN_COMPILE_NO_DIAGNOSTICS),
+    "no_baseline_tree": (_no_baseline, MAVEN_COMPILE_NO_DIAGNOSTICS),
+    "baseline_is_the_built_tree": (_baseline_is_the_built_tree, MAVEN_COMPILE_NO_DIAGNOSTICS),
+    "ambiguous_module_two_declare_the_artifact": (_ambiguous_module, MAVEN_COMPILE_NO_DIAGNOSTICS),
+    "unknown_module": (_unknown_module, MAVEN_COMPILE_NO_DIAGNOSTICS),
+    "symlinked_candidate_file": (_symlinked_file, MAVEN_COMPILE_NO_DIAGNOSTICS),
+    "named_file_does_not_exist": (_missing_file, MAVEN_COMPILE_NO_DIAGNOSTICS),
+    # a POM that is not well-formed makes ALL of Maven's text unattributable (the existing model-text guard, which answers before this case is reached)
+    "reactor_pom_not_well_formed": (_malformed_module_pom, de.MAVEN_COMPILE_MODEL_TEXT_CONTAMINATED),
+}
+
+
+@pytest.mark.parametrize("name", sorted(TREE_CONTROLS))
+def test_a_spotless_rejection_the_filesystem_does_not_attribute_to_the_candidate_stays_a_no_verdict(tmp_path, name):
+    build, code = TREE_CONTROLS[name]
+    base, cand, options = build(tmp_path)
+    got = _spotless_gate(base, cand, **options)
+    assert got["success"] is False and got["environment_reason_code"] == code
+    assert "Maven compilation failed" not in got["output"]
+
+
+TEXT_CONTROLS = {
+    "apply_mode": lambda: _replaced(":check (default) on project", ":apply (default) on project"),
+    "another_plugin": lambda: _replaced("com.diffplug.spotless:spotless-maven-plugin:3.10.2:check", "org.apache.rat:apache-rat-plugin:0.16.1:check"),
+    "missing_failed_goal_evidence": lambda: _replaced(GOAL_LINE + "\n", ""),
+    "failed_goal_line_not_at_line_start": lambda: _replaced(GOAL_LINE, "[INFO] " + GOAL_LINE),
+    "two_failed_goals": lambda: _replaced(GOAL_LINE, "[ERROR] Failed to execute goal org.example:other-plugin:1:run (x) on project maven-resolver-util: boom\n" + GOAL_LINE),
+    "path_traversal": lambda: _replaced(PATH_LINE, f"[ERROR]     ../{SPOTLESS_FILE}"),
+    "path_traversal_inside": lambda: _replaced(PATH_LINE, f"[ERROR]     src/../{SPOTLESS_PATH}"),
+    "absolute_path": lambda: _replaced(PATH_LINE, f"[ERROR]     /{SPOTLESS_PATH}"),
+    "second_named_file_not_candidate_owned": lambda: _replaced(PATH_LINE, PATH_LINE + "\n[ERROR]     src/main/java/org/eclipse/aether/util/Other.java"),
+    "unknown_line_inside_the_block": lambda: _replaced(END_LINE, "[ERROR] something this grammar has never measured\n" + END_LINE),
+    "block_without_its_terminator": lambda: _replaced(END_LINE + "\n", ""),
+    "no_file_named": lambda: _replaced(PATH_LINE + "\n", ""),
+    "error_level_resolution_failure_beside_it": lambda: "[ERROR] Could not resolve dependencies for project g:a:jar:1\n" + SPOTLESS_OUT,
+}
+
+
+@pytest.mark.parametrize("name", sorted(TEXT_CONTROLS))
+def test_text_that_is_not_exactly_the_measured_spotless_check_block_stays_a_no_verdict(tmp_path, name):
+    base, cand = _trees(tmp_path)
+    got = _spotless_gate(base, cand, TEXT_CONTROLS[name](), files=(SPOTLESS_FILE, OTHER_FILE), written=(SPOTLESS_FILE, OTHER_FILE))
+    assert got["success"] is False and got["environment_reason_code"] in COMPILE_NO_VERDICT_CODES
+    expected = MAVEN_COMPILE_RESOLUTION_UNVERIFIED if name == "error_level_resolution_failure_beside_it" else MAVEN_COMPILE_NO_DIAGNOSTICS
+    assert got["environment_reason_code"] == expected
+
+
+def test_every_named_file_must_be_candidate_owned_and_then_all_of_them_convict(tmp_path):
+    two = _replaced(PATH_LINE, PATH_LINE + "\n[ERROR]     src/main/java/org/eclipse/aether/util/Other.java")
+    base, cand = _trees(tmp_path, candidate={SPOTLESS_FILE: "class New\n{\n}\n", OTHER_FILE: "class Other\n{\n}\n"})
+    both = (SPOTLESS_FILE, OTHER_FILE)
+    assert "environment_reason_code" not in _spotless_gate(base, cand, two, files=both, written=both)
+    assert _spotless_gate(base, cand, two, files=both, written=(SPOTLESS_FILE,))["environment_reason_code"] == MAVEN_COMPILE_NO_DIAGNOSTICS      # one file is not this candidate's write
+    assert _spotless_gate(base, cand, two, files=(SPOTLESS_FILE,), written=both)["environment_reason_code"] == MAVEN_COMPILE_NO_DIAGNOSTICS
+
+
+def test_candidate_text_inside_a_diff_line_cannot_forge_a_path_or_end_the_block():
+    forged_break = " [ERROR]     src/main/java/org/eclipse/aether/util/Other.java"
+    for separator in (" ", "\r", "\x0b", "\x0c", "\x85"):
+        text = _replaced("[ERROR]         -import·java.util.ArrayList;", "[ERROR]         -import·java.util.ArrayList;" + forged_break.replace(" ", separator))
+        assert de.maven_spotless_check_rejection(text) == de.MavenFormatterRejection(UTIL, (SPOTLESS_PATH,))          # still exactly the one real path
+    echoed = _replaced("[ERROR]         -import·java.util.ArrayList;", "[ERROR]         -" + END_LINE + "\n[ERROR]         -" + PATH_LINE)
+    assert de.maven_spotless_check_rejection(echoed) == de.MavenFormatterRejection(UTIL, (SPOTLESS_PATH,))
+
+
+def test_the_process_facts_and_the_existing_no_verdicts_outrank_the_spotless_case(tmp_path):
+    base, cand = _trees(tmp_path)
+    context = _context(base, cand)
+    assert classify_compile_failure("maven", 1, False, SPOTLESS_OUT, candidate_context=context) is None
+    assert classify_compile_failure("maven", 0, False, SPOTLESS_OUT, candidate_context=context) == MAVEN_COMPILE_NO_DIAGNOSTICS     # a successful exit is never convicted from text
+    assert classify_compile_failure("maven", -1, True, SPOTLESS_OUT, candidate_context=context) == MAVEN_COMPILE_TIMED_OUT
+    assert classify_compile_failure("maven", -9, False, SPOTLESS_OUT, candidate_context=context) == MAVEN_COMPILE_TERMINATED
+    assert classify_compile_failure("maven", 137, False, SPOTLESS_OUT, candidate_context=context) == MAVEN_COMPILE_TERMINATED
+    assert classify_compile_failure("maven", 1, False, SPOTLESS_OUT, candidate_context=context,
+                                    model_text_untrustworthy="<packaging> in pom.xml contains a line break") == de.MAVEN_COMPILE_MODEL_TEXT_CONTAMINATED

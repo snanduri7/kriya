@@ -633,6 +633,9 @@ async def _run_executing_candidate_gates(
         deps._require_worktree_matches_candidate(state, ctx)
         tree_binding.check("pre_compile")
         validator.tree_binding = tree_binding
+        # MAVEN-SPOTLESS-CHECK-ATTRIBUTION-001: the provenance of this candidate, read here because _require_worktree_matches_candidate has just proved the sandbox
+        # holds exactly the staged bytes. A snapshot: a later write this gate did not see is not attributed.
+        validator.candidate_write_paths = frozenset(state.all_files_written)
 
         _compile_started = deps.time.monotonic()
         compile_res = validator.run_compile_check(compile_known_files)

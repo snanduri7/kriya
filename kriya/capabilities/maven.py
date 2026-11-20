@@ -49,6 +49,7 @@ class MavenBuildAdapter(BuildAdapter):
             MAVEN_COMPILE_INDETERMINATE,
             MAVEN_COMPILE_MODEL_TEXT_CONTAMINATED,
             MAVEN_INVOCATION_FAILED,
+            MavenCandidateContext,
             classify_compile_failure,
             compile_environment_result,
             compile_no_verdict_result,
@@ -188,7 +189,15 @@ class MavenBuildAdapter(BuildAdapter):
                 # Step-3 residuals (owner decision): a line break in a candidate field Maven echoes (or a POM that is not well-formed XML) makes the located diagnostics in Maven's text possibly the
                 # candidate's own forged lines, so no source conviction is drawn from them - the same assessment the POM-validate gate and the acquisition decision use.
                 untrustworthy = maven_model_text_assessment(v.workspace_path).text_untrustworthy
-                no_verdict = classify_compile_failure("maven", res["returncode"], bool(res.get("timeout")), captured, model_text_untrustworthy=untrustworthy)
+                # MAVEN-SPOTLESS-CHECK-ATTRIBUTION-001: the adapter only transports what the gate already holds (the built tree, the authoritative tree it was derived
+                # from, the gate's file list and - the provenance - the candidate gate's authorized-writer set, absent on every other validator); the classifier owns
+                # the decision and fails closed on anything it cannot prove from those.
+                written = getattr(v, "candidate_write_paths", None)
+                no_verdict = classify_compile_failure(
+                    "maven", res["returncode"], bool(res.get("timeout")), captured, model_text_untrustworthy=untrustworthy,
+                    candidate_context=MavenCandidateContext(
+                        v.workspace_path, v.original_workspace_path, tuple(str(path) for path in files),
+                        tuple(sorted(written)) if isinstance(written, frozenset) and all(isinstance(path, str) for path in written) else None))
                 if no_verdict is not None:
                     return compile_no_verdict_result(v._validation_result(
                         False, f"Maven returned no trustworthy compilation verdict ({no_verdict}{': ' + untrustworthy if no_verdict == MAVEN_COMPILE_MODEL_TEXT_CONTAMINATED else ''}); "

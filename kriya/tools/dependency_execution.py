@@ -38,7 +38,7 @@ import shutil
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from kriya.config.environment import toolchain, user_home
 from kriya.platform.filesystem_semantics import PathRelation, path_relation
@@ -406,9 +406,165 @@ def _has_resolution_failure(build_system: str, output: str) -> bool:
                if line.startswith("[ERROR]") and not _MAVEN_LOCATED_SOURCE_ERROR_RE.match(line))
 
 
-def classify_compile_failure(build_system: str, returncode: int, timed_out: bool, combined_output: str, *, model_text_untrustworthy: Optional[str] = None) -> Optional[str]:
+# MAVEN-SPOTLESS-CHECK-ATTRIBUTION-001 (owner GO 2026-11-20). MEASURED in Brownfield B1 run 2 (run 20261120T211853-8ccffd1d, recorded verbatim in
+# tests/fixtures/maven_compile/b1_run2_spotless_check.json): `mvn clean compile` ran Spotless 3.10.2 `check`, which rejected the one file the candidate had written, and the
+# build failed with NO `File.java:[l,c]` line, so the rejection was reported as MAVEN_COMPILE_NO_DIAGNOSTICS (infrastructure, terminal) and the Developer never saw it.
+# The one closed case below recognizes exactly the measured block and nothing near it:
+#   [ERROR] Failed to execute goal com.diffplug.spotless:spotless-maven-plugin:<version>:check (<execution>) on project <artifactId>: The following files had format violations:
+#   [ERROR]     <path relative to that module>                 (one or more; "[ERROR]" + 5 spaces)
+#   [ERROR]         <diff line>                                ("[ERROR]" + 9 spaces; the candidate's own text, never read as a path or a terminator)
+#   [ERROR]     ... (N more lines that didn't fit)
+#   [ERROR] Run 'mvn spotless:apply' to fix these violations.
+# The text alone is NEVER the authority (it can be printed by anything the build runs): the block only NAMES files, and conviction additionally needs filesystem facts the
+# output cannot forge - see maven_formatter_rejection_is_candidate_owned. `apply` mode, any other plugin, a second failed goal, an unknown line inside the block or a block
+# with no terminator are not this case and stay a no-verdict.
+_MAVEN_FAILED_GOAL_PREFIX = "[ERROR] Failed to execute goal "
+_SPOTLESS_CHECK_FAILED_GOAL_RE = re.compile(
+    r"\[ERROR\] Failed to execute goal com\.diffplug\.spotless:spotless-maven-plugin:[0-9][0-9A-Za-z.\-]{0,40}:check \([A-Za-z0-9_.\-]{1,80}\) on project "
+    r"([A-Za-z0-9_.\-]{1,200}): The following files had format violations:")
+_SPOTLESS_PATH_PREFIX = "[ERROR]     "
+_SPOTLESS_DIFF_PREFIX = "[ERROR]         "
+_SPOTLESS_TRUNCATED_RE = re.compile(r"\[ERROR\]     \.\.\. \(\d{1,9} more lines that didn't fit\)")
+_SPOTLESS_BLOCK_END = "[ERROR] Run 'mvn spotless:apply' to fix these violations."
+_MAX_FORMATTER_PATHS = 64
+
+
+@dataclass(frozen=True)
+class MavenFormatterRejection:
+    """What a Spotless ``check`` failure block NAMES: the reactor project (its artifactId, as Maven prints it) and the module-relative paths. A claim, not a fact."""
+    project: str
+    paths: Tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class MavenCandidateContext:
+    """The trusted facts a compile gate already holds about its candidate (transported by the Maven adapter, never derived from output): the tree Maven built, the
+    authoritative tree the candidate was derived from (None or the same tree: there is no candidate to own anything), the gate's own workspace-relative file list and
+    ``candidate_write_paths`` - the PROVENANCE: the current work unit's authorized-writer set (``GenerationState.all_files_written``: added only by the staged commit
+    batch for bytes that differ from the captured original, discarded for a deletion or an identical rewrite, new for every work unit), as the candidate gate handed
+    it to its validator. None: no provenance reached this gate, so nothing is attributed to a candidate."""
+    workspace_root: str
+    baseline_root: Optional[str]
+    gate_files: Tuple[str, ...]
+    candidate_write_paths: Optional[Tuple[str, ...]] = None
+
+
+def _plain_relative_path(path: str) -> bool:
+    if not path or path != path.strip() or path.startswith("/") or "\\" in path or any(ord(char) < 32 or ord(char) == 127 for char in path):
+        return False
+    return all(part not in ("", ".", "..") for part in path.split("/"))
+
+
+def maven_spotless_check_rejection(combined_output: str) -> Optional[MavenFormatterRejection]:
+    """The files one Spotless ``check`` failure names, or None for anything but exactly the measured block (see the comment above). Lines are split on ``\\n`` ONLY: a
+    diff line is the candidate's text and may hold any other line-break character, which must not start a new line here."""
+    lines = combined_output.split("\n")
+    failed_goals = [index for index, line in enumerate(lines) if line.startswith(_MAVEN_FAILED_GOAL_PREFIX)]
+    if len(failed_goals) != 1:
+        return None
+    opening = _SPOTLESS_CHECK_FAILED_GOAL_RE.fullmatch(lines[failed_goals[0]])
+    if opening is None:
+        return None
+    paths: List[str] = []
+    for line in lines[failed_goals[0] + 1:]:
+        if line == _SPOTLESS_BLOCK_END:
+            return MavenFormatterRejection(opening.group(1), tuple(paths)) if paths else None
+        if line.startswith(_SPOTLESS_DIFF_PREFIX) or _SPOTLESS_TRUNCATED_RE.fullmatch(line):
+            if not paths:
+                return None
+            continue
+        if not line.startswith(_SPOTLESS_PATH_PREFIX):
+            return None
+        path = line[len(_SPOTLESS_PATH_PREFIX):]
+        if not _plain_relative_path(path) or path in paths or len(paths) >= _MAX_FORMATTER_PATHS:
+            return None
+        paths.append(path)
+    return None
+
+
+def _maven_reactor_module_dirs(root: str) -> Optional[Dict[str, List[str]]]:
+    """artifactId -> the real directories of the reactor modules declaring it, walked from the root ``pom.xml`` through ``<modules>`` only (never a directory scan: a test
+    resource POM is not a reactor module). None whenever the map cannot be derived completely (unreadable or malformed POM, a module that is missing or outside the
+    workspace, no single artifactId, too many POMs): the caller fails closed."""
+    found: Dict[str, List[str]] = {}
+    seen: set = set()
+    queue = [os.path.join(root, "pom.xml")]
+    while queue:
+        real = os.path.realpath(queue.pop())
+        if real in seen:
+            continue
+        seen.add(real)
+        if len(seen) > _MAX_MODEL_POMS or not os.path.isfile(real):
+            return None
+        try:
+            project = ET.parse(real).getroot()
+        except (ET.ParseError, OSError, ValueError):
+            return None
+        artifact_ids = [value.strip() for value in _field_values(project, MAVEN_NEWLINE_ECHO_FIELDS["artifactId"])]
+        if len(artifact_ids) != 1 or not artifact_ids[0]:
+            return None
+        found.setdefault(artifact_ids[0], []).append(os.path.dirname(real))
+        for module in _field_values(project, MAVEN_NEWLINE_ECHO_FIELDS["module"]):
+            target = os.path.realpath(os.path.join(os.path.dirname(real), module.strip()))
+            if not os.path.exists(target) or path_relation(root, target) is not PathRelation.WITHIN:
+                return None
+            queue.append(os.path.join(target, "pom.xml") if os.path.isdir(target) else target)
+    return found
+
+
+def _is_unaliased_regular_file(path: str) -> bool:
+    return os.path.realpath(path) == path and os.path.isfile(path)
+
+
+def maven_formatter_rejection_is_candidate_owned(rejection: MavenFormatterRejection, context: MavenCandidateContext) -> bool:
+    """True only when EVERY file the rejection names is provably the candidate's own, from filesystem facts the build output cannot forge:
+
+    * PROVENANCE: the gate transported the current work unit's authorized-writer set, and every named path is in it. This alone decides whose the file is; a file
+      that merely differs from the baseline (an external edit, an earlier unit's change, Kriya's own pom correction) is not the candidate's;
+    * a candidate exists at all: the built tree and the authoritative baseline tree are two different trees (a baseline / replay validator has none);
+    * the named project is exactly ONE module of the reactor declared from the root POM (an unknown or twice-declared artifactId is ambiguous);
+    * each path, resolved under that module, stays inside the tree, is in the gate's own file list, and is a regular file reached through no symlink;
+    * cross-check, never provenance: its bytes differ from the baseline tree's file at the same path, or the baseline has no such file (a written path whose bytes
+      equal the baseline contradicts the write set, so nothing is attributed).
+
+    Anything else - including any filesystem error - is False: the rejection is not attributed and the caller keeps its no-verdict."""
+    try:
+        if not context.baseline_root or context.candidate_write_paths is None:
+            return False
+        written = {os.path.normpath(path) for path in context.candidate_write_paths if not os.path.isabs(path)}
+        root, baseline = os.path.realpath(context.workspace_root), os.path.realpath(context.baseline_root)
+        if root == baseline:
+            return False
+        modules = _maven_reactor_module_dirs(root)
+        declaring = (modules or {}).get(rejection.project, [])
+        if len(declaring) != 1 or not rejection.paths:
+            return False
+        module_rel = os.path.relpath(declaring[0], root)
+        gate_files = {os.path.normpath(path) for path in context.gate_files if not os.path.isabs(path)}
+        for path in rejection.paths:
+            if not _plain_relative_path(path):
+                return False
+            rel = os.path.normpath(os.path.join(module_rel, *path.split("/")))
+            if os.path.isabs(rel) or rel == os.pardir or rel.startswith(os.pardir + os.sep) or rel not in written or rel not in gate_files:
+                return False
+            built, original = os.path.join(root, rel), os.path.join(baseline, rel)
+            if not _is_unaliased_regular_file(built):
+                return False
+            if os.path.lexists(original) and (not _is_unaliased_regular_file(original) or _sha256_of(built) == _sha256_of(original)):
+                return False
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def classify_compile_failure(build_system: str, returncode: int, timed_out: bool, combined_output: str, *, model_text_untrustworthy: Optional[str] = None,
+                             candidate_context: Optional[MavenCandidateContext] = None) -> Optional[str]:
     """Why a failed (non-zero) ``mvn``/``gradle`` compile may NOT convict the candidate's source: the environment reason code, or None when positively located compiler
     evidence shows the source was judged (a source failure).
+
+    ``candidate_context`` (Maven only; MAVEN-SPOTLESS-CHECK-ATTRIBUTION-001): with it, a positive ordinary exit whose output is exactly one Spotless ``check`` rejection
+    naming ONLY files of the current work unit's authorized-writer set is a candidate failure too (None), checked last, after every no-verdict above it. Without it (the default, and every
+    Gradle call) the same output stays MAVEN_COMPILE_NO_DIAGNOSTICS.
 
     Order: a timeout and a host signal kill (no exit status) carry no verdict; Maven's refusal of its own operator documents is not a source verdict; error-level
     resolution / acquisition / transfer failures are NO verdict (whether a bad coordinate or an absent cache entry caused them is not inferred from text); only then does a
@@ -436,6 +592,10 @@ def classify_compile_failure(build_system: str, returncode: int, timed_out: bool
         return None
     if returncode in _POSIX_SIGNAL_EXIT_CODE_RANGE:
         return GRADLE_COMPILE_TERMINATED if gradle else MAVEN_COMPILE_TERMINATED
+    if not gradle and returncode > 0 and candidate_context is not None:
+        rejection = maven_spotless_check_rejection(combined_output)
+        if rejection is not None and maven_formatter_rejection_is_candidate_owned(rejection, candidate_context):
+            return None
     return GRADLE_COMPILE_NO_DIAGNOSTICS if gradle else MAVEN_COMPILE_NO_DIAGNOSTICS
 
 
