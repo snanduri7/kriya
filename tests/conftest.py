@@ -860,7 +860,7 @@ MODULE_TIER_FILES = {
     }),
     "knowledge": frozenset({
         "test_analyzer.py", "test_analyzer_cache.py", "test_cagc_ab_analyzer.py", "test_code_intel_chunks.py",
-        "test_code_intel_config.py", "test_code_intel_construction_sites.py", "test_code_intel_developer_t0.py",
+        "test_code_intel_callers_of.py", "test_code_intel_config.py", "test_code_intel_construction_sites.py", "test_code_intel_developer_t0.py",
         "test_code_intel_index_correctness.py", "test_code_intel_integration.py",
         "test_code_intel_localization_decision.py", "test_code_intel_planner_grounding.py",
         "test_code_intel_retrieval.py", "test_code_intel_retry_t0.py", "test_code_intel_service.py",

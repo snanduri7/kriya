@@ -21,8 +21,19 @@ from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Mapping, Optional, Sequence
 
 from kriya.code_intel import locate as loc
-from kriya.code_intel.model import CONFIG_KINDS, FileStructure, ParseState, Span, Symbol, source_digest
-from kriya.code_intel.parsing import is_structural_path, parse_file
+from kriya.code_intel import model as ci
+from kriya.code_intel.model import (
+    CONFIG_KINDS,
+    CallersResult,
+    CallSite,
+    FileStructure,
+    Invocation,
+    ParseState,
+    Span,
+    Symbol,
+    source_digest,
+)
+from kriya.code_intel.parsing import is_structural_path, java_invocations, parse_file
 from kriya.code_intel.store import StructuralStore, identifier_terms
 from kriya.config.environment import child_environment
 from kriya.platform import git_argv, git_environment
@@ -31,6 +42,12 @@ from kriya.platform import git_argv, git_environment
 _LOCATABLE = frozenset({"method", "constructor", "function", "field", "attribute", "variable", "enum_constant",
                         "annotation_element", "class", "interface", "enum", "record", "annotation_type",
                         *CONFIG_KINDS})
+
+
+# Members mentioning a name that one ``callers_of`` answer reads; a name mentioned more widely is refused with its
+# count (CALLERS_TOO_MANY_MENTIONS), never cut short.
+MAX_CALLER_MENTIONS = 200
+_CALL_CLASS_ORDER = {ci.CALL_STRUCTURAL_CANDIDATE: 0, ci.CALL_AMBIGUOUS: 1, ci.CALL_EXCLUDED: 2}
 
 
 @dataclass(frozen=True)
@@ -557,6 +574,122 @@ class CodeIntelligenceService:
                 weight *= loc.TEST_CODE_FACTOR
             for symbol in inside:
                 self._credit(evidence, meta, symbol, "vector", weight)
+
+    # -- callers ------------------------------------------------------------
+
+    def callers_of(self, name: str, limit: int = MAX_CALLER_MENTIONS) -> CallersResult:
+        """The written calls of the method(s) ``name`` resolves to (``find_symbol``: qualified key, ``Type.member``
+        suffix, or simple name), each classified against the declaring type(s) from syntax, the file's imports and
+        written supertypes (model.CALL_CLASSES). Candidate files are those of the indexed members whose body mentions
+        the name; each is read in its CURRENT bytes and its invocations come from the syntax tree. Bounded: more than
+        ``limit`` mentioning members is CALLERS_TOO_MANY_MENTIONS with the count and no sites. Java only."""
+        targets = [s for s in self.find_symbol(name) if s.is_callable and s.kind != "constructor"]
+        if not targets:
+            return CallersResult(name, ci.CALLERS_TARGET_NOT_FOUND)
+        java = tuple(s for s in targets if s.language == "java")
+        if not java:
+            return CallersResult(name, ci.CALLERS_UNSUPPORTED_LANGUAGE, tuple(targets))
+        member = java[0].name
+        owners = sorted({s.lookup_key.rsplit(".", 1)[0] for s in java if s.name == member and "." in s.lookup_key})
+        term = member.lower()
+        if not self.store.fts_available:
+            return CallersResult(name, ci.CALLERS_NO_TERM_INDEX, java)
+        mention_count = self.store.body_mention_count(term)
+        ids = self.store.body_mentions(term, limit, self._shadowed())
+        if ids is None:
+            return CallersResult(name, ci.CALLERS_TOO_MANY_MENTIONS, java, mention_count=mention_count)
+        ids = list(dict.fromkeys(ids + [i for i, _ in self._overlay_term_hits([term])]))
+        if len(ids) > limit:
+            return CallersResult(name, ci.CALLERS_TOO_MANY_MENTIONS, java, mention_count=len(ids))
+        paths = sorted({s.path for s in self._symbols_by_id(ids) if s.language == "java"})
+        sites: List[CallSite] = []
+        unreadable: List[str] = []
+        for path in paths:
+            data = self._current(path)
+            structure = self.current_structure(path) if data is not None else None
+            invocations = java_invocations(data, member) if data is not None else None
+            if structure is None or invocations is None or structure.state is ParseState.PARSE_FAILED:
+                unreadable.append(path)
+                continue
+            if structure.state is not ParseState.PARSED:
+                unreadable.append(path)  # the calls found below are real; the file's account is not complete
+            in_test = loc.is_test_path(path)
+            for invocation in invocations:
+                enclosing = structure.symbol_at_line(invocation.line)
+                scope = "" if enclosing is None else (
+                    enclosing.lookup_key if enclosing.is_type else enclosing.lookup_key.rsplit(".", 1)[0])
+                classification, reason = min(
+                    (self._classify_call(invocation, owner, member, scope, structure) for owner in owners),
+                    key=lambda verdict: _CALL_CLASS_ORDER[verdict[0]])
+                sites.append(CallSite(
+                    path, invocation.line, invocation.receiver, classification, reason,
+                    enclosing.symbol_id if enclosing else None, enclosing.lookup_key if enclosing else "",
+                    enclosing.kind if enclosing else "", in_test))
+        state = ci.CALLERS_UNREADABLE_FILES if unreadable else ci.CALLERS_COMPLETE
+        return CallersResult(name, state, java, tuple(sites), len(ids), tuple(unreadable))
+
+    def _classify_call(self, invocation: Invocation, owner: str, member: str, scope: str,
+                       structure: FileStructure) -> tuple:
+        """(class, reason) of one written call of ``member`` against the declaring type ``owner`` (its qualified
+        key). ``scope`` is the qualified key of the type the call is written in."""
+        simple = owner.rsplit(".", 1)[-1]
+        inside = scope == owner or scope.startswith(owner + ".")
+        receiver = invocation.receiver
+        if receiver is None:
+            if inside:
+                return ci.CALL_STRUCTURAL_CANDIDATE, f"unqualified call inside {simple}"
+            if f"static {owner}.{member}" in structure.imports or f"static {owner}.*" in structure.imports:
+                return ci.CALL_STRUCTURAL_CANDIDATE, f"static import of {simple}.{member}"
+            return ci.CALL_AMBIGUOUS, "unqualified call outside the declaring type (an inherited or statically imported name)"
+        if receiver == "this" and inside and scope == owner:
+            return ci.CALL_STRUCTURAL_CANDIDATE, f"this.{member} inside {simple}"
+        if not invocation.receiver_is_name:
+            return ci.CALL_AMBIGUOUS, f"the receiver '{receiver[:60]}' is an expression; its type is not resolved"
+        if receiver == owner:
+            return ci.CALL_STRUCTURAL_CANDIDATE, f"the receiver is the fully qualified {simple}"
+        last = receiver.rsplit(".", 1)[-1]
+        if last == simple:
+            if "." in receiver:
+                if owner.endswith("." + receiver):
+                    return ci.CALL_STRUCTURAL_CANDIDATE, f"the receiver '{receiver}' names {simple} through its enclosing type"
+                return ci.CALL_EXCLUDED, f"the receiver '{receiver}' names another type called {simple}"
+            if owner in structure.imports or inside or owner == f"{structure.namespace}.{simple}":
+                return ci.CALL_STRUCTURAL_CANDIDATE, f"the receiver names {simple} (imported, same package or enclosing)"
+            if any(not entry.startswith("static ") and entry.endswith("." + simple) for entry in structure.imports):
+                return ci.CALL_EXCLUDED, f"the file imports another type called {simple}"
+            if any(s.is_type and s.lookup_key != owner for s in self._by_name(simple)):
+                return ci.CALL_AMBIGUOUS, f"several types are called {simple} and the file imports none of them by name"
+            return ci.CALL_STRUCTURAL_CANDIDATE, f"the receiver names {simple}, the only type of that name in the repository"
+        named = [s for s in self._by_name(last) if s.is_type]
+        if named:
+            if self._inherits_named(named, simple):
+                return ci.CALL_AMBIGUOUS, f"the receiver type {last} inherits from a type called {simple}"
+            return ci.CALL_EXCLUDED, f"the receiver names the type {last}, which does not inherit from {simple}"
+        if last[:1].isupper() and any(c.islower() for c in last) and not self._by_name(last):
+            return ci.CALL_EXCLUDED, (f"the receiver '{receiver}' is written as a type name the repository does not "
+                                      f"declare; a type outside the repository cannot inherit {simple}.{member}")
+        return ci.CALL_AMBIGUOUS, f"the receiver '{receiver[:60]}' is a variable or field; its type is not resolved"
+
+    def _inherits_named(self, types: List[Symbol], simple: str) -> bool:
+        """True when a written supertype chain of ``types`` reaches a type called ``simple`` (by simple name,
+        bounded like ``inherited_members``)."""
+        seen = {s.symbol_id for s in types}
+        level = list(types)
+        for _depth in range(loc.MAX_INHERITANCE_DEPTH):
+            upper: List[Symbol] = []
+            for current in level:
+                for written in (*current.extends, *current.implements):
+                    written_simple = written.rsplit(".", 1)[-1]
+                    if written_simple == simple:
+                        return True
+                    for supertype in (s for s in self._by_name(written_simple) if s.is_type):
+                        if supertype.symbol_id not in seen:
+                            seen.add(supertype.symbol_id)
+                            upper.append(supertype)
+            level = upper
+            if not level:
+                break
+        return False
 
     @staticmethod
     def _scope_key(symbol: Symbol) -> str:

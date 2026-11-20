@@ -213,6 +213,13 @@ class StructuralStore:
         ids = [r[0] for r in rows if r[1] not in excluded]
         return None if len(ids) > limit else ids
 
+    def body_mention_count(self, term: str) -> Optional[int]:
+        """How many indexed symbols' body terms contain ``term`` (lower-cased); None when FTS5 is unavailable."""
+        if not self.fts_available or not term:
+            return None
+        return int(self.conn.execute("SELECT COUNT(*) FROM ci_fts WHERE ci_fts MATCH ?",
+                                     (f'body_terms:"{term}"',)).fetchone()[0])
+
     def search(self, terms: Sequence[str], limit: int, exclude_paths: Iterable[str] = ()) -> List[Tuple[str, float]]:
         """BM25 over identifier terms (name terms weighted above body terms);
         (symbol_id, score>0) best first. Empty when FTS5 is unavailable."""

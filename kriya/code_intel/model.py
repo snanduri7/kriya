@@ -138,5 +138,74 @@ class FileStructure:
         return best
 
 
+@dataclass(frozen=True)
+class Invocation:
+    """One written method invocation (Java). ``receiver`` is the expression written before the dot, whitespace removed
+    (``ConfigUtils``, ``a.b.ConfigUtils``, ``this``, ``session.getData()``), or None for an unqualified call.
+    ``receiver_is_name`` is True when that expression is a plain (possibly dotted) name - the only shape that can name
+    a type. Syntax only: nothing says what the name resolves to."""
+
+    name: str
+    line: int
+    start_byte: int
+    receiver: Optional[str]
+    receiver_is_name: bool
+
+
+# How ``CodeIntelligenceService.callers_of`` classifies one written call of the target's name. STRUCTURAL: syntax,
+# imports and written supertypes only - never a compiler's resolution, and never which overload is called.
+CALL_STRUCTURAL_CANDIDATE = "structural_candidate"  # the written receiver names the target's declaring type
+CALL_AMBIGUOUS = "ambiguous"                        # nothing written decides it (an expression receiver, an inherited or imported name)
+CALL_EXCLUDED = "excluded"                          # the written receiver names another type that does not inherit the target
+CALL_CLASSES = (CALL_STRUCTURAL_CANDIDATE, CALL_AMBIGUOUS, CALL_EXCLUDED)
+
+# Why a callers answer is, or is not, a complete enumeration (closed).
+CALLERS_COMPLETE = "COMPLETE"                          # every indexed member that mentions the name was read
+CALLERS_TARGET_NOT_FOUND = "TARGET_NOT_FOUND"          # the name is not a callable in the index
+CALLERS_UNSUPPORTED_LANGUAGE = "UNSUPPORTED_LANGUAGE"  # invocation syntax is extracted for Java only
+CALLERS_TOO_MANY_MENTIONS = "TOO_MANY_MENTIONS"        # more members mention the name than one answer reads
+CALLERS_UNREADABLE_FILES = "UNREADABLE_FILES"          # a mentioning file is gone or not fully parsed: its calls are not all known
+CALLERS_NO_TERM_INDEX = "NO_TERM_INDEX"                # the index has no identifier-term table (FTS5 unavailable)
+CALLERS_STATES = (CALLERS_COMPLETE, CALLERS_TARGET_NOT_FOUND, CALLERS_UNSUPPORTED_LANGUAGE, CALLERS_TOO_MANY_MENTIONS,
+                  CALLERS_UNREADABLE_FILES, CALLERS_NO_TERM_INDEX)
+
+
+@dataclass(frozen=True)
+class CallSite:
+    path: str
+    line: int
+    receiver: Optional[str]
+    classification: str  # one of CALL_CLASSES
+    reason: str
+    # The innermost declaration holding the call (a member, or the type for an initializer block); None outside any.
+    enclosing_id: Optional[str]
+    enclosing_key: str
+    enclosing_kind: str
+    in_test: bool
+
+
+@dataclass(frozen=True)
+class CallersResult:
+    """The written calls of ``query``'s name, classified against its declaring type(s). ``sites`` is a complete
+    enumeration of the calls inside indexed member declarations only when ``state`` is CALLERS_COMPLETE; any other
+    state says why not, and ``mention_count`` then still says how many indexed members mention the name. A call that
+    appears only in an initializer block of a file no member of which mentions the name is not found (members carry
+    the index's terms). Overloads share one answer: a call site is never attributed to one of them."""
+
+    query: str
+    state: str  # one of CALLERS_STATES
+    targets: Tuple[Symbol, ...] = ()
+    sites: Tuple[CallSite, ...] = ()
+    mention_count: Optional[int] = None
+    unreadable: Tuple[str, ...] = ()
+
+    @property
+    def complete(self) -> bool:
+        return self.state == CALLERS_COMPLETE
+
+    def of_class(self, classification: str) -> Tuple[CallSite, ...]:
+        return tuple(site for site in self.sites if site.classification == classification)
+
+
 def source_digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()

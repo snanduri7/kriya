@@ -15,6 +15,7 @@ from typing import Dict, Iterable, List, Optional, Tuple
 from kriya.code_intel.model import (
     CALLABLE_KINDS,
     FileStructure,
+    Invocation,
     ParserIdentity,
     ParseState,
     Span,
@@ -214,6 +215,40 @@ def _java_invocation_query():
     import tree_sitter
 
     return tree_sitter.Query(_language("java"), "(method_invocation name: (identifier) @name)")
+
+
+@functools.lru_cache(maxsize=None)
+def _java_invocation_site_query():
+    import tree_sitter
+
+    return tree_sitter.Query(_language("java"), "(method_invocation name: (identifier) @name) @call")
+
+
+def java_invocations(data: bytes, name: str) -> Optional[List[Invocation]]:
+    """Every written invocation of a method named ``name`` in the Java source ``data``, in source order, with the
+    receiver expression as written. None when the bytes cannot be parsed at all (never "no calls"). Read on demand
+    from the syntax tree: nothing here is stored, so the structural parser version does not change."""
+    import tree_sitter
+
+    try:
+        root = _parse_tree("java", data).root_node
+        calls = tree_sitter.QueryCursor(_java_invocation_site_query()).captures(root).get("call", [])
+    except Exception:  # a grammar/binding failure must never look like "no calls"
+        return None
+    newlines = [i for i, b in enumerate(data) if b == 10]
+    found: List[Invocation] = []
+    for call in sorted(calls, key=lambda n: n.start_byte):
+        name_node = call.child_by_field_name("name")
+        if name_node is None or data[name_node.start_byte:name_node.end_byte].decode("utf-8", "replace") != name:
+            continue
+        receiver_node = call.child_by_field_name("object")
+        receiver = None
+        if receiver_node is not None:
+            receiver = "".join(data[receiver_node.start_byte:receiver_node.end_byte].decode("utf-8", "replace").split())
+        found.append(Invocation(
+            name, bisect.bisect_left(newlines, name_node.start_byte) + 1, name_node.start_byte, receiver,
+            receiver_node is not None and receiver_node.type in ("identifier", "field_access", "scoped_identifier")))
+    return found
 
 
 def _type_name(text: str) -> str:

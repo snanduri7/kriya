@@ -87,6 +87,9 @@ INVESTIGATION_VERBS: Tuple[str, ...] = (
 # than new config surface - these are safety ceilings, not tuning knobs a
 # repository should ever need to change.
 _MAX_SYMBOL_RESULTS = 8
+# find_callers (structural answer): calling files listed in one answer. The totals are always stated; files beyond
+# the bound are counted in the answer, never dropped silently.
+_MAX_CALLER_FILES = 40
 _MAX_SEARCH_RESULTS = 5
 _MAX_SEARCH_RESULT_CHARS = 1500
 _MAX_MEMBER_LISTING_ENTRIES = 60
@@ -189,9 +192,11 @@ FIND_CALLERS_TOOL: Dict[str, Any] = {
     "function": {
         "name": "find_callers",
         "description": (
-            "Find which files contain a call to a given function/method name, using the "
-            "repository's real indexed dependency graph - useful before changing a signature or "
-            "behavior that other code already depends on. File-level precision, not per-call-site."
+            "Find the call sites of a function/method, using the repository's real structural index - "
+            "useful before changing a signature or behavior that other code already depends on. Accepts a "
+            "simple name or a qualified one (Type.method). For Java the answer lists calling members and "
+            "lines, classified structural_candidate / ambiguous (syntax and imports, not compiler-resolved, "
+            "overloads not told apart) with totals; otherwise file-level precision by bare name."
         ),
         "parameters": {
             "type": "object",
@@ -491,10 +496,20 @@ def _resolve_find_callers(
         raise InvestigationVerbArgumentError("find_callers requires a non-empty 'symbol' string.")
     if not os.path.exists(deps.dependency_graph_db_path):
         return "No dependency graph index is available for this workspace.", []
+    structural = _structural_callers(deps, symbol)
+    if structural is not None:
+        return structural
     from kriya.analyzer.graph import DependencyGraph
+    # The file-level graph keys a call by the BARE called name: a qualified request ("Type.method") is looked up
+    # by its last segment and the answer says so - it used to answer "No callers found" (maven-resolver ef1d769,
+    # MEASURED: 0 rows for ConfigUtils.getBoolean, 34 files for getBoolean).
+    bare = re.split(r"\.|#|::", symbol)[-1]
     graph = DependencyGraph(deps.dependency_graph_db_path)
     try:
         callers = graph.get_callers(symbol)
+        by_bare_name = not callers and bare != symbol and bool(bare)
+        if by_bare_name:
+            callers = graph.get_callers(bare)
     finally:
         graph.close()
     # get_callers()'s own "calls" relations are recorded source=<calling
@@ -508,11 +523,110 @@ def _resolve_find_callers(
     # field, and it already IS the calling file. This is an honest,
     # file-level ("this file calls X somewhere"), not function-level,
     # precision - the real precision the existing schema can offer.
-    locations = [
-        {"filepath": c.get("source"), "name": symbol, "type": "caller"}
-        for c in callers if c.get("source")
-    ][:_MAX_SYMBOL_RESULTS]
-    return _render_location_matches(deps, symbol, locations, verb="find_callers")
+    every = list(dict.fromkeys(c.get("source") for c in callers if c.get("source")))
+    locations = [{"filepath": path, "name": symbol, "type": "caller"} for path in every[:_MAX_SYMBOL_RESULTS]]
+    text, items = _render_location_matches(deps, symbol, locations, verb="find_callers")
+    if not items:
+        return text, items
+    notes = []
+    if by_bare_name:
+        notes.append(f"File-level matches for the bare name '{bare}': the receiver is not checked, so these are files "
+                     f"that call SOME '{bare}', not confirmed callers of '{symbol}'.")
+    if len(every) > len(locations):
+        notes.append(f"Showing {len(locations)} of {len(every)} calling files (the rest are not listed).")
+    return "\n".join([*notes, text]), items
+
+
+def _structural_callers(
+    deps: InvestigationDependencies, symbol: str,
+) -> Optional[Tuple[str, List[ContextItem]]]:
+    """find_callers from the canonical structural index (CodeIntelligenceService.callers_of) over the CURRENT
+    worktree bytes. None when that index cannot answer for this symbol (no structural baseline, the name is not an
+    indexed callable, not Java, no term table) - the file-level graph then answers as before. A structural answer
+    always states its totals and whether the enumeration is complete; an over-wide name is a stated refusal with its
+    count, never "no callers" and never a silent cut. Classification is structural (syntax, imports, written
+    supertypes): nothing here is compiler-resolved and no call is attributed to an overload."""
+    from kriya.code_intel import model as ci
+    from kriya.code_intel.service import MAX_CALLER_MENTIONS, CodeIntelligenceService
+
+    service = CodeIntelligenceService(_current_root(deps), deps.dependency_graph_db_path)
+    try:
+        if not service.has_baseline():
+            return None
+        result = service.current_view().callers_of(symbol)
+    finally:
+        service.close()
+    if result.state in (ci.CALLERS_TARGET_NOT_FOUND, ci.CALLERS_UNSUPPORTED_LANGUAGE, ci.CALLERS_NO_TERM_INDEX):
+        return None
+    declared = "; ".join(f"{t.path}:{t.declaration.start_line} ({', '.join(t.parameter_types)})" for t in result.targets[:6])
+    keys = ", ".join(dict.fromkeys(t.lookup_key for t in result.targets))
+    head = [f"Callers of {keys} - {len(result.targets)} declaration(s): {declared}."]
+    if result.state == ci.CALLERS_TOO_MANY_MENTIONS:
+        head.append(f"NOT ENUMERATED: {result.mention_count} indexed members mention this name, more than the "
+                    f"{MAX_CALLER_MENTIONS} one answer reads. This is NOT 'no callers'; use search_code or inspect_member "
+                    "on the modules you intend to change.")
+        return "\n".join(head), []
+    structural = result.of_class(ci.CALL_STRUCTURAL_CANDIDATE)
+    ambiguous = result.of_class(ci.CALL_AMBIGUOUS)
+    excluded = result.of_class(ci.CALL_EXCLUDED)
+    listed = [*structural, *ambiguous]
+
+    def summary(sites) -> str:
+        return (f"{len(sites)} call site(s) in {len({s.enclosing_id or (s.path, s.line) for s in sites})} member(s) "
+                f"across {len({s.path for s in sites})} file(s), {sum(s.in_test for s in sites)} site(s) in test code")
+
+    head.append("Structural evidence (syntax, imports, written supertypes): not compiler-resolved; with several "
+                "overloads a call site is not attributed to one of them.")
+    head.append(f"structural_candidate (the receiver names the declaring type): {summary(structural)}.")
+    head.append(f"ambiguous (the receiver's type is not resolved - may or may not be this method): {summary(ambiguous)}.")
+    head.append(f"excluded (the receiver names another type): {len(excluded)} call site(s), not listed.")
+    if result.state == ci.CALLERS_UNREADABLE_FILES:
+        head.append("INCOMPLETE: these files mention the name but are missing or not fully parsed, so their calls "
+                    f"are not all known: {', '.join(result.unreadable[:10])}"
+                    + (f" (+{len(result.unreadable) - 10} more)" if len(result.unreadable) > 10 else "") + ".")
+    else:
+        head.append("Complete for calls written inside indexed member declarations.")
+    if not listed:
+        return "\n".join(head), []
+
+    by_file: Dict[str, List[Any]] = {}
+    for site in listed:
+        by_file.setdefault(site.path, []).append(site)
+    # Product code before test code, files with structural candidates before ambiguous-only ones, then by path.
+    order = sorted(by_file, key=lambda p: (by_file[p][0].in_test,
+                                           not any(s.classification == ci.CALL_STRUCTURAL_CANDIDATE for s in by_file[p]), p))
+    reader = _reader(deps)
+    root = _current_root(deps)
+    items: List[ContextItem] = []
+    lines: List[str] = []
+    denied = 0
+    for path in order[:_MAX_CALLER_FILES]:
+        try:
+            reader.raise_if_denied(os.path.join(root, path))
+        except PolicyDeniedError:
+            denied += 1
+            continue
+        members: Dict[Tuple[str, str], List[int]] = {}
+        for site in by_file[path]:
+            label = ".".join(site.enclosing_key.split(".")[-2:]) or "(outside any declaration)"
+            members.setdefault((site.classification, label), []).append(site.line)
+        rendered = "; ".join(f"{label} L{', L'.join(str(n) for n in numbers)} [{classification}]"
+                             for (classification, label), numbers in members.items())
+        lines.append(f"{path}: {rendered}")
+        items.append(make_context_item(
+            path=path, content=lines[-1],
+            reason=f"developer_investigation:find_callers:{symbol}",
+            source_type="graph_dependency", trust_level="repository",
+            # A derived listing of call lines, never the file's content: not exact source evidence.
+            tier="signatures", is_exact=False, omitted_regions=True, revision="",
+        ))
+    if len(order) > _MAX_CALLER_FILES:
+        rest = order[_MAX_CALLER_FILES:]
+        head.append(f"Showing {_MAX_CALLER_FILES} of {len(order)} calling files; {sum(len(by_file[p]) for p in rest)} "
+                    "call site(s) in the other files are not listed.")
+    if denied:
+        head.append(f"({denied} calling file(s) omitted by read policy)")
+    return "\n".join([*head, *lines]), items
 
 
 def _promote_search_hit_to_members(

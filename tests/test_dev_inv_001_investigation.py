@@ -1765,3 +1765,131 @@ def test_investigation_system_prompts_carry_repository_precedent_guidance():
     # No new verb/authority introduced alongside the guidance - still
     # exactly the same 4-verb closed set as before.
     assert INVESTIGATION_VERBS == ("inspect_member", "find_symbol", "find_callers", "search_code")
+
+
+# ---------------------------------------------------------------------------
+# find_callers from the structural index (Brownfield, maven-resolver ef1d769 MEASURED: the qualified
+# ConfigUtils.getBoolean answered "No callers found"; the bare name 8 of 34 files with no total)
+# ---------------------------------------------------------------------------
+
+class TestFindCallersStructural:
+    QUALIFIED = "org.acme.util.ConfigUtils.getBoolean"
+
+    @staticmethod
+    def _indexed(tmp_path, extra=None, worktree_extra=None):
+        from test_code_intel_callers_of import build_workspace
+
+        from kriya.code_intel.service import CodeIntelligenceService
+
+        workspace = tmp_path / "ws"
+        workspace.mkdir()
+        build_workspace(workspace, extra)
+        db_path = tmp_path / "dependency_graph.db"
+        service = CodeIntelligenceService(str(workspace), str(db_path))
+        assert not service.refresh().states
+        service.close()
+        worktree = None
+        if worktree_extra is not None:
+            worktree = tmp_path / "wt"
+            worktree.mkdir()
+            build_workspace(worktree, {**(extra or {}), **worktree_extra})
+        return InvestigationDependencies(
+            workspace_path=str(workspace), worktree_path=str(worktree) if worktree else None,
+            dependency_graph_db_path=str(db_path), search_code=_no_hits_search_code, source_cache=SourceDerivationCache(),
+        )
+
+    @staticmethod
+    def _caller(index: int) -> str:
+        return (f"package org.acme.gen;\n\nimport org.acme.util.ConfigUtils;\n\npublic class Gen{index} {{\n"
+                f"    boolean run(java.util.Map<?, ?> p) {{\n        return ConfigUtils.getBoolean(p, true);\n    }}\n}}\n")
+
+    @pytest.mark.asyncio
+    async def test_a_qualified_java_name_lists_classified_callers_with_totals(self, tmp_path):
+        deps = self._indexed(tmp_path)
+        text, items = await dispatch_investigation_request(deps, InvestigationRequest("find_callers", {"symbol": self.QUALIFIED}))
+        assert "No callers found" not in text, text
+        assert ("structural_candidate (the receiver names the declaring type): 9 call site(s) in 6 member(s) across "
+                "4 file(s), 1 site(s) in test code.") in text, text
+        assert "ambiguous (the receiver's type is not resolved - may or may not be this method): 4 call site(s) in 4 member(s) across 2 file(s), 0 site(s) in test code." in text, text
+        assert "excluded (the receiver names another type): 3 call site(s), not listed." in text, text
+        assert "Complete for calls written inside indexed member declarations." in text
+        assert "not compiler-resolved" in text and "2 declaration(s)" in text
+        assert [item.path for item in items] == [
+            "app/src/main/java/org/acme/app/Direct.java", "app/src/main/java/org/acme/app/StaticUser.java",
+            "lib/src/main/java/org/acme/util/ConfigUtils.java", "app/src/main/java/org/acme/app/Loose.java",
+            "app/src/main/java/org/acme/app/Others.java", "app/src/test/java/org/acme/app/DirectTest.java",
+        ]  # product before test code, structural candidates before ambiguous-only files; the excluded-only file is absent
+        assert "Direct.run L10, L12, L13 [structural_candidate]" in items[0].content, items[0].content
+        assert "Direct.FLAG L7 [structural_candidate]" in items[0].content
+        assert "[ambiguous]" in items[4].content and "[structural_candidate]" not in items[4].content
+        # a listing of call lines is never exact source evidence for the file
+        assert all(item.tier == "signatures" and not item.is_exact and item.omitted_regions for item in items)
+        assert all(item.source_type == "graph_dependency" for item in items)
+
+    @pytest.mark.asyncio
+    async def test_the_type_dot_member_form_answers_and_names_every_declaring_type(self, tmp_path):
+        deps = self._indexed(tmp_path)
+        text, items = await dispatch_investigation_request(
+            deps, InvestigationRequest("find_callers", {"symbol": "ConfigUtils.getBoolean"}))
+        assert "No callers found" not in text and items, text
+        assert "org.acme.util.ConfigUtils.getBoolean" in text and "org.acme.legacy.ConfigUtils.getBoolean" in text
+        assert "3 declaration(s)" in text
+
+    @pytest.mark.asyncio
+    async def test_a_name_mentioned_too_widely_is_a_stated_refusal_never_no_callers(self, tmp_path):
+        methods = "\n".join(f"    boolean m{i}(java.util.Map<?, ?> p) {{ return ConfigUtils.getBoolean(p, true); }}"
+                            for i in range(201))
+        wide = "package org.acme.app;\n\nimport org.acme.util.ConfigUtils;\n\npublic class Wide {\n" + methods + "\n}\n"
+        deps = self._indexed(tmp_path, {"app/src/main/java/org/acme/app/Wide.java": wide})
+        text, items = await dispatch_investigation_request(deps, InvestigationRequest("find_callers", {"symbol": self.QUALIFIED}))
+        assert items == []
+        assert "No callers found" not in text and "This is NOT 'no callers'" in text, text
+        import re as _re
+        counted = _re.search(r"NOT ENUMERATED: (\d+) indexed members mention this name", text)
+        assert counted and int(counted.group(1)) >= 201, text
+
+    @pytest.mark.asyncio
+    async def test_more_calling_files_than_one_answer_lists_are_counted_not_dropped(self, tmp_path):
+        extra = {f"gen/src/main/java/org/acme/gen/Gen{i}.java": self._caller(i) for i in range(45)}
+        deps = self._indexed(tmp_path, extra)
+        text, items = await dispatch_investigation_request(deps, InvestigationRequest("find_callers", {"symbol": self.QUALIFIED}))
+        assert len(items) == 40
+        assert "54 call site(s) in 51 member(s) across 49 file(s)" in text, text  # the totals cover every site
+        assert "Showing 40 of 51 calling files; 13 call site(s) in the other files are not listed." in text, text
+
+    @pytest.mark.asyncio
+    async def test_the_answer_follows_the_candidate_worktree_not_the_indexed_baseline(self, tmp_path):
+        added = {"gen/src/main/java/org/acme/gen/Gen7.java": self._caller(7)}
+        deps = self._indexed(tmp_path, worktree_extra=added)
+        text, items = await dispatch_investigation_request(deps, InvestigationRequest("find_callers", {"symbol": self.QUALIFIED}))
+        assert "gen/src/main/java/org/acme/gen/Gen7.java" in [item.path for item in items], text
+        assert "10 call site(s) in 7 member(s) across 5 file(s)" in text, text
+
+    @pytest.mark.asyncio
+    async def test_without_a_structural_baseline_a_qualified_name_is_matched_by_bare_name_and_labelled(self, tmp_path):
+        db_path = tmp_path / "dependency_graph.db"
+        graph = DependencyGraph(str(db_path))
+        graph.index_file("caller.py", "def outer():\n    inner()\n", 1.0)
+        graph.close()
+        _write(tmp_path, "caller.py", "def outer():\n    inner()\n")
+        deps = _deps(tmp_path, db_path=str(db_path))
+        text, items = await dispatch_investigation_request(deps, InvestigationRequest("find_callers", {"symbol": "helpers.inner"}))
+        assert [item.path for item in items] == ["caller.py"], text
+        assert "bare name 'inner'" in text and "not confirmed callers of 'helpers.inner'" in text
+        bare_text, bare_items = await dispatch_investigation_request(deps, InvestigationRequest("find_callers", {"symbol": "inner"}))
+        assert [item.path for item in bare_items] == ["caller.py"] and "bare name" not in bare_text
+        none_text, none_items = await dispatch_investigation_request(deps, InvestigationRequest("find_callers", {"symbol": "a.absent"}))
+        assert none_items == [] and none_text == "No callers found for 'a.absent'."
+
+    @pytest.mark.asyncio
+    async def test_the_file_level_answer_states_how_many_files_it_did_not_list(self, tmp_path):
+        db_path = tmp_path / "dependency_graph.db"
+        graph = DependencyGraph(str(db_path))
+        for index in range(10):
+            graph.index_file(f"caller{index}.py", "def outer():\n    inner()\n", 1.0)
+            _write(tmp_path, f"caller{index}.py", "def outer():\n    inner()\n")
+        graph.close()
+        deps = _deps(tmp_path, db_path=str(db_path))
+        text, items = await dispatch_investigation_request(deps, InvestigationRequest("find_callers", {"symbol": "inner"}))
+        assert len(items) == 8
+        assert "Showing 8 of 10 calling files (the rest are not listed)." in text, text
