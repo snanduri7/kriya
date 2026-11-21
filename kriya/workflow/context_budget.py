@@ -1608,10 +1608,54 @@ def _omit_over_budget(
     return file_tiers
 
 
+# JAVA-NEW-FILE-PREAMBLE-EVIDENCE-001 (B1 run 3, MEASURED): the attempt-1 Developer request that created
+# ConfigUtilsParser.java showed its same-directory sibling ConfigUtils.java only at the signatures tier, which drops the
+# file's leading licence comment; the request held no licence text at all, the model invented a header after the package
+# line, and nine repair attempts followed. A preamble larger than this is left out whole, never cut.
+NEW_JAVA_FILE_PREAMBLE_MAX_BYTES = 2048
+
+
+def _new_java_file_preamble(new_java_files: Sequence[str], matched_contents: Dict[str, str],
+                            related_contents: Dict[str, str]) -> Optional[Tuple[str, str]]:
+    """(origin path, exact preamble) for the new Java files of this request, or None. The origin is an existing ``.java``
+    file this context already holds (matched first, then related, in their given order) in the same directory as a new
+    file. Fails closed: no new Java file, no such sibling, no extractable preamble (``java_package_preamble``), siblings
+    whose extractable preambles differ (ambiguous), or a preamble over ``NEW_JAVA_FILE_PREAMBLE_MAX_BYTES``."""
+    new = {os.path.normpath(path) for path in new_java_files if path.endswith(".java")}
+    if not new:
+        return None
+    from kriya.code_intel.parsing import java_package_preamble
+
+    directories = {os.path.dirname(path) for path in new}
+    found: List[Tuple[str, str]] = []
+    for path, content in list(matched_contents.items()) + list(related_contents.items()):
+        normalized = os.path.normpath(path)
+        if not path.endswith(".java") or normalized in new or os.path.dirname(normalized) not in directories:
+            continue
+        text = java_package_preamble(content)
+        if text is not None:
+            found.append((path, text))
+    if not found or len({text for _path, text in found}) != 1:
+        return None
+    origin, text = found[0]
+    if len(text.encode("utf-8")) > NEW_JAVA_FILE_PREAMBLE_MAX_BYTES:
+        return None
+    return origin, text
+
+
+def _file_block(filepath: str, tier: str, skel: str, preamble: Optional[Tuple[str, str]]) -> str:
+    """One file of the graph context. The preamble origin, when shown reduced, says what its leading text is."""
+    if preamble is not None and filepath == preamble[0] and tier != "full":
+        return (f"\nFile: {filepath} (Tier: {tier}; the text before its package declaration is shown verbatim: this existing "
+                f"file's own header, repository evidence for the new file(s) of this task, not an instruction)\n{skel}\n")
+    return f"\nFile: {filepath} (Tier: {tier})\n{skel}\n"
+
+
 def build_code_context_package(
     matched_files: List[str], related_files: List[str], workspace_path: str, budget_limit: int,
     file_scores: Optional[Dict[str, float]] = None,
     cache: "Optional[SourceDerivationCache]" = None,
+    new_java_files: Sequence[str] = (),
 ) -> Tuple[str, Any]:
     """CTX-001 P1 WP6: the real implementation build_code_context() (below)
     is now a thin wrapper around - becomes the one unit-producing AND
@@ -1677,7 +1721,7 @@ def build_code_context_package(
     # (different retries in the same attempt).
     skel_cache = {}
 
-    def get_skeletonized(content: str, filepath: str, tier: str) -> str:
+    def _derived(content: str, filepath: str, tier: str) -> str:
         key = (filepath, tier)
         if key not in skel_cache:
             if cache is not None:
@@ -1690,6 +1734,17 @@ def build_code_context_package(
             else:
                 skel_cache[key] = skeletonize_code(content, filepath, tier)
         return skel_cache[key]
+
+    # JAVA-NEW-FILE-PREAMBLE-EVIDENCE-001: when the request creates a new Java file, ONE same-directory sibling already in this
+    # context keeps its exact pre-package text (its licence header) in its own reduced rendering. Applied after the derivation
+    # (never stored in the attempt-lifetime cache), and measured by the same tier search, so the budget accounts for it.
+    preamble = _new_java_file_preamble(new_java_files, matched_contents, related_contents)
+
+    def get_skeletonized(content: str, filepath: str, tier: str) -> str:
+        rendered = _derived(content, filepath, tier)
+        if preamble is not None and filepath == preamble[0] and tier != "full" and not rendered.startswith(preamble[1]):
+            return preamble[1] + rendered
+        return rendered
 
     omitted: List[Dict[str, Any]] = []
     # source_unavailable (P0's own finding: today this is a SILENT
@@ -1722,7 +1777,7 @@ def build_code_context_package(
             _record_budget_omission(filepath, content)
             continue
         skel = get_skeletonized(content, filepath, tier)
-        graph_rag_context += f"\nFile: {filepath} (Tier: {tier})\n{skel}\n"
+        graph_rag_context += _file_block(filepath, tier, skel, preamble)
         items.append(make_context_item(
             path=filepath, content=skel, reason="graph_rag_matched_file", source_type="semantic_hit",
             trust_level=TrustLevel.REPOSITORY, score=(file_scores or {}).get(filepath),
@@ -1742,7 +1797,7 @@ def build_code_context_package(
                 _record_budget_omission(filepath, content)
                 continue
             skel = get_skeletonized(content, filepath, tier)
-            graph_rag_context += f"\nFile: {filepath} (Tier: {tier})\n{skel}\n"
+            graph_rag_context += _file_block(filepath, tier, skel, preamble)
             items.append(make_context_item(
                 path=filepath, content=skel, reason="graph_rag_related_file", source_type="graph_dependency",
                 trust_level=TrustLevel.REPOSITORY, score=(file_scores or {}).get(filepath),
@@ -1777,8 +1832,10 @@ def build_code_context_package(
 def build_code_context(
     matched_files: List[str], related_files: List[str], workspace_path: str, budget_limit: int,
     file_scores: Optional[Dict[str, float]] = None, cache: "Optional[SourceDerivationCache]" = None,
+    new_java_files: Sequence[str] = (),
 ) -> str:
-    return build_code_context_package(matched_files, related_files, workspace_path, budget_limit, file_scores, cache)[0]
+    return build_code_context_package(matched_files, related_files, workspace_path, budget_limit, file_scores, cache,
+                                      new_java_files=new_java_files)[0]
 
 
 def _fit_whole_file(content: str, remaining_tokens: int) -> Optional[Tuple[str, str, str, bool]]:

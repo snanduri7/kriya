@@ -901,12 +901,22 @@ def _developer_reference_source(state: GenerationState, ctx: "AttemptContext") -
 
 def _developer_optional_sections(
     ctx: "AttemptContext", graph_context: str, graph_exclude: Any, learned_reference: str,
-    planned_source: str = "",
+    planned_source: str = "", new_java_files: Tuple[str, ...] = (),
 ) -> Tuple[OptionalSection, ...]:
     """DEVELOPER-PROMPT-FIT-001: the optional sections an attempt branch placed in its Developer context. The body
     is kriya/workflow/generation_service.py (E6)."""
     return generation_service._developer_optional_sections(_generation_deps(), ctx, graph_context, graph_exclude,
-                                                       learned_reference, planned_source)
+                                                       learned_reference, planned_source, new_java_files)
+
+
+def _new_java_files(ctx: "AttemptContext", known_target_files: Optional[List[str]], attempt_operation: Any) -> Tuple[str, ...]:
+    """JAVA-NEW-FILE-PREAMBLE-EVIDENCE-001: the named target ``.java`` files this Developer request creates (their per-file
+    operation is ``create_full_file`` because they do not exist yet). Empty for an existing file and for any other extension."""
+    return tuple(
+        path for path in (known_target_files or ())
+        if path.endswith(".java")
+        and operation_for_file(attempt_operation, file_exists=_target_exists(ctx, path)) is CodeOperation.CREATE_FULL_FILE
+    )
 
 
 def _target_package_with_goal_member_fallback(
@@ -3332,11 +3342,12 @@ async def run_attempt(state: GenerationState, ctx: AttemptContext) -> None:
         # show fresh/full a moment later) - see
         # _graph_context_exclusion_set's own docstring.
         _graph_exclude = _graph_context_exclusion_set(state, ctx, known_target_files)
+        _new_java = _new_java_files(ctx, known_target_files, attempt_operation)
         current_graph_context = build_code_context(
             _filtered_candidates(ctx.matched_files, _graph_exclude),
             _filtered_candidates(ctx.related_files, _graph_exclude),
             ctx.worktree_path, current_limit,
-            cache=ctx.source_cache,
+            cache=ctx.source_cache, new_java_files=_new_java,
         )
         planned_source = _planned_source_context(ctx, _graph_exclude)
         active_code_context = ctx.skills_prompt + planned_source
@@ -3473,7 +3484,7 @@ async def run_attempt(state: GenerationState, ctx: AttemptContext) -> None:
         files = await _run_developer_generation(
             state, ctx,
             optional_sections=_developer_optional_sections(
-                ctx, current_graph_context, _graph_exclude, learned_reference, planned_source),
+                ctx, current_graph_context, _graph_exclude, learned_reference, planned_source, new_java_files=_new_java),
             task_description=task_desc,
             design_context=ctx.design,
             existing_code_context=active_code_context,

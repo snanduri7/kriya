@@ -108,6 +108,32 @@ def parse_text(path: str, content: str) -> FileStructure:
     return parse_file(path, content.encode("utf-8"))
 
 
+def java_package_preamble(content: str) -> Optional[str]:
+    """The exact text of a Java file before its ``package`` declaration (its licence header, typically), or None when it
+    cannot be read unambiguously: the file must have a package declaration preceded ONLY by comments (at least one), and
+    none of those nodes may hold a parse error. Nothing is normalized: the returned text is byte-for-byte the file's own
+    prefix, whitespace included. Never raises (a grammar failure is None). JAVA-NEW-FILE-PREAMBLE-EVIDENCE-001."""
+    data = content.encode("utf-8")
+    try:
+        root = _parse_tree("java", data).root_node
+    except Exception:
+        return None
+    comments = 0
+    for child in root.children:
+        if child.has_error or child.is_error or child.is_missing:
+            return None
+        if child.type in ("line_comment", "block_comment"):
+            comments += 1
+            continue
+        if child.type != "package_declaration" or comments == 0:
+            return None
+        try:
+            return data[:child.start_byte].decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+    return None
+
+
 def _error_count(root) -> int:
     if not root.has_error:
         return 0

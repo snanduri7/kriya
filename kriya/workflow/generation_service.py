@@ -430,7 +430,7 @@ def _planned_source_context(
 
 def _developer_optional_sections(
     deps: GenerationDeps, ctx: AttemptCtx, graph_context: str, graph_exclude: Any, learned_reference: str,
-    planned_source: str = "",
+    planned_source: str = "", new_java_files: Tuple[str, ...] = (),
 ) -> Tuple[Any, ...]:
     """The optional sections an attempt branch placed in its Developer
     context (DEVELOPER-PROMPT-FIT-001): the planned files' current source
@@ -445,7 +445,7 @@ def _developer_optional_sections(
         sections.append(deps.OptionalSection("graph_context", graph_context, lambda budget: deps.build_code_context(
             deps._filtered_candidates(ctx.matched_files, graph_exclude),
             deps._filtered_candidates(ctx.related_files, graph_exclude),
-            ctx.worktree_path, budget, cache=ctx.source_cache,
+            ctx.worktree_path, budget, cache=ctx.source_cache, new_java_files=new_java_files,
         )))
     reference = deps.fenced_reference_section(learned_reference)
     if reference is not None:
