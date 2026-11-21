@@ -116,3 +116,34 @@ def _write_goal(tmp_path):
     goal_file = tmp_path / "goal.txt"
     goal_file.write_text("Build a Spring XML Application with Apache Ignite 2.18")
     return goal_file
+
+
+def test_generate_shows_the_enforce_runs_regression_unattributed_stop_without_a_key_error(tmp_path):
+    """B1-RUN4-CLI-STOP-REASON-001 (MEASURED, B1 run 4): an enforce result carries its stop reason in ``terminal_cause`` (kriya/workflow/
+    enforce_loop.py), not ``environment_failure``; reading the latter raised KeyError and the CLI replaced the authoritative result with
+    ``Workflow error: KeyError: 'environment_failure'``. The run 4 shape must show its category and its reason."""
+    reason = ("REGRESSION_UNATTRIBUTED: the full-regression suite's aggregate outcome changed relative to the captured PRE-mutation "
+              "baseline (level1=CHANGED_FAILURE)")
+    mock_run = AsyncMock(return_value={
+        "files": ["maven-resolver-util/src/main/java/org/eclipse/aether/util/ConfigUtilsParser.java"], "quality_gates_passed": False,
+        "failure_category": "regression_unattributed", "failure_type": "regression_unattributed",
+        "terminal_cause": {"subtask_id": "s2", "failure_category": "regression_unattributed", "reason": reason},
+    })
+    with patch("os.getcwd", return_value=str(tmp_path)), \
+         patch("kriya.workflow.workflow.WorkflowEngine.run_generation_workflow", new=mock_run):
+        res = CliRunner().invoke(main, ["generate", "-f", str(_write_goal(tmp_path)), "-y"])
+
+    assert "Failure category: regression_unattributed" in res.output
+    assert f"[REGRESSION UNATTRIBUTED] {reason}" in res.output
+    assert "KeyError" not in res.output and "Workflow error" not in res.output
+
+
+def test_generate_names_a_malformed_stop_without_a_reason_instead_of_crashing(tmp_path):
+    """A category with neither reason field is a malformed result: said so, never an empty reason and never a KeyError."""
+    mock_run = AsyncMock(return_value={"files": ["a.py"], "quality_gates_passed": False, "failure_category": "regression_unattributed"})
+    with patch("os.getcwd", return_value=str(tmp_path)), \
+         patch("kriya.workflow.workflow.WorkflowEngine.run_generation_workflow", new=mock_run):
+        res = CliRunner().invoke(main, ["generate", "-f", str(_write_goal(tmp_path)), "-y"])
+
+    assert "[REGRESSION UNATTRIBUTED] STOP_REASON_MISSING:" in res.output
+    assert "KeyError" not in res.output and "Workflow error" not in res.output

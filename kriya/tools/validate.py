@@ -1999,6 +1999,14 @@ class PolymorphicValidator:
         second_output = second.get("stdout", "") + second.get("stderr", "")
         if classify_maven_offline_failure_text(second_output) != OfflineFailureKind.MISSING_DEPENDENCY:
             return second
+        if isinstance(acquired, dict) and acquired.get("timeout") is True:
+            # B1-RUN4-MAVEN-TEST-ACQUISITION-INCOMPLETE-001 (MEASURED, B1 run 4 s2): the acquisition was CUT SHORT by its bound and the retry still
+            # lacks a dependency. The coordinate comparison below cannot apply: the first offline run (an empty layer) and the retry (a partly
+            # filled one) name different coordinates by construction, and the unmarked retry reached the regression comparator as an ordinary
+            # failure (REGRESSION_UNATTRIBUTED). What the cut-short acquisition never fetched is an acquisition gap, never candidate evidence.
+            logger.warning("mvn %s still reports a missing dependency/plugin after its bounded acquisition timed out - acquisition-incomplete.",
+                           " ".join(goals))
+            return self._acquisition_incomplete(second, goals, "its one bounded, network-enabled acquisition timed out before fetching it")
 
         first_artifact = maven_missing_artifact_signature(first_output)
         second_artifact = maven_missing_artifact_signature(second_output)

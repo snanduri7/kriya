@@ -161,3 +161,97 @@ def test_run_maven_cmd_different_missing_artifact_after_reacquisition_not_flagge
     assert result["returncode"] == 1
     assert mock_run.call_count == 3
     assert "MAVEN_ACQUISITION_INCOMPLETE:" not in result["stderr"]
+
+
+# --- B1-RUN4-MAVEN-TEST-ACQUISITION-INCOMPLETE-001 -----------------------------------------------------------------------------------
+# The sealed B1 run 4 evidence (~/kriya-brownfield/b1/run4, s2 terminal regression, gate.result 473): `mvn test -fae` failed offline from an
+# empty layer, its one bounded acquisition TIMED OUT (302 s against the 300 s bound), and the offline retry still could not resolve four
+# reactor modules. The retry's lines below are Maven's own, copied from that output; the s1 regression (gate.result 175) resolved everything.
+_RUN4_S2_RETRY_STDOUT = (
+    "[INFO] Maven Artifact Resolver Transport Wagon ............ FAILURE [  0.005 s]\n"
+    "[ERROR] Failed to execute goal on project maven-resolver-transport-minio: Could not resolve dependencies for project "
+    "org.apache.maven.resolver:maven-resolver-transport-minio:jar:2.0.27-SNAPSHOT\n"
+    "[ERROR] \tCannot access central (https://repo.maven.apache.org/maven2) in offline mode and the artifact io.minio:minio:jar:9.0.4 "
+    "has not been downloaded from it before.\n"
+    "[ERROR] Failed to execute goal on project maven-resolver-transport-wagon: Could not resolve dependencies for project "
+    "org.apache.maven.resolver:maven-resolver-transport-wagon:jar:2.0.27-SNAPSHOT\n"
+    "[ERROR] \tCannot access central (https://repo.maven.apache.org/maven2) in offline mode and the artifact "
+    "org.apache.maven.wagon:wagon-provider-api:jar:3.5.3 has not been downloaded from it before.\n"
+)
+_RUN4_S1_RETRY_STDOUT = (   # pre-existing test errors only, every module resolved (the PRE_EXISTING_FAILURE run)
+    "[INFO] Maven Artifact Resolver Transport Wagon ............ SUCCESS [  1.473 s]\n"
+    "[ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin:3.6.0:test (default-test) on project "
+    "maven-resolver-transport-apache: \n"
+    "[ERROR] See /kriya/workspace/maven-resolver-transport-apache/target/surefire-reports for the individual test results.\n"
+)
+_ACQUISITION_TIMED_OUT = {"returncode": -9, "stdout": "", "stderr": "", "timeout": True}
+_ACQUISITION_EXITED_1 = {"returncode": 1, "stdout": "", "stderr": "", "timeout": False}
+
+
+def _acquire_then_retry(tmp_path, acquisition, retry_stdout):
+    validator = _contained_validator(tmp_path)
+    responses = [{"returncode": 1, "stdout": "", "stderr": _MISSING_DEP_STDERR, "timeout": False}, dict(acquisition),
+                 {"returncode": 1, "stdout": retry_stdout, "stderr": "", "timeout": False}]
+    with patch.object(validator, "_run_cmd_with_timeout", side_effect=responses) as mock_run:
+        result = validator._run_maven_cmd(["test", "-fae"], cwd=str(tmp_path), timeout=300)
+    assert mock_run.call_count == 3   # one offline run, ONE acquisition, one offline retry - never a third
+    return validator, result
+
+
+def test_run4_s2_a_timed_out_acquisition_whose_retry_still_lacks_dependencies_is_acquisition_incomplete(tmp_path):
+    """Run 4 s2: the retry names other coordinates than the empty-layer first run (by construction), so the signature comparison never
+    fired and the unmarked result reached the regression comparator. A cut-short acquisition is the acquisition gap it is."""
+    _, result = _acquire_then_retry(tmp_path, _ACQUISITION_TIMED_OUT, _RUN4_S2_RETRY_STDOUT)
+    assert result["acquisition_incomplete"] is True
+    assert result["stderr"].startswith("MAVEN_ACQUISITION_INCOMPLETE:") and "timed out" in result["stderr"]
+    assert result["acquisition_evidence"]["timeout"] is True and "io.minio:minio:jar:9.0.4" in result["stdout"]
+
+
+def test_run4_s1_a_complete_retry_with_pre_existing_test_failures_is_never_acquisition_incomplete_even_after_a_timeout(tmp_path):
+    """Negative control: the retry resolved every module and only tests failed - a verdict the comparator owns, even if the acquisition
+    before it timed out (nothing is missing any more)."""
+    for acquisition in (_ACQUISITION_TIMED_OUT, _ACQUISITION_EXITED_1):
+        _, result = _acquire_then_retry(tmp_path, acquisition, _RUN4_S1_RETRY_STDOUT)
+        assert "acquisition_incomplete" not in result and "MAVEN_ACQUISITION_INCOMPLETE:" not in result["stderr"]
+
+
+def test_a_completed_acquisition_followed_by_a_different_missing_coordinate_keeps_the_existing_rule(tmp_path):
+    """The timeout rule does not widen the completed-acquisition case (the coordinate comparison still decides there)."""
+    _, result = _acquire_then_retry(tmp_path, _ACQUISITION_EXITED_1, _RUN4_S2_RETRY_STDOUT)
+    assert "acquisition_incomplete" not in result
+
+
+def test_run4_the_maven_test_gate_types_an_incomplete_acquisition_and_the_environment_stop_owns_it(tmp_path):
+    """The Maven test adapter carries the validator's typed fact as MAVEN_TEST_ACQUISITION_INCOMPLETE, and the gate's existing environment
+    stop raises it as verification_infrastructure_failure - before any regression comparison. The s1 shape stays an ordinary failed
+    run (no code): the comparator keeps its authority over it, and a genuine new candidate failure still reaches it."""
+    import pytest
+
+    from kriya.capabilities import MAVEN
+    from kriya.tools.dependency_execution import MAVEN_TEST_ACQUISITION_INCOMPLETE, MAVEN_VALIDATE_NO_VERDICT_CODES
+    from kriya.workflow import gate_orchestrator
+    from kriya.workflow.failure import QualityGateFailure
+
+    validator = _contained_validator(tmp_path)
+    incomplete = validator._acquisition_incomplete({"returncode": 1, "stdout": _RUN4_S2_RETRY_STDOUT, "stderr": "", "timeout": False},
+                                                   ["test", "-fae"], "timed out")
+    complete_failed = {"returncode": 1, "stdout": _RUN4_S1_RETRY_STDOUT, "stderr": "", "timeout": False}
+    with patch.object(PolymorphicValidator, "_run_maven_cmd", return_value=incomplete):
+        s2 = MAVEN.run_tests(validator, None, regression_comparison=True)
+    with patch.object(PolymorphicValidator, "_run_maven_cmd", return_value=complete_failed):
+        s1 = MAVEN.run_tests(validator, None, regression_comparison=True)
+    assert s2["success"] is False and s2["environment_reason_code"] == MAVEN_TEST_ACQUISITION_INCOMPLETE
+    assert MAVEN_TEST_ACQUISITION_INCOMPLETE in MAVEN_VALIDATE_NO_VERDICT_CODES   # worded "returned no trustworthy verdict"
+    assert s1["success"] is False and "environment_reason_code" not in s1
+
+    class _State:   # the two members the environment stop reads / writes
+        attempt_number = 6
+        outcomes: list = []
+
+        def record_gate_outcome(self, outcome):
+            self.outcomes.append(outcome)
+    with pytest.raises(QualityGateFailure) as stopped:
+        gate_orchestrator._stop_on_environment_gate_result(_State(), s2, "regression_test")
+    assert stopped.value.failure.type == "verification_infrastructure_failure"
+    assert stopped.value.failure.diagnostics["reason_code"] == MAVEN_TEST_ACQUISITION_INCOMPLETE
+    assert gate_orchestrator._stop_on_environment_gate_result(_State(), s1, "regression_test") is None

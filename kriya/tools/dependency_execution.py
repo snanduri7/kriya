@@ -300,10 +300,14 @@ COMPILE_NO_VERDICT_CODES = frozenset({
     MAVEN_COMPILE_TIMED_OUT, GRADLE_COMPILE_TIMED_OUT, MAVEN_COMPILE_TERMINATED, GRADLE_COMPILE_TERMINATED, MAVEN_COMPILE_OPERATOR_CONFIG_INVALID,
     MAVEN_COMPILE_RESOLUTION_UNVERIFIED, GRADLE_COMPILE_RESOLUTION_UNVERIFIED, MAVEN_COMPILE_NO_DIAGNOSTICS, GRADLE_COMPILE_NO_DIAGNOSTICS,
     MAVEN_COMPILE_MODEL_TEXT_CONTAMINATED, JAVAC_COMPILE_TIMED_OUT, JAVAC_COMPILE_TERMINATED, JAVAC_COMPILE_NO_DIAGNOSTICS})
+# B1-RUN4-MAVEN-TEST-ACQUISITION-INCOMPLETE-001: a Maven TEST run that still lacked a dependency/plugin after its one bounded acquisition (the validator's typed
+# ``acquisition_incomplete`` fact) judged nothing about the candidate: the modules that could not resolve never executed (MEASURED, B1 run 4 s2: four reactor modules,
+# 85 cases, missing after the acquisition timed out). The test gate carries this code so the existing environment stop owns it, never the regression comparator.
+MAVEN_TEST_ACQUISITION_INCOMPLETE = "MAVEN_TEST_ACQUISITION_INCOMPLETE"
 # The codes of a build tool that DID start or produced no interpretable verdict (the gate words them "returned no trustworthy verdict" instead of "could not start").
 MAVEN_VALIDATE_NO_VERDICT_CODES = frozenset({MAVEN_VALIDATE_TIMED_OUT, MAVEN_VALIDATE_TERMINATED, MAVEN_VALIDATE_RESOLUTION_UNVERIFIED, MAVEN_VALIDATE_NO_DIAGNOSTICS,
                                              MAVEN_VALIDATE_OPERATOR_CONFIG_INVALID, MAVEN_VALIDATE_MODEL_TEXT_CONTAMINATED, MAVEN_COMPILE_INDETERMINATE,
-                                             GRADLE_COMPILE_INDETERMINATE, JAVAC_COMPILE_INDETERMINATE}) | COMPILE_NO_VERDICT_CODES
+                                             GRADLE_COMPILE_INDETERMINATE, JAVAC_COMPILE_INDETERMINATE, MAVEN_TEST_ACQUISITION_INCOMPLETE}) | COMPILE_NO_VERDICT_CODES
 
 
 def compile_environment_result(code: str, output: str) -> Dict[str, Any]:

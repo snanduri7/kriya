@@ -264,6 +264,7 @@ class MavenBuildAdapter(BuildAdapter):
         class filter then matches nowhere else, which must not fail the upstream modules
         (``-Dsurefire.failIfNoSpecifiedTests=false``; ``-DfailIfNoTests=false`` for older surefire)."""
         from kriya.tools import test_execution
+        from kriya.tools.dependency_execution import MAVEN_TEST_ACQUISITION_INCOMPLETE
 
         goals = ["test"]
         if regression_comparison and not module and not test_class:
@@ -282,6 +283,10 @@ class MavenBuildAdapter(BuildAdapter):
         result = v._validation_result(
             res["returncode"] == 0, res["stdout"] + "\n" + res["stderr"], res,
         )
+        if res["returncode"] != 0 and res.get("acquisition_incomplete") is True and not result.get("environment_reason_code"):
+            # B1-RUN4-MAVEN-TEST-ACQUISITION-INCOMPLETE-001: the validator's typed fact (never this module reading Maven's text): modules that could not
+            # resolve never ran, so this run is no verdict - the gate's environment stop owns it, never the regression comparator or a repair request.
+            result["environment_reason_code"] = MAVEN_TEST_ACQUISITION_INCOMPLETE
         if res["returncode"] != 0:
             # JVM-TEST-PHASE-001 (WS3-A): a PASS runs nothing more. A failed run gets the typed phase record; the two diagnostic
             # invocations (never ``clean``: this invocation's Surefire reports are still to be read) run through the same contained,

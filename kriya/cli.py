@@ -1014,6 +1014,24 @@ def _resumed_model_routes(workspace: Optional[str], resume: bool, resume_id: Opt
     return (checkpoint or {}).get("model_routes")
 
 
+def _stop_reason(res: Dict[str, Any]) -> str:
+    """The typed stop's own reason, from the result contract that carries it: a single unit's ``environment_failure``, or an enforce run's
+    ``terminal_cause`` (kriya/workflow/enforce_loop.py, set from the stopping unit's typed stop for the same ``failure_category``).
+    B1-RUN4-CLI-STOP-REASON-001 (MEASURED, B1 run 4): the display read ``res['environment_failure']`` from an enforce result, which carries the
+    reason only in ``terminal_cause``; the KeyError replaced the authoritative regression_unattributed result. A result that names a category
+    but carries neither field is malformed and is said so, never shown as an empty reason."""
+    reason = res.get("environment_failure")
+    if isinstance(reason, str) and reason:
+        return reason
+    cause = res.get("terminal_cause")
+    if isinstance(cause, dict) and cause.get("failure_category") == res.get("failure_category"):
+        reason = cause.get("reason")
+        if isinstance(reason, str) and reason:
+            return reason
+    return (f"STOP_REASON_MISSING: the result names failure category {res.get('failure_category')!r} but carries no stop reason "
+            "(neither environment_failure nor a matching terminal_cause) - a malformed result; see the run trace")
+
+
 def _echo_admission_refusal(res: Dict[str, Any]) -> None:
     """The typed pre-model refusals (GOAL_INSUFFICIENT_FOR_VERIFICATION, VERIFICATION_AUTHORITY_UNAVAILABLE,
     VERIFICATION_AUTHORITY_REQUIRED with its authority requests). BACKEND-READINESS-004: printed whether or
@@ -1021,7 +1039,7 @@ def _echo_admission_refusal(res: Dict[str, Any]) -> None:
     "No files written" in terminal mode (the --json result always carried the detail)."""
     if res.get("failure_category") == "goal_insufficient_for_verification":
         click.secho(
-            f"\n[GOAL INSUFFICIENT FOR VERIFICATION] {res['environment_failure']}\n"
+            f"\n[GOAL INSUFFICIENT FOR VERIFICATION] {_stop_reason(res)}\n"
             "Nothing was generated and no model was called: the goal does not establish what must be "
             "verified (an undecidable statement, or no determinate claim at all). Clarify the statement "
             "named above.",
@@ -1029,7 +1047,7 @@ def _echo_admission_refusal(res: Dict[str, Any]) -> None:
         )
     if res.get("failure_category") == "verification_authority_unavailable":
         click.secho(
-            f"\n[VERIFICATION AUTHORITY UNAVAILABLE] {res['environment_failure']}\n"
+            f"\n[VERIFICATION AUTHORITY UNAVAILABLE] {_stop_reason(res)}\n"
             "Nothing was generated and no model was called: a bound verification authority cannot run "
             "under Kriya's containment in this environment (containment or toolchain unavailable, its "
             "acquisition phase failed, or it timed out), so no candidate could ever be judged.",
@@ -1037,7 +1055,7 @@ def _echo_admission_refusal(res: Dict[str, Any]) -> None:
         )
     if res.get("failure_category") == "verification_authority_required":
         click.secho(
-            f"\n[VERIFICATION AUTHORITY REQUIRED] {res['environment_failure']}\n"
+            f"\n[VERIFICATION AUTHORITY REQUIRED] {_stop_reason(res)}\n"
             "Nothing was generated and no model was called: the goal is clear, but a mandatory "
             "requirement has no deterministic authority Kriya could verify it with, so success could "
             "never be reached. Supply one of the acceptable authorities named above (an acceptance file "
@@ -3745,7 +3763,7 @@ def _generate_impl(ctx, goal, file, yes, knowledge_policy, ack_knowledge_gap,
                     "workspace_commit_failed", "verifier_semantic_authority_required",
                 ):
                     click.secho(
-                        f"\n[ENVIRONMENT/TOOLCHAIN ISSUE] {res['environment_failure']}\n"
+                        f"\n[ENVIRONMENT/TOOLCHAIN ISSUE] {_stop_reason(res)}\n"
                         "Kriya stopped retrying early rather than burning its retry budget "
                         "re-generating code that could never fix this - run `kriya doctor` "
                         "to check your language toolchain resolution.",
@@ -3758,7 +3776,7 @@ def _generate_impl(ctx, goal, file, yes, knowledge_policy, ack_knowledge_gap,
                 # _full_regression_unattributed branch.
                 if res.get("failure_category") == "regression_unattributed":
                     click.secho(
-                        f"\n[REGRESSION UNATTRIBUTED] {res['environment_failure']}\n"
+                        f"\n[REGRESSION UNATTRIBUTED] {_stop_reason(res)}\n"
                         "Kriya stopped retrying early: the full-regression suite's aggregate "
                         "outcome changed relative to the captured PRE-mutation baseline, but "
                         "no specific test could be confirmed as caused by this candidate - "
@@ -3780,7 +3798,7 @@ def _generate_impl(ctx, goal, file, yes, knowledge_policy, ack_knowledge_gap,
                 # validator/build configuration, not the toolchain.
                 if res.get("failure_category") == "candidate_independent_deterministic_failure":
                     click.secho(
-                        f"\n[DETERMINISTIC VALIDATOR DEFECT] {res['environment_failure']}\n"
+                        f"\n[DETERMINISTIC VALIDATOR DEFECT] {_stop_reason(res)}\n"
                         "Kriya stopped retrying early: replaying the same deterministic check "
                         "against an isolated copy of the pre-candidate baseline reproduced the "
                         "identical failure, proving no further Developer regeneration could "
@@ -3804,7 +3822,7 @@ def _generate_impl(ctx, goal, file, yes, knowledge_policy, ack_knowledge_gap,
                     click.secho(no_progress_stop_message(res.get("retry_progress")), fg="yellow")
                 if res.get("failure_category") == "generation_budget_exhausted":
                     click.secho(
-                        f"\n[GENERATION BUDGET EXHAUSTED] {res['environment_failure']}\n"
+                        f"\n[GENERATION BUDGET EXHAUSTED] {_stop_reason(res)}\n"
                         "Kriya stopped retrying because the configured generation time budget "
                         "ran out before another repair attempt could safely begin - this is a "
                         "terminal stop condition, not an environment/toolchain problem; running "
@@ -3829,7 +3847,7 @@ def _generate_impl(ctx, goal, file, yes, knowledge_policy, ack_knowledge_gap,
                 # PRD-031A: the static-analysis gate stopped the run; nothing was applied.
                 if str(res.get("failure_category") or "").startswith("static_analysis_"):
                     click.secho(
-                        f"\n[STATIC ANALYSIS] {res['environment_failure']}\n"
+                        f"\n[STATIC ANALYSIS] {_stop_reason(res)}\n"
                         "Nothing was applied. See the static-analysis evidence file for every finding; "
                         "only an operator waiver (`kriya static-analysis waive`) can accept a blocking "
                         "finding, and coverage gaps or scanner failures are never waivable.",
@@ -3838,7 +3856,7 @@ def _generate_impl(ctx, goal, file, yes, knowledge_policy, ack_knowledge_gap,
                 _echo_admission_refusal(res)
                 if res.get("failure_category") == "requirements_unresolved":
                     click.secho(
-                        f"\n[REQUIREMENTS UNRESOLVED] {res['environment_failure']}\n"
+                        f"\n[REQUIREMENTS UNRESOLVED] {_stop_reason(res)}\n"
                         "Nothing was applied. The verifier gave no accepted evidence for these "
                         "requirements of your goal; restate them concretely, or review the result "
                         "(autonomy.requirement_unknown_policy / requirement_unverified_policy).",
@@ -3846,7 +3864,7 @@ def _generate_impl(ctx, goal, file, yes, knowledge_policy, ack_knowledge_gap,
                     )
                 if res.get("failure_category") == "context_edit_protocol_unsatisfiable":
                     click.secho(
-                        f"\n[NO FEASIBLE EDIT OPERATION] {res['environment_failure']}\n"
+                        f"\n[NO FEASIBLE EDIT OPERATION] {_stop_reason(res)}\n"
                         "Kriya stopped before asking the model for an edit it could not authorize: "
                         "the target's exact source for the change could not be localized or did not "
                         "fit, and its complete source was not available.",
@@ -3854,7 +3872,7 @@ def _generate_impl(ctx, goal, file, yes, knowledge_policy, ack_knowledge_gap,
                     )
                 if res.get("failure_category") == "fallback_model_incompatible":
                     click.secho(
-                        f"\n[FALLBACK MODEL INCOMPATIBLE] {res['environment_failure']}\n"
+                        f"\n[FALLBACK MODEL INCOMPATIBLE] {_stop_reason(res)}\n"
                         "Kriya stopped instead of sending this attempt to a fallback model that "
                         "cannot do what it requires. Fix the llm_chain entry (its capabilities, "
                         "or re-run `kriya model qualify` for it), or remove it from llm_chain.",
@@ -3863,7 +3881,7 @@ def _generate_impl(ctx, goal, file, yes, knowledge_policy, ack_knowledge_gap,
                 _print_workspace_commit_failure(res)
                 if res.get("failure_category") == "containment_setup_failed":
                     click.secho(
-                        f"\n[CONTAINMENT SETUP FAILED] {res['environment_failure']}\n"
+                        f"\n[CONTAINMENT SETUP FAILED] {_stop_reason(res)}\n"
                         "Kriya stopped retrying because a required execution-containment "
                         "backend could not be established for a command that needed one - "
                         "this is a configuration/environment problem with the containment "
@@ -4938,7 +4956,7 @@ def fix(ctx: click.Context, error: Optional[str], workspace: str, yes: bool, res
                 "workspace_commit_failed", "verifier_semantic_authority_required",
             ):
                 click.secho(
-                    f"\n[ENVIRONMENT/TOOLCHAIN ISSUE] {res['environment_failure']}\n"
+                    f"\n[ENVIRONMENT/TOOLCHAIN ISSUE] {_stop_reason(res)}\n"
                     "Kriya stopped retrying early rather than burning its retry budget "
                     "re-generating code that could never fix this - run `kriya doctor` "
                     "to check your Java/Maven toolchain resolution.",
@@ -4948,7 +4966,7 @@ def fix(ctx: click.Context, error: Optional[str], workspace: str, yes: bool, res
             # in this file's other quality-gates-failure branch.
             if res.get("failure_category") == "regression_unattributed":
                 click.secho(
-                    f"\n[REGRESSION UNATTRIBUTED] {res['environment_failure']}\n"
+                    f"\n[REGRESSION UNATTRIBUTED] {_stop_reason(res)}\n"
                     "Kriya stopped retrying early: the full-regression suite's aggregate "
                     "outcome changed relative to the captured PRE-mutation baseline, but "
                     "no specific test could be confirmed as caused by this candidate - "
@@ -4965,7 +4983,7 @@ def fix(ctx: click.Context, error: Optional[str], workspace: str, yes: bool, res
             # branch above in this file's other quality-gates-failure branch.
             if res.get("failure_category") == "candidate_independent_deterministic_failure":
                 click.secho(
-                    f"\n[DETERMINISTIC VALIDATOR DEFECT] {res['environment_failure']}\n"
+                    f"\n[DETERMINISTIC VALIDATOR DEFECT] {_stop_reason(res)}\n"
                     "Kriya stopped retrying early: replaying the same deterministic check "
                     "against an isolated copy of the pre-candidate baseline reproduced the "
                     "identical failure, proving no further Developer regeneration could "
@@ -4979,7 +4997,7 @@ def fix(ctx: click.Context, error: Optional[str], workspace: str, yes: bool, res
                 click.secho(no_progress_stop_message(res.get("retry_progress")), fg="yellow")
             if res.get("failure_category") == "generation_budget_exhausted":
                 click.secho(
-                    f"\n[GENERATION BUDGET EXHAUSTED] {res['environment_failure']}\n"
+                    f"\n[GENERATION BUDGET EXHAUSTED] {_stop_reason(res)}\n"
                     "Kriya stopped retrying because the configured generation time budget "
                     "ran out before another repair attempt could safely begin - this is a "
                     "terminal stop condition, not an environment/toolchain problem; running "
@@ -4996,7 +5014,7 @@ def fix(ctx: click.Context, error: Optional[str], workspace: str, yes: bool, res
             _print_workspace_commit_failure(res)
             if res.get("failure_category") == "containment_setup_failed":
                 click.secho(
-                    f"\n[CONTAINMENT SETUP FAILED] {res['environment_failure']}\n"
+                    f"\n[CONTAINMENT SETUP FAILED] {_stop_reason(res)}\n"
                     "Kriya stopped retrying because a required execution-containment "
                     "backend could not be established for a command that needed one - "
                     "this is a configuration/environment problem with the containment "
