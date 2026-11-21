@@ -546,8 +546,9 @@ def _structural_callers(
     always states its totals and whether the enumeration is complete; an over-wide name is a stated refusal with its
     count, never "no callers" and never a silent cut. Classification is structural (syntax, imports, written
     supertypes): nothing here is compiler-resolved and no call is attributed to an overload."""
-    from kriya.code_intel import model as ci
-    from kriya.code_intel.service import MAX_CALLER_MENTIONS, CodeIntelligenceService
+    # The caller states and call classes through the PUBLIC code-intelligence module (the service holds the model as ``ci``); kriya.code_intel.model is not a public
+    # contract of that package (tests/architecture/test_import_direction.py).
+    from kriya.code_intel.service import MAX_CALLER_MENTIONS, CodeIntelligenceService, ci
 
     service = CodeIntelligenceService(_current_root(deps), deps.dependency_graph_db_path)
     try:
