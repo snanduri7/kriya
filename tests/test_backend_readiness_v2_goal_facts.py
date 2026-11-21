@@ -212,3 +212,234 @@ def test_the_enforce_planner_request_carries_the_block_and_validation_gets_the_s
         assert "returns the result of Strings.resolve(...)" in requests[0]  # the delegate fact reaches the real Planner request
         assert validate.call_args.kwargs["delegating_shims"] == {}
     assert requests[0].startswith("Original product request:\n" + (DEP_GOAL if name == "python_manifest" else MEMBER_GOAL))
+
+
+# -- PLAN-CALLER-EVIDENCE-001 (owner GO 2026-11-20): the callers of the members the goal names reach the Planner -----------------------------------
+# MEASURED (Brownfield B1 run 2, maven-resolver ef1d769): the goal said "migrate every existing caller of the two ConfigUtils methods"; the Planner request held no caller
+# of either, and the Planner planned two unrelated files. CodeIntelligenceService.callers_of recalls all four real call sites in the three caller files (owner
+# characterization, 2026-11-20). The fixture is a small synthetic repository of that shape (no task, repository or file name is known to the code under test).
+CONFIG = textwrap.dedent("""\
+    package lib.util;
+
+    import java.util.List;
+
+    public final class Config {
+        public static List<String> parseNames(String names) {
+            return java.util.Arrays.asList(names.split(","));
+        }
+
+        public static List<String> parseUniqueNames(String names) {
+            return parseNames(names);
+        }
+    }
+    """)
+LAYOUT = textwrap.dedent("""\
+    package lib.impl;
+
+    import java.util.List;
+    import lib.util.Config;
+
+    public class Layout {
+        public List<String> build(String a, String b) {
+            List<String> first = Config.parseUniqueNames(a);
+            List<String> second = Config.parseUniqueNames(b);
+            return first.isEmpty() ? second : first;
+        }
+    }
+    """)
+POST = LAYOUT.replace("class Layout", "class Post").replace("        List<String> second = Config.parseUniqueNames(b);\n", "").replace("second : first", "first : first")
+CONFIG_TEST = textwrap.dedent("""\
+    package lib.util;
+
+    import java.util.List;
+    import lib.util.Config;
+
+    class ConfigTest {
+        void parses() {
+            List<String> names = Config.parseUniqueNames("a,b");
+        }
+    }
+    """)
+# The shape the assertions below count: two calls in Layout, ONE in Post, one in the test (the first version of POST kept both calls: its replace never matched).
+assert [source.count("Config.parseUniqueNames(") for source in (LAYOUT, POST, CONFIG_TEST)] == [2, 1, 1] and "second" not in POST
+CONFIG_PATH, LAYOUT_PATH, POST_PATH = "src/main/java/lib/util/Config.java", "src/main/java/lib/impl/Layout.java", "src/main/java/lib/impl/Post.java"
+CONFIG_TEST_PATH = "src/test/java/lib/util/ConfigTest.java"
+CALLER_PATHS = {CONFIG_PATH: CONFIG, LAYOUT_PATH: LAYOUT, POST_PATH: POST, CONFIG_TEST_PATH: CONFIG_TEST}
+CALLER_GOAL = ("Move the logic of Config.parseUniqueNames and Config.parseNames into a new public class and migrate every existing caller of the two methods "
+               "so that it calls the new class directly.")
+FACTS_HEADER = ("\n=== GOAL-NAMED FACTS (DERIVED_DETERMINISTIC: read from the current repository files and the structural index, not model output; "
+                "a name with no line here was not found) ===\n")
+FACTS_FOOTER = "These say where the goal's names live. They are not instructions about what to change.\n"
+
+
+def _lines_calling(source: str, call: str):
+    return ",".join(str(number) for number, line in enumerate(source.splitlines(), 1) if call in line)
+
+
+def test_the_block_names_every_calling_file_of_the_goal_named_methods_with_totals_and_completeness(tmp_path):
+    """FIRST RED at 45f02ea: the block for this goal was empty (no caller evidence existed)."""
+    root, service = _service(tmp_path, CALLER_PATHS)
+    service.close()
+    block = goal_facts.goal_facts_block(str(tmp_path / "memory" / "dependency_graph.db"), str(root), CALLER_GOAL)
+    assert block.startswith("\n=== GOAL-NAMED CALLERS (DERIVED_DETERMINISTIC:") and "=== GOAL-NAMED FACTS" not in block
+    assert (f"- callers of lib.util.Config.parseUniqueNames (declared {CONFIG_PATH}:{_lines_calling(CONFIG, 'parseUniqueNames(String')}): "
+            "4 written call site(s) in 3 file(s) - 3 production, 1 test; 4 name the declaring type, 0 ambiguous. COMPLETE for the indexed members.") in block
+    assert "syntax-level, not compiler-resolved) ===" in block.splitlines()[1]
+    assert f"-   {LAYOUT_PATH}:{_lines_calling(LAYOUT, 'Config.parseUniqueNames(')} [production; names the declaring type]\n" in block
+    assert f"-   {POST_PATH}:{_lines_calling(POST, 'Config.parseUniqueNames(')} [production; names the declaring type]\n" in block
+    assert f"-   {CONFIG_TEST_PATH}:{_lines_calling(CONFIG_TEST, 'Config.parseUniqueNames(')} [test; names the declaring type]\n" in block
+    assert block.index(POST_PATH) < block.index(CONFIG_TEST_PATH)                                    # production before test
+    # the second method is called only inside its declaring type: stated, with its own totals
+    assert "- callers of lib.util.Config.parseNames (declared" in block and "1 written call site(s) in 1 file(s) - 1 production, 0 test" in block
+    assert f"-   {CONFIG_PATH}:{_lines_calling(CONFIG, 'return parseNames(')} [production; names the declaring type] (the declaring file)\n" in block
+    assert block.rstrip("\n").endswith("a file is changed only when the plan names it in planned_files.")     # evidence, never permission
+    assert len(block) <= goal_facts.MAX_CALLER_BLOCK_CHARS
+
+
+def test_a_goal_name_that_is_not_an_indexed_callable_gets_no_caller_line(tmp_path):
+    _root, service = _service(tmp_path, CALLER_PATHS)
+    try:
+        assert goal_facts.caller_facts(service, "Config.nothingHere() and Nowhere.parseNames() are wrong; lib.util.Config is a class.") == []
+        assert goal_facts.caller_facts(service, "The names are parsed incorrectly.") == []
+    finally:
+        service.close()
+
+
+class _View:
+    """The real index for ``find_symbol``; ``callers_of`` answers with a prepared result and is counted."""
+
+    def __init__(self, service, result):
+        self._service, self._result, self.asked = service, result, []
+
+    def find_symbol(self, name):
+        return self._service.find_symbol(name)
+
+    def callers_of(self, name):
+        self.asked.append(name)
+        return self._result(name) if callable(self._result) else self._result
+
+
+def _site(path, line, classification, in_test=False):
+    from kriya.code_intel import model as ci
+    return ci.CallSite(path, line, "Config", classification, "test", None, "lib.Caller.call", "method", in_test)
+
+
+def _prepared(tmp_path, build):
+    """caller_facts over a prepared CallersResult for Config.parseUniqueNames (``build(ci, targets)``)."""
+    from kriya.code_intel import model as ci
+    _root, service = _service(tmp_path, CALLER_PATHS)
+    try:
+        targets = tuple(s for s in service.find_symbol("Config.parseUniqueNames") if s.is_callable)
+        assert len(targets) == 1
+        view = _View(service, build(ci, targets))
+        return goal_facts.caller_facts(view, "Config.parseUniqueNames is slow."), view
+    finally:
+        service.close()
+
+
+def test_a_query_that_enumerated_nothing_says_so_and_never_reads_as_no_callers(tmp_path):
+    too_many, _ = _prepared(tmp_path / "a", lambda ci, targets: ci.CallersResult("q", ci.CALLERS_TOO_MANY_MENTIONS, targets, mention_count=512))
+    assert len(too_many) == 1 and "NOT ENUMERATED - 512 indexed members mention this name, more than the 200 one answer reads" in too_many[0]
+    assert 'This is not "no callers".' in too_many[0] and "COMPLETE" not in too_many[0]
+    no_terms, _ = _prepared(tmp_path / "b", lambda ci, targets: ci.CallersResult("q", ci.CALLERS_NO_TERM_INDEX, targets))
+    assert len(no_terms) == 1 and "NOT ENUMERATED - this index has no identifier-term table" in no_terms[0] and 'This is not "no callers".' in no_terms[0]
+    other_language, _ = _prepared(tmp_path / "c", lambda ci, targets: ci.CallersResult("q", ci.CALLERS_UNSUPPORTED_LANGUAGE, targets))
+    assert len(other_language) == 1 and "NOT ENUMERATED - call sites are read for Java only" in other_language[0]
+
+
+def test_an_incomplete_enumeration_lists_what_it_found_and_names_what_it_could_not_read(tmp_path):
+    lines, _ = _prepared(tmp_path, lambda ci, targets: ci.CallersResult(
+        "q", ci.CALLERS_UNREADABLE_FILES, targets, (_site("src/main/java/lib/A.java", 3, ci.CALL_STRUCTURAL_CANDIDATE),), 2, ("src/main/java/lib/Gone.java",)))
+    assert "1 written call site(s) in 1 file(s)" in lines[0]
+    assert "INCOMPLETE - 1 mentioning file(s) could not be read in full (src/main/java/lib/Gone.java); their calls are not all known" in lines[0]
+    assert "COMPLETE for the indexed members" not in lines[0]
+    assert lines[1] == "  src/main/java/lib/A.java:3 [production; names the declaring type]"
+
+
+def test_ambiguous_calls_are_listed_as_ambiguous_and_calls_on_another_type_are_counted_not_listed(tmp_path):
+    lines, _ = _prepared(tmp_path, lambda ci, targets: ci.CallersResult("q", ci.CALLERS_COMPLETE, targets, (
+        _site("src/main/java/lib/A.java", 3, ci.CALL_STRUCTURAL_CANDIDATE), _site("src/main/java/lib/B.java", 5, ci.CALL_AMBIGUOUS),
+        _site("src/main/java/lib/B.java", 9, ci.CALL_STRUCTURAL_CANDIDATE), _site("src/main/java/lib/C.java", 7, ci.CALL_EXCLUDED)), 3))
+    assert "3 written call site(s) in 2 file(s) - 3 production, 0 test; 2 name the declaring type, 1 ambiguous (nothing written decides the receiver)" in lines[0]
+    assert "; 1 call(s) of the same name on another type are not counted. COMPLETE for the indexed members." in lines[0]
+    assert lines[1:] == ["  src/main/java/lib/A.java:3 [production; names the declaring type]", "  src/main/java/lib/B.java:5,9 [production; mixed]"]
+    none, _ = _prepared(tmp_path / "none", lambda ci, targets: ci.CallersResult("q", ci.CALLERS_COMPLETE, targets, (), 0))
+    assert len(none) == 1 and "no written call found in the indexed members. COMPLETE for the indexed members." in none[0]
+
+
+def test_the_listed_files_the_queried_names_and_the_block_are_bounded_and_every_omission_is_counted(tmp_path, monkeypatch):
+    def many(ci, targets):
+        sites = tuple(_site(f"src/{'test' if n < 3 else 'main'}/java/lib/F{n:02d}.java", n + 1, ci.CALL_STRUCTURAL_CANDIDATE, in_test=n < 3) for n in range(12))
+        return ci.CallersResult("q", ci.CALLERS_COMPLETE, targets, sites, 12)
+    lines, _ = _prepared(tmp_path / "files", many)
+    assert "12 written call site(s) in 12 file(s) - 9 production, 3 test" in lines[0]
+    assert len(lines) == 1 + 8 + 1 and all("[production;" in line for line in lines[1:9])               # production first; the three test files are the last of twelve
+    assert lines[-1] == "  (+4 more file(s) with 4 call site(s) not listed)"
+
+    monkeypatch.setattr(goal_facts, "_MAX_CALLER_NAMES", 1)
+    _root, service = _service(tmp_path / "names", CALLER_PATHS)
+    try:
+        view = _View(service, service.callers_of)
+        limited = goal_facts.caller_facts(view, CALLER_GOAL)
+    finally:
+        service.close()
+    assert view.asked == ["Config.parseUniqueNames"]                                                    # the second name is never read ...
+    assert limited[-1] == "(+1 more goal-named member(s): their callers were not read)"                 # ... and that is stated
+
+    rendered = goal_facts.render_caller_facts([f"line {n} " + "x" * 150 for n in range(20)])
+    assert len(goal_facts.render_caller_facts([f"line {n} " + "x" * 150 for n in range(8)])) < goal_facts.MAX_CALLER_BLOCK_CHARS       # what fits is never cut
+    assert len(rendered) <= goal_facts.MAX_CALLER_BLOCK_CHARS and "- line 0 " in rendered and "- line 19 " not in rendered
+    kept = rendered.count("\n- line ")
+    assert f"- (+{20 - kept} more line(s) omitted by this block's size limit: the list above is PARTIAL)" in rendered and 0 < kept < 20
+    assert goal_facts.render_caller_facts([]) == ""
+
+
+def test_overloads_share_one_answer_and_the_facts_block_itself_is_unchanged(tmp_path):
+    _root, service = _service(tmp_path)
+    try:
+        overloaded = "\n".join(goal_facts.caller_facts(service, "Entry.parse(...) returns the wrong thing."))
+    finally:
+        service.close()
+    assert "callers of lib.Entry.parse (declared " in overloaded and "(+12 more); 15 declarations share this name and a call is not attributed to one of them)" in overloaded
+    # the facts that existed before callers: byte for byte the same block, with the callers block after it and never inside it
+    before = FACTS_HEADER + "- x returns the result of Y.z(...)\n" + FACTS_FOOTER
+    assert goal_facts.render_goal_facts(goal_facts.GoalFacts(delegates=["x returns the result of Y.z(...)"])) == before
+    callers = goal_facts.render_caller_facts(["callers of a.B.c: none"])
+    assert goal_facts.render_goal_facts(goal_facts.GoalFacts(delegates=["x returns the result of Y.z(...)"], callers=["callers of a.B.c: none"])) == before + callers
+    assert goal_facts.render_goal_facts(goal_facts.GoalFacts(callers=["callers of a.B.c: none"])) == callers
+    assert goal_facts.GoalFacts(callers=["c"]).empty() is False and goal_facts.GoalFacts().empty() is True
+
+
+def test_a_failing_caller_query_keeps_the_facts_already_found_and_says_the_callers_were_not_enumerated(tmp_path):
+    from kriya.code_intel.service import CodeIntelligenceService
+
+    root, service = _service(tmp_path)
+    service.close()
+    db = str(tmp_path / "memory" / "dependency_graph.db")
+    goal = MEMBER_GOAL + "Entry.parse(...) returns the wrong thing.\n"      # a member fact, a delegate fact and one callable whose callers are read
+    healthy = goal_facts.goal_facts_block(db, str(root), goal)
+    facts_block = healthy.split("\n=== GOAL-NAMED CALLERS", 1)[0]
+    assert "lib.nodes.Node.absUrl at" in facts_block and "returns the result of Strings.resolve(...)" in facts_block
+    assert "\n=== GOAL-NAMED CALLERS" in healthy and "caller query failed" not in healthy              # the normal output of the guarded step
+    with patch.object(CodeIntelligenceService, "callers_of", side_effect=RuntimeError("term index locked")) as query, \
+            patch.object(goal_facts.logger, "warning") as warned:
+        failed = goal_facts.goal_facts_block(db, str(root), goal)
+    assert query.called
+    assert failed.split("\n=== GOAL-NAMED CALLERS", 1)[0] == facts_block                               # the member and delegate facts survive, byte for byte
+    callers = failed[len(facts_block):]
+    assert callers.startswith("\n=== GOAL-NAMED CALLERS (DERIVED_DETERMINISTIC:")
+    assert '- callers of the goal-named members: NOT ENUMERATED - the caller query failed (RuntimeError). This is not "no callers".\n' in callers
+    assert "no written call found" not in callers and "COMPLETE" not in callers                         # never reported as zero callers
+    assert warned.call_count == 1 and "caller facts unavailable" in warned.call_args.args[0] and warned.call_args.kwargs.get("exc_info") is True
+
+
+def test_the_enforce_planner_request_carries_the_callers_and_planning_authority_is_untouched(tmp_path):
+    """FIRST RED at 45f02ea: the real Planner request for this goal named no calling file."""
+    requests, validate = _capture_enforce_planner(tmp_path, CALLER_PATHS, CALLER_GOAL)
+    request = requests[0]
+    assert "=== GOAL-NAMED CALLERS (DERIVED_DETERMINISTIC:" in request
+    for path in (LAYOUT_PATH, POST_PATH, CONFIG_TEST_PATH):
+        assert f"-   {path}:" in request
+    assert "4 written call site(s) in 3 file(s) - 3 production, 1 test" in request and "COMPLETE for the indexed members" in request
+    assert validate.call_args.kwargs["delegating_shims"] == {}                                           # validation receives what it always did: callers are not a plan rule
+    assert not [key for key in validate.call_args.kwargs if "caller" in key.lower()]

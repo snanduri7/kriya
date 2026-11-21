@@ -41,6 +41,14 @@ _MAX_MANIFEST_HITS = 6
 _MAX_MEMBER_FACTS = 6
 _MAX_DELEGATE_FACTS = 4
 MAX_BLOCK_CHARS = 1800
+# PLAN-CALLER-EVIDENCE-001: the callers block has its OWN bound, so the facts above keep the budget they always had (measured on the B1 goal: six manifest lines already
+# use about 900 of the 1800 characters). Its size is the demonstrated need: the B1 goal's two methods, four call sites in three files and the declaring file come to
+# about 1,600 characters with this repository's path lengths; 2,400 leaves room for one more file-rich member before the list is cut and says so.
+_MAX_CALLER_NAMES = 4        # goal-named callables whose callers are read
+_MAX_CALLER_FILES = 8        # calling files listed for one of them; the rest are counted, never dropped silently
+MAX_CALLER_BLOCK_CHARS = 2400
+# What the callers block says when the caller query itself failed: the same NOT ENUMERATED wording as a query that could not enumerate, never an empty answer.
+CALLERS_QUERY_FAILED_LINE = 'callers of the goal-named members: NOT ENUMERATED - the caller query failed ({}). This is not "no callers".'
 
 # A hyphen- or underscore-joined name (a package/module/dependency spelling): ``text-unidecode``, ``text_unidecode``.
 _COMPOUND_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)+\b")
@@ -193,9 +201,10 @@ class GoalFacts:
     manifests: List[ManifestHit] = field(default_factory=list)
     shims: Dict[str, str] = field(default_factory=dict)
     delegates: List[str] = field(default_factory=list)
+    callers: List[str] = field(default_factory=list)
 
     def empty(self) -> bool:
-        return not (self.members or self.manifests or self.shims or self.delegates)
+        return not (self.members or self.manifests or self.shims or self.delegates or self.callers)
 
 
 def member_facts(view: Any, goal: str) -> List[str]:
@@ -258,11 +267,119 @@ def delegate_facts(view: Any, goal: str) -> List[str]:
     return lines
 
 
+def _caller_lines(result: Any) -> List[str]:
+    """The lines for one ``CallersResult``: one summary line that always states the totals and whether the enumeration is complete, then one line per calling file
+    (production before test). A state that enumerated nothing says so and says it is NOT "no callers"."""
+    # The states and call classes through the PUBLIC code-intelligence module (the service), which holds the model as ``ci``.
+    from kriya.code_intel.service import MAX_CALLER_MENTIONS, ci
+
+    targets = list(result.targets)
+    keys = ", ".join(dict.fromkeys(t.lookup_key for t in targets))
+    declared = "; ".join(f"{t.path}:{t.declaration.start_line}" for t in targets[:3]) + (f" (+{len(targets) - 3} more)" if len(targets) > 3 else "")
+    overloads = (f"; {len(targets)} declarations share this name and a call is not attributed to one of them" if len(targets) > 1 else "")
+    head = f"callers of {keys} (declared {declared}{overloads})"
+    if result.state == ci.CALLERS_UNSUPPORTED_LANGUAGE:
+        return [f"{head}: NOT ENUMERATED - call sites are read for Java only. This is not \"no callers\"."]
+    if result.state == ci.CALLERS_NO_TERM_INDEX:
+        return [f"{head}: NOT ENUMERATED - this index has no identifier-term table. This is not \"no callers\"."]
+    if result.state == ci.CALLERS_TOO_MANY_MENTIONS:
+        return [f"{head}: NOT ENUMERATED - {result.mention_count} indexed members mention this name, more than the {MAX_CALLER_MENTIONS} one answer reads. "
+                "This is not \"no callers\"."]
+    if result.state not in (ci.CALLERS_COMPLETE, ci.CALLERS_UNREADABLE_FILES):
+        return [f"{head}: NOT ENUMERATED - the index answered {result.state}. This is not \"no callers\"."]
+    structural, ambiguous = result.of_class(ci.CALL_STRUCTURAL_CANDIDATE), result.of_class(ci.CALL_AMBIGUOUS)
+    excluded = result.of_class(ci.CALL_EXCLUDED)
+    listed = [*structural, *ambiguous]
+    unreadable = list(result.unreadable)
+    completeness = ("COMPLETE for the indexed members" if result.state == ci.CALLERS_COMPLETE else
+                    f"INCOMPLETE - {len(unreadable)} mentioning file(s) could not be read in full ({', '.join(unreadable[:3])}"
+                    f"{f' (+{len(unreadable) - 3} more)' if len(unreadable) > 3 else ''}); their calls are not all known")
+    by_file: Dict[str, List[Any]] = {}
+    for site in listed:
+        by_file.setdefault(site.path, []).append(site)
+    production = sum(1 for site in listed if not site.in_test)
+    found = (f"{len(listed)} written call site(s) in {len(by_file)} file(s) - {production} production, {len(listed) - production} test; "
+             f"{len(structural)} name the declaring type, {len(ambiguous)} ambiguous{' (nothing written decides the receiver)' if ambiguous else ''}"
+             if listed else "no written call found in the indexed members")
+    other = f"; {len(excluded)} call(s) of the same name on another type are not counted" if excluded else ""
+    lines = [f"{head}: {found}{other}. {completeness}."]
+    declaring = {t.path for t in targets}
+    ordered = sorted(by_file, key=lambda path: (all(site.in_test for site in by_file[path]), path))
+    for path in ordered[:_MAX_CALLER_FILES]:
+        sites = by_file[path]
+        classes = {site.classification for site in sites}
+        kind = "names the declaring type" if classes == {ci.CALL_STRUCTURAL_CANDIDATE} else "ambiguous" if classes == {ci.CALL_AMBIGUOUS} else "mixed"
+        where = "test" if all(site.in_test for site in sites) else "production"
+        lines.append(f"  {path}:{','.join(str(line) for line in sorted({site.line for site in sites}))} [{where}; {kind}]"
+                     f"{' (the declaring file)' if path in declaring else ''}")
+    if len(ordered) > _MAX_CALLER_FILES:
+        rest = ordered[_MAX_CALLER_FILES:]
+        lines.append(f"  (+{len(rest)} more file(s) with {sum(len(by_file[path]) for path in rest)} call site(s) not listed)")
+    return lines
+
+
+def caller_facts(view: Any, goal: str) -> List[str]:
+    """PLAN-CALLER-EVIDENCE-001: where the callables the goal names as ``Owner.member`` are called, from the structural index over the current files
+    (``CodeIntelligenceService.callers_of``, the query ``find_callers`` answers with). MEASURED (Brownfield B1 run 2): the goal said "migrate every existing caller of
+    the two ConfigUtils methods", the Planner request held no caller of either, and the Planner planned two unrelated files and a scope that excluded the module holding
+    two of the three real callers. Evidence only: nothing here selects, adds or authorizes a planned file. A name that is not an indexed callable gets no line (the
+    block's own rule: a name with no line was not found)."""
+    from kriya.code_intel import locate as loc
+
+    lines: List[str] = []
+    seen: set = set()
+    read = skipped = 0
+    for name in dict.fromkeys(loc.extract_signals(goal).qualified):
+        if "." not in name:
+            continue
+        targets = [s for s in view.find_symbol(name)
+                   if s.is_callable and s.kind != "constructor" and (s.lookup_key == name or s.lookup_key.endswith("." + name))]
+        identity = tuple(sorted(s.symbol_id for s in targets))
+        if not targets or identity in seen:
+            continue
+        seen.add(identity)
+        if read >= _MAX_CALLER_NAMES:
+            skipped += 1
+            continue
+        read += 1
+        result = view.callers_of(name)
+        if result.targets:
+            lines.extend(_caller_lines(result))
+    if skipped:
+        lines.append(f"(+{skipped} more goal-named member(s): their callers were not read)")
+    return lines
+
+
+def render_caller_facts(lines: List[str]) -> str:
+    """The callers block, or "" without a line. Bounded by MAX_CALLER_BLOCK_CHARS: lines that do not fit are counted in a closing line that calls the list PARTIAL."""
+    if not lines:
+        return ""
+    header = ["", "=== GOAL-NAMED CALLERS (DERIVED_DETERMINISTIC: the written calls of the members the goal names, read from the structural index and the current "
+              "files, not model output; syntax-level, not compiler-resolved) ==="]
+    footer = ("These say where the goal's members are called. They are evidence, not instructions and not permission: a file is changed only when the plan names "
+              "it in planned_files.")
+    omitted = "- (+{} more line(s) omitted by this block's size limit: the list above is PARTIAL)"
+    budget = MAX_CALLER_BLOCK_CHARS - len("\n".join(header)) - len(footer) - len(omitted) - 12      # separators and the omitted count
+    kept: List[str] = []
+    for line in lines:
+        if len("\n".join([*kept, f"- {line}"])) > budget:
+            break
+        kept.append(f"- {line}")
+    if len(kept) < len(lines):
+        kept.append(omitted.format(len(lines) - len(kept)))
+    return "\n".join([*header, *kept, footer]) + "\n"
+
+
 def build_goal_facts(goal: str, workspace_path: str, view: Optional[Any] = None) -> GoalFacts:
     facts = GoalFacts(manifests=manifest_hits(goal, workspace_path))
     if view is not None:
         facts.members = member_facts(view, goal)
         facts.delegates = delegate_facts(view, goal)
+        try:
+            facts.callers = caller_facts(view, goal)
+        except Exception as error:  # evidence only: the facts collected above are kept, and the callers are stated as not enumerated - never as none
+            logger.warning("Goal-named caller facts unavailable for planning: %s", error, exc_info=True)
+            facts.callers = [CALLERS_QUERY_FAILED_LINE.format(type(error).__name__)]
     if facts.manifests:
         hit_files = {hit.path for hit in facts.manifests}
         facts.shims = {shim: delegate for shim, delegate in delegating_shims(workspace_path).items()
@@ -271,9 +388,12 @@ def build_goal_facts(goal: str, workspace_path: str, view: Optional[Any] = None)
 
 
 def render_goal_facts(facts: GoalFacts) -> str:
-    """The Planner-request block, or "" when no fact was found. Bounded; states what was found, never what to change."""
+    """The Planner-request block, or "" when no fact was found. Bounded; states what was found, never what to change. The callers block (its own header and bound)
+    follows the facts block, which is byte for byte what it was before callers existed."""
     if facts.empty():
         return ""
+    if not (facts.members or facts.manifests or facts.shims or facts.delegates):
+        return render_caller_facts(facts.callers)
     lines = ["", "=== GOAL-NAMED FACTS (DERIVED_DETERMINISTIC: read from the current repository files and the structural "
              "index, not model output; a name with no line here was not found) ==="]
     lines.extend(f"- {line}" for line in facts.members)
@@ -282,7 +402,7 @@ def render_goal_facts(facts: GoalFacts) -> str:
     lines.extend(f"- {shim} is a delegating shim (its only statement is a bare setup() call); the packaging metadata "
                  f"it delegates to is declared in {delegate}" for shim, delegate in sorted(facts.shims.items()))
     lines.append("These say where the goal's names live. They are not instructions about what to change.")
-    return "\n".join(lines)[:MAX_BLOCK_CHARS] + "\n"
+    return "\n".join(lines)[:MAX_BLOCK_CHARS] + "\n" + render_caller_facts(facts.callers)
 
 
 def goal_facts_block(dependency_graph_path: Optional[str], workspace_path: str, goal: str) -> str:
