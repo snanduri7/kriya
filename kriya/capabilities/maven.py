@@ -55,7 +55,7 @@ class MavenBuildAdapter(BuildAdapter):
             compile_no_verdict_result,
             maven_model_text_assessment,
         )
-        from kriya.tools.validate import get_pom_reactor_modules
+        from kriya.tools.validate import get_pom_reactor_modules, maven_compile_selection
 
         # 1. Check for dependency regression if original pom.xml exists
         if v.original_workspace_path:
@@ -89,11 +89,27 @@ class MavenBuildAdapter(BuildAdapter):
                 # error) now shows up as an explicit, precisely-located "rawtypes"
                 # warning alongside the hard error, rather than the model having
                 # to infer the root cause from the type-mismatch message alone.
+                # MAVEN-COMPILE-GATE-SCOPE-001: in a reactor, build the declared modules that own this change set and what they depend on, not every
+                # module. Ownership that is not proven for every file keeps the whole-reactor build (the contract before this), and the result says which
+                # scope was built. This gate never proves that modules DEPENDING on the change still compile: that stays with the later gates (the gate of
+                # the unit that changes them, the regression test run, the acceptance authority). The runtime-verification prerequisite (D3) asks for the
+                # whole build (``compile_whole_build``): it must rebuild every module an entrypoint may come from, stale output included.
+                whole_build = getattr(v, "compile_whole_build", False) is True
+                selected_modules, unresolved_ownership = ((), None) if whole_build else maven_compile_selection(v.workspace_path, files)
+                selection = ["-pl", ",".join(selected_modules), "-am"] if selected_modules else []
+                if selected_modules:
+                    built_scope = (f"the module(s) owning this change ({', '.join(selected_modules)}) and the reactor modules they depend on "
+                                   f"(-pl {','.join(selected_modules)} -am); no other reactor module was compiled by this gate")
+                elif unresolved_ownership:
+                    built_scope = f"the whole reactor (the owning modules were not resolved: {unresolved_ownership})"
+                else:
+                    built_scope = ""
                 res = v._run_maven_cmd(
                     [
                         "clean", "compile",
                         "-Dmaven.compiler.showWarnings=true",
                         "-Dmaven.compiler.compilerArgument=-Xlint:rawtypes,unchecked",
+                        *selection,
                     ],
                     cwd=v.workspace_path, timeout=300, deadline=deadline,
                 )
@@ -181,7 +197,8 @@ class MavenBuildAdapter(BuildAdapter):
                                         "conventional src/main/java layout."
                                     ),
                                 }
-                    return v._validation_result(True, "Maven compilation succeeded.", res)
+                    return v._validation_result(
+                        True, f"Maven compilation succeeded for {built_scope}." if selected_modules else "Maven compilation succeeded.", res)
                 captured = f"{res['stdout']}\n{res['stderr']}"
                 # Slice F (owner decision 2026-10-28): the source is convicted only by a positively located compiler diagnostic. A Maven that ran and failed without one - a
                 # timeout, a signal (host, or a contained 128+signal exit), its own operator settings, an error-level resolution / acquisition / transfer failure (whether a bad
@@ -201,7 +218,8 @@ class MavenBuildAdapter(BuildAdapter):
                 if no_verdict is not None:
                     return compile_no_verdict_result(v._validation_result(
                         False, f"Maven returned no trustworthy compilation verdict ({no_verdict}{': ' + untrustworthy if no_verdict == MAVEN_COMPILE_MODEL_TEXT_CONTAMINATED else ''}); "
-                        f"nothing about the candidate source was judged:\n{captured}",
+                        + (f"no source verdict is drawn from this build of {built_scope}:\n{captured}" if built_scope
+                           else f"nothing about the candidate source was judged:\n{captured}"),
                         {**res, "environment_reason_code": no_verdict}), res)
                 error_output = f"Maven compilation failed:\n{captured}"
                 try:

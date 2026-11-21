@@ -839,16 +839,16 @@ def test_a_jvm_launched_on_gradle_build_classes_is_prepared_from_current_source_
     assert validator._runtime_needs_gradle_classes(["gradle", "run"]) is False                          # builds what it needs itself
     assert validator._runtime_needs_gradle_classes(["python3", "main.py"]) is False
     calls = []
-    monkeypatch.setattr(validator, "run_compile_check", lambda files, deadline=None: calls.append(list(files)) or {"success": True, "output": ""})
+    monkeypatch.setattr(validator, "run_compile_check", lambda files, deadline=None, whole_build=False: calls.append((list(files), whole_build)) or {"success": True, "output": ""})
     not_ready, prerequisite = validator._prepare_runtime([java_on_classes])
-    assert not_ready is None and prerequisite == "gradle compileJava (current source): PASSED" and calls == [["src/main/java/App.java"]]
+    assert not_ready is None and prerequisite == "gradle compileJava (current source): PASSED" and calls == [(["src/main/java/App.java"], True)]
     assert validator._prepare_runtime([["gradle", "run"]]) == (None, None) and len(calls) == 1   # no preparation for a self-building command
 
 
 def test_a_failed_gradle_prerequisite_build_runs_nothing_and_says_so(tmp_path, monkeypatch):
     root = _gradle_repo(tmp_path)
     validator = PolymorphicValidator(str(root), original_workspace_path=str(root))
-    monkeypatch.setattr(validator, "run_compile_check", lambda files, deadline=None: {"success": False, "output": "compileJava FAILED"})
+    monkeypatch.setattr(validator, "run_compile_check", lambda files, deadline=None, whole_build=False: {"success": False, "output": "compileJava FAILED"})
     not_ready, prerequisite = validator._prepare_runtime([["java", "-cp", "build/classes/java/main", "App"]])
     assert not_ready["success"] is False and not_ready["prerequisite_failed"] is True and "gradle compileJava" in not_ready["output"]
     assert "compileJava FAILED" in not_ready["output"] and prerequisite == "gradle compileJava (current source): FAILED"

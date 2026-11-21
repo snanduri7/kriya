@@ -1212,6 +1212,118 @@ def test_reactor_compile_check_maven_failure_still_fails(tmp_path, monkeypatch):
     assert "COMPILATION ERROR" in res["output"]
 
 
+
+# --- MAVEN-COMPILE-GATE-SCOPE-001 (owner GO 2026-11-21): the compile gate builds the modules that own the change -----------------------------------------
+# MEASURED in Brownfield B1 run 20261121T063131-85d8552d (attempt 10, sealed gate output): the whole-reactor `mvn clean compile` built the candidate's module
+# and its neighbours, then failed in an untouched module that cannot build below `package`; the gate had no verdict and the run stopped. The scripted Maven
+# below answers exactly that way unless it is asked for the owning module only.
+_SCOPED_REACTOR_POM = """<project><modelVersion>4.0.0</modelVersion><groupId>g</groupId><artifactId>root</artifactId><version>1</version>
+  <packaging>pom</packaging>
+  <modules><module>util</module><module>impl</module><module>transport-jdk</module></modules>
+</project>"""
+_MDEP_98 = ("[INFO] --- dependency:3.11.0:unpack-dependencies (java8) @ transport-jdk ---\n[INFO] BUILD FAILURE\n"
+            "[ERROR] Failed to execute goal org.apache.maven.plugins:maven-dependency-plugin:3.11.0:unpack-dependencies (java8) on project transport-jdk: "
+            "Artifact has not been packaged yet. When used on reactor artifact, unpack should be executed after packaging: see MDEP-98. -> [Help 1]\n"
+            "[ERROR]   mvn <args> -rf :transport-jdk")
+_UTIL_SOURCE = "util/src/main/java/org/x/Parser.java"
+
+
+def _scoped_reactor(root, *extra_poms):
+    (root / "pom.xml").write_text(_SCOPED_REACTOR_POM)
+    for module in ("util", "impl", "transport-jdk", *extra_poms):
+        (root / module).mkdir(parents=True, exist_ok=True)
+        (root / module / "pom.xml").write_text(f"<project><modelVersion>4.0.0</modelVersion><artifactId>{module.replace('/', '-')}</artifactId></project>")
+    return PolymorphicValidator(str(root))
+
+
+def _reactor_maven(compile_error=False):
+    """A Maven that builds what it is asked for: a `-pl` selection builds those modules (writing their classes, or printing a located compiler error),
+    the whole reactor fails in transport-jdk the way run 3's did. Every other process call (probes) succeeds."""
+    def run(cmd, cwd):
+        if "mvn" not in [os.path.basename(part) for part in cmd]:
+            return ok()
+        if "-pl" not in cmd:
+            return fail(stdout=_MDEP_98)
+        if compile_error:
+            return fail(stdout=f"[ERROR] COMPILATION ERROR :\n[ERROR] /kriya/workspace/{_UTIL_SOURCE}:[3,17] cannot find symbol\n[INFO] BUILD FAILURE")
+        for module in cmd[cmd.index("-pl") + 1].split(","):
+            path = os.path.join(cwd, module, "target", "classes", "org", "x", "Parser.class")
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            open(path, "wb").close()
+        return ok("BUILD SUCCESS")
+    return run
+
+
+def _maven_commands(runner):
+    return [cmd for cmd in runner.commands if "mvn" in [os.path.basename(part) for part in cmd]]
+
+
+def test_compile_gate_builds_only_the_owning_module_so_an_untouched_unbuildable_module_cannot_stop_it(tmp_path, monkeypatch):
+    validator = _scoped_reactor(tmp_path)
+    runner = ScriptedRunner(monkeypatch, *([_reactor_maven()] * 8))
+    res = validator.run_compile_check([_UTIL_SOURCE])
+    commands = _maven_commands(runner)
+    assert commands, "Maven itself must have been asked to compile"
+    built = commands[-1]
+    assert built[built.index("-pl") + 1] == "util" and "-am" in built and "clean" in built and "compile" in built
+    assert res["success"] is True and "environment_reason_code" not in res
+    assert "-pl util -am" in res["output"] and "no other reactor module was compiled by this gate" in res["output"]
+
+
+def test_compile_gate_scoped_to_the_owning_module_still_convicts_a_real_compile_error_there(tmp_path, monkeypatch):
+    validator = _scoped_reactor(tmp_path)
+    runner = ScriptedRunner(monkeypatch, *([_reactor_maven(compile_error=True)] * 8))
+    res = validator.run_compile_check([_UTIL_SOURCE])
+    assert "-pl" in _maven_commands(runner)[-1]
+    assert res["success"] is False and "environment_reason_code" not in res and res["output"].startswith("Maven compilation failed:")
+    assert "cannot find symbol" in res["output"]
+
+
+@pytest.mark.parametrize("changed, extra_poms, reason", [
+    (["util/pom.xml"], (), "a build file changed"),
+    (["src/main/java/Root.java"], (), "root project"),
+    (["util/sub/src/main/java/X.java"], ("util/sub",), "does not declare as a module"),
+], ids=["pom-changed", "root-project-file", "nested-undeclared-module"])
+def test_compile_gate_keeps_the_whole_reactor_and_says_so_when_ownership_is_not_proven(tmp_path, monkeypatch, changed, extra_poms, reason):
+    validator = _scoped_reactor(tmp_path, *extra_poms)
+    runner = ScriptedRunner(monkeypatch, *([_reactor_maven()] * 8))
+    res = validator.run_compile_check(changed)
+    assert all("-pl" not in cmd for cmd in _maven_commands(runner)), "unproven ownership must never select modules"
+    assert res["success"] is False and res.get("environment_reason_code")   # the whole reactor still fails in transport-jdk: no verdict, never a pass
+    assert "the whole reactor (the owning modules were not resolved:" in res["output"] and reason in res["output"]
+
+
+def test_runtime_prerequisite_compile_keeps_the_whole_project_build(tmp_path, monkeypatch):
+    """The D3 runtime prerequisite asks for the whole build (with or without a run deadline) and must rebuild every module an entrypoint may come from:
+    it is never scoped. The flag does not outlive the call: the next ordinary gate is scoped again."""
+    validator = _scoped_reactor(tmp_path)
+    runner = ScriptedRunner(monkeypatch, *([_reactor_maven()] * 16))
+    validator.run_compile_check([_UTIL_SOURCE], whole_build=True)
+    validator.run_compile_check([_UTIL_SOURCE], deadline=time.time() + 600, whole_build=True)
+    assert _maven_commands(runner) and all("-pl" not in cmd for cmd in _maven_commands(runner))
+    assert validator.compile_whole_build is False
+    assert validator.run_compile_check([_UTIL_SOURCE])["success"] is True and "-pl" in _maven_commands(runner)[-1]
+
+
+def test_maven_compile_selection_resolves_only_declared_plain_modules(tmp_path):
+    # imported here, not at module level: the helper is new (MAVEN-COMPILE-GATE-SCOPE-001), so a first-red run on the old revision fails only this test
+    from kriya.tools.validate import maven_compile_selection
+
+    _scoped_reactor(tmp_path)
+    assert maven_compile_selection(str(tmp_path), ["impl/src/main/java/A.java", _UTIL_SOURCE, "util/src/main/resources/x.properties"]) == (("impl", "util"), None)
+    single = tmp_path / "single"
+    single.mkdir()
+    (single / "pom.xml").write_text("<project></project>")
+    assert maven_compile_selection(str(single), ["src/main/java/A.java"]) == ((), None)
+    (tmp_path / "pom.xml").write_text(_SCOPED_REACTOR_POM.replace("<module>impl</module>", "<module>!impl</module>"))
+    modules, reason = maven_compile_selection(str(tmp_path), [_UTIL_SOURCE])
+    assert modules == () and "not a plain relative path" in reason
+    (tmp_path / "pom.xml").write_text(_SCOPED_REACTOR_POM)
+    for path in ("/abs/Elsewhere.java", "util/../impl/A.java", "./util/A.java"):
+        modules, reason = maven_compile_selection(str(tmp_path), [_UTIL_SOURCE, path])
+        assert modules == () and "not a plain workspace-relative path" in reason, path
+
+
 def test_java_compile_check_reports_missing_mvn_without_javac_fallback(tmp_path, monkeypatch):
     # Regression test: previously a missing 'mvn' binary was silently logged at
     # debug level and execution fell through to the raw javac fallback below -

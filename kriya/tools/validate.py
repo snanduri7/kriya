@@ -141,6 +141,55 @@ def get_pom_reactor_modules(pom_path: str) -> List[str]:
         return []
 
 
+# MAVEN-COMPILE-GATE-SCOPE-001. A reactor module directory as the root pom.xml declares it, in the only form this gate hands to `mvn -pl`: a plain relative
+# path. Anything else (Maven's own selector syntax: `!`, `+`, `?`, `:artifactId`, a comma, whitespace, a parent reference) is never passed through.
+_PLAIN_REACTOR_MODULE_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*")
+
+
+def maven_compile_selection(workspace_root: str, files: Sequence[str]) -> Tuple[Tuple[str, ...], Optional[str]]:
+    """MAVEN-COMPILE-GATE-SCOPE-001 (owner GO 2026-11-21). Which declared reactor modules OWN ``files`` (the compile gate's change set), so the gate can
+    build those modules and what they depend on (`-pl <modules> -am`) instead of every module of the reactor. MEASURED (Brownfield B1 run
+    20261121T063131-85d8552d, attempt 10): a whole-reactor `mvn clean compile` built the candidate's own module and 17 others, then failed in an untouched
+    module that cannot build below the `package` phase (maven-dependency-plugin unpack-dependencies, MDEP-98), and the gate had no verdict to give.
+
+    Returns ``(modules, None)`` when EVERY file is owned by exactly one declared module: its nearest enclosing directory holding a pom.xml is a module the
+    root pom.xml declares. Returns ``((), None)`` for a workspace that is not a reactor (nothing changes for it). Returns ``((), reason)`` for a reactor whose
+    ownership is not proven for every file - a build file changed, a file of the root project, a nested or undeclared module, a module entry that is not a
+    plain relative path: the caller then keeps the whole-reactor build, the contract this gate had before, and says so. Ownership is never guessed and a
+    module name is never taken from anything but the root pom.xml's own <modules>."""
+    reactor = get_pom_reactor_modules(os.path.join(workspace_root, "pom.xml"))
+    if not reactor:
+        return (), None
+    declared = set()
+    for entry in reactor:
+        module = entry.strip().rstrip("/")
+        if not _PLAIN_REACTOR_MODULE_RE.fullmatch(module) or ".." in module.split("/"):
+            return (), f"the reactor declares a module that is not a plain relative path ({entry!r})"
+        declared.add(module)
+    owners = set()
+    for raw in files:
+        path = str(raw).replace(os.sep, "/")
+        parts = path.split("/")
+        if not path or path.startswith("/") or ".." in parts or "" in parts or "." in parts:
+            return (), f"a changed path is not a plain workspace-relative path ({raw!r})"
+        if parts[-1] == "pom.xml":
+            return (), f"a build file changed ({path}): any module may be affected"
+        owner = None
+        for depth in range(len(parts) - 1, 0, -1):
+            directory = "/".join(parts[:depth])
+            if os.path.isfile(os.path.join(workspace_root, directory, "pom.xml")):
+                owner = directory
+                break
+        if owner is None:
+            return (), f"{path} belongs to the reactor's root project, not to one declared module"
+        if owner not in declared:
+            return (), f"{path} belongs to {owner}, which the root pom.xml does not declare as a module (a nested or undeclared module)"
+        owners.add(owner)
+    if not owners:
+        return (), "the change set names no file"
+    return tuple(sorted(owners)), None
+
+
 def get_pom_own_coordinate(pom_path: str) -> Optional[str]:
     """Reads a pom.xml's own top-level <groupId>/<artifactId> (direct children of
     <project>, not nested inside any <dependency>) as a single 'groupId:artifactId'
@@ -2207,12 +2256,21 @@ class PolymorphicValidator:
             return None
 
     @_verification_gate("compile")
-    def run_compile_check(self, files: List[str], *, deadline: Optional[float] = None) -> Dict[str, Any]:
+    def run_compile_check(self, files: List[str], *, deadline: Optional[float] = None, whole_build: bool = False) -> Dict[str, Any]:
         """Runs language-specific compilation check on changed files.
 
         ``deadline`` (D3): the run's root generation deadline, when the check
         runs as a runtime-verification prerequisite; the Maven compile is then
-        bounded by what remains of it. The ordinary compile gate passes none."""
+        bounded by what remains of it. The ordinary compile gate passes none.
+        ``whole_build`` (MAVEN-COMPILE-GATE-SCOPE-001): build every module of a Maven reactor instead of the modules owning ``files``; only the
+        runtime prerequisite asks for it (the deadline cannot tell it apart: a run without a generation budget has none)."""
+        self.compile_whole_build = whole_build is True
+        try:
+            return self._run_compile_check(files, deadline=deadline)
+        finally:
+            self.compile_whole_build = False
+
+    def _run_compile_check(self, files: List[str], *, deadline: Optional[float]) -> Dict[str, Any]:
         if not files:
             return {"success": True, "output": "No files to compile check."}
 
@@ -2907,7 +2965,7 @@ class PolymorphicValidator:
             # Java project even when the validator was built before it existed.
             self.stack = self._detect_stack()
             self._resolve_toolchain_identity()
-        prepared = self.run_compile_check(self._java_sources() or ["pom.xml" if maven else "build.gradle"], deadline=self._run_deadline())
+        prepared = self.run_compile_check(self._java_sources() or ["pom.xml" if maven else "build.gradle"], deadline=self._run_deadline(), whole_build=True)
         if prepared["success"]:
             return None, f"{build} (current source): PASSED"
         return {"success": False, "timed_out": False, "returncode": None, "prerequisite_failed": True,
