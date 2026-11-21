@@ -602,7 +602,7 @@ class _Validator:
     def __init__(self, result, stack="java"):
         self.stack, self.result, self.calls = stack, result, []
 
-    def run_tests(self, target_test=None):
+    def run_tests(self, target_test=None, **_kwargs):
         self.calls.append(target_test)
         return self.result
 

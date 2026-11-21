@@ -223,6 +223,8 @@ def full_suite_evidence_for_reuse(
     complete (an environment failure, a timeout) is never kept."""
     from kriya.workflow.checkpoint import compute_workspace_content_hash
     from kriya.workflow.validation_baseline import (
+        FULL_REGRESSION_COMMAND_IDENTITY,
+        TARGETED_COMMAND_IDENTITY,
         ValidationInvocation,
         build_validation_outcome,
         capture_validation_baseline,
@@ -235,7 +237,10 @@ def full_suite_evidence_for_reuse(
     if revision is None:
         return None
     invocation = ValidationInvocation(
-        command_identity="polymorphic_validator.run_tests", selection_identity="full_suite",
+        # MAVEN-REGRESSION-FAE-001: the identity of the command that actually ran - a terminal suite with no baseline ran the earlier command, so
+        # its record carries the earlier identity and a later full-regression capture refuses it (COMMAND_IDENTITY_CHANGED) instead of reusing it.
+        command_identity=(FULL_REGRESSION_COMMAND_IDENTITY if raw_result.get("regression_comparison") is True else TARGETED_COMMAND_IDENTITY),
+        selection_identity="full_suite",
         environment_fingerprint=baseline_environment_identity(workspace_path, autonomy_cfg, goal=goal),
         target_test=None,
     )

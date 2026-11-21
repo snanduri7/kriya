@@ -323,7 +323,7 @@ class _Validator:
     def __init__(self, results, stack="python"):
         self.stack, self.results, self.calls = stack, list(results), []
 
-    def run_tests(self, target_test=None):
+    def run_tests(self, target_test=None, **_kwargs):
         self.calls.append(target_test)
         return self.results.pop(0)
 

@@ -869,8 +869,10 @@ def test_19_polymorphic_validator_signature_unmodified():
 
     from kriya.tools.validate import PolymorphicValidator
     run_tests_sig = inspect.signature(PolymorphicValidator.run_tests)
-    # JVM-MODULE-OWNERSHIP-001 added one KEYWORD-ONLY, defaulted parameter: every existing caller still works unchanged.
-    assert list(run_tests_sig.parameters.keys()) == ["self", "target_test", "module"]
+    # JVM-MODULE-OWNERSHIP-001 and MAVEN-REGRESSION-FAE-001 each added one KEYWORD-ONLY, defaulted parameter: every existing caller still works unchanged.
+    assert list(run_tests_sig.parameters.keys()) == ["self", "target_test", "module", "regression_comparison"]
+    comparison = run_tests_sig.parameters["regression_comparison"]
+    assert comparison.kind is inspect.Parameter.KEYWORD_ONLY and comparison.default is False
     module = run_tests_sig.parameters["module"]
     assert module.kind is inspect.Parameter.KEYWORD_ONLY and module.default is None
     run_compile_sig = inspect.signature(PolymorphicValidator.run_compile_check)
@@ -1052,9 +1054,9 @@ async def test_targeted_post_replays_frozen_multi_target_selection_and_does_not_
     real_run_tests = validate_module.PolymorphicValidator.run_tests
     observed_target_test_calls = []
 
-    def spy_run_tests(self, target_test=None):
+    def spy_run_tests(self, target_test=None, **kwargs):   # regression_comparison passes through (MAVEN-REGRESSION-FAE-001)
         observed_target_test_calls.append(target_test)
-        return real_run_tests(self, target_test=target_test)
+        return real_run_tests(self, target_test=target_test, **kwargs)
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(validate_module.PolymorphicValidator, "run_tests", spy_run_tests)
@@ -1126,7 +1128,7 @@ async def test_targeted_post_new_failure_blocks_and_prevents_quality_gates_passe
     real_run_tests = validate_module.PolymorphicValidator.run_tests
     post_targeted_call_count = {"n": 0}
 
-    def spy_run_tests(self, target_test=None):
+    def spy_run_tests(self, target_test=None, **kwargs):   # regression_comparison passes through (MAVEN-REGRESSION-FAE-001)
         if target_test == ("test_a.py", "test_b.py"):
             post_targeted_call_count["n"] += 1
             if post_targeted_call_count["n"] >= 2:
@@ -1141,7 +1143,7 @@ async def test_targeted_post_new_failure_blocks_and_prevents_quality_gates_passe
                     "success": False,
                     "output": _pytest_output("test_b.py::test_add_zero - AssertionError: broke it", passed=1),
                 }
-        return real_run_tests(self, target_test=target_test)
+        return real_run_tests(self, target_test=target_test, **kwargs)
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(validate_module.PolymorphicValidator, "run_tests", spy_run_tests)
@@ -1207,7 +1209,7 @@ async def test_full_regression_unattributed_stops_after_one_developer_call(tmp_p
     full_call_count = {"n": 0}
     base_failure = "test_a.py::test_pre_existing_bug - AssertionError: old bug"
 
-    def spy_run_tests(self, target_test=None):
+    def spy_run_tests(self, target_test=None, **kwargs):   # regression_comparison passes through (MAVEN-REGRESSION-FAE-001)
         if target_test is None:
             full_call_count["n"] += 1
             if full_call_count["n"] == 1:
@@ -1219,7 +1221,7 @@ async def test_full_regression_unattributed_stops_after_one_developer_call(tmp_p
                     extra_final="1 unrelated warning captured only in this run\n",
                 ),
             }
-        return real_run_tests(self, target_test=target_test)
+        return real_run_tests(self, target_test=target_test, **kwargs)
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(validate_module.PolymorphicValidator, "run_tests", spy_run_tests)

@@ -111,6 +111,7 @@ class VerificationCoordinator:
         self, validator: Any, *, record_gate_outcome: Callable[[Dict[str, Any]], None],
         run_runtime_verification: Callable[[], Awaitable[None]],
         judge_suite: Optional[Callable[[Dict[str, Any]], Tuple[bool, str, Dict[str, Any]]]] = None,
+        regression_comparison: bool = False,
     ) -> None:
         self._validator = validator
         self._record = record_gate_outcome
@@ -120,6 +121,8 @@ class VerificationCoordinator:
         # baseline (kriya/workflow/suite_attribution.py); None keeps the raw
         # rule. Injected, so this module still never imports attempt.py.
         self._judge_suite = judge_suite
+        # MAVEN-REGRESSION-FAE-001: the suite is judged against a captured full-regression baseline, so it runs the baseline's command.
+        self._regression_comparison = regression_comparison is True
 
     def _gate(self, outcome_type: str, result: Dict[str, Any], attempt: int,
               extra: Optional[Dict[str, Any]] = None) -> List[str]:
@@ -181,7 +184,7 @@ class VerificationCoordinator:
                             message=f"COMPILATION FAILURE (verification-only subtask):\n{compile_result.get('output', '')}",
                             raw_output=compile_result.get("output", ""), attempt=attempt,
                         ))
-                result = self._validator.run_tests()
+                result = self._validator.run_tests(regression_comparison=True) if self._regression_comparison else self._validator.run_tests()
                 outcome_type = "test"
                 self._stop_on_environment(result, outcome_type, attempt)
             blocking, evidence, extra = (self._judge_suite(result) if outcome_type == "test" and self._judge_suite is not None

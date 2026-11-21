@@ -17907,7 +17907,7 @@ async def test_future_owner_verification_end_to_end_through_real_run_generation_
 
     world = {"controller_fixed": False}
 
-    def fake_run_tests(self, target_test=None):
+    def fake_run_tests(self, target_test=None, **_kwargs):
         if target_test:
             return {"success": True, "output": ""}
         if world["controller_fixed"]:

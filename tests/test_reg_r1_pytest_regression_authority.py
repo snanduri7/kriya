@@ -49,6 +49,7 @@ from kriya.workflow.validation_baseline import (
     ValidationInvocation,
     ValidationOutcome,
     baseline_behavior_envelope,
+    baseline_command_identity,
     build_validation_outcome,
     capture_brownfield_baselines,
     classify_baseline_delta,
@@ -87,13 +88,13 @@ def raw_result(cases, *, complete=True, integrity_ok=True, session=SESSION, extr
                                 "raw": {"stdout": "", "stderr": "", "junit": ""}}}
 
 
-def make_baseline(cases, *, revision="rev", environment="env", command="polymorphic_validator.run_tests",
+def make_baseline(cases, *, revision="rev", environment="env", command=None,
                   selection=None, run_id="run", extra=""):
     return ValidationBaseline(
         workspace_revision=revision, run_id=run_id, captured_at=0.0,
         outcome=build_validation_outcome(raw_result(cases, extra=extra)),
-        invocation=ValidationInvocation(
-            command_identity=command, environment_fingerprint=environment, target_test=selection,
+        invocation=ValidationInvocation(   # the identity the capture records today (MAVEN-REGRESSION-FAE-001)
+            command_identity=command or baseline_command_identity(selection), environment_fingerprint=environment, target_test=selection,
             selection_identity="full_suite" if selection is None else f"target_test:{json.dumps(list(selection))}"))
 
 

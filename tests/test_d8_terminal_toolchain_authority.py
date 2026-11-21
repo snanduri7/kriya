@@ -122,7 +122,7 @@ class _Spy:
             real_init(validator, *args, **kwargs)
             spy.validators.append(validator)
 
-        def run_tests(validator, target_test=None):
+        def run_tests(validator, target_test=None, **_kwargs):
             spy.runs.append(list(target_test or []))
             return _passing(validator._test_runner())
 

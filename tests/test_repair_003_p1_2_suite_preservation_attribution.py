@@ -106,7 +106,7 @@ def _close(workspace, candidate, goal=GOAL, *, baseline_source=wf.SUITE_BASELINE
     runs = []
     real_run_tests = PolymorphicValidator.run_tests
 
-    def run_tests(self, target_test=None):
+    def run_tests(self, target_test=None, **_kwargs):
         runs.append((os.path.realpath(self.workspace_path), target_test))
         return real_run_tests(self, target_test=target_test)
 

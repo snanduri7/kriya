@@ -2375,7 +2375,7 @@ class PolymorphicValidator:
 
     @_verification_gate("tests")
     def run_tests(self, target_test: Optional[Union[str, Sequence[str]]] = None, *,
-                  module: Optional[str] = None) -> Dict[str, Any]:
+                  module: Optional[str] = None, regression_comparison: bool = False) -> Dict[str, Any]:
         """The test gate (``_run_tests``), bound to a fresh structured report
         destination before it runs; the result carries the
         TestExecutionReport of exactly this invocation as ``test_execution``
@@ -2384,11 +2384,24 @@ class PolymorphicValidator:
 
         ``module`` (JVM only, JVM-MODULE-OWNERSHIP-001) runs the selected class in that declared build module of a
         multi-module build (Gradle ``:module:test``, Maven ``-pl module``) instead of selecting it across the whole
-        build; None is every other caller, unchanged."""
+        build; None is every other caller, unchanged.
+
+        ``regression_comparison`` (MAVEN-REGRESSION-FAE-001): this whole-suite run is the one the full-regression baseline is compared
+        with - the baseline capture and its replay, a candidate or verification-only suite judged against that baseline, the terminal
+        regression. Only such a run sets it, so baseline and candidate execute the same command; the Maven adapter then continues past a
+        failing module (``-fae``) instead of skipping every later module. Ignored with a selection (``target_test`` / ``module``) and by
+        every other build system."""
         binding = self._bind_test_report()
         self.test_report_binding = binding
         try:
-            result = self._run_tests(target_test, module=module) if module else self._run_tests(target_test)
+            if module:
+                result = self._run_tests(target_test, module=module)
+            elif regression_comparison and target_test is None:
+                result = self._run_tests(None, regression_comparison=True)
+                if isinstance(result, dict):
+                    result["regression_comparison"] = True   # which command ran: the prior-full-suite record's identity depends on it
+            else:
+                result = self._run_tests(target_test)
         except BaseException:
             test_execution.collect(binding)  # removes Kriya's own report destination
             raise
@@ -2441,7 +2454,7 @@ class PolymorphicValidator:
                 unsupported=f"REPORT_DESTINATION_UNAVAILABLE:{type(error).__name__}")
 
     def _run_tests(self, target_test: Optional[Union[str, Sequence[str]]] = None, *,
-                   module: Optional[str] = None) -> Dict[str, Any]:
+                   module: Optional[str] = None, regression_comparison: bool = False) -> Dict[str, Any]:
         """Runs tech-stack specific test execution suite.
 
         `target_test` accepts either a single string (unchanged, existing
@@ -2497,6 +2510,8 @@ class PolymorphicValidator:
                                     f"A module-qualified test run ({module}) is not supported by the "
                                     f"{adapter.build_system} adapter; nothing was run.")}
                             return adapter.run_tests(self, java_test_class, module=module)
+                        if regression_comparison and java_test_class is None and getattr(adapter, "supports_regression_comparison", False):
+                            return adapter.run_tests(self, None, regression_comparison=True)
                         return adapter.run_tests(self, java_test_class)
                 if module:
                     return {"success": False, "output": f"A module-qualified test run ({module}) needs a Maven or Gradle build."}

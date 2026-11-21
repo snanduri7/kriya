@@ -293,7 +293,8 @@ async def test_a_trivial_change_does_not_pay_for_a_full_baseline(repo):
 
     def run_tests(self, target_test=None, *args, **kwargs):
         calls.append(target_test)
-        return {"success": True, "output": "4 passed"}
+        # the validator's own contract (MAVEN-REGRESSION-FAE-001): a regression-comparison run says so in its result
+        return {"success": True, "output": "4 passed", **({"regression_comparison": True} if kwargs.get("regression_comparison") else {})}
 
     with patch("kriya.tools.validate.PolymorphicValidator.run_compile_check",
                return_value={"success": True, "output": ""}), \
@@ -310,12 +311,12 @@ async def test_a_trivial_change_does_not_pay_for_a_full_baseline(repo):
 
 # ------------------------------------------------ reusing an exact prior full-suite result
 
-from kriya.workflow.validation_baseline import capture_brownfield_baselines  # noqa: E402
+from kriya.workflow.validation_baseline import baseline_command_identity, capture_brownfield_baselines  # noqa: E402
 
 
 def _prior(revision="rev-A", environment="env-A", target_test=None, output="4 passed", success=True):
     invocation = ValidationInvocation(
-        command_identity="polymorphic_validator.run_tests",
+        command_identity=baseline_command_identity(target_test),   # what the terminal run records (MAVEN-REGRESSION-FAE-001)
         selection_identity="full_suite" if target_test is None else f"target_test:{json.dumps(list(target_test))}",
         environment_fingerprint=environment, target_test=target_test)
     return capture_validation_baseline(workspace_revision=revision, run_id="earlier", invocation=invocation,
@@ -372,7 +373,8 @@ def test_the_verification_policy_is_part_of_the_environment_identity(repo):
 def _counting_suite(calls):
     def run_tests(self, target_test=None, *args, **kwargs):
         calls.append(target_test)
-        return {"success": True, "output": "4 passed"}
+        # the validator's own contract (MAVEN-REGRESSION-FAE-001): a regression-comparison run says so in its result
+        return {"success": True, "output": "4 passed", **({"regression_comparison": True} if kwargs.get("regression_comparison") else {})}
 
     return patch("kriya.tools.validate.PolymorphicValidator.run_tests", new=run_tests)
 
@@ -433,7 +435,8 @@ def test_a_milestone_reuses_the_previous_milestones_full_suite_run(tmp_path, mon
 
     def run_tests(self, target_test=None, *args, **kwargs):
         calls.append(target_test)
-        return {"success": True, "output": "1 passed"}
+        # the validator's own contract (MAVEN-REGRESSION-FAE-001): a regression-comparison run says so in its result
+        return {"success": True, "output": "1 passed", **({"regression_comparison": True} if kwargs.get("regression_comparison") else {})}
 
     with patch("kriya.tools.validate.PolymorphicValidator.run_tests", new=run_tests), \
          patch("kriya.tools.validate.PolymorphicValidator.run_compile_check",

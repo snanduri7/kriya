@@ -481,6 +481,7 @@ async def _run_verification_only_attempt(deps: GateDeps, state: RunState, ctx: A
         validator, record_gate_outcome=lambda outcome: state.record_gate_outcome(outcome),
         run_runtime_verification=lambda: deps._execute_runtime_verification_directly(state, ctx, validator),
         judge_suite=lambda result: deps._judge_candidate_suite(state, ctx, result, deps.SCOPE_VERIFICATION_UNIT),
+        regression_comparison=_compared_with_regression_baseline(state),
     ).verify(VerificationRequest(
         required_verification=ctx.required_verification,
         known_files=sorted(set(ctx.established_files)), attempt_number=state.attempt_number,
@@ -895,7 +896,7 @@ async def _run_executing_candidate_gates(
                     "recovered_by": "full_suite",
                 })
                 target_test = None
-                test_res = validator.run_tests()
+                test_res = _run_judged_suite(state, validator)
                 _observe_test_gate(ctx, test_res)
                 deps._stop_on_environment_gate_result(state, test_res, "test")
                 suite_blocks, suite_evidence, suite_gate_evidence = deps._judge_candidate_suite(
@@ -1013,7 +1014,7 @@ async def _run_executing_candidate_gates(
             # after every other gate passed - live, more-itertools).
             if runnable_test_files or deps._declares_test_verification(ctx.required_verification):
                 deps.logger.info(f"Quality Gates: Executing tests for {validator.stack} stack...")
-                test_res = validator.run_tests()
+                test_res = _run_judged_suite(state, validator)
                 _observe_test_gate(ctx, test_res)
                 deps._stop_on_environment_gate_result(state, test_res, "test")
                 # CANDIDATE-GATE-BASELINE-POLICY-001 (C2-S2_A): judged against
@@ -2064,7 +2065,7 @@ def _raise_unexecuted_test_delta(
     result = accepted_result
     if not covered or deps.test_execution.report_from_result(result) is None:
         targeted = validator.stack == "python"
-        result = validator.run_tests(target_test=sorted(changed)) if targeted else validator.run_tests()
+        result = validator.run_tests(target_test=sorted(changed)) if targeted else _run_judged_suite(state, validator)
         _observe_test_gate(ctx, result)
         deps._stop_on_environment_gate_result(state, result, "test")
         # A targeted run executes only the changed tests - its failures are the candidate's own; a full-suite
@@ -2213,6 +2214,23 @@ def _build_workspace_type_index(deps: GateDeps, state: RunState, ctx: AttemptCtx
     except Exception as e:
         deps.logger.debug(f"_build_workspace_type_index: skipping duplicate-type check for this attempt: {e}")
         return {}
+
+
+def _compared_with_regression_baseline(state: RunState) -> bool:
+    """MAVEN-REGRESSION-FAE-001: this run has a captured full-regression baseline, so a full-suite result may be judged against it
+    (``_attribute_candidate_suite`` also needs the baseline replay; running the baseline's command whenever the baseline exists is the
+    conservative side) and must run the baseline's own command. The rule is ``suite_attribution.captured_baseline``'s,
+    spelled here because this module never imports an all-import-cycle module."""
+    baseline = getattr(state, "validation_baseline_full_regression", None)
+    return baseline is not None and getattr(baseline, "status", None) == "captured" and getattr(baseline, "outcome", None) is not None
+
+
+def _run_judged_suite(state: RunState, validator: Any) -> Dict[str, Any]:
+    """A whole-suite candidate run that ``_judge_candidate_suite`` judges: the regression-comparison command when a baseline was captured,
+    else the ordinary whole-suite run exactly as before."""
+    if _compared_with_regression_baseline(state):
+        return validator.run_tests(regression_comparison=True)
+    return validator.run_tests()
 
 
 def _judge_candidate_suite(

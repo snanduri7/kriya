@@ -545,7 +545,7 @@ class _Script:
             def run_compile_check(self, files, *, deadline=None):
                 return self._gate("compile", {"files": list(files)})
 
-            def run_tests(self, target_test=None, *, module=None):
+            def run_tests(self, target_test=None, *, module=None, **_kwargs):
                 return self._gate("tests", {"target_test": target_test})
 
             def run_pom_validate(self):

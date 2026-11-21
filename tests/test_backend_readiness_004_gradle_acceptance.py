@@ -73,7 +73,7 @@ class _GradleDouble:
         self.calls.append(("compile", list(files)))
         return {"success": True, "output": "ok"}
 
-    def run_tests(self, target_test=None):
+    def run_tests(self, target_test=None, **_kwargs):
         self.calls.append(("test", target_test))
         binding = test_execution.prepare(self.workspace_path, self.runner)
         if self.report:

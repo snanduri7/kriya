@@ -23,6 +23,7 @@ class MavenBuildAdapter(BuildAdapter):
     build_system = "maven"
     language = "java"
     supports_modules = True
+    supports_regression_comparison = True
     tools = frozenset({"mvn", "mvnw", "mvn.cmd"})
 
     def detects(self, workspace_root: str) -> bool:
@@ -256,7 +257,8 @@ class MavenBuildAdapter(BuildAdapter):
                     f"Maven compilation returned no trustworthy verdict ({type(e).__name__}: {e}); nothing about the candidate was observed.")
         return None  # not applicable: the workspace has no pom.xml
 
-    def run_tests(self, v: Any, test_class: Optional[str], *, module: Optional[str] = None) -> Dict[str, Any]:
+    def run_tests(self, v: Any, test_class: Optional[str], *, module: Optional[str] = None,
+                  regression_comparison: bool = False) -> Dict[str, Any]:
         """``module`` (a declared reactor module directory) selects that module (``-pl``) with the modules it depends on
         (``-am``, so a sibling is built from the reactor, not looked up in a local repository that may not hold it); the
         class filter then matches nowhere else, which must not fail the upstream modules
@@ -264,6 +266,11 @@ class MavenBuildAdapter(BuildAdapter):
         from kriya.tools import test_execution
 
         goals = ["test"]
+        if regression_comparison and not module and not test_class:
+            # MAVEN-REGRESSION-FAE-001: the run the full-regression baseline is compared with continues past a failing module, so every
+            # module that does not depend on it is still compiled and tested (MEASURED, B1 run 3: the suite stopped at transport-apache and
+            # skipped every later module, PRE and POST). Baseline and candidate both run it; the baseline identity says so.
+            goals.append("-fae")
         if module:
             goals.extend(["-pl", module, "-am", "-Dsurefire.failIfNoSpecifiedTests=false", "-DfailIfNoTests=false"])
         if test_class:

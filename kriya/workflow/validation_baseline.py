@@ -121,6 +121,18 @@ class TestStatus(str, Enum):
 
 # The PRE/POST comparison's own identity: a stored full-suite result is only
 # reused under the same comparison rules (part of the environment identity).
+# MAVEN-REGRESSION-FAE-001: the command identity of a baseline. A full-regression baseline (no selection) records the regression-comparison
+# command (Maven: `test -fae`); one recorded under the earlier identity ran a different command and is refused (COMMAND_IDENTITY_CHANGED) and
+# captured again, never reused. A targeted baseline keeps its identity: its command did not change.
+TARGETED_COMMAND_IDENTITY = "polymorphic_validator.run_tests"
+FULL_REGRESSION_COMMAND_IDENTITY = "polymorphic_validator.run_tests:regression_comparison-v2"
+COMMAND_IDENTITY_CHANGED = "COMMAND_IDENTITY_CHANGED"
+
+
+def baseline_command_identity(target_test: Optional[Sequence[str]]) -> str:
+    return FULL_REGRESSION_COMMAND_IDENTITY if target_test is None else TARGETED_COMMAND_IDENTITY
+
+
 BASELINE_COMPARISON_VERSION = 3  # 2: Maven Surefire summary fingerprint + per-test outcomes; 3: container-id host name is not failure identity
 
 
@@ -1556,7 +1568,7 @@ def _capture_single_baseline(
     compute_revision: Callable[[], Optional[str]], environment_identity: Optional[str] = None,
 ) -> ValidationBaseline:
     invocation = ValidationInvocation(
-        command_identity="polymorphic_validator.run_tests",
+        command_identity=baseline_command_identity(target_test),
         selection_identity=_selection_identity_for_targets(target_test),
         environment_fingerprint=environment_identity,
         target_test=target_test,
@@ -1617,7 +1629,7 @@ def _reuse_or_capture(
     reused - it is re-established by a fresh capture, and
     ``OLD_CHECKPOINT_INSUFFICIENT:<source>`` is appended to ``rejections``."""
     invocation = ValidationInvocation(
-        command_identity="polymorphic_validator.run_tests",
+        command_identity=baseline_command_identity(target_test),
         selection_identity=_selection_identity_for_targets(target_test),
         environment_fingerprint=environment_identity,
         target_test=target_test,
@@ -1632,6 +1644,11 @@ def _reuse_or_capture(
             continue
         try:
             candidate = ValidationBaseline.from_dict(payload)
+            if candidate.invocation.command_identity != invocation.command_identity:
+                # MAVEN-REGRESSION-FAE-001: recorded under another command - refused and captured again, and the refusal is recorded.
+                if rejections is not None:
+                    rejections.append(f"{COMMAND_IDENTITY_CHANGED}:{source}")
+                continue
             if not current_revision:
                 current_revision.append(compute_revision())
             # A prior result must be a completed run (never an environment

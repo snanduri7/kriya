@@ -22,6 +22,12 @@ from kriya.workflow.acceptance import (
 )
 from kriya.workflow.failure_grounding import extract_error_source_locations
 from kriya.workflow.file_resolution import ground_java_entrypoint_in_no_build_file_projects
+from kriya.workflow.validation_baseline import (
+    DeltaClassification,
+    build_validation_outcome,
+    capture_brownfield_baselines,
+    classify_baseline_delta,
+)
 from kriya.workflow.verification_authority import (
     deterministic_sequence_kind,
     deterministic_verification_kind,
@@ -1322,6 +1328,182 @@ def test_maven_compile_selection_resolves_only_declared_plain_modules(tmp_path):
     for path in ("/abs/Elsewhere.java", "util/../impl/A.java", "./util/A.java"):
         modules, reason = maven_compile_selection(str(tmp_path), [_UTIL_SOURCE, path])
         assert modules == () and "not a plain workspace-relative path" in reason, path
+
+
+
+# --- MAVEN-REGRESSION-FAE-001 (owner GO 2026-11-21): the full-regression comparison runs `mvn test -fae`, baseline and candidate alike ------------------
+# MEASURED (B1 runs 2 and 3): the whole-reactor `mvn test` stopped at the first module with a failing test (transport-apache, a test that needs the
+# network) and skipped every later module, PRE and POST - so a candidate that broke a later module's compilation could not be seen by the comparison.
+# The scripted Maven below models a two-module reactor: mod-a has one unrelated failing test (in PRE and POST); mod-b comes after it and depends on nothing.
+_FAE_REACTOR_POM = """<project><modelVersion>4.0.0</modelVersion><groupId>g</groupId><artifactId>root</artifactId><version>1</version>
+  <packaging>pom</packaging><modules><module>mod-a</module><module>mod-b</module></modules></project>"""
+_A_RESULTS = ("[INFO] --- surefire:3.5.2:test (default-test) @ mod-a ---\n[INFO] Results:\n[INFO] \n[ERROR] Failures: \n"
+              "[ERROR]   ATest.network:12 UnknownHost repo.example.org\n[INFO] \n[ERROR] Tests run: 3, Failures: 1, Errors: 0, Skipped: 0\n")
+_B_RESULTS = "[INFO] --- surefire:3.5.2:test (default-test) @ mod-b ---\n[INFO] Results:\n[INFO] \n[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0\n"
+_B_LOCATED_ERROR = ("[ERROR] COMPILATION ERROR : \n[ERROR] /kriya/workspace/mod-b/src/main/java/b/B.java:[3,9] cannot find symbol\n"
+                    "[ERROR] Failed to execute goal org.apache.maven.plugins:maven-compiler-plugin:3.13.0:compile (default-compile) on project mod-b\n")
+_B_UNLOCATED_ERROR = ("[ERROR] Failed to execute goal org.apache.maven.plugins:maven-compiler-plugin:3.13.0:compile (default-compile) on project mod-b: "
+                      "Fatal error compiling\n")
+
+
+def _fae_maven(b_state):
+    """`b_state`: what mod-b does when Maven reaches it - "passes", "located" (a candidate compile error with a file and line) or "unlocated"."""
+    calls = []
+
+    def run(_validator, goals, cwd, timeout=300, **_kwargs):
+        calls.append(list(goals))
+        if "test" not in goals:          # the failed-run phase diagnostics (`compile`, `test-compile`): not what this proof judges
+            return {"returncode": 0, "stdout": "BUILD SUCCESS", "stderr": ""}
+        if "-fae" not in goals:          # the old command: Maven stops at mod-a and never builds mod-b
+            out = _A_RESULTS + "[INFO] mod-b .............................................. SKIPPED\n[INFO] BUILD FAILURE\n"
+        else:                            # fail at end: mod-b does not depend on mod-a, so Maven still builds and tests it
+            out = _A_RESULTS + {"passes": _B_RESULTS, "located": _B_LOCATED_ERROR, "unlocated": _B_UNLOCATED_ERROR}[b_state] + "[INFO] BUILD FAILURE\n"
+        return {"returncode": 1, "stdout": out, "stderr": ""}
+    return run, calls
+
+
+def _fae_workspace(root):
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "pom.xml").write_text(_FAE_REACTOR_POM)
+    for module in ("mod-a", "mod-b"):
+        (root / module).mkdir(exist_ok=True)
+        (root / module / "pom.xml").write_text(f"<project><modelVersion>4.0.0</modelVersion><artifactId>{module}</artifactId></project>")
+    return PolymorphicValidator(str(root))
+
+
+def _regression_delta(tmp_path, b_state, *, regression_comparison=True):
+    """PRE through the real baseline capture (`capture_brownfield_baselines`, policy required), POST through the real validator, judged by the
+    real comparison authority (`classify_baseline_delta`). Returns (delta, Maven goal lists PRE, POST)."""
+    pre_run, pre_calls = _fae_maven("passes")
+    validator = _fae_workspace(tmp_path / "pre")
+    with patch.object(PolymorphicValidator, "_run_maven_cmd", new=pre_run):
+        capture = capture_brownfield_baselines(
+            run_id="pre", target_test=None, full_regression_policy="required", compute_revision=lambda: "rev",
+            run_validator=lambda target: validator.run_tests(regression_comparison=regression_comparison) if target is None else None)
+    assert capture.full_regression.status == "captured" and capture.hard_stop_reason is None
+    post_run, post_calls = _fae_maven(b_state)
+    candidate = _fae_workspace(tmp_path / "post")
+    with patch.object(PolymorphicValidator, "_run_maven_cmd", new=post_run):
+        post = build_validation_outcome(candidate.run_tests(regression_comparison=regression_comparison))
+    return classify_baseline_delta(capture.full_regression, post), pre_calls, post_calls
+
+
+def test_regression_comparison_runs_fail_at_end_and_a_new_compile_error_in_a_later_module_blocks(tmp_path):
+    delta, pre_calls, post_calls = _regression_delta(tmp_path, "located")
+    assert ["test", "-fae"] in pre_calls and ["test", "-fae"] in post_calls, "baseline and candidate run the same fail-at-end command"
+    assert delta.blocking, "a candidate that breaks mod-b must not pass the regression comparison"
+    assert delta.level1.classification is DeltaClassification.CHANGED_FAILURE and "aggregate_count_drop" in delta.blocking_reasons
+
+
+def test_regression_comparison_an_unchanged_candidate_is_no_new_regression(tmp_path):
+    delta, _pre, _post = _regression_delta(tmp_path, "passes")
+    assert not delta.blocking and delta.level1.classification is DeltaClassification.PRE_EXISTING_FAILURE
+
+
+def test_regression_comparison_an_unlocated_compile_failure_in_a_later_module_still_blocks(tmp_path):
+    delta, _pre, _post = _regression_delta(tmp_path, "unlocated")
+    assert delta.blocking and delta.level1.classification is DeltaClassification.CHANGED_FAILURE
+
+
+def test_without_fail_at_end_the_broken_later_module_is_invisible_to_the_comparison(tmp_path):
+    """The gap this closes, as a control: the old command never builds mod-b, so the same broken candidate compares as pre-existing."""
+    delta, pre_calls, post_calls = _regression_delta(tmp_path, "located", regression_comparison=False)
+    assert all("-fae" not in goals for goals in pre_calls + post_calls)
+    assert not delta.blocking and delta.level1.classification is DeltaClassification.PRE_EXISTING_FAILURE
+
+
+def test_targeted_module_and_ordinary_suite_runs_never_get_fail_at_end(tmp_path):
+    validator = _fae_workspace(tmp_path)
+    run, calls = _fae_maven("passes")
+    with patch.object(PolymorphicValidator, "_run_maven_cmd", new=run):
+        validator.run_tests()
+        validator.run_tests("mod-b/src/test/java/b/BTest.java", regression_comparison=True)
+        validator.run_tests("mod-b/src/test/java/b/BTest.java", module="mod-b", regression_comparison=True)
+    test_runs = [goals for goals in calls if "test" in goals]
+    assert test_runs[0] == ["test"] and len(test_runs) == 3 and all("-fae" not in goals for goals in test_runs)
+
+
+def test_other_build_systems_ignore_the_regression_comparison(tmp_path):
+    """Gradle has no regression-comparison form: the same whole-suite call as always (the Python/pip path never reads the keyword)."""
+    from kriya.capabilities import GRADLE
+
+    (tmp_path / "build.gradle").write_text("plugins { id 'java' }\n")
+    source = tmp_path / "src" / "main" / "java" / "App.java"
+    source.parent.mkdir(parents=True)
+    source.write_text("class App {}\n")
+    seen = []
+    with patch.object(type(GRADLE), "run_tests", new=lambda self, v, test_class, **kw: seen.append((test_class, kw)) or {"success": True, "output": ""}):
+        validator = PolymorphicValidator(str(tmp_path))
+        assert validator.stack == "java"
+        validator.run_tests(regression_comparison=True)
+    assert seen == [(None, {})]
+
+
+def test_a_baseline_recorded_under_the_earlier_command_identity_is_refused_and_captured_again():
+    from kriya.workflow.validation_baseline import (
+        COMMAND_IDENTITY_CHANGED,
+        FULL_REGRESSION_COMMAND_IDENTITY,
+        TARGETED_COMMAND_IDENTITY,
+        ValidationInvocation,
+        capture_brownfield_baselines,
+        capture_validation_baseline,
+    )
+
+    old = capture_validation_baseline(
+        workspace_revision="rev", run_id="earlier", raw_result={"success": True, "output": "[INFO] BUILD SUCCESS"},
+        invocation=ValidationInvocation(command_identity=TARGETED_COMMAND_IDENTITY, selection_identity="full_suite")).to_dict()
+    calls = []
+
+    def run_validator(target):
+        calls.append(target)
+        return {"success": True, "output": "[INFO] BUILD SUCCESS"}
+
+    for source, kwargs in (("resume", {"resume_baseline_full_regression": old}), ("prior_full_suite", {"prior_full_regression": old})):
+        result = capture_brownfield_baselines(run_id="now", target_test=None, full_regression_policy="required", run_validator=run_validator,
+                                              compute_revision=lambda: "rev", **kwargs)
+        assert result.full_regression_source == "captured" and result.reuse_rejections == (f"{COMMAND_IDENTITY_CHANGED}:{source}",)
+        assert result.full_regression.invocation.command_identity == FULL_REGRESSION_COMMAND_IDENTITY
+    assert calls == [None, None]
+    reused = capture_brownfield_baselines(run_id="now", target_test=None, full_regression_policy="required", run_validator=run_validator,
+                                          compute_revision=lambda: "rev", resume_baseline_full_regression=result.full_regression.to_dict())
+    assert reused.full_regression_source == "resume" and reused.reuse_rejections == () and calls == [None, None]
+
+
+def test_the_suites_judged_against_the_baseline_ask_for_the_regression_comparison():
+    """The candidate, verification-only and terminal suites run the regression-comparison command exactly when a captured full-regression
+    baseline judges them; the full-suite baseline capture always does (the call sites)."""
+    import ast
+    import asyncio
+    from types import SimpleNamespace
+
+    from kriya.workflow import gate_orchestrator
+    from kriya.workflow.verification_coordinator import VerificationCoordinator, VerificationRequest
+
+    class Suite:
+        def __init__(self):
+            self.calls = []
+
+        def run_tests(self, **kwargs):
+            self.calls.append(kwargs)
+            return {"success": True, "output": "ok"}
+
+    captured = SimpleNamespace(validation_baseline_full_regression=SimpleNamespace(status="captured", outcome=object()))
+    indeterminate = SimpleNamespace(validation_baseline_full_regression=SimpleNamespace(status="baseline_indeterminate", outcome=None))
+    none = SimpleNamespace(validation_baseline_full_regression=None)
+    suite = Suite()
+    for state in (captured, indeterminate, none):
+        gate_orchestrator._run_judged_suite(state, suite)
+    assert suite.calls == [{"regression_comparison": True}, {}, {}]
+    for flag in (True, False):
+        suite = Suite()
+        asyncio.run(VerificationCoordinator(suite, record_gate_outcome=lambda outcome: None, run_runtime_verification=lambda: None,
+                                            regression_comparison=flag).verify(VerificationRequest(
+            required_verification=[{"type": "tool", "tool_name": "test", "description": "test"}], known_files=[], attempt_number=1)))
+        assert suite.calls == ([{"regression_comparison": True}] if flag else [{}])
+    tree = ast.parse(open(os.path.join(os.path.dirname(gate_orchestrator.__file__), "development_loop.py"), encoding="utf-8").read())
+    flagged = [node for node in ast.walk(tree) if isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "run_tests"
+               and any(k.arg == "regression_comparison" and isinstance(k.value, ast.Constant) and k.value.value is True for k in node.keywords)]
+    assert len(flagged) == 2, "the baseline capture and the terminal regression (when a baseline was captured) run the regression comparison"
 
 
 def test_java_compile_check_reports_missing_mvn_without_javac_fallback(tmp_path, monkeypatch):

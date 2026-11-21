@@ -301,6 +301,9 @@ async def prepare_development(ctx: StageContext, deps: StageDeps) -> Union[Dict[
     # untouched baseline for stability, so it runs in the same context.
     def baseline_suite_run(target_test):
         # WAVE8 OI-97: the same toolchain the candidate gates and the recorded baseline identity use (kriya/workflow/baseline_policy.py)
+        # MAVEN-REGRESSION-FAE-001: the full-suite capture (and its replay) is the regression comparison's PRE side.
+        if target_test is None:
+            return baseline_validator(workspace_path, autonomy_baseline_cfg, goal=goal).run_tests(regression_comparison=True)
         return baseline_validator(workspace_path, autonomy_baseline_cfg, goal=goal).run_tests(target_test=target_test)
 
     baseline_capture = deps.capture_brownfield_baselines(
@@ -1260,7 +1263,13 @@ def run_terminal_regression(ctx: StageContext, deps: StageDeps, run: Development
                 )
     validator.java_home_override = state.java_home_override
 
-    full_test_res = validator.run_tests()
+    # MAVEN-REGRESSION-FAE-001: the POST side of the regression comparison runs the baseline's command; with no captured baseline nothing is
+    # compared and the suite runs exactly as before (the result says which command ran, for the next milestone's prior-full-suite record).
+    _baseline = state.validation_baseline_full_regression
+    if _baseline is not None and getattr(_baseline, "status", None) == "captured" and getattr(_baseline, "outcome", None) is not None:
+        full_test_res = validator.run_tests(regression_comparison=True)
+    else:
+        full_test_res = validator.run_tests()
     deps._stop_on_environment_gate_result(state, full_test_res, "regression_test")
     _observe_test_gate(attempt_ctx, full_test_res)
     state.terminal_full_suite_result = full_test_res

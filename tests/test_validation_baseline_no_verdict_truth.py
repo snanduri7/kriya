@@ -227,3 +227,32 @@ def test_a_terminal_suite_result_is_kept_as_next_run_evidence_only_when_it_is_a_
     assert kept(NO_VERDICT) is None
     assert kept(LOOKALIKE_FAILURE)["outcome"]["success"] is False
     assert kept(SUCCESS)["outcome"]["success"] is True
+
+
+def test_a_terminal_suite_record_carries_the_identity_of_the_command_that_ran_and_only_the_comparison_command_is_reused(tmp_path):
+    """MAVEN-REGRESSION-FAE-001: a terminal suite that ran the regression comparison is recorded under the full-regression identity and reused
+    by the next capture; one that ran the earlier command (no baseline was captured) keeps the earlier identity and is refused, then captured."""
+    from kriya.workflow.validation_baseline import (
+        COMMAND_IDENTITY_CHANGED,
+        FULL_REGRESSION_COMMAND_IDENTITY,
+        TARGETED_COMMAND_IDENTITY,
+    )
+
+    workspace, autonomy = _git_workspace(tmp_path), strict_config().autonomy
+    compared = full_suite_evidence_for_reuse(workspace, autonomy, goal=None, run_id="run", raw_result={**SUCCESS, "regression_comparison": True})
+    plain = full_suite_evidence_for_reuse(workspace, autonomy, goal=None, run_id="run", raw_result=SUCCESS)
+    assert compared["invocation"]["command_identity"] == FULL_REGRESSION_COMMAND_IDENTITY
+    assert plain["invocation"]["command_identity"] == TARGETED_COMMAND_IDENTITY
+    calls = []
+
+    def validator(target):
+        calls.append(target)
+        return SUCCESS
+
+    for prior, source, rejections in ((compared, "prior_full_suite", ()), (plain, "captured", (f"{COMMAND_IDENTITY_CHANGED}:prior_full_suite",))):
+        result = capture_brownfield_baselines(
+            run_id="next", target_test=None, full_regression_policy="required", run_validator=validator,
+            compute_revision=lambda prior=prior: prior["workspace_revision"],
+            environment_identity=prior["invocation"]["environment_fingerprint"], prior_full_regression=prior)
+        assert (result.full_regression_source, result.reuse_rejections) == (source, rejections)
+    assert calls == [None]
