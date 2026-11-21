@@ -1919,6 +1919,10 @@ class PolymorphicValidator:
             return deadline is not None and time.monotonic() >= deadline
 
         goal_desc = f"mvn {' '.join(goals)}"
+        # MAVEN-TEST-ACQUISITION-NO-TESTS-001: a supported Surefire ``test`` command is acquired by the same lifecycle with a selector that
+        # matches every test class and no method (Surefire resolves its provider and forks, no test runs); every other command keeps the same
+        # goals. Only the acquisition argv changes - ``_offline_attempt`` still runs the caller's exact ``goals``.
+        surefire_prepared = None if tooling_only else self._surefire_acquisition_goals(goals)
 
         def _acquire_for_this_goal() -> Dict[str, Any]:
             if tooling_only:
@@ -1929,7 +1933,7 @@ class PolymorphicValidator:
                     return tooling
                 resolved = self._acquire_maven_project_dependencies(cwd, cache_dir, _bounded(max(timeout, self._RUNTIME_DEPENDENCY_ACQUISITION_SECONDS)))
                 return {**tooling, "dependency_resolution": resolved}
-            argv = ["mvn", "-B", f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}"] + goals
+            argv = ["mvn", "-B", f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}"] + (surefire_prepared if surefire_prepared is not None else goals)
             # PREPARATION/ACQUISITION ONLY - network=DEPENDENCY_REGISTRY_ONLY
             # (SEC-006: registry-scoped, not unrestricted), same goals as
             # the authoritative offline run, result discarded. Never
@@ -1984,7 +1988,7 @@ class PolymorphicValidator:
         logger.info(
             "mvn %s failed offline with a missing-dependency signature - running ONE bounded "
             "acquisition (network-enabled, preparation only, goals=%s) then one more offline "
-            "attempt.", " ".join(goals), goals,
+            "attempt.", " ".join(goals), surefire_prepared if surefire_prepared is not None else goals,
         )
         acquired = _acquire_for_this_goal()
         if _deadline_exhausted():
@@ -2007,6 +2011,14 @@ class PolymorphicValidator:
             logger.warning("mvn %s still reports a missing dependency/plugin after its bounded acquisition timed out - acquisition-incomplete.",
                            " ".join(goals))
             return self._acquisition_incomplete(second, goals, "its one bounded, network-enabled acquisition timed out before fetching it")
+        if surefire_prepared is not None:
+            # MAVEN-TEST-ACQUISITION-NO-TESTS-001: the coordinate comparison below assumes the acquisition ran the SAME goals as the retry. The
+            # zero-test acquisition did not (no test executed), so a retry that still lacks anything - typically a Surefire provider the
+            # selector did not make Maven resolve, a coordinate the empty-layer first run never reached - is an acquisition gap, never candidate
+            # evidence for the regression comparator.
+            logger.warning("mvn %s still reports a missing dependency/plugin after its zero-test acquisition - acquisition-incomplete.", " ".join(goals))
+            return self._acquisition_incomplete(
+                second, goals, "it is still missing after the one bounded, network-enabled acquisition (the Surefire zero-test preparation)")
 
         first_artifact = maven_missing_artifact_signature(first_output)
         second_artifact = maven_missing_artifact_signature(second_output)
@@ -2030,6 +2042,51 @@ class PolymorphicValidator:
             second = self._acquisition_incomplete(
                 second, goals, "it is still missing after one bounded, network-enabled reacquisition attempt")
         return second
+
+    # MAVEN-TEST-ACQUISITION-NO-TESTS-001 (MEASURED, one contained pair on Maven Resolver ef1d769, Surefire 3.6.0 / JUnit Platform, 2026-11-22):
+    # the acquisition that RAN the whole suite online took 250.3 s; the same lifecycle with this selector took 129.8 s, reported
+    # ``Tests run: 0`` for every module, wrote no test report, fetched surefire-junit-platform and junit-platform-launcher, and the unchanged
+    # offline ``mvn -o test -fae`` that followed gave the identical module/test/failure evidence. The claim is exactly that: Surefire
+    # executes no test. Other plugins bound to the lifecycle up to ``test`` still run during the acquisition (as they did before), and the
+    # forked Surefire JVM still loads test classes for discovery.
+    _SUREFIRE_ACQUISITION_SELECTOR = "-Dtest=*#kriyaAcquisitionNoSuchMethod"
+    _SUREFIRE_ACQUISITION_FLAGS = (_SUREFIRE_ACQUISITION_SELECTOR, "-Dsurefire.failIfNoSpecifiedTests=false", "-DfailIfNoTests=false")
+    _SUREFIRE_ACQUISITION_REPLACED_PROPERTIES = frozenset({"test", "surefire.failIfNoSpecifiedTests", "failIfNoTests"})
+
+    @classmethod
+    def _surefire_acquisition_goals(cls, goals: List[str]) -> Optional[List[str]]:
+        """The acquisition-only goals of a SUPPORTED Surefire test command, or None (the acquisition then runs ``goals`` unchanged).
+
+        Supported means: the one positional token is the lifecycle phase ``test`` (so neither Failsafe/integration-test nor packaging is
+        reached), and every other token is an option shape the Maven test adapter produces - ``-fae``, ``-am``, ``-pl <modules>`` or a
+        ``-Dkey=value`` property. Anything else (another phase or plugin goal, a profile, an unknown flag) is not inferred to be compatible.
+        The caller's ``-Dtest`` selection and the two no-test failure switches are replaced by the zero-test selector in THIS invocation
+        only; reactor, module and other property arguments are kept in order."""
+        kept: List[str] = []
+        phases: List[str] = []
+        index = 0
+        while index < len(goals):
+            token = goals[index]
+            if token == "-pl":
+                if index + 1 >= len(goals) or goals[index + 1].startswith("-"):
+                    return None
+                kept += [token, goals[index + 1]]
+                index += 2
+                continue
+            if token in ("-fae", "-am"):
+                kept.append(token)
+            elif token.startswith("-D") and "=" in token:
+                if token[2:].split("=", 1)[0] not in cls._SUREFIRE_ACQUISITION_REPLACED_PROPERTIES:
+                    kept.append(token)
+            elif not token.startswith("-"):
+                phases.append(token)
+                kept.append(token)
+            else:
+                return None
+            index += 1
+        if phases != ["test"]:
+            return None
+        return kept + list(cls._SUREFIRE_ACQUISITION_FLAGS)
 
     @staticmethod
     def _maven_plugin_goals(goals: List[str]) -> List[str]:

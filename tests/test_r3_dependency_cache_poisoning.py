@@ -132,7 +132,9 @@ def _assert_nothing_outlives_the_gates(state_root):
 
 def test_a_later_maven_gate_never_consumes_dependency_bytes_an_earlier_candidate_wrote(tmp_path):
     """Control, attack, consumer - all three through ``run_tests`` of validators that share one original workspace (so, before the fix, one
-    persistent per-workspace cache). The attack runs in the offline execution AND in the registry-scoped acquisition that precedes it (the same goals)."""
+    persistent per-workspace cache). The attack runs in the offline execution, which mounts the scope's layer writable; the registry-scoped acquisition
+    that precedes it runs the same lifecycle with Surefire's zero-test selector (MAVEN-TEST-ACQUISITION-NO-TESTS-001), so it also proves the JUnit 4
+    provider resolves without running a test: an unresolved provider would leave the attack's offline retry failing, never a pass."""
     origin = tmp_path / "origin"
     origin.mkdir()
     (origin / "pom.xml").write_text(_POM)  # the baseline declares the same toolchain as the candidates (else TOOLCHAIN_REQUIREMENT_CONFLICT)

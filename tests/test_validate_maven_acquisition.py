@@ -9,11 +9,19 @@ precisely without a real Maven Central round-trip for every case.
 No Docker required - `_run_cmd_with_timeout` is mocked directly."""
 from unittest.mock import patch
 
+import pytest
 from _dependency_scope import hold_dependency_scope
 
 from kriya.config.config import AutonomyConfig
 from kriya.tools.containment import NetworkAuthority
+from kriya.tools.containment_oci import MAVEN_CACHE_MOUNT
 from kriya.tools.validate import PolymorphicValidator
+
+_ZERO_TEST = ["-Dtest=*#kriyaAcquisitionNoSuchMethod", "-Dsurefire.failIfNoSpecifiedTests=false", "-DfailIfNoTests=false"]
+
+
+def _acquisition_argv(goals):
+    return ["mvn", "-B", f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}", *goals]
 
 _MISSING_DEP_STDERR = (
     "[ERROR] Failed to execute goal: Could not resolve dependencies\n"
@@ -90,10 +98,10 @@ def test_run_maven_cmd_bounded_reacquisition_then_offline_success(tmp_path):
     assert networks_used == [
         NetworkAuthority.DENIED, NetworkAuthority.DEPENDENCY_REGISTRY_ONLY, NetworkAuthority.DENIED,
     ]
-    # Same real goal used for acquisition as for the authoritative attempts
-    # - never a static plugin list, never a different, narrower proxy goal.
-    for call in mock_run.call_args_list:
-        assert call.args[0][-1] == "test"
+    # Same real lifecycle for acquisition as for the authoritative attempts - never a static plugin list. A supported Surefire `test`
+    # command acquires with the zero-test selector (MAVEN-TEST-ACQUISITION-NO-TESTS-001); both offline attempts run the exact goals.
+    offline_argv = ["mvn", "-B", "-o", f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}", "test"]
+    assert [c.args[0] for c in mock_run.call_args_list] == [offline_argv, _acquisition_argv(["test", *_ZERO_TEST]), offline_argv]
 
 
 def test_run_maven_cmd_acquisition_result_never_returned_as_pass(tmp_path):
@@ -148,7 +156,8 @@ def test_run_maven_cmd_different_missing_artifact_after_reacquisition_not_flagge
     dependency result, not "repeated identical evidence" - no
     MAVEN_ACQUISITION_INCOMPLETE marker, and still exactly 3 calls (this
     method's own bound is "at most one acquisition per call", not "keep
-    acquiring until nothing is missing")."""
+    acquiring until nothing is missing"). Pinned on a SAME-GOALS acquisition (``compile``): after a test command's zero-test acquisition
+    any residual miss is acquisition-incomplete (MAVEN-TEST-ACQUISITION-NO-TESTS-001, tested below)."""
     validator = _contained_validator(tmp_path)
     responses = [
         {"returncode": 1, "stdout": "", "stderr": _MISSING_DEP_STDERR},
@@ -156,7 +165,7 @@ def test_run_maven_cmd_different_missing_artifact_after_reacquisition_not_flagge
         {"returncode": 1, "stdout": "", "stderr": _DIFFERENT_MISSING_DEP_STDERR},
     ]
     with patch.object(validator, "_run_cmd_with_timeout", side_effect=responses) as mock_run:
-        result = validator._run_maven_cmd(["test"], cwd=str(tmp_path), timeout=120)
+        result = validator._run_maven_cmd(["compile"], cwd=str(tmp_path), timeout=120)
 
     assert result["returncode"] == 1
     assert mock_run.call_count == 3
@@ -188,12 +197,12 @@ _ACQUISITION_TIMED_OUT = {"returncode": -9, "stdout": "", "stderr": "", "timeout
 _ACQUISITION_EXITED_1 = {"returncode": 1, "stdout": "", "stderr": "", "timeout": False}
 
 
-def _acquire_then_retry(tmp_path, acquisition, retry_stdout):
+def _acquire_then_retry(tmp_path, acquisition, retry_stdout, goals=("test", "-fae")):
     validator = _contained_validator(tmp_path)
     responses = [{"returncode": 1, "stdout": "", "stderr": _MISSING_DEP_STDERR, "timeout": False}, dict(acquisition),
                  {"returncode": 1, "stdout": retry_stdout, "stderr": "", "timeout": False}]
     with patch.object(validator, "_run_cmd_with_timeout", side_effect=responses) as mock_run:
-        result = validator._run_maven_cmd(["test", "-fae"], cwd=str(tmp_path), timeout=300)
+        result = validator._run_maven_cmd(list(goals), cwd=str(tmp_path), timeout=300)
     assert mock_run.call_count == 3   # one offline run, ONE acquisition, one offline retry - never a third
     return validator, result
 
@@ -216,8 +225,10 @@ def test_run4_s1_a_complete_retry_with_pre_existing_test_failures_is_never_acqui
 
 
 def test_a_completed_acquisition_followed_by_a_different_missing_coordinate_keeps_the_existing_rule(tmp_path):
-    """The timeout rule does not widen the completed-acquisition case (the coordinate comparison still decides there)."""
-    _, result = _acquire_then_retry(tmp_path, _ACQUISITION_EXITED_1, _RUN4_S2_RETRY_STDOUT)
+    """The timeout rule does not widen the completed SAME-GOALS acquisition case (the coordinate comparison still decides there). A test
+    command's acquisition is now the zero-test one (MAVEN-TEST-ACQUISITION-NO-TESTS-001, its own rule below), so the existing rule is pinned on
+    a command that keeps the same-goals acquisition."""
+    _, result = _acquire_then_retry(tmp_path, _ACQUISITION_EXITED_1, _RUN4_S2_RETRY_STDOUT, goals=["compile"])
     assert "acquisition_incomplete" not in result
 
 
@@ -225,8 +236,6 @@ def test_run4_the_maven_test_gate_types_an_incomplete_acquisition_and_the_enviro
     """The Maven test adapter carries the validator's typed fact as MAVEN_TEST_ACQUISITION_INCOMPLETE, and the gate's existing environment
     stop raises it as verification_infrastructure_failure - before any regression comparison. The s1 shape stays an ordinary failed
     run (no code): the comparator keeps its authority over it, and a genuine new candidate failure still reaches it."""
-    import pytest
-
     from kriya.capabilities import MAVEN
     from kriya.tools.dependency_execution import MAVEN_TEST_ACQUISITION_INCOMPLETE, MAVEN_VALIDATE_NO_VERDICT_CODES
     from kriya.workflow import gate_orchestrator
@@ -255,3 +264,121 @@ def test_run4_the_maven_test_gate_types_an_incomplete_acquisition_and_the_enviro
     assert stopped.value.failure.type == "verification_infrastructure_failure"
     assert stopped.value.failure.diagnostics["reason_code"] == MAVEN_TEST_ACQUISITION_INCOMPLETE
     assert gate_orchestrator._stop_on_environment_gate_result(_State(), s1, "regression_test") is None
+
+
+# ---- MAVEN-TEST-ACQUISITION-NO-TESTS-001: the acquisition of a supported Surefire test command runs no test; the offline runs are untouched ----
+
+def _three_calls(tmp_path, goals, retry=None):
+    """first offline (missing dependency) -> ONE acquisition -> offline retry; returns the three argvs/networks and the result."""
+    validator = _contained_validator(tmp_path)
+    responses = [{"returncode": 1, "stdout": "", "stderr": _MISSING_DEP_STDERR, "timeout": False},
+                 {"returncode": 0, "stdout": "[INFO] Tests run: 0, Failures: 0, Errors: 0, Skipped: 0", "stderr": "", "timeout": False},
+                 retry or {"returncode": 0, "stdout": "BUILD SUCCESS", "stderr": "", "timeout": False}]
+    with patch.object(validator, "_run_cmd_with_timeout", side_effect=responses) as mock_run:
+        result = validator._run_maven_cmd(list(goals), cwd=str(tmp_path), timeout=300)
+    assert mock_run.call_count == 3
+    calls = mock_run.call_args_list
+    assert [c.kwargs["network"] for c in calls] == [NetworkAuthority.DENIED, NetworkAuthority.DEPENDENCY_REGISTRY_ONLY, NetworkAuthority.DENIED]
+    assert [c.kwargs.get("acquisition", False) for c in calls] == [False, True, False]
+    assert len({c.kwargs["dependency_cache_path"] for c in calls}) == 1   # one scope's layer for all three
+    assert all(c.kwargs["timeout"] == 300 for c in calls)
+    return [c.args[0] for c in calls], result
+
+
+
+@pytest.mark.parametrize("goals, acquired", [
+    # the full-reactor regression comparison (MavenBuildAdapter.run_tests(regression_comparison=True))
+    (["test", "-fae"], ["test", "-fae", *_ZERO_TEST]),
+    # module-scoped: the adapter's own switches are replaced by the selector's, -pl/-am kept in order
+    (["test", "-pl", "core", "-am", "-Dsurefire.failIfNoSpecifiedTests=false", "-DfailIfNoTests=false"],
+     ["test", "-pl", "core", "-am", *_ZERO_TEST]),
+    # targeted: the caller's -Dtest is replaced in the acquisition only
+    (["test", "-Dtest=com.acme.FooTest"], ["test", *_ZERO_TEST]),
+    (["test", "-pl", "core", "-am", "-Dsurefire.failIfNoSpecifiedTests=false", "-DfailIfNoTests=false", "-Dtest=FooTest#bar"],
+     ["test", "-pl", "core", "-am", *_ZERO_TEST]),
+    # an unrelated property is a meaningful caller argument: kept
+    (["test", "-fae", "-Dmaven.compiler.release=17"], ["test", "-fae", "-Dmaven.compiler.release=17", *_ZERO_TEST]),
+])
+def test_a_surefire_test_command_acquires_with_the_zero_test_selector_and_the_offline_runs_keep_the_exact_goals(tmp_path, goals, acquired):
+    argvs, result = _three_calls(tmp_path, goals)
+    offline = ["mvn", "-B", "-o", f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}", *goals]
+    assert argvs[0] == offline and argvs[2] == offline          # the caller's selection, byte for byte; no synthetic selector leaks
+    assert argvs[1] == _acquisition_argv(acquired)
+    assert result["stdout"] == "BUILD SUCCESS"                   # the offline retry's verdict, never the acquisition's
+    assert result["acquisition_evidence"]["argv"] == argvs[1]    # the evidence names the acquisition that actually ran
+
+
+@pytest.mark.parametrize("goals", [
+    ["compile"], ["test-compile"], ["compile", "-pl", "core", "-am"],
+    ["verify"], ["integration-test"], ["package"], ["install", "-DskipTests"],  # Failsafe / packaging lifecycles are not Surefire-only
+    ["test", "verify"], ["clean", "test"],                       # a second phase: not inferred compatible
+    ["surefire:test"], ["org.apache.maven.plugins:maven-surefire-plugin:3.6.0:test"],
+    ["test", "-Pci"], ["test", "-o"], ["test", "-pl"], ["test", "-pl", "-am"], ["test", "-Dtest"],
+    ["-Dfoo=test", "compile"],                                   # the word in an argument is not the phase
+])
+def test_every_other_maven_command_keeps_the_same_goals_acquisition(tmp_path, goals):
+    argvs, _result = _three_calls(tmp_path, goals)
+    assert argvs[1] == _acquisition_argv(goals)
+    assert argvs[0] == argvs[2] == ["mvn", "-B", "-o", f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}", *goals]
+
+
+def test_a_provider_the_zero_test_acquisition_did_not_fetch_stays_a_typed_acquisition_gap_never_a_verdict(tmp_path):
+    """Unsupported provider behaviour: the acquisition exits 0 having run no test, but Surefire's provider was never resolved, so the offline
+    retry still lacks the SAME coordinate. That is MAVEN_ACQUISITION_INCOMPLETE (no verdict), never a pass and never a candidate failure."""
+    provider_missing = (
+        "[ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin:3.6.0:test: Unable to generate classpath\n"
+        "[ERROR] Cannot access central (https://repo.maven.apache.org/maven2) in offline mode and the artifact "
+        "org.apache.maven.surefire:surefire-junit-platform:jar:3.6.0 has not been downloaded from it before.\n")
+    validator = _contained_validator(tmp_path)
+    responses = [{"returncode": 1, "stdout": "", "stderr": provider_missing, "timeout": False},
+                 {"returncode": 0, "stdout": "[INFO] Tests run: 0", "stderr": "", "timeout": False},
+                 {"returncode": 1, "stdout": "", "stderr": provider_missing, "timeout": False}]
+    with patch.object(validator, "_run_cmd_with_timeout", side_effect=responses) as mock_run:
+        result = validator._run_maven_cmd(["test", "-fae"], cwd=str(tmp_path), timeout=300)
+    assert mock_run.call_args_list[1].args[0] == _acquisition_argv(["test", "-fae", *_ZERO_TEST])
+    assert result["returncode"] == 1 and result["acquisition_incomplete"] is True
+    assert result["stderr"].startswith("MAVEN_ACQUISITION_INCOMPLETE:")
+
+
+def test_the_maven_test_adapter_targeted_module_command_reaches_the_offline_run_unchanged(tmp_path):
+    """Through the real adapter: MavenBuildAdapter.run_tests builds the goals; the acquisition gets the selector, the authoritative offline
+    retry runs the adapter's own -Dtest selection and module switches."""
+    from kriya.capabilities import MAVEN
+
+    validator = _contained_validator(tmp_path)
+    responses = [{"returncode": 1, "stdout": "", "stderr": _MISSING_DEP_STDERR, "timeout": False},
+                 {"returncode": 0, "stdout": "", "stderr": "", "timeout": False},
+                 {"returncode": 0, "stdout": "BUILD SUCCESS", "stderr": "", "timeout": False}]
+    with patch.object(validator, "_run_cmd_with_timeout", side_effect=responses) as mock_run:
+        result = MAVEN.run_tests(validator, "com.acme.FooTest", module="core")
+    goals = ["test", "-pl", "core", "-am", "-Dsurefire.failIfNoSpecifiedTests=false", "-DfailIfNoTests=false", "-Dtest=com.acme.FooTest"]
+    argvs = [c.args[0] for c in mock_run.call_args_list]
+    assert argvs[2] == ["mvn", "-B", "-o", f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}", *goals]
+    assert argvs[1] == _acquisition_argv(["test", "-pl", "core", "-am", *_ZERO_TEST])
+    assert result["success"] is True
+
+
+def test_a_retry_still_missing_another_coordinate_after_the_zero_test_acquisition_is_acquisition_incomplete(tmp_path):
+    """The realistic unsupported-provider case: the empty-layer first run fails on an early lifecycle artifact, the zero-test acquisition
+    completes, and the retry lacks a DIFFERENT coordinate (the Surefire provider). The same-goals coordinate rule would return it unmarked to
+    the regression comparator; after the zero-test acquisition it is the typed acquisition gap."""
+    provider_missing = (
+        "[ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin:3.6.0:test: Unable to generate classpath\n"
+        "[ERROR] Cannot access central (https://repo.maven.apache.org/maven2) in offline mode and the artifact "
+        "org.apache.maven.surefire:surefire-junit-platform:jar:3.6.0 has not been downloaded from it before.\n")
+    validator = _contained_validator(tmp_path)
+    responses = [{"returncode": 1, "stdout": "", "stderr": _DIFFERENT_MISSING_DEP_STDERR, "timeout": False},
+                 {"returncode": 0, "stdout": "[INFO] Tests run: 0", "stderr": "", "timeout": False},
+                 {"returncode": 1, "stdout": "", "stderr": provider_missing, "timeout": False}]
+    with patch.object(validator, "_run_cmd_with_timeout", side_effect=responses) as mock_run:
+        result = validator._run_maven_cmd(["test", "-fae"], cwd=str(tmp_path), timeout=300)
+    assert mock_run.call_args_list[1].args[0] == _acquisition_argv(["test", "-fae", *_ZERO_TEST])
+    assert result["returncode"] == 1 and result["acquisition_incomplete"] is True
+    assert result["stderr"].startswith("MAVEN_ACQUISITION_INCOMPLETE:") and "zero-test" in result["stderr"]
+
+
+def test_a_zero_test_acquisition_whose_retry_runs_and_fails_tests_is_never_acquisition_incomplete(tmp_path):
+    """Negative control for the rule above: the retry resolved everything and only tests failed (the Run 4 s1 shape) - an ordinary failed
+    run the comparator owns."""
+    _, result = _acquire_then_retry(tmp_path, _ACQUISITION_EXITED_1, _RUN4_S1_RETRY_STDOUT)
+    assert "acquisition_incomplete" not in result and "MAVEN_ACQUISITION_INCOMPLETE:" not in result["stderr"]
