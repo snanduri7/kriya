@@ -1106,8 +1106,9 @@ def _stage_candidate_writes(deps: CandidateDeps, state: RunState, ctx: AttemptCt
                 failure = Failure(
                     type="no_op_edit",
                     message=(
-                        f"NO-OP EDIT in {filepath}: every SEARCH/REPLACE pair in your response "
-                        f"is byte-identical - this response changes nothing. If this file "
+                        f"NO-OP EDIT in {filepath}: in every SEARCH/REPLACE pair of your response "
+                        f"the REPLACE text is the SEARCH text unchanged (line endings aside) - this "
+                        f"response changes nothing. If this file "
                         f"genuinely needs no change, use the response protocol's no-change outcome "
                         f"instead of an edit; otherwise your REPLACE text must actually differ "
                         f"from your SEARCH text."

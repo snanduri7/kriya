@@ -123,6 +123,16 @@ def _block_lines(block: str) -> List[str]:
     return block.split("\n")
 
 
+def edit_changes_nothing(search: str, replace: str) -> bool:
+    """True when a SEARCH/REPLACE pair is provably inert: REPLACE is the same
+    payload as SEARCH under the edit contract's only line equivalences - CRLF
+    reads as LF (the response protocol strips ``\\r`` from every payload line)
+    and one trailing newline ends the last line (``_block_lines``). Every other
+    difference, including a blank line or indentation only, is a change: the
+    engine splices REPLACE's lines as given (RUN5-EDIT-IDENTITY-001)."""
+    return _block_lines(search.replace("\r\n", "\n")) == _block_lines(replace.replace("\r\n", "\n"))
+
+
 def _leading(line: str) -> str:
     return line[:len(line) - len(line.lstrip(" \t"))]
 

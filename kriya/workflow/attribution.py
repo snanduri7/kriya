@@ -170,6 +170,7 @@ from kriya.workflow.failure_grounding import (
     extract_implicated_files,
     ground_runtime_resource_failure,
 )
+from kriya.workflow.file_integrity import edit_changes_nothing
 from kriya.workflow.generation_manifest import FileRole, classify_file_role
 from kriya.workflow.plan_schema import EngineeringPlan
 from kriya.workflow.subtask_checkpoint import topological_subtask_order
@@ -1337,6 +1338,15 @@ def find_misdirected_edit_target(
         search_block = edit.get("search") or ""
         if not search_block or _search_block_matches(orig_text, search_block):
             continue
+        # An inert pair (REPLACE is SEARCH) diagnoses no fix, so where its
+        # anchor text happens to occur is no evidence of a different target:
+        # B1 run 5's s2 echoed a generic import block that only the sibling
+        # ConfigUtilsParser.java had, and its two correct edits to
+        # ConfigUtils.java were redirected out of scope. Its anchor failure
+        # still stands - the caller's ordinary anchored-edit failure on this
+        # file (RUN5-FALSE-MISDIRECTION-001).
+        if edit_changes_nothing(search_block, edit.get("replace") or ""):
+            continue
         for other_path, other_content in other_files.items():
             if _search_block_matches(other_content, search_block):
                 return other_path
@@ -1595,13 +1605,18 @@ def find_whole_response_no_op(edits: Optional[List[Dict[str, str]]]) -> bool:
 
     Returns True (whole response is a no-op) or False - never None, since
     unlike the other two Layer checks this has no "not applicable" case:
-    an edits list either changes something or it doesn't."""
+    an edits list either changes something or it doesn't.
+
+    A pair "does nothing" only when REPLACE is SEARCH exactly, under the edit
+    contract's line equivalences alone (``edit_changes_nothing``). It used to
+    compare through normalize_whitespace(), which drops blank lines and
+    indentation - but the engine writes REPLACE's whitespace as given, so a
+    formatting-only fix is a real change: B1 run 5 (2026-11-22) refused the
+    exact one-blank-line fix Spotless asked for twice as "byte-identical"
+    (RUN5-EDIT-IDENTITY-001)."""
     if not edits:
         return False
-    return all(
-        normalize_whitespace(e.get("search", "")) == normalize_whitespace(e.get("replace", ""))
-        for e in edits
-    )
+    return all(edit_changes_nothing(e.get("search") or "", e.get("replace") or "") for e in edits)
 
 
 def find_edits_ignoring_own_diagnosis(

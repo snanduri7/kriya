@@ -12690,6 +12690,32 @@ async def test_run_attempt_misdirected_edit_can_target_an_established_file(tmp_p
 
 
 @pytest.mark.asyncio
+async def test_run_attempt_run5_inert_pair_fails_in_scope_not_misdirected(tmp_path, bound_workspace):
+    """RUN5-FALSE-MISDIRECTION-001 through the real attempt path: B1 run 5's s2 reply (an inert import pair that only
+    the established sibling contains, plus two correct pairs) is an ordinary anchored-edit failure on its own file -
+    never a redirection out of scope - and nothing is written."""
+    (tmp_path / "ConfigUtilsParser.java").write_text(_RUN5_PARSER)
+    (tmp_path / "ConfigUtils.java").write_text(_RUN5_CONFIG_UTILS)
+    state = GenerationState()
+    developer = developer_double()
+    developer.run_generation = AsyncMock(return_value=[{"filepath": "ConfigUtils.java", "edits": [dict(e) for e in _RUN5_S2_EDITS]}])
+    ctx = _minimal_attempt_ctx(
+        tmp_path, developer=developer,
+        architect_files=["ConfigUtils.java"], expected_files_upfront=["ConfigUtils.java"],
+        architect_basename_to_path={"ConfigUtils.java": "ConfigUtils.java"},
+        established_files=["ConfigUtilsParser.java"],
+    )
+
+    with pytest.raises(QualityGateFailure) as exc_info:
+        await run_attempt(state, ctx)
+
+    assert exc_info.value.failure.type == "anchored_edit"
+    assert exc_info.value.failure.likely_files == ["ConfigUtils.java"]
+    assert not any(g["type"] == "misdirected_edit" for g in state.gate_outcomes)
+    assert (tmp_path / "ConfigUtils.java").read_text() == _RUN5_CONFIG_UTILS
+
+
+@pytest.mark.asyncio
 async def test_run_attempt_uses_narrow_nonstandard_maven_source_directory(tmp_path, bound_workspace):
     """End-to-end regression test for the real live incident, 2026-08-22
     (ignite_qpid_protocol milestone 3/4): a pom.xml introduced for the first
@@ -20707,15 +20733,110 @@ def test_find_whole_response_no_op_flags_a_single_identical_edit():
     assert find_whole_response_no_op(edits) is True
 
 
-def test_find_whole_response_no_op_ignores_whitespace_only_differences():
-    # normalize_whitespace-equivalent (differing indentation/blank lines
-    # only) is still a no-op - the same tolerance apply_anchored_edits
-    # itself already uses for matching.
-    edits = [{
-        "search": "line one\n  line two",
-        "replace": "line one\n    line two\n",
-    }]
-    assert find_whole_response_no_op(edits) is True
+def test_find_whole_response_no_op_counts_whitespace_only_differences_as_a_change():
+    """RUN5-EDIT-IDENTITY-001: the engine matches anchors tolerantly but
+    writes REPLACE's whitespace as given, so an indentation-only edit is a
+    change (this test asserted the opposite until B1 run 5). Only one
+    trailing newline (the block terminator) is not a difference."""
+    assert find_whole_response_no_op([{"search": "line one\n  line two", "replace": "line one\n    line two\n"}]) is False
+    assert find_whole_response_no_op([{"search": "line one\n  line two", "replace": "line one\n  line two\n"}]) is True
+
+
+# B1 run 5 (2026-11-22), exact stored bytes (traces.db runs 3da3b3e4 / f36224d6, gate_outcomes attempted_edits).
+_RUN5_S1_IMPORTS = ("import java.util.Arrays;\nimport java.util.Collections;\nimport java.util.List;\n"
+                    "import static java.util.stream.Collectors.toList;")
+_RUN5_S1_A5_EDIT = {"search": _RUN5_S1_IMPORTS, "replace": _RUN5_S1_IMPORTS.replace(
+    "List;\nimport static", "List;\n\nimport static")}
+_RUN5_PARSER = ("package org.eclipse.aether.util;\n\nimport java.util.Arrays;\nimport java.util.Collections;\n"
+                "import java.util.List;\n\nimport static java.util.stream.Collectors.toList;\n\n"
+                "public final class ConfigUtilsParser {\n}\n")
+_RUN5_CONFIG_UTILS = (
+    "package org.eclipse.aether.util;\n\nimport java.util.ArrayList;\nimport java.util.Arrays;\n"
+    "import java.util.Collection;\nimport java.util.Collections;\nimport java.util.List;\nimport java.util.Map;\n\n"
+    "import org.eclipse.aether.RepositorySystemSession;\n\nimport static java.util.stream.Collectors.toList;\n\n"
+    "public final class ConfigUtils {\n"
+    "    public static List<String> parseCommaSeparatedNames(String commaSeparatedNames) {\n"
+    "        if (commaSeparatedNames == null || commaSeparatedNames.trim().isEmpty()) {\n"
+    "            return Collections.emptyList();\n        }\n"
+    "        return Arrays.stream(commaSeparatedNames.split(\",\"))\n"
+    "                .filter(s -> !s.trim().isEmpty())\n                .collect(toList());\n    }\n\n"
+    "    public static List<String> parseCommaSeparatedUniqueNames(String commaSeparatedNames) {\n"
+    "        return parseCommaSeparatedNames(commaSeparatedNames).stream().distinct().collect(toList());\n    }\n}\n")
+_RUN5_S2_INERT = ("import java.util.Arrays;\nimport java.util.Collections;\nimport java.util.List;\n\n"
+                  "import static java.util.stream.Collectors.toList;")
+_RUN5_S2_EDITS = [
+    {"search": _RUN5_S2_INERT, "replace": _RUN5_S2_INERT},
+    {"search": ("    public static List<String> parseCommaSeparatedNames(String commaSeparatedNames) {\n"
+                "        if (commaSeparatedNames == null || commaSeparatedNames.trim().isEmpty()) {\n"
+                "            return Collections.emptyList();\n        }\n"
+                "        return Arrays.stream(commaSeparatedNames.split(\",\"))\n"
+                "                .filter(s -> !s.trim().isEmpty())\n                .collect(toList());\n    }"),
+     "replace": ("    @Deprecated\n    public static List<String> parseCommaSeparatedNames(String commaSeparatedNames) {\n"
+                 "        return ConfigUtilsParser.parseCommaSeparatedNames(commaSeparatedNames);\n    }")},
+    {"search": ("    public static List<String> parseCommaSeparatedUniqueNames(String commaSeparatedNames) {\n"
+                "        return parseCommaSeparatedNames(commaSeparatedNames).stream().distinct().collect(toList());\n    }"),
+     "replace": ("    @Deprecated\n    public static List<String> parseCommaSeparatedUniqueNames(String commaSeparatedNames) {\n"
+                 "        return ConfigUtilsParser.parseCommaSeparatedUniqueNames(commaSeparatedNames);\n    }")},
+]
+
+
+def test_run5_s1_blank_line_formatting_fix_is_not_a_no_op_and_applies():
+    """RUN5-EDIT-IDENTITY-001, s1 attempt 5: the one blank line Spotless required before `import static`."""
+    from kriya.workflow.edit_safety import apply_anchored_edits
+
+    assert find_whole_response_no_op([_RUN5_S1_A5_EDIT]) is False
+    before = _RUN5_PARSER.replace("List;\n\nimport static", "List;\nimport static")
+    after = apply_anchored_edits(before, [_RUN5_S1_A5_EDIT], "")
+    assert after != before and "import java.util.List;\n\nimport static" in after
+
+
+def test_edit_identity_line_ending_contract():
+    """CRLF reads as LF and one trailing newline ends the block; nothing else is equivalent."""
+    from kriya.workflow.file_integrity import edit_changes_nothing
+
+    assert edit_changes_nothing("a\r\nb", "a\nb") is True
+    assert edit_changes_nothing("a\nb", "a\nb\n") is True
+    assert edit_changes_nothing("a\nb", "a\nb\n\n") is False      # an extra blank line is content
+    assert edit_changes_nothing("a\nb", "a\n\nb") is False
+    assert edit_changes_nothing("a\nb", "a\n b") is False
+    assert edit_changes_nothing("a \nb", "a\nb") is False          # trailing space is content
+
+
+def test_run5_s2_inert_pair_is_no_misdirection_evidence_but_its_anchor_failure_stands():
+    """RUN5-FALSE-MISDIRECTION-001, s2 attempt 1: the inert import pair matches only the sibling file; the two real
+    pairs match ConfigUtils.java. No redirection, and the stale inert anchor still fails the whole (atomic) edit."""
+    from kriya.repository.snapshot import FileIntegrityError
+    from kriya.workflow.edit_safety import apply_anchored_edits
+
+    others = {"ConfigUtilsParser.java": _RUN5_PARSER}
+    assert find_misdirected_edit_target(_RUN5_S2_EDITS, _RUN5_CONFIG_UTILS, others) is None
+    with pytest.raises(FileIntegrityError) as stale:
+        apply_anchored_edits(_RUN5_CONFIG_UTILS, _RUN5_S2_EDITS, "")
+    assert "matched 0 times" in str(stale.value)
+    applied = apply_anchored_edits(_RUN5_CONFIG_UTILS, _RUN5_S2_EDITS[1:], "")   # the real pairs, exact anchors, order kept
+    assert applied.count("@Deprecated") == 2 and "ConfigUtilsParser.parseCommaSeparatedUniqueNames(" in applied
+    assert find_whole_response_no_op(_RUN5_S2_EDITS) is False
+
+
+def test_misdirection_controls_after_run5():
+    """Negative controls: a real wrong-file edit is still redirected (also when it sits beside an inert pair);
+    an all-inert reply is a no-op and never a redirection; a matching inert pair beside a real edit applies;
+    overlapping edits are still refused."""
+    from kriya.repository.snapshot import FileIntegrityError
+    from kriya.workflow.edit_safety import apply_anchored_edits
+
+    others = {"ConfigUtilsParser.java": _RUN5_PARSER}
+    real_wrong = {"search": "public final class ConfigUtilsParser {", "replace": "public final class ConfigUtilsParser { // x"}
+    assert find_misdirected_edit_target([_RUN5_S2_EDITS[0], real_wrong], _RUN5_CONFIG_UTILS, others) == "ConfigUtilsParser.java"
+    assert find_misdirected_edit_target([real_wrong], _RUN5_CONFIG_UTILS, others) == "ConfigUtilsParser.java"
+    assert find_misdirected_edit_target([_RUN5_S2_EDITS[0]], _RUN5_CONFIG_UTILS, others) is None
+    assert find_whole_response_no_op([_RUN5_S2_EDITS[0]]) is True
+    inert_matching = {"search": "import java.util.Map;", "replace": "import java.util.Map;"}
+    mixed = apply_anchored_edits(_RUN5_CONFIG_UTILS, [inert_matching, _RUN5_S2_EDITS[2]], "")
+    assert "import java.util.Map;" in mixed and mixed.count("@Deprecated") == 1
+    overlapping = {"search": _RUN5_S2_EDITS[1]["search"].split("\n", 1)[0], "replace": "    // overlap"}
+    with pytest.raises(FileIntegrityError, match="overlap"):
+        apply_anchored_edits(_RUN5_CONFIG_UTILS, [_RUN5_S2_EDITS[1], overlapping], "")
 
 
 def test_find_whole_response_no_op_does_not_flag_a_real_change():
