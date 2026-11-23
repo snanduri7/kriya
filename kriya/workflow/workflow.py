@@ -649,7 +649,7 @@ def _stop_unverified_no_change(state: GenerationState) -> None:
 
 def _settle_no_change_proposal(
     state: GenerationState, structured_plan: Any, subtask_id: Optional[str], worktree_path: str, *,
-    reopened_owner: bool = False,
+    reopened_owner: bool = False, before_regression: bool = False,
 ) -> None:
     """ENFORCE-VERIFIED-NO-CHANGE-001: decide a unit's NO CHANGE proposal
     from the final attempt's deterministic evidence, after every normal gate
@@ -659,15 +659,28 @@ def _settle_no_change_proposal(
     an ordinary mutation of the files it did write with the proposed files
     verified unchanged (``partial``). Refused: a typed deterministic gate
     failure through the ordinary repair path - never success, and the
-    attempt's own writes are not applied either."""
+    attempt's own writes are not applied either.
+
+    ``before_regression`` (RUN5-NO-CHANGE-ORDERING-001): called before the
+    terminal regression, it acts only when the plan alone already decides
+    the refusal (``no_change_refusal_certain``) - the same refusal, without
+    the regression that cannot change it - and otherwise returns, leaving the
+    decision to the call after the regression. It only ever refuses, and never
+    for a reopened owner (its own ordering is unchanged)."""
     from kriya.workflow.milestone_completion import workspace_evidence_hash
     from kriya.workflow.verified_no_change import (
         VERIFIED_NO_CHANGE,
         VERIFIED_NO_CHANGE_REFUSED,
+        no_change_refusal_certain,
         unit_coverage_items,
         verify_no_change_unit,
     )
 
+    if before_regression and (reopened_owner or structured_plan is None or not subtask_id
+                              or not no_change_refusal_certain(structured_plan, subtask_id)):
+        # A reopened owner's identical regeneration keeps its order: the owner's gates and the regression run first
+        # (BACKEND-FINAL-CLOSURE-005); only a planned unit's NO CHANGE the plan alone refuses is decided early.
+        return
     attempt = state.attempt_number
     identical = sorted(set(state.no_change_proposal) & state.identical_rewrites)
     if reopened_owner and identical and not state.all_files_written:
@@ -733,9 +746,13 @@ def _settle_no_change_proposal(
         state.record_event(RunEvent(
             kind="unit.verified_no_change_refused", attempt=attempt, source="workflow",
             authority=EventAuthority.AUTHORITATIVE,
-            details={"subtask": subtask_id, "paths": list(state.no_change_proposal), "refusal": refusal},
+            details={"subtask": subtask_id, "paths": list(state.no_change_proposal), "refusal": refusal,
+                     "before_terminal_regression": before_regression},
         ))
         raise QualityGateFailure(failure)
+    if before_regression:
+        # Unreachable by no_change_refusal_certain's construction; never a verified completion before the regression ran.
+        raise RuntimeError("RUN5-NO-CHANGE-ORDERING-001: a NO CHANGE refusal decided by the plan was not refused")
     written = sorted(state.all_files_written)
     # NO-CHANGE-RUNTIME-PROOF-OWNER-001: a deferred binding proves nothing - its own kind and event, never "verified".
     deferred = binding["kind"] != VERIFIED_NO_CHANGE

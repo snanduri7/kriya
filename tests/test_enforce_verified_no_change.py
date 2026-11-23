@@ -22,6 +22,7 @@ gates are stubbed.
 import asyncio
 import json
 import subprocess
+import sys
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -135,6 +136,7 @@ def _run(tmp_path, *, criterion=TOOL_CRITERION, test_results=None, developer_ans
     def tests(*args, **kwargs):
         del args, kwargs
         test_calls.append(1)
+        _count_terminal_regression(seen)
         return results[min(len(test_calls), len(results)) - 1]
 
     events = []
@@ -505,7 +507,19 @@ def test_run6_s6_shape_a_refused_no_change_is_retried_within_the_unit_only_and_t
 UNCACHED_SERVICE = "def find_pet_types():\n    return ('cat', 'dog')\n"
 
 
-def _enforce(tmp_path, criterion):
+def _count_terminal_regression(seen):
+    """RUN5-NO-CHANGE-ORDERING-001: counts a test-gate call made from inside the terminal regression (``seen["regressions"]``)."""
+    if seen is None:
+        return
+    frame = sys._getframe(2)
+    while frame is not None:
+        if frame.f_code.co_name == "run_terminal_regression":
+            seen["regressions"] = seen.get("regressions", 0) + 1
+            return
+        frame = frame.f_back
+
+
+def _enforce(tmp_path, criterion, seen=None):
     """The live shape through the real WorkflowController enforce loop and
     the real workflow: s1 changes the service, s2 (planned against the
     controller) is answered NO CHANGE."""
@@ -563,7 +577,7 @@ def _enforce(tmp_path, criterion):
          patch.object(GenerationState, "record_event", new=record), \
          patch("kriya.tools.validate.PolymorphicValidator.run_compile_check",
                new=lambda *a, **k: {"success": True, "output": "ok"}), \
-         patch("kriya.tools.validate.PolymorphicValidator.run_tests", new=lambda *a, **k: TESTS_PASS), \
+         patch("kriya.tools.validate.PolymorphicValidator.run_tests", new=lambda *a, **k: _count_terminal_regression(seen) or TESTS_PASS), \
          patch("kriya.workflow.workflow_controller.parse_planner_structured_output", return_value=(object(), None)), \
          patch("kriya.workflow.workflow_controller.build_engineering_plan_from_planner_output",
                return_value=_plan(criterion)):
@@ -702,3 +716,78 @@ def test_the_cli_calls_delivered_files_written(capsys, res):
     _echo_needs_review(res)
     out = capsys.readouterr().out
     assert f"Files written to workspace: {SERVICE}" in out and "NOT applied" not in out
+
+
+# ------------------------------------------------------------ RUN5-NO-CHANGE-ORDERING-001: a refusal the plan decides costs no regression
+#
+# MEASURED (B1 run 5, unit s2, attempts at 06:25 and 06:33): the Developer proposed NO CHANGE for a unit whose only criterion is
+# method=judgment; each proposal ran the full terminal regression and was then refused VERIFIED_NO_CHANGE_REFUSED
+# (ACCEPTANCE_COVERAGE_INCOMPLETE) - a refusal no regression result could change. The same decision is now taken before it.
+
+def test_run5_shape_a_judgment_only_no_change_is_refused_before_any_terminal_regression(tmp_path):
+    seen = {}
+    workspace, _, events, result = _run(tmp_path, criterion=JUDGMENT_CRITERION, seen=seen)
+    _not_completed(workspace, result)
+    refusals = _refused(events)
+    assert refusals and all(refusal["before_terminal_regression"] is True for refusal in refusals)
+    assert {(r["refusal"]["code"], json.dumps(r["refusal"]["criteria"])) for r in refusals} == {("ACCEPTANCE_COVERAGE_INCOMPLETE", '{"ac1": "UNCOVERED"}')}
+    assert seen.get("regressions", 0) == 0, f"{seen.get('regressions')} terminal regression(s) ran for a refusal the plan decided"
+
+
+def test_a_unit_without_criteria_is_refused_before_any_terminal_regression(tmp_path):
+    seen = {}
+    workspace, _, events, result = _run(tmp_path, criterion=None, seen=seen)
+    _not_completed(workspace, result)
+    assert {r["refusal"]["code"] for r in _refused(events)} == {"ACCEPTANCE_COVERAGE_UNAVAILABLE"}
+    assert seen.get("regressions", 0) == 0
+
+
+def test_control_a_verifiable_no_change_still_runs_the_terminal_regression_before_its_one_verified_decision(tmp_path):
+    seen = {}
+    _, _, events, result = _run(tmp_path, seen=seen)
+    assert result["completion_kind"] == "VERIFIED_NO_CHANGE"
+    assert seen.get("regressions", 0) >= 1
+    assert len([e for e in events if e.kind == "unit.verified_no_change"]) == 1
+    assert not _refused(events)
+
+
+def test_control_a_tool_criterion_failing_only_in_the_regression_is_still_decided_after_it(tmp_path):
+    """The candidate gate's tests pass and the terminal regression fails: the regression ran and decided the attempt."""
+    seen = {}
+    failing = {"success": False, "output": "FAILED tests/test_other.py::test_x - AssertionError\n"
+                                           "=================== 1 failed, 9 passed in 0.10s ==================="}
+    workspace, _, events, result = _run(tmp_path, test_results=[TESTS_PASS, failing] * 20, seen=seen)
+    _not_completed(workspace, result)
+    assert seen.get("regressions", 0) >= 1
+    assert not any(r.get("before_terminal_regression") for r in _refused(events))
+
+
+def test_run5_shape_through_the_enforce_controller_runs_no_terminal_regression_for_the_refused_unit(tmp_path):
+    seen = {}
+    _, events, result = _enforce(tmp_path, JUDGMENT_CRITERION, seen=seen)
+    assert result.legacy_result["status"] != "success"
+    assert _refused(events) and all(r["before_terminal_regression"] is True for r in _refused(events))
+    assert seen.get("regressions", 0) <= 1, f"{seen.get('regressions')}: only s1's own terminal regression may run, none for s2's refusals"
+
+
+PASSING_EVIDENCE = [_outcome("compile", True, "ok"), _outcome("test", True, PYTEST_5), _outcome("regression_test", True, PYTEST_5)]
+
+
+@pytest.mark.parametrize("plan,certain", [
+    (_plan(JUDGMENT_CRITERION), True),                                                  # B1 run 5's s2
+    (_plan(None), True),                                                                # no criterion: never proof
+    (_plan(TOOL_CRITERION), False),                                                     # a gate decides it
+    (_plan_with_verifier(), False),                                                     # deferred to a later runtime verifier
+    (_plan_with_verifier(criteria=MIXED, unit_claims=("ac1", "ac2")), False),            # tool proven + runtime deferred
+    (_plan_with_verifier(verifier_claims=()), True),                                    # no later claimant
+    (_plan_with_verifier(verification=TEST_VERIFICATION), True),                         # a later verifier that runs no application
+    (_plan_with_verifier(verifier_role="implementation"), True),                         # a later implementation unit
+    (_plan_with_verifier(verifier_depends=("s1",)), True),                               # a runtime verifier not depending on this unit
+])
+def test_the_plan_decides_the_refusal_exactly_when_no_evidence_can_change_it(plan, certain):
+    from kriya.workflow.verified_no_change import no_change_refusal_certain
+    assert no_change_refusal_certain(plan, "s2") is certain
+    # The same authority, fed the best evidence a gate could produce: a certain refusal still refuses.
+    if certain:
+        binding, refusal = _verify(plan, PASSING_EVIDENCE)
+        assert binding is None and refusal is not None

@@ -138,6 +138,24 @@ def runtime_proof_owner(plan: EngineeringPlan, subtask_id: str, criterion_id: st
     return None
 
 
+def no_change_refusal_certain(plan: EngineeringPlan, subtask_id: str) -> bool:
+    """RUN5-NO-CHANGE-ORDERING-001: True when ``verify_no_change_unit`` refuses this unit's NO CHANGE whatever evidence the gates
+    still to run produce - decided from the plan alone, by that function's own rule: the unit has no acceptance criterion, or one
+    of its criteria has no tool this module maps to a gate (a judgment criterion: ``unit_coverage_items`` never gives it an item,
+    so it stays UNCOVERED) and no later runtime-proof owner to defer it to (``runtime_proof_owner``). B1 run 5: s2's only
+    criterion was method=judgment, and the refusal came after two full terminal regressions that could not change it."""
+    subtask = plan.subtask_by_id(subtask_id)
+    criteria = list(subtask.acceptance_criteria_ids) if subtask is not None else []
+    if not criteria:
+        return True
+    by_id = {criterion.id: criterion for criterion in plan.acceptance_criteria}
+    return any(
+        _TOOL_COVERAGE_KIND.get((by_id[criterion_id].tool_name if criterion_id in by_id else None) or "") is None
+        and not runtime_proof_owner(plan, subtask_id, criterion_id)
+        for criterion_id in criteria
+    )
+
+
 def verify_no_change_unit(
     plan: EngineeringPlan, subtask_id: str, result: Dict[str, Any],
 ) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:

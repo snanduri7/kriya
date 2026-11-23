@@ -1238,6 +1238,11 @@ def run_terminal_regression(ctx: StageContext, deps: StageDeps, run: Development
     completed_subtask_ids, obligation_ledger = ctx.completed_subtask_ids, ctx.obligation_ledger
     grounding_goal, authorized_semantic_regions = ctx.grounding_goal, ctx.authorized_semantic_regions
     attempt_ctx, worktree_path, baseline_suite_run = run.attempt_ctx, run.worktree_path, run.baseline_suite_run
+    if state.no_change_proposal:
+        # RUN5-NO-CHANGE-ORDERING-001: a NO CHANGE the plan alone already refuses (a judgment-only unit) is refused here, by the
+        # same decision, before a full regression that cannot change it; every other proposal is decided after the regression.
+        deps._settle_no_change_proposal(state, structured_plan, current_subtask_id, worktree_path,
+                                        reopened_owner=attempt_ctx.reopened_owner, before_regression=True)
     # If targeted gates passed, run the full regression suite against
     # the still-isolated candidate. The real application workspace is
     # deliberately untouched until this terminal gate passes.
