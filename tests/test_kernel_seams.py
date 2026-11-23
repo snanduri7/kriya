@@ -538,7 +538,7 @@ E12_LOADERS = {
                                                        "seal_run_contract")),
     "_load_contract_planning_constraints": ("kriya.workflow.workflow", ("documentation_referent_paths",
                                                                         "frozen_file_paths", "immutable_test_files")),
-    "_load_goal_facts": ("kriya.workflow.goal_facts", ("delegating_shim_targets", "goal_facts_block")),
+    "_load_goal_facts": ("kriya.workflow.goal_facts", ("delegating_shim_targets", "goal_facts_block", "required_new_java_types")),
     "_load_run_contract_baseline": ("kriya.workflow.workflow", ("run_contract_baseline",)),
     "_load_run_shadow_refused": ("kriya.skills.skill", ("RunShadowRefused",)),         # GIT-MIDRUN-COMMITS-S3-001
 }

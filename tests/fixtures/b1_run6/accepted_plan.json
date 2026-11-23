@@ -1,0 +1,199 @@
+{
+ "acceptance_criteria": [
+  {
+   "description": "New utility class is created with correct public static methods that replicate original behavior exactly",
+   "id": "ac1",
+   "method": "judgment",
+   "tool_name": null
+  },
+  {
+   "description": "Original ConfigUtils methods are marked @Deprecated and delegate to new utility class",
+   "id": "ac2",
+   "method": "judgment",
+   "tool_name": null
+  },
+  {
+   "description": "All existing callers have been migrated to use the new utility class directly",
+   "id": "ac3",
+   "method": "judgment",
+   "tool_name": null
+  }
+ ],
+ "extension_points": [],
+ "global_invariants": [
+  {
+   "id": "gi1",
+   "statement": "All changes must be confined to the maven-resolver-util module and must not modify any pom.xml files, existing tests, or unrelated files."
+  },
+  {
+   "id": "gi2",
+   "statement": "The new utility class must contain public static methods that exactly replicate the behavior of the original ConfigUtils methods for all inputs including null and blank strings."
+  },
+  {
+   "id": "gi3",
+   "statement": "The original ConfigUtils methods must remain with identical signatures and behavior but be marked as @Deprecated, delegating to the new class."
+  }
+ ],
+ "integration_relationships": [],
+ "kind": "refactor",
+ "plan_id": "20261123T115148-d1d972e1",
+ "refactor_baseline": "s3",
+ "subtasks": [
+  {
+   "acceptance_criteria_ids": [
+    "ac1"
+   ],
+   "depends_on": [],
+   "description": "Create a new public utility class in maven-resolver-util module containing the logic for parseCommaSeparatedNames and parseCommaSeparatedUniqueNames methods",
+   "execution_method": "model",
+   "execution_role": "implementation",
+   "id": "s1",
+   "ownership_justification": {},
+   "planned_files": [
+    {
+     "action": "modify",
+     "environment_requirements": [],
+     "path": "maven-resolver-util/src/main/java/org/eclipse/aether/util/ConfigUtils.java",
+     "preserved_references": [],
+     "reason": "",
+     "requires_capabilities": []
+    }
+   ],
+   "provides": [
+    "new_utility_class"
+   ],
+   "relevant_global_invariant_ids": [
+    "gi1",
+    "gi2"
+   ],
+   "requirement_ids": [],
+   "requires": [],
+   "tool_arguments": {},
+   "tool_name": null,
+   "verification": [
+    {
+     "description": "Compile the modified ConfigUtils.java to ensure no compilation errors",
+     "requires_runtime_execution": false,
+     "tool_name": "compile",
+     "type": "tool",
+     "verifier_kind": "compile"
+    }
+   ]
+  },
+  {
+   "acceptance_criteria_ids": [
+    "ac2"
+   ],
+   "depends_on": [
+    "s1"
+   ],
+   "description": "Update the ConfigUtils class to mark parseCommaSeparatedNames and parseCommaSeparatedUniqueNames as @Deprecated and delegate to the new utility class",
+   "execution_method": "model",
+   "execution_role": "implementation",
+   "id": "s2",
+   "ownership_justification": {},
+   "planned_files": [
+    {
+     "action": "modify",
+     "environment_requirements": [],
+     "path": "maven-resolver-util/src/main/java/org/eclipse/aether/util/ConfigUtils.java",
+     "preserved_references": [],
+     "reason": "",
+     "requires_capabilities": [
+      "new_utility_class"
+     ]
+    }
+   ],
+   "provides": [
+    "deprecated_methods_delegating"
+   ],
+   "relevant_global_invariant_ids": [
+    "gi1",
+    "gi3"
+   ],
+   "requirement_ids": [],
+   "requires": [
+    "new_utility_class"
+   ],
+   "tool_arguments": {},
+   "tool_name": null,
+   "verification": [
+    {
+     "description": "Compile the modified ConfigUtils.java to ensure no compilation errors after adding @Deprecated annotations and delegation",
+     "requires_runtime_execution": false,
+     "tool_name": "compile",
+     "type": "tool",
+     "verifier_kind": "compile"
+    }
+   ]
+  },
+  {
+   "acceptance_criteria_ids": [
+    "ac3"
+   ],
+   "depends_on": [
+    "s1",
+    "s2"
+   ],
+   "description": "Migrate all existing callers of the two ConfigUtils methods to directly call the new utility class instead",
+   "execution_method": "model",
+   "execution_role": "implementation",
+   "id": "s3",
+   "ownership_justification": {},
+   "planned_files": [
+    {
+     "action": "modify",
+     "environment_requirements": [],
+     "path": "maven-resolver-impl/src/main/java/org/eclipse/aether/internal/impl/Maven2RepositoryLayoutFactory.java",
+     "preserved_references": [],
+     "reason": "",
+     "requires_capabilities": [
+      "new_utility_class"
+     ]
+    },
+    {
+     "action": "modify",
+     "environment_requirements": [],
+     "path": "maven-resolver-impl/src/main/java/org/eclipse/aether/internal/impl/resolution/TrustedChecksumsArtifactResolverPostProcessor.java",
+     "preserved_references": [],
+     "reason": "",
+     "requires_capabilities": [
+      "new_utility_class"
+     ]
+    },
+    {
+     "action": "modify",
+     "environment_requirements": [],
+     "path": "maven-resolver-util/src/main/java/org/eclipse/aether/util/connector/transport/http/HttpTransporterUtils.java",
+     "preserved_references": [],
+     "reason": "",
+     "requires_capabilities": [
+      "new_utility_class"
+     ]
+    }
+   ],
+   "provides": [
+    "migrated_callers"
+   ],
+   "relevant_global_invariant_ids": [
+    "gi1"
+   ],
+   "requirement_ids": [],
+   "requires": [
+    "deprecated_methods_delegating",
+    "new_utility_class"
+   ],
+   "tool_arguments": {},
+   "tool_name": null,
+   "verification": [
+    {
+     "description": "Compile all modified files to ensure no compilation errors after migration of callers",
+     "requires_runtime_execution": false,
+     "tool_name": "compile",
+     "type": "tool",
+     "verifier_kind": "compile"
+    }
+   ]
+  }
+ ]
+}

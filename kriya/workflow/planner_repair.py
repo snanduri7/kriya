@@ -135,6 +135,7 @@ PLANNER_POLICY_REJECTION_CODES = frozenset({
     "PLAN_EDITS_IMMUTABLE_TEST",
     "PLAN_EDITS_FROZEN_FILE",  # OD-3 (BACKEND-FINAL-CLOSURE-005)
     "PLAN_TARGETS_DELEGATING_SHIM",  # PLAN-TARGET-GROUNDING-001 (BACKEND-READINESS-V2)
+    "PLAN_NEW_TYPE_FILE_UNPLANNED",  # PLAN-NEW-TYPE-FILE-001 (B1 run 6)
     "MISSING_GROUNDED_PRODUCTION_ARTIFACT", "MISWIRED_GROUNDED_DEPENDENCY_EDGE",
     "GROUNDED_SEMANTIC_PROVIDER_MISMATCH", "PLAN_TARGET_UNKNOWN",
     "PLANNED_EDIT_INFEASIBLE",  # PLAN-EDIT-FEASIBILITY-001 (BACKEND-READINESS-V2)
@@ -829,6 +830,13 @@ def build_structured_plan_repair_prompt(
             "setup() call) and the file it delegates to, where the goal's own package name is declared. Move the "
             "change to the delegate file the error names and remove the shim from every subtask's planned_files, "
             "unless the change genuinely belongs in the shim - then plan the delegate as well.\n"
+        )
+    if "PLAN_NEW_TYPE_FILE_UNPLANNED" in reason_codes:
+        targeted_correction += (
+            "- The goal asks for a new public top-level Java type, and Java declares a public top-level type in its own .java file. Add a planned "
+            "file with action 'create' for that new type's own file (under the source root the errors name) to the subtask that introduces the type; "
+            "a subtask that only modifies an existing file cannot add a second public top-level type to it. Use the type name the goal states; if it "
+            "states none, choose one and use the same name in every subtask that refers to it.\n"
         )
     if "PLAN_EDITS_FROZEN_FILE" in reason_codes:
         targeted_correction += (

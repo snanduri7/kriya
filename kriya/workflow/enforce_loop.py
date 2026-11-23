@@ -621,9 +621,15 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
         # PLAN-DOCUMENTATION-UNIT-VERIFICATION-001: documentation the sealed contract judges itself.
         documentation_paths = documentation_referent_paths(verification_contract)
         # PLAN-TARGET-GROUNDING-001 (c): manifests that only delegate to a file the goal's own package name occurs in.
-        delegating_shim_targets, goal_facts_block = deps.load_goal_facts()
+        delegating_shim_targets, goal_facts_block, required_new_java_types = deps.load_goal_facts()
 
         shim_targets = delegating_shim_targets(goal, workspace_path)
+        # PLAN-NEW-TYPE-FILE-001: the new public top-level Java types the operator's goal requires - the same kind of goal-derived planning constraint, passed to every
+        # authoritative validate_plan() of this run (admission, each repair round, each recovery revision); never a requirement claim.
+        new_types = required_new_java_types(goal, workspace_path)
+        if new_types:
+            deps.logger.info("WorkflowController enforce run %r: goal requires new public Java type(s): %s", run_id,
+                             "; ".join(f"{t.kind} {t.name or '(unnamed)'} under {t.source_root or 'a main source root'}" for t in new_types))
         baseline_report = None
         if verification_contract.authorities and verification_contract.refusal() is None and kernel_config is not None:
             from kriya.workflow.contract_baseline import BaselineAuthorityReport
@@ -1068,7 +1074,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                         obligation_ledger=obligation_ledger, revision=repair_attempts,
                         known_requirement_ids=requirement_set.ids,
                         immutable_test_files=immutable_tests, frozen_files=frozen_files, documentation_paths=documentation_paths,
-                        delegating_shims=shim_targets,
+                        delegating_shims=shim_targets, required_new_types=new_types,
                     )
                     errors.extend(validation.errors)
                     reason_codes.extend(validation.reason_codes)
@@ -2970,7 +2976,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                         stack_contract=deps.derive_stack_contract(goal),
                         known_requirement_ids=requirement_set.ids,
                         immutable_test_files=immutable_tests, frozen_files=frozen_files, documentation_paths=documentation_paths,
-                        delegating_shims=shim_targets,
+                        delegating_shims=shim_targets, required_new_types=new_types,
                     )
                     if prerequisite_validation.valid:
                         prior_hash = current_plan_hash
@@ -3111,7 +3117,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                             runtime_verification_required=deps.goal_requires_runtime_behavior(goal),
                             stack_contract=deps.derive_stack_contract(goal),
                             immutable_test_files=immutable_tests, frozen_files=frozen_files, documentation_paths=documentation_paths,
-                        delegating_shims=shim_targets,
+                        delegating_shims=shim_targets, required_new_types=new_types,
                         )
                         if obligation_ledger:
                             obligation_ledger.record(deps.ObligationRecord(
@@ -3321,7 +3327,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                     # The same sealed planning inputs every other validation of this run uses (independent
                     # review of the repair, finding 2): a revision must not refuse what admission accepted.
                     immutable_test_files=immutable_tests, frozen_files=frozen_files, documentation_paths=documentation_paths,
-                        delegating_shims=shim_targets,
+                        delegating_shims=shim_targets, required_new_types=new_types,
                 )
                 if revision_validation.valid:
                     prior_hash = current_plan_hash

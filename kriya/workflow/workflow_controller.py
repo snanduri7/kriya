@@ -646,8 +646,8 @@ def _load_contract_planning_constraints() -> Any:
 def _load_goal_facts() -> Any:
     # E12: the enforce loop's function-local import of kriya.workflow.goal_facts (all-import cycle), done when the
     # body reaches it, exactly as before
-    from kriya.workflow.goal_facts import delegating_shim_targets, goal_facts_block
-    return delegating_shim_targets, goal_facts_block
+    from kriya.workflow.goal_facts import delegating_shim_targets, goal_facts_block, required_new_java_types
+    return delegating_shim_targets, goal_facts_block, required_new_java_types
 
 
 def _load_run_contract() -> Any:

@@ -560,6 +560,7 @@ async def validate_plan(
     immutable_test_files: Optional[Iterable[str]] = None,
     frozen_files: Optional[Iterable[str]] = None,
     delegating_shims: Optional[Mapping[str, str]] = None,
+    required_new_types: Optional[Sequence[Any]] = None,
     documentation_paths: Optional[Iterable[str]] = None,
     obligation_ledger: Optional[ObligationLedger] = None,
     revision: object = None,
@@ -735,6 +736,24 @@ async def validate_plan(
                 f"in {delegates!r}, which no subtask plans - plan the change in {delegates!r} and keep the shim out of "
                 "planned_files")
             reason_codes.append("PLAN_TARGETS_DELEGATING_SHIM")
+
+    # PLAN-NEW-TYPE-FILE-001 (B1 run 6): the operator's goal requires a new public top-level Java type, and Java places one in its own file - a plan that creates no such
+    # file cannot satisfy its own goal (run 6: "Create a new public utility class" planned as `modify ConfigUtils.java`, accepted, then 20 minutes of a Developer unable
+    # to create the class). The obligation comes from the goal (goal_facts.required_new_java_types), never from this plan's prose; refused here, before any Developer runs.
+    if required_new_types:
+        from kriya.workflow.goal_facts import new_type_plan_errors
+
+        unmet = new_type_plan_errors(
+            [(st.id, pf.path, pf.action.value, st.execution_role.value) for st in plan.subtasks for pf in st.planned_files], list(required_new_types))
+        for need in unmet:
+            where = f"under {need.source_root}" if need.source_root else "under a main source root (.../src/main/java/)"
+            named = f"named {need.name} (file {need.name}.java)" if need.name else "(the goal names no type: choose its name and use it consistently)"
+            errors.append(
+                f"the goal requires a new public top-level Java {need.kind} ({need.statement!r}), {named}; Java declares a public top-level type in its own "
+                f"file, and no implementation subtask plans action 'create' for a new .java file {where} - add that create to the planned_files of the subtask "
+                "that introduces the type")
+        if unmet:
+            reason_codes.append("PLAN_NEW_TYPE_FILE_UNPLANNED")
 
     # Repair Guidance audit (2026-09-07, before P7): these three structural
     # checks had NO reason code at all - not merely unwired, genuinely

@@ -6,8 +6,11 @@ names is declared; jsoup (T2) - the goal says ``Element.absUrl`` and only Elemen
 are small synthetic repositories with those shapes; nothing is keyed to a task, repository or file name.
 """
 import asyncio
+import copy
+import json
 import subprocess
 import textwrap
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -443,3 +446,117 @@ def test_the_enforce_planner_request_carries_the_callers_and_planning_authority_
     assert "4 written call site(s) in 3 file(s) - 3 production, 1 test" in request and "COMPLETE for the indexed members" in request
     assert validate.call_args.kwargs["delegating_shims"] == {}                                           # validation receives what it always did: callers are not a plan rule
     assert not [key for key in validate.call_args.kwargs if "caller" in key.lower()]
+
+
+# --- PLAN-NEW-TYPE-FILE-001 (B1 run 6, 2026-11-23): the exact recorded goal and accepted plan (tests/fixtures/b1_run6/, copied from the run's planning diagnostics) -----
+RUN6_DIR = Path(__file__).parent / "fixtures" / "b1_run6"
+RUN6_GOAL = (RUN6_DIR / "goal.md").read_text()
+RUN6_PLAN = json.loads((RUN6_DIR / "accepted_plan.json").read_text())
+RUN6_UTIL_ROOT = "maven-resolver-util/src/main/java/"
+RUN6_NEW_FILE = RUN6_UTIL_ROOT + "org/eclipse/aether/util/ConfigUtilsParser.java"
+
+
+def _run6_workspace(tmp_path):
+    """The repository facts admission read: the two modules' build files and every path the plan modifies."""
+    files = {"pom.xml": "<project/>\n", "maven-resolver-util/pom.xml": "<project/>\n", "maven-resolver-impl/pom.xml": "<project/>\n"}
+    files.update({pf["path"]: "class X {}\n" for st in RUN6_PLAN["subtasks"] for pf in st["planned_files"]})
+    return _write(tmp_path / "ws", files)
+
+
+def _with_create(path, subtask=0):
+    plan = copy.deepcopy(RUN6_PLAN)
+    plan["subtasks"][subtask]["planned_files"].insert(0, {"path": path, "action": "create", "reason": "the new type's own file"})
+    return plan
+
+
+def _admission(ws, plan, required):
+    """validate_plan with the goal-derived arguments enforce admission passes (enforce_loop.py: require_model_planned_files, require_semantic_contracts,
+    stack_contract, known_requirement_ids)."""
+    from kriya.workflow.requirement_contract import requirement_set_for
+    from kriya.workflow.static_checks import derive_stack_contract
+
+    return asyncio.run(validate_plan(
+        EngineeringPlan.model_validate(plan), workspace_path=str(ws), require_model_planned_files=True, require_semantic_contracts=True,
+        stack_contract=derive_stack_contract(RUN6_GOAL), known_requirement_ids=requirement_set_for(RUN6_GOAL, None).ids, required_new_types=required))
+
+
+def test_run6_goal_requires_one_unnamed_new_public_class_in_its_one_existing_module(tmp_path):
+    """'In the maven-resolver-util module' binds the source root; 'in the same module' names no directory and adds nothing; the goal names no type."""
+    ws = _run6_workspace(tmp_path)
+    assert goal_facts.required_new_java_types(RUN6_GOAL, str(ws)) == [goal_facts.RequiredNewType(
+        kind="class", name=None, source_root=RUN6_UTIL_ROOT, statement="new public utility class")]
+
+
+def test_run6_accepted_plan_is_refused_at_admission_and_a_plan_that_creates_the_type_passes(tmp_path):
+    """FIRST RED at f2b408a: run 6 logged 'Plan validation: PASSED' for this plan; s1 'Create a new public utility class' planned only `modify ConfigUtils.java`."""
+    ws = _run6_workspace(tmp_path)
+    required = goal_facts.required_new_java_types(RUN6_GOAL, str(ws))
+    assert _admission(ws, RUN6_PLAN, []).valid is True                     # without the obligation: exactly what run 6 measured
+    refused = _admission(ws, RUN6_PLAN, required)
+    assert refused.valid is False and refused.reason_codes == ["PLAN_NEW_TYPE_FILE_UNPLANNED"]
+    assert "action 'create'" in refused.errors[-1] and RUN6_UTIL_ROOT in refused.errors[-1]
+    assert _admission(ws, _with_create(RUN6_NEW_FILE), required).valid is True
+    # a new file outside the goal's module, or in a test root, is not the type's file
+    for elsewhere in ("maven-resolver-impl/src/main/java/org/eclipse/aether/internal/impl/ConfigUtilsParser.java",
+                      "maven-resolver-util/src/test/java/org/eclipse/aether/util/ConfigUtilsParser.java"):
+        assert _admission(ws, _with_create(elsewhere), required).reason_codes == ["PLAN_NEW_TYPE_FILE_UNPLANNED"], elsewhere
+    from kriya.workflow.planner_repair import PLANNER_POLICY_REJECTION_CODES, build_structured_plan_repair_prompt
+
+    assert "PLAN_NEW_TYPE_FILE_UNPLANNED" in PLANNER_POLICY_REJECTION_CODES
+    assert "own .java file" in build_structured_plan_repair_prompt("g", "{}", ["e"], ["PLAN_NEW_TYPE_FILE_UNPLANNED"], 1)
+
+
+def test_a_revision_after_the_unit_created_the_type_still_passes(tmp_path):
+    """Recovery revalidations (enforce_loop) run on the sandbox, where the unit already wrote the new file, with the admitted plan's own actions
+    (canonicalize_planned_file_actions runs only at admission): the create still satisfies the obligation and validate_plan never refuses a create of a path
+    that now exists."""
+    ws = _run6_workspace(tmp_path)
+    required = goal_facts.required_new_java_types(RUN6_GOAL, str(ws))
+    _write(ws, {RUN6_NEW_FILE: "public class ConfigUtilsParser {}\n"})
+    from kriya.workflow.requirement_contract import requirement_set_for
+    from kriya.workflow.static_checks import derive_stack_contract
+
+    revised = asyncio.run(validate_plan(
+        EngineeringPlan.model_validate(_with_create(RUN6_NEW_FILE)), workspace_path=str(ws), resuming_own_established_progress=True,
+        require_model_planned_files=True, require_semantic_contracts=True, stack_contract=derive_stack_contract(RUN6_GOAL),
+        known_requirement_ids=requirement_set_for(RUN6_GOAL, None).ids, required_new_types=required))
+    assert revised.valid is True, revised.errors
+
+
+def test_a_named_type_is_satisfied_only_by_a_file_of_that_name(tmp_path):
+    ws = _run6_workspace(tmp_path)
+    goal = "In the maven-resolver-util module, add a new public class named `CommaSplitter` that splits comma-separated names."
+    [need] = goal_facts.required_new_java_types(goal, str(ws))
+    assert (need.name, need.source_root) == ("CommaSplitter", RUN6_UTIL_ROOT)
+    named_file = RUN6_UTIL_ROOT + "org/eclipse/aether/util/CommaSplitter.java"
+    assert goal_facts.new_type_plan_errors([("s1", RUN6_NEW_FILE, "create", "implementation")], [need]) == [need]   # an unrelated new file
+    assert goal_facts.new_type_plan_errors([("s1", named_file, "create", "implementation")], [need]) == []
+    assert goal_facts.new_type_plan_errors([("s1", named_file, "create", "verification")], [need]) == [need]       # never a verification unit's
+    assert goal_facts.new_type_plan_errors([("s1", named_file, "modify", "implementation")], [need]) == [need]
+    # a rerun on a workspace that already holds the named type's file owes no second create; an unnamed type cannot be identified and keeps its obligation
+    _write(ws, {named_file: "public class CommaSplitter {}\n"})
+    assert goal_facts.required_new_java_types(goal, str(ws)) == []
+    assert len(goal_facts.required_new_java_types(RUN6_GOAL, str(_write(ws, {RUN6_NEW_FILE: "public class ConfigUtilsParser {}\n"})))) == 1
+
+
+@pytest.mark.parametrize("goal", [
+    "In the maven-resolver-util module, add a new public method parseNames to ConfigUtils.",
+    "In the maven-resolver-util module, add a new public static nested class Builder to ConfigUtils.",
+    "In the maven-resolver-util module, add a new public class Builder nested inside ConfigUtils.",
+    "In the maven-resolver-util module, add a new public test class for ConfigUtils.",
+    "Refactor ConfigUtils in the maven-resolver-util module without changing its public API.",
+])
+def test_a_goal_without_a_certain_new_top_level_type_adds_no_obligation(tmp_path, goal):
+    assert goal_facts.required_new_java_types(goal, str(_run6_workspace(tmp_path))) == []
+
+
+def test_a_workspace_without_a_java_main_source_root_adds_no_obligation(tmp_path):
+    ws = _write(tmp_path / "py", PY_PATHS)
+    assert goal_facts.required_new_java_types("Move the parsing helpers into a new public class.", str(ws)) == []
+
+
+def test_an_unverified_module_name_leaves_any_main_source_root_acceptable(tmp_path):
+    ws = _run6_workspace(tmp_path)
+    [need] = goal_facts.required_new_java_types("In the resolver-core module, move the parser into a new public class.", str(ws))
+    assert need.source_root is None
+    assert goal_facts.new_type_plan_errors([("s1", RUN6_NEW_FILE, "create", "implementation")], [need]) == []

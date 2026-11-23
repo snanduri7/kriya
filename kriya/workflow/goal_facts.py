@@ -455,3 +455,118 @@ def shim_plan_errors(plan_files: List[Tuple[str, str, str]], shims: Dict[str, st
     planned = {path for _sid, path, _action in plan_files}
     return [f"{sid}:{path}" for sid, path, action in plan_files
             if action == "modify" and path in shims and shims[path] not in planned]
+
+
+# --- PLAN-NEW-TYPE-FILE-001 (B1 run 6, 2026-11-23, MEASURED) -----------------------------------------------------------------------------------------------------------
+# The operator's goal said "move the logic ... into a new public utility class in the same module"; both Planner drafts planned only `modify ConfigUtils.java` for the
+# unit whose own description was "Create a new public utility class", validation passed, and the Developer - allowed to touch only ConfigUtils.java - put a second public
+# class into it (javac: "class CommaSeparatedUtils is public, should be declared in a file named CommaSeparatedUtils.java"). Java places a PUBLIC top-level type in its own
+# file, so such a goal is executable only by a plan that CREATES a new .java file in a main source root. The obligation is read from the operator's goal alone (never from
+# Planner prose, `provides` names or javac text), by one anchored phrase, and only where the repository is a Java source layout; anything it cannot read with certainty
+# (a nested/inner/static/test type, an unverified module, no `src/main/java`) yields NO obligation - a missed obligation leaves the earlier behaviour, a wrong one would
+# refuse a valid plan. A type name binds only when the goal states it explicitly ("named X", "called X", or a `code span`); a name is never invented. The obligation is a
+# planning constraint for ``validate_plan`` (PLAN_NEW_TYPE_FILE_UNPLANNED), never a requirement claim: the sealed contract and its closers are untouched.
+# The phrase is case-insensitive; a stated name is a Java type name (an upper-case first letter), so "named after ..." binds nothing.
+_NEW_PUBLIC_TYPE_RE = re.compile(
+    r"\b(?i:new\s+public\s+(?:(?:final|abstract|utility|helper)\s+)*(?P<kind>class|interface|enum|record))\b"
+    r"(?:\s+(?i:named|called)\s+`?(?P<named>[A-Z][\w$]*)`?|\s+`(?P<span>[A-Z][\w$]*)`)?")
+# Words that, between the match and the end of its clause, make the type a member of another type (no file of its own) or otherwise uncertain.
+_NOT_TOP_LEVEL_RE = re.compile(r"\b(?:nested|inner|inside|within|member)\b", re.IGNORECASE)
+_CLAUSE_END_RE = re.compile(r"[,.;:\n]")
+_GOAL_MODULE_RE = re.compile(r"\bin\s+the\s+`?(?P<module>[A-Za-z0-9][\w.-]*)`?\s+module\b", re.IGNORECASE)
+_JAVA_MAIN_ROOT = "src/main/java"
+_JAVA_BUILD_FILES = ("pom.xml", "build.gradle", "build.gradle.kts")
+
+
+@dataclass(frozen=True)
+class RequiredNewType:
+    """One new public top-level Java type the operator's goal requires - a NECESSARY planning condition (a plan that creates no file for it cannot satisfy the goal),
+    never a proof that a plan satisfies the goal. ``source_root`` is the repository-relative main source root the type's file must be created
+    under (``<module>/src/main/java/``) when the goal names one existing module, else None: any ``.../src/main/java/`` root. ``name`` only when the goal states it."""
+    kind: str
+    name: Optional[str]
+    source_root: Optional[str]
+    statement: str
+
+
+def _java_module_root(workspace_path: str, module: str) -> Optional[str]:
+    """``<module>/src/main/java/`` when ``module`` is a directory of the workspace with a Java build file and that source root, else None."""
+    if module in (".", "..") or "/" in module or "\\" in module:
+        return None
+    directory = os.path.join(workspace_path, module)
+    if not os.path.isdir(os.path.join(directory, *_JAVA_MAIN_ROOT.split("/"))):
+        return None
+    if not any(os.path.isfile(os.path.join(directory, name)) for name in _JAVA_BUILD_FILES):
+        return None
+    return f"{module}/{_JAVA_MAIN_ROOT}/"
+
+
+def _has_java_main_root(workspace_path: str) -> bool:
+    """A Java main source root at the workspace root or one directory below it (a Maven/Gradle module)."""
+    if os.path.isdir(os.path.join(workspace_path, *_JAVA_MAIN_ROOT.split("/"))):
+        return True
+    try:
+        entries = sorted(os.listdir(workspace_path))
+    except OSError:
+        return False
+    return any(entry not in _WALK_SKIP and os.path.isdir(os.path.join(workspace_path, entry, *_JAVA_MAIN_ROOT.split("/"))) for entry in entries)
+
+
+def required_new_java_types(goal: str, workspace_path: str) -> List[RequiredNewType]:
+    """The new public top-level Java types the operator's goal requires (see the PLAN-NEW-TYPE-FILE-001 note above). Empty when the goal states none with certainty or
+    the workspace has no Java main source root."""
+    text = goal or ""
+    matches = []
+    for match in _NEW_PUBLIC_TYPE_RE.finditer(text):
+        clause_end = _CLAUSE_END_RE.search(text, match.end())
+        tail = text[match.end():clause_end.start() if clause_end else len(text)]
+        if _NOT_TOP_LEVEL_RE.search(tail):
+            continue
+        matches.append(match)
+    if not matches or not _has_java_main_root(workspace_path):
+        return []
+    modules = {root for root in (_java_module_root(workspace_path, m.group("module")) for m in _GOAL_MODULE_RE.finditer(text)) if root}
+    source_root = next(iter(modules)) if len(modules) == 1 else None    # two named modules: which one holds the type is not established
+    required = [RequiredNewType(kind=m.group("kind").lower(), name=m.group("named") or m.group("span"), source_root=source_root, statement=m.group(0))
+                for m in matches]
+    # A rerun on a workspace that already holds the NAMED type's file (an earlier run delivered it) owes no second create: the type is identified exactly by its
+    # file name under the required root. An UNNAMED type cannot be identified in an existing tree, so its obligation stands (fail-closed: the operator restates the goal).
+    return [need for need in required if not (need.name and _type_file_exists(workspace_path, need.source_root, need.name))]
+
+
+def _type_file_exists(workspace_path: str, source_root: Optional[str], name: str) -> bool:
+    """Whether ``<name>.java`` exists under ``source_root`` (else under any main source root at the workspace root or one directory below)."""
+    roots = [source_root] if source_root else [_JAVA_MAIN_ROOT + "/"] + [
+        f"{entry}/{_JAVA_MAIN_ROOT}/" for entry in sorted(os.listdir(workspace_path)) if entry not in _WALK_SKIP]
+    target = f"{name}.java"
+    for root in roots:
+        top = os.path.join(workspace_path, *root.strip("/").split("/"))
+        if not os.path.isdir(top):
+            continue
+        for _directory, subdirectories, files in os.walk(top):
+            subdirectories[:] = [d for d in subdirectories if d not in _WALK_SKIP]
+            if target in files:
+                return True
+    return False
+
+
+def new_type_plan_errors(plan_files: List[Tuple[str, str, str, str]], required: List[RequiredNewType]) -> List[RequiredNewType]:
+    """Pure helper for ``validate_plan``: ``plan_files`` is [(subtask id, path, action, execution role)]. The required types no planned file can hold: a ``create`` of a
+    ``.java`` file by a non-verification unit under the required source root (any main source root when none is established), named ``<name>.java`` when the goal names
+    the type. Named obligations are matched first; each planned file satisfies at most one obligation."""
+    candidates = [path for _sid, path, action, role in plan_files
+                  if action == "create" and path.endswith(".java") and role != "verification" and f"/{_JAVA_MAIN_ROOT}/" in f"/{path}"]
+
+    def fits(path: str, need: RequiredNewType) -> bool:
+        if need.source_root is not None and not path.startswith(need.source_root):
+            return False
+        return need.name is None or os.path.basename(path) == f"{need.name}.java"
+
+    unmet: List[RequiredNewType] = []
+    for need in sorted(required, key=lambda item: item.name is None):
+        chosen = next((path for path in candidates if fits(path, need)), None)
+        if chosen is None:
+            unmet.append(need)
+        else:
+            candidates.remove(chosen)
+    return unmet
