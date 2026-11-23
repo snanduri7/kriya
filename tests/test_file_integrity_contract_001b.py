@@ -113,6 +113,13 @@ CANDIDATE_BYTE_SOURCES = {
     "list(deduped.values())": "de-duplication of the entries above (no new bytes)",
     "{'filepath': expected_path, 'content': cumulative_content, '_kriya_carried_forward_content': True}":
         "carried forward: Kriya's own earlier candidate state of a Developer-written file",
+    # S1-SIBLING-REUSE-001 (09ede33; classified late 2026-11-23 - this audit was not in that commit's focused gate): a planned, still absent
+    # file's content the Developer returned in the IMMEDIATELY previous attempt of the same run. It was retained only after it passed the
+    # operation-contract check there (candidate_transaction: last_candidate_contents / candidate_contents_cleared_at), and that attempt was
+    # refused before any write for another file (pre_write_refused_attempt). It is NOT carried-forward content: no authority exemption,
+    # it passes the ordinary operation contract again. A stale approval or an older refusal is never reused.
+    "{'filepath': expected_path, 'content': cleared_content}":
+        "sibling reuse: the Developer's own content approved by the operation contract in the attempt just refused before any write; re-checked, never exempt",
 }
 
 
