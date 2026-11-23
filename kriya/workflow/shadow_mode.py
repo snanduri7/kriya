@@ -432,5 +432,8 @@ class ShadowMode:
         return write_outcome_trace(
             trace_db, run_id=f"{run_id}.enforce", goal=goal, status=status,
             llm=getattr(getattr(engine, "developer", None), "llm", None), source=source, started_at=started_at,
-            failure_category=failure_category, events=events, files=result.get("files") or (),
+            failure_category=failure_category, events=events,
+            # RUN5-RESULT-FILES-TRUTH-001: the row's files_modified is what the terminal commit delivered (the enforce result's
+            # ``delivered_files``), never the candidate's ``files``; a result without it (every pre-execution stop) delivered nothing.
+            files=result.get("delivered_files") or (),
         )

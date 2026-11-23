@@ -41,6 +41,7 @@ class ProjectMemoryService:
         started_at = request.get("started_at")
         entry = project_memory.observe_run(
             workspace, run_id=run_id, success=project_memory.result_is_verified_success(result), passed_gates=project_memory.passed_gate_types(result),
-            written_files=[str(f) for f in result.get("files") or []], reused=[str(i) for i in request.get("reused") or []],
+            written_files=[str(f) for f in (result["delivered_files"] if "delivered_files" in result else result.get("files")) or []],  # RUN5-RESULT-FILES-TRUTH-001
+            reused=[str(i) for i in request.get("reused") or []],
             evidence_run_id=project_memory.control_run_id_since(workspace, started_at) if isinstance(started_at, str) else None)
         return {"recorded": True, "reason": None, "entry": entry.to_dict()}

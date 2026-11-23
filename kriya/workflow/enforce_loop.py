@@ -5177,7 +5177,10 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
             "quality_gates_passed": all_completed,
             "run_id": run_id,
             "subtask_results": [r.to_dict() for r in subtask_results],
+            # The files the run's units established in its candidate - provisional until the terminal commit; never by itself a
+            # statement that the workspace holds them (``delivered_files`` is).
             "files": sorted(established_file_context.keys()),
+            "delivered_files": _delivered_files(workspace_commit_completed, workspace_commit_evidence),
             "plan_repair_attempts": repair_attempts,
         }
         # PRD-031A: the static-analysis outcome (ACCEPTED_RISK is never PASS).
@@ -5584,6 +5587,18 @@ def enforce_unit_gates_accepted(result: Mapping[str, Any]) -> bool:
     (``advisory_review_refusal``). It never replaces the checks each site adds (declared verification, write scope,
     byte change, no-progress). The direct path does not use it: there the final review stays authoritative."""
     return bool(result.get("quality_gates_passed")) or advisory_review_refusal(result) is not None
+
+
+def _delivered_files(commit_completed: bool, commit_evidence: Optional[Mapping[str, Any]]) -> List[str]:
+    """RUN5-RESULT-FILES-TRUTH-001: the files an enforce run delivered to the workspace, solely by its terminal commit's own record:
+    the operations of a COMMITTED transaction whose target's recorded byte state (existence, sha256, mode) changed. A candidate that was
+    discarded, refused or left UNCERTAIN delivered no file (B1 run 5: s1's file was established in the sandbox, the run stopped at s2
+    and reported it as written); a planned path the batch rewrote byte-identically (a unit's verified NO CHANGE) delivered nothing;
+    and a commit without transaction evidence proves no delivery, so it claims none (fail closed)."""
+    if not commit_completed:
+        return []
+    return sorted({str(operation["target_path"]) for operation in (commit_evidence or {}).get("operations") or ()
+                   if operation.get("before") != operation.get("after")})
 
 
 def committed_files(result: Mapping[str, Any]) -> List[str]:

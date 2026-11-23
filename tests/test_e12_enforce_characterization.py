@@ -304,9 +304,10 @@ def test_a_sealed_contract_with_dispositions_writes_the_dispositioned_event():
 
 
 def test_the_trace_row_records_the_result_files():
-    """TR15 (the files not recorded)."""
+    """TR15 (the files not recorded). RUN5-RESULT-FILES-TRUTH-001: the files the terminal commit delivered, not the candidate's."""
     cfg = strict_config()
-    _traced(cfg)._write_enforce_trace("r7", "goal", {"status": "success", "files": ["b.py", "a.py"]}, 0.0)
+    _traced(cfg)._write_enforce_trace(
+        "r7", "goal", {"status": "success", "files": ["b.py", "a.py", "c.py"], "delivered_files": ["b.py", "a.py"]}, 0.0)
     *_, files = _row(cfg)
     assert files == "a.py,b.py"
 

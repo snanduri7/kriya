@@ -2713,6 +2713,7 @@
     "accepted_risk",
     "accepted_risks",
     "contract_registry",
+    "delivered_files",
     "failure_category",
     "files",
     "last_subtask_result",
@@ -2733,6 +2734,7 @@
     "accepted_risk": false,
     "accepted_risks": [],
     "contract_registry": null,
+    "delivered_files": [],
     "failure_category": "failed",
     "files": [
      "shop/service.py"

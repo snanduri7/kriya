@@ -1791,6 +1791,7 @@
     "commit_evidence",
     "commit_result",
     "contract_registry",
+    "delivered_files",
     "error",
     "files",
     "last_subtask_result",
@@ -1852,6 +1853,9 @@
     },
     "commit_result": "COMMITTED",
     "contract_registry": null,
+    "delivered_files": [
+     "shop/service.py"
+    ],
     "error": {
      "chars": 158,
      "text": "sha256:4f9e4a0f24f5d2c0"

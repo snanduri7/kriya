@@ -621,3 +621,84 @@ def test_a_later_attempt_never_inherits_an_earlier_no_change_completion(tmp_path
     except Exception:  # noqa: BLE001 - the attempt stops at the control-path guard; only the reset matters
         pass
     assert state.completion_kind is None and state.no_change_proposal == []
+
+
+# ------------------------------------------------------------ RUN5-RESULT-FILES-TRUTH-001: a result names only what the workspace received
+#
+# MEASURED (B1 run 5, enforce 20261122T055313-301c67d0): s1's ConfigUtilsParser.java was established in the run's sandbox, the run stopped
+# for review at s2 before any terminal commit and discarded its candidate - the workspace stayed at its base (independent oracle
+# NO_CANDIDATE) - yet the CLI printed "Files written to workspace: ...ConfigUtilsParser.java" and the `.enforce` trace row recorded it as
+# modified. The result's `files` is the run's candidate; `delivered_files` is what its terminal commit wrote.
+
+def _enforce_trace_files():
+    import sqlite3
+
+    from kriya.core.state_paths import trace_db_path
+    with sqlite3.connect(trace_db_path(AppConfig())) as conn:
+        rows = conn.execute("select files_modified from runs where run_id like '%.enforce'").fetchall()
+    assert len(rows) == 1, rows
+    return rows[0][0]
+
+
+def test_run5_shape_a_run_stopped_before_its_terminal_commit_delivered_nothing(tmp_path):
+    workspace, _, result = _enforce(tmp_path, JUDGMENT_CRITERION)
+    legacy = result.legacy_result
+    assert legacy["status"] != "success"
+    assert legacy["files"] == [SERVICE], "the candidate s1 established (the scenario)"
+    assert legacy["delivered_files"] == []
+    assert (workspace / SERVICE).read_text() == UNCACHED_SERVICE and (workspace / CONTROLLER).read_text() == CONTROLLER_SRC
+    assert not _enforce_trace_files(), "the trace row names no file the run did not deliver"
+
+
+def test_a_committed_run_delivers_exactly_what_its_terminal_commit_wrote(tmp_path):
+    workspace, _, result = _enforce(tmp_path, TOOL_CRITERION)
+    legacy = result.legacy_result
+    assert legacy["status"] == "success"
+    assert legacy["delivered_files"] == [SERVICE] and (workspace / SERVICE).read_text() == SERVICE_SRC
+    operations = {operation["target_path"]: operation for operation in legacy["commit_evidence"]["operations"]}
+    assert operations[CONTROLLER]["before"] == operations[CONTROLLER]["after"], \
+        "the batch rewrote s2's verified-unchanged planned file byte-identically: written, not delivered"
+    assert _enforce_trace_files() == SERVICE
+
+
+_OLD = {"exists": True, "sha256": "0" * 64, "mode": 0o644}
+_NEW = {"exists": True, "sha256": "1" * 64, "mode": 0o644}
+_ABSENT = {"exists": False, "sha256": None, "mode": None}
+
+
+def _op(path, before, after):
+    return {"target_path": path, "before": before, "after": after}
+
+
+@pytest.mark.parametrize("completed,evidence,expected", [
+    (False, None, []),                                                                 # discarded, refused, UNCHANGED or UNCERTAIN
+    (False, {"operations": [_op("a.py", _OLD, _NEW)]}, []),                           # an unfinished transaction proves nothing
+    (True, {"operations": [_op("b.py", _OLD, _NEW), _op("a.py", _ABSENT, _NEW)]}, ["a.py", "b.py"]),   # modified and created
+    (True, {"operations": [_op("d.py", _OLD, _ABSENT)]}, ["d.py"]),                    # deleted
+    (True, {"operations": [_op("m.py", _OLD, {**_OLD, "mode": 0o755})]}, ["m.py"]),   # a mode change is a delivered change
+    (True, {"operations": [_op("a.py", _OLD, _NEW), _op("s.py", _OLD, dict(_OLD))]}, ["a.py"]),   # byte-identical rewrite: not delivered
+    (True, {"operations": []}, []),                                                    # a commit that had nothing to write
+    (True, None, []),                                                                  # no transaction evidence: no delivery claimed
+])
+def test_delivered_files_follow_the_terminal_commit(completed, evidence, expected):
+    from kriya.workflow.enforce_loop import _delivered_files
+    assert _delivered_files(completed, evidence) == expected
+
+
+def test_the_cli_never_calls_a_discarded_candidate_written(capsys):
+    from kriya.cli import _echo_needs_review
+    _echo_needs_review({"status": "needs_review", "quality_gates_passed": False, "files": [SERVICE], "delivered_files": []})
+    out = capsys.readouterr().out
+    assert "Files written to workspace" not in out
+    assert f"Candidate files NOT applied to workspace (the run stopped before its terminal commit): {SERVICE}" in out
+
+
+@pytest.mark.parametrize("res", [
+    {"status": "needs_review", "quality_gates_passed": False, "files": [SERVICE], "delivered_files": [SERVICE]},   # enforce, delivered
+    {"status": "needs_review", "quality_gates_passed": False, "files": [SERVICE]},                                 # direct (RDCG-B-001)
+])
+def test_the_cli_calls_delivered_files_written(capsys, res):
+    from kriya.cli import _echo_needs_review
+    _echo_needs_review(res)
+    out = capsys.readouterr().out
+    assert f"Files written to workspace: {SERVICE}" in out and "NOT applied" not in out

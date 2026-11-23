@@ -2973,16 +2973,26 @@ def _bind_requirement_disposition(cfg: AppConfig, disposition_path: str, require
     )
 
 
+def _delivered(res: Dict[str, Any]) -> list:
+    """The files a result says the workspace now holds: an enforce result's ``delivered_files`` (RUN5-RESULT-FILES-TRUTH-001), a direct result's ``files``."""
+    return list(res["delivered_files"] if "delivered_files" in res else res.get("files") or [])
+
+
 def _echo_needs_review(res: Dict[str, Any]) -> None:
-    """A result that is neither a pass nor a plain failure (RDCG-B-001): the run's record could not confirm its commit, so the outcome is UNSETTLED. Files in such a result were written to the
-    workspace (a fact the workflow established), so they are never described as "not applied" - EXCEPT when the terminal commit itself did not commit (W3-6), where nothing is claimed as written."""
+    """A result that is neither a pass nor a plain failure (RDCG-B-001). Only the files the result says were DELIVERED are described as written: an enforce
+    result carries ``delivered_files`` (its terminal commit's own record, RUN5-RESULT-FILES-TRUTH-001) - an enforce run that stopped for review before its
+    terminal commit discarded its candidate and wrote nothing, whatever its ``files`` (B1 run 5). A direct result's files were written by the workflow.
+    A terminal commit that did not commit (W3-6) claims nothing as written."""
     click.secho("Quality Gates: NOT CONFIRMED (needs review)", bold=True, fg="red")
     # W3-6: "written" is true only when the commit is confirmed. A terminal commit that did NOT commit (``workspace_commit_failure``) leaves the candidate's files out of
     # the workspace (UNCHANGED) or in an unknown state (UNCERTAIN), so they are never described as written; the commit-failure report says what is true.
     if res.get("workspace_commit_failure"):
         _print_workspace_commit_failure(res)
+    elif _delivered(res):
+        click.secho(f"Files written to workspace: {', '.join(str(f) for f in _delivered(res))}", fg="yellow")
     elif res.get("files"):
-        click.secho(f"Files written to workspace: {', '.join(str(f) for f in res['files'])}", fg="yellow")
+        click.secho(f"Candidate files NOT applied to workspace (the run stopped before its terminal commit): {', '.join(str(f) for f in res['files'])}",
+                    fg="yellow")
     for error in res.get("post_commit_persistence_errors") or []:
         click.secho(f"Run record problem ({error.get('operation')}): {error.get('error')}", fg="yellow")
     if res.get("error"):
@@ -3736,7 +3746,7 @@ def _generate_impl(ctx, goal, file, yes, knowledge_policy, ack_knowledge_gap,
             status_text = "PASSED" if res.get('quality_gates_passed') else "FAILED"
             click.secho(f"Quality Gates: {status_text}", bold=True, fg=status_color)
             if res.get('quality_gates_passed'):
-                click.echo(f"Files written to workspace: {', '.join(res['files'])}")
+                click.echo(f"Files written to workspace: {', '.join(_delivered(res))}")
             else:
                 click.secho(
                     f"Files attempted but NOT applied to workspace (quality gates failed): {', '.join(res['files'])}",
