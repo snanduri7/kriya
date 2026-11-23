@@ -524,7 +524,14 @@ def extract_error_source_locations(error_text: str) -> List[Tuple[str, int]]:
     so a future fourth shape doesn't need to renumber every existing one."""
     seen = set()
     locations: List[Tuple[str, int]] = []
-    for basename, line, _offset in error_source_location_matches(error_text):
+    for basename, line, offset in error_source_location_matches(error_text):
+        # RUN6-WARNING-LOCATOR-SCOPE-001 (B1 run 6, MEASURED): a location Maven reports on a `[WARNING]` line is not a failure location. Run 6's compile failed on
+        # ONE error (ConfigUtils.java:[437,21]); the deprecation warning the goal itself causes at a caller (HttpTransporterUtils.java:[418,43]) was read as a second
+        # failure location, and scope recovery pulled that caller into the failing unit. A warning stays in the message the Developer reads; it never becomes a
+        # location that grounds a repair target, an attribution or a scope revision. The same rule as the compile-gate classifier (kriya/tools/
+        # dependency_execution.py, Slice F) and compile_regression.compiler_error_locations. error_source_location_matches keeps every locator (excerpt anchoring).
+        if error_text.startswith("[WARNING]", error_text.rfind("\n", 0, offset) + 1):
+            continue
         key = (basename, line)
         if key not in seen:
             seen.add(key)

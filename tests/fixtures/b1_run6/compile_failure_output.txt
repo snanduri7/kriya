@@ -1,0 +1,232 @@
+[INFO] Scanning for projects...
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Build Order:
+[INFO] 
+[INFO] Maven Artifact Resolver                                            [pom]
+[INFO] Maven Artifact Resolver API                                        [jar]
+[INFO] Maven Artifact Resolver SPI                                        [jar]
+[INFO] Maven Artifact Resolver Test Utilities                             [jar]
+[INFO] Maven Artifact Resolver Utilities                                  [jar]
+[INFO] 
+[INFO] --------------< org.apache.maven.resolver:maven-resolver >--------------
+[INFO] Building Maven Artifact Resolver 2.0.27-SNAPSHOT                   [1/5]
+[INFO]   from pom.xml
+[INFO] --------------------------------[ pom ]---------------------------------
+[INFO] 
+[INFO] --- clean:3.5.0:clean (default-clean) @ maven-resolver ---
+[INFO] Deleting /kriya/workspace/target
+[INFO] 
+[INFO] --- enforcer:3.6.3:enforce (enforce-bytecode-version) @ maven-resolver ---
+[INFO] Rule 0: org.codehaus.mojo.extraenforcer.dependencies.EnforceBytecodeVersion passed
+[INFO] 
+[INFO] --- enforcer:3.6.3:enforce (enforce-maven-version) @ maven-resolver ---
+[INFO] Rule 0: org.apache.maven.enforcer.rules.version.RequireMavenVersion passed
+[INFO] 
+[INFO] --- enforcer:3.6.3:enforce (enforce-java-version) @ maven-resolver ---
+[INFO] Rule 0: org.apache.maven.enforcer.rules.version.RequireJavaVersion passed
+[INFO] 
+[INFO] --- checkstyle:3.6.0:check (checkstyle-check) @ maven-resolver ---
+[INFO] You have 0 Checkstyle violations.
+[INFO] 
+[INFO] --- spotless:3.10.2:check (default) @ maven-resolver ---
+[INFO] Index file does not exist. Fallback to an empty index
+[INFO] Spotless.Pom is keeping 1 files clean - 0 needs changes to be clean, 1 were already clean, 0 were skipped because caching determined they were already clean
+[INFO] 
+[INFO] --- remote-resources:3.3.0:process (process-resource-bundles) @ maven-resolver ---
+[INFO] Preparing remote bundle org.apache.apache.resources:apache-jar-resource-bundle:1.8
+[INFO] Copying 3 resources from 1 bundle.
+[INFO] 
+[INFO] --- apache-rat:0.18:check (rat-check) @ maven-resolver ---
+[INFO] No issues found.
+[INFO] 
+[INFO] ------------< org.apache.maven.resolver:maven-resolver-api >------------
+[INFO] Building Maven Artifact Resolver API 2.0.27-SNAPSHOT               [2/5]
+[INFO]   from maven-resolver-api/pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- clean:3.5.0:clean (default-clean) @ maven-resolver-api ---
+[INFO] Deleting /kriya/workspace/maven-resolver-api/target
+[INFO] 
+[INFO] --- enforcer:3.6.3:enforce (enforce-bytecode-version) @ maven-resolver-api ---
+[INFO] Rule 0: org.codehaus.mojo.extraenforcer.dependencies.EnforceBytecodeVersion passed
+[INFO] 
+[INFO] --- enforcer:3.6.3:enforce (enforce-maven-version) @ maven-resolver-api ---
+[INFO] 
+[INFO] --- enforcer:3.6.3:enforce (enforce-java-version) @ maven-resolver-api ---
+[INFO] 
+[INFO] --- checkstyle:3.6.0:check (checkstyle-check) @ maven-resolver-api ---
+[INFO] You have 0 Checkstyle violations.
+[INFO] 
+[INFO] --- spotless:3.10.2:check (default) @ maven-resolver-api ---
+[INFO] Index file does not exist. Fallback to an empty index
+[INFO] Spotless.Java is keeping 156 files clean - 0 needs changes to be clean, 156 were already clean, 0 were skipped because caching determined they were already clean
+[INFO] Spotless.Pom is keeping 1 files clean - 0 needs changes to be clean, 1 were already clean, 0 were skipped because caching determined they were already clean
+[INFO] 
+[INFO] --- remote-resources:3.3.0:process (process-resource-bundles) @ maven-resolver-api ---
+[INFO] Preparing remote bundle org.apache.apache.resources:apache-jar-resource-bundle:1.8
+[INFO] Copying 3 resources from 1 bundle.
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ maven-resolver-api ---
+[INFO] skip non existing resourceDirectory /kriya/workspace/maven-resolver-api/src/main/resources
+[INFO] Copying 3 resources from target/maven-shared-archive-resources to target/classes
+[INFO] 
+[INFO] --- apache-rat:0.18:check (rat-check) @ maven-resolver-api ---
+[INFO] No issues found.
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ maven-resolver-api ---
+[INFO] Recompiling the module because of changed source code.
+[INFO] Compiling 136 source files with javac [debug deprecation release 8] to target/classes
+[INFO] 
+[INFO] ------------< org.apache.maven.resolver:maven-resolver-spi >------------
+[INFO] Building Maven Artifact Resolver SPI 2.0.27-SNAPSHOT               [3/5]
+[INFO]   from maven-resolver-spi/pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- clean:3.5.0:clean (default-clean) @ maven-resolver-spi ---
+[INFO] Deleting /kriya/workspace/maven-resolver-spi/target
+[INFO] 
+[INFO] --- enforcer:3.6.3:enforce (enforce-bytecode-version) @ maven-resolver-spi ---
+[INFO] Rule 0: org.codehaus.mojo.extraenforcer.dependencies.EnforceBytecodeVersion passed
+[INFO] 
+[INFO] --- enforcer:3.6.3:enforce (enforce-maven-version) @ maven-resolver-spi ---
+[INFO] 
+[INFO] --- enforcer:3.6.3:enforce (enforce-java-version) @ maven-resolver-spi ---
+[INFO] 
+[INFO] --- checkstyle:3.6.0:check (checkstyle-check) @ maven-resolver-spi ---
+[INFO] You have 0 Checkstyle violations.
+[INFO] 
+[INFO] --- spotless:3.10.2:check (default) @ maven-resolver-spi ---
+[INFO] Index file does not exist. Fallback to an empty index
+[INFO] Spotless.Java is keeping 82 files clean - 0 needs changes to be clean, 82 were already clean, 0 were skipped because caching determined they were already clean
+[INFO] Spotless.Pom is keeping 1 files clean - 0 needs changes to be clean, 1 were already clean, 0 were skipped because caching determined they were already clean
+[INFO] 
+[INFO] --- remote-resources:3.3.0:process (process-resource-bundles) @ maven-resolver-spi ---
+[INFO] Preparing remote bundle org.apache.apache.resources:apache-jar-resource-bundle:1.8
+[INFO] Copying 3 resources from 1 bundle.
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ maven-resolver-spi ---
+[INFO] skip non existing resourceDirectory /kriya/workspace/maven-resolver-spi/src/main/resources
+[INFO] Copying 3 resources from target/maven-shared-archive-resources to target/classes
+[INFO] 
+[INFO] --- apache-rat:0.18:check (rat-check) @ maven-resolver-spi ---
+[INFO] No issues found.
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ maven-resolver-spi ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 76 source files with javac [debug deprecation release 8] to target/classes
+[INFO] 
+[INFO] ---------< org.apache.maven.resolver:maven-resolver-test-util >---------
+[INFO] Building Maven Artifact Resolver Test Utilities 2.0.27-SNAPSHOT    [4/5]
+[INFO]   from maven-resolver-test-util/pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- clean:3.5.0:clean (default-clean) @ maven-resolver-test-util ---
+[INFO] Deleting /kriya/workspace/maven-resolver-test-util/target
+[INFO] 
+[INFO] --- enforcer:3.6.3:enforce (enforce-bytecode-version) @ maven-resolver-test-util ---
+[INFO] Rule 0: org.codehaus.mojo.extraenforcer.dependencies.EnforceBytecodeVersion passed
+[INFO] 
+[INFO] --- enforcer:3.6.3:enforce (enforce-maven-version) @ maven-resolver-test-util ---
+[INFO] 
+[INFO] --- enforcer:3.6.3:enforce (enforce-java-version) @ maven-resolver-test-util ---
+[INFO] 
+[INFO] --- checkstyle:3.6.0:check (checkstyle-check) @ maven-resolver-test-util ---
+[INFO] You have 0 Checkstyle violations.
+[INFO] 
+[INFO] --- spotless:3.10.2:check (default) @ maven-resolver-test-util ---
+[INFO] Index file does not exist. Fallback to an empty index
+[INFO] Spotless.Java is keeping 25 files clean - 0 needs changes to be clean, 25 were already clean, 0 were skipped because caching determined they were already clean
+[INFO] Spotless.Pom is keeping 1 files clean - 0 needs changes to be clean, 1 were already clean, 0 were skipped because caching determined they were already clean
+[INFO] 
+[INFO] --- remote-resources:3.3.0:process (process-resource-bundles) @ maven-resolver-test-util ---
+[INFO] Preparing remote bundle org.apache.apache.resources:apache-jar-resource-bundle:1.8
+[INFO] Copying 3 resources from 1 bundle.
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ maven-resolver-test-util ---
+[INFO] skip non existing resourceDirectory /kriya/workspace/maven-resolver-test-util/src/main/resources
+[INFO] Copying 3 resources from target/maven-shared-archive-resources to target/classes
+[INFO] 
+[INFO] --- apache-rat:0.18:check (rat-check) @ maven-resolver-test-util ---
+[INFO] No issues found.
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ maven-resolver-test-util ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 21 source files with javac [debug deprecation release 8] to target/classes
+[INFO] 
+[INFO] -----------< org.apache.maven.resolver:maven-resolver-util >------------
+[INFO] Building Maven Artifact Resolver Utilities 2.0.27-SNAPSHOT         [5/5]
+[INFO]   from maven-resolver-util/pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- clean:3.5.0:clean (default-clean) @ maven-resolver-util ---
+[INFO] Deleting /kriya/workspace/maven-resolver-util/target
+[INFO] 
+[INFO] --- enforcer:3.6.3:enforce (enforce-bytecode-version) @ maven-resolver-util ---
+[INFO] Rule 0: org.codehaus.mojo.extraenforcer.dependencies.EnforceBytecodeVersion passed
+[INFO] 
+[INFO] --- enforcer:3.6.3:enforce (enforce-maven-version) @ maven-resolver-util ---
+[INFO] 
+[INFO] --- enforcer:3.6.3:enforce (enforce-java-version) @ maven-resolver-util ---
+[INFO] 
+[INFO] --- checkstyle:3.6.0:check (checkstyle-check) @ maven-resolver-util ---
+[INFO] You have 0 Checkstyle violations.
+[INFO] 
+[INFO] --- spotless:3.10.2:check (default) @ maven-resolver-util ---
+[INFO] Index file does not exist. Fallback to an empty index
+[INFO] Spotless.Java is keeping 202 files clean - 0 needs changes to be clean, 202 were already clean, 0 were skipped because caching determined they were already clean
+[INFO] Spotless.Pom is keeping 1 files clean - 0 needs changes to be clean, 1 were already clean, 0 were skipped because caching determined they were already clean
+[INFO] 
+[INFO] --- remote-resources:3.3.0:process (process-resource-bundles) @ maven-resolver-util ---
+[INFO] Preparing remote bundle org.apache.apache.resources:apache-jar-resource-bundle:1.8
+[INFO] Copying 3 resources from 1 bundle.
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ maven-resolver-util ---
+[INFO] skip non existing resourceDirectory /kriya/workspace/maven-resolver-util/src/main/resources
+[INFO] Copying 3 resources from target/maven-shared-archive-resources to target/classes
+[INFO] 
+[INFO] --- apache-rat:0.18:check (rat-check) @ maven-resolver-util ---
+[INFO] No issues found.
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ maven-resolver-util ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 127 source files with javac [debug deprecation release 8] to target/classes
+[INFO] -------------------------------------------------------------
+[WARNING] COMPILATION WARNING : 
+[INFO] -------------------------------------------------------------
+[WARNING] /kriya/workspace/maven-resolver-util/src/main/java/org/eclipse/aether/util/connector/transport/http/HttpTransporterUtils.java:[418,43] parseCommaSeparatedUniqueNames(java.lang.String) in org.eclipse.aether.util.ConfigUtils has been deprecated
+[INFO] 1 warning
+[INFO] -------------------------------------------------------------
+[INFO] -------------------------------------------------------------
+[ERROR] COMPILATION ERROR : 
+[INFO] -------------------------------------------------------------
+[ERROR] /kriya/workspace/maven-resolver-util/src/main/java/org/eclipse/aether/util/ConfigUtils.java:[437,21] class CommaSeparatedUtils is public, should be declared in a file named CommaSeparatedUtils.java
+[INFO] 1 error
+[INFO] -------------------------------------------------------------
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Summary for Maven Artifact Resolver 2.0.27-SNAPSHOT:
+[INFO] 
+[INFO] Maven Artifact Resolver ............................ SUCCESS [  3.305 s]
+[INFO] Maven Artifact Resolver API ........................ SUCCESS [  4.588 s]
+[INFO] Maven Artifact Resolver SPI ........................ SUCCESS [  1.280 s]
+[INFO] Maven Artifact Resolver Test Utilities ............. SUCCESS [  0.816 s]
+[INFO] Maven Artifact Resolver Utilities .................. FAILURE [  3.071 s]
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD FAILURE
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  13.300 s
+[INFO] Finished at: 2026-11-23T06:41:47Z
+[INFO] ------------------------------------------------------------------------
+[ERROR] Failed to execute goal org.apache.maven.plugins:maven-compiler-plugin:3.16.0:compile (default-compile) on project maven-resolver-util: Compilation failure
+[ERROR] /kriya/workspace/maven-resolver-util/src/main/java/org/eclipse/aether/util/ConfigUtils.java:[437,21] class CommaSeparatedUtils is public, should be declared in a file named CommaSeparatedUtils.java
+[ERROR] -> [Help 1]
+[ERROR] 
+[ERROR] To see the full stack trace of the errors, re-run Maven with the -e switch.
+[ERROR] Re-run Maven using the -X switch to enable full debug logging.
+[ERROR] 
+[ERROR] For more information about the errors and possible solutions, please read the following articles:
+[ERROR] [Help 1] http://cwiki.apache.org/confluence/display/MAVEN/MojoFailureException
+[ERROR] 
+[ERROR] After correcting the problems, you can resume the build with the command
+[ERROR]   mvn <args> -rf :maven-resolver-util
+
+Picked up JAVA_TOOL_OPTIONS: -Duser.home=/kriya/tmp
