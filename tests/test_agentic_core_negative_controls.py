@@ -98,3 +98,31 @@ def test_4_a_verification_that_never_passes_never_yields_accepted_or_applied_suc
     assert result.get("status") not in {"success", "completed", "applied"}
     for rel, text in BASE.items():
         assert (workspace / rel).read_text() == text
+
+
+def test_lifecycle_smoke_direct_mode_commits_exactly_the_verified_bytes_and_runs_the_full_closer_sequence(tmp_path):
+    """Run 9 configuration (direct mode, SO-4 repair turns 2, repair loop on). Generate -> compile red -> the loop
+    reads, patches and recompiles green in the SAME attempt (no Developer retry) -> targeted tests -> the shared
+    requirement-closer sequence -> commit. The committed bytes are exactly the bytes the last green gate judged."""
+    from kriya.workflow import development_loop
+    from kriya.workflow.requirement_closers import CLOSER_SEQUENCE
+
+    closer_runs, gate_bytes = [], []
+    real_closers = development_loop.run_requirement_closers
+
+    async def spy_closers(bindings, **kwargs):
+        closer_runs.append(tuple(bindings))
+        return await real_closers(bindings, **kwargs)
+
+    with patch.object(development_loop, "run_requirement_closers", new=spy_closers):
+        result, _events, requests, workspace = _run(
+            tmp_path, DEVELOPER,
+            loop_turns=[[_call("read_file", filepath=B),
+                         _call("apply_patch", filepath=B, edits=[{"search": "return 20 +", "replace": "return 20"}]),
+                         _call("recompile")], []],
+            compiles=[RED, GREEN], gate_bytes=gate_bytes)
+    assert result.get("quality_gates_passed") is True, result.get("status")
+    assert requests == [A, B]                                            # repaired in-attempt, never regenerated
+    assert (workspace / B).read_text() == "def b():\n    return 20\n"
+    assert gate_bytes and {rel: (workspace / rel).read_bytes() for rel in BASE} == gate_bytes[-1]
+    assert closer_runs and set(CLOSER_SEQUENCE) <= set(closer_runs[-1]), closer_runs

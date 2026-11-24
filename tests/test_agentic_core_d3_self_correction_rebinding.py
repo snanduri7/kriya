@@ -11,6 +11,7 @@ import asyncio
 import json
 import re
 import subprocess
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -47,6 +48,7 @@ def _config(tmp_path):
     cfg.autonomy.spec_compliance_enabled = False
     cfg.autonomy.self_correction_loop_enabled = True
     cfg.autonomy.self_correction_loop_max_turns = 2
+    cfg.autonomy.developer_edit_repair_turns = 2                       # the Run 9 configuration (SO-4 + D3 on, direct mode)
     cfg.paths.skills = str(tmp_path / "skills")
     cfg.paths.memory = str(tmp_path / "memory")
     cfg.logging.file_enabled = False
@@ -58,10 +60,11 @@ def _call(name, **arguments):
     return {"id": f"call-{name}", "name": name, "arguments": arguments}
 
 
-def _run(tmp_path, developer, loop_turns, compiles, on_turn=None):
+def _run(tmp_path, developer, loop_turns, compiles, on_turn=None, gate_bytes=None):
     """``developer``: per path, the answers in order (the last repeats). ``loop_turns``: the self-correction model's
     tool-call lists in order (an empty list ends the loop). ``compiles``: the compile gate's results in order, the
-    loop's own recompile included (the last repeats). ``on_turn(messages)`` runs before each loop turn is answered."""
+    loop's own recompile included (the last repeats). ``on_turn(messages)`` runs before each loop turn is answered.
+    ``gate_bytes`` (a list) receives, per compile check, the sandbox bytes of every BASE file the gate judged."""
     model_runtime.clear_model_runtime_cache()
     cfg = _config(tmp_path)
     workspace = tmp_path / "ws"
@@ -103,7 +106,9 @@ def _run(tmp_path, developer, loop_turns, compiles, on_turn=None):
         events.append(event)
         return real_record(state, event)
 
-    def compile_check(*_args, **_kwargs):
+    def compile_check(validator, *_args, **_kwargs):
+        if gate_bytes is not None:
+            gate_bytes.append({rel: (Path(validator.workspace_path) / rel).read_bytes() for rel in BASE})
         return dict(results.pop(0) if len(results) > 1 else results[0])
 
     engine = WorkflowEngine(Kernel(config=cfg), LLMClient(cfg))
