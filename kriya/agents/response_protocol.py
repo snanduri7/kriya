@@ -72,7 +72,7 @@ import os
 import posixpath
 import re
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 LEGACY_STRICT = "legacy_strict"
 STRUCTURED = "structured"
@@ -152,6 +152,11 @@ class DeveloperResponse:
     # Structured only: the explicit REDIRECT line, when the response carried a
     # valid one (None otherwise - never derived from analysis prose).
     redirect: Optional[RedirectSignal] = None
+    # Structured only (CHANGESET-RESPONSE-001): the well-formed outcome blocks this response gave for OTHER files of the
+    # same request's change set (``parse_structured(sibling_paths=...)``), in first-appearance order, each a response of
+    # its own (FILE / EDITS / NO_CHANGE). They are proposals for those paths, never authority: the caller decides adoption
+    # and every adopted proposal goes through the same operation contract, anchor authority and writer as any answer.
+    siblings: Tuple[Tuple[str, "DeveloperResponse"], ...] = field(default_factory=tuple)
 
     @property
     def error(self) -> Optional[str]:
@@ -380,8 +385,14 @@ def parse_legacy_repair(text: str, filepath: Optional[str], *, patch_allowed: bo
 
 
 def parse_structured(text: str, filepath: str, *, patch_allowed: bool = True,
-                     file_allowed: bool = True) -> DeveloperResponse:
-    """The sentinel protocol (see STRUCTURED_* and the module docstring)."""
+                     file_allowed: bool = True, sibling_paths: Sequence[str] = ()) -> DeveloperResponse:
+    """The sentinel protocol (see STRUCTURED_* and the module docstring).
+
+    CHANGESET-RESPONSE-001 (Run 9 s3 call 28, MEASURED): a request that carried a multi-file unit's sources may be answered
+    with blocks for several files. A block naming one of ``sibling_paths`` (the other files of the same request's change
+    set) is collected as that file's proposal (``DeveloperResponse.siblings``); a block naming any other path is still
+    the typed INVALID_EDIT_PROTOCOL refusal of the WHOLE response. The response is parsed completely before anything is
+    returned: one malformed, conflicting or out-of-scope block refuses every block in it."""
     lines = text.split("\n")
     fenced = _outer_fence(lines)
     if fenced is not None and any(line.startswith(SENTINEL_PREFIX) for line in fenced[1]):
@@ -393,6 +404,12 @@ def parse_structured(text: str, filepath: str, *, patch_allowed: bool = True,
     edits: List[Tuple[str, str]] = []
     redirect_target: Optional[str] = None
     index = 0
+    own_path = normalize_protocol_path(filepath)
+    allowed_siblings = {normalized for normalized in (normalize_protocol_path(path) for path in sibling_paths)
+                        if normalized is not None and normalized != own_path}
+    # normalized sibling path -> [outcome, edits, content, final_newline], in first-appearance order
+    sibling_blocks: Dict[str, List[Any]] = {}
+    seen_block = False
 
     def _fail(code: str, detail: str) -> DeveloperResponse:
         return _invalid(STRUCTURED, code, detail, "\n".join(analysis).strip() or None)
@@ -401,7 +418,7 @@ def parse_structured(text: str, filepath: str, *, patch_allowed: bool = True,
         line = lines[index].rstrip(" \t\r")
         if line.startswith("<<<KRIYA:REDIRECT"):
             # W3-4: the one typed redirect. Syntax only - no prose is ever read as a redirect.
-            if outcome is not None:
+            if seen_block:
                 return _fail(INVALID_EDIT_PROTOCOL, "a REDIRECT line after the outcome block (it belongs in the analysis section)")
             if redirect_target is not None:
                 return _fail(INVALID_EDIT_PROTOCOL, "more than one REDIRECT line")
@@ -414,7 +431,7 @@ def parse_structured(text: str, filepath: str, *, patch_allowed: bool = True,
             index += 1
             continue
         if not line.startswith(SENTINEL_PREFIX):
-            if outcome is None:
+            if not seen_block:
                 analysis.append(lines[index])
             elif line.strip():
                 return _fail(INVALID_EDIT_PROTOCOL, "text after the last protocol block")
@@ -436,12 +453,21 @@ def parse_structured(text: str, filepath: str, *, patch_allowed: bool = True,
         normalized = normalize_protocol_path(path)
         if normalized is None:
             return _fail(INVALID_EDIT_PROTOCOL, f"block path {path!r} is not a safe repository-relative path")
-        if normalized != normalize_protocol_path(filepath):
-            return _fail(INVALID_EDIT_PROTOCOL, f"block names '{path}', expected '{filepath}'")
+        sibling = normalized != own_path
+        if sibling and normalized not in allowed_siblings:
+            allowed = (f" (this response may name only '{filepath}' and the other files of its change set: "
+                       f"{', '.join(sorted(allowed_siblings))})" if allowed_siblings else "")
+            return _fail(INVALID_EDIT_PROTOCOL, f"block names '{path}', expected '{filepath}'{allowed}")
         new_outcome = {"FILE": FILE, "EDIT": EDITS, "NO_CHANGE": NO_CHANGE}[kind]
-        if outcome is not None and (outcome != new_outcome or outcome != EDITS):
-            return _fail(CONFLICTING_DEVELOPER_RESPONSE, "more than one outcome block")
-        outcome = new_outcome
+        previous = sibling_blocks[normalized][0] if sibling and normalized in sibling_blocks else (None if sibling else outcome)
+        if previous is not None and (previous != new_outcome or previous != EDITS):
+            return _fail(CONFLICTING_DEVELOPER_RESPONSE,
+                         f"more than one outcome block for '{path}'" if sibling else "more than one outcome block")
+        if sibling:
+            block = sibling_blocks.setdefault(normalized, [new_outcome, [], None, None])
+        else:
+            outcome = new_outcome
+        seen_block = True
         index += 1
         if kind == "NO_CHANGE":
             continue
@@ -472,13 +498,16 @@ def parse_structured(text: str, filepath: str, *, patch_allowed: bool = True,
                              "nothing between them)")
             # Explicit grammar: each payload line is newline-terminated, unless
             # the end marker declares no_final_newline.
-            content = "\n".join(body) + ("\n" if body and final_newline else "")
-            final_file_newline = final_newline
+            payload = "\n".join(body) + ("\n" if body and final_newline else "")
+            if sibling:
+                block[2], block[3] = payload, final_newline
+            else:
+                content, final_file_newline = payload, final_newline
             continue
         parsed = _structured_edit_pairs(body)
         if isinstance(parsed, str):
             return _fail(INVALID_EDIT_PROTOCOL, parsed)
-        edits.extend(parsed)
+        (block[1] if sibling else edits).extend(parsed)
     analysis_text = "\n".join(analysis).strip() or None
     if outcome is None:
         return _fail(MODEL_EDIT_PROTOCOL_INVALID, "no <<<KRIYA:...>>> outcome block")
@@ -490,10 +519,15 @@ def parse_structured(text: str, filepath: str, *, patch_allowed: bool = True,
     redirect = (RedirectSignal(from_file=normalize_protocol_path(filepath) or filepath, to_file=redirect_target,
                                statement=analysis_text or "")
                 if redirect_target is not None and redirect_target != normalize_protocol_path(filepath) else None)
+    siblings = tuple(
+        (sibling_path, DeveloperResponse(kind=block_outcome, protocol=STRUCTURED, content=block_content,
+                                         edits=tuple(block_edits),
+                                         final_newline=block_newline if block_outcome == FILE else None))
+        for sibling_path, (block_outcome, block_edits, block_content, block_newline) in sibling_blocks.items())
     return DeveloperResponse(kind=outcome, protocol=STRUCTURED, analysis=analysis_text,
                              content=content, edits=tuple(edits),
                              final_newline=final_file_newline if outcome == FILE else None,
-                             redirect=redirect)
+                             redirect=redirect, siblings=siblings)
 
 
 def _structured_edit_pairs(body: List[str]):
@@ -585,3 +619,18 @@ def structured_contract(filepath: str, *, analysis_required: bool, allow_edit: b
         "fences, no line numbers. Never combine outcomes. Nothing may follow the last protocol line."
     )
     return "\n".join(parts) + "\n"
+
+
+def changeset_contract(filepath: str, sibling_paths: Sequence[str]) -> str:
+    """CHANGESET-RESPONSE-001: the prompt rule that lets one response answer the other files of the same request's change
+    set (``parse_structured(sibling_paths=...)`` reads it). The protocol per file is unchanged; only the paths widen."""
+    listed = "\n".join(f"- {path}" for path in sibling_paths)
+    return (
+        "CHANGE SET: this request is one step of a change that also covers these files:\n"
+        f"{listed}\n"
+        f"When the task also requires changing one of them and its exact current source is shown above, you may add its "
+        f"outcome block after the blocks for '{filepath}', with the same protocol and that file's own path: EDIT blocks "
+        "for an existing file (SEARCH copied verbatim from its shown source), a FILE block for a new one. At most one "
+        "outcome per file. Never name any path that is not listed here or requested. A listed file you do not answer here "
+        "is requested separately.\n"
+    )

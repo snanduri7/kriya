@@ -3,7 +3,7 @@ import logging
 import os
 import re
 from abc import ABC
-from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Tuple, Union
+from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Sequence, Tuple, Union
 
 from kriya.agents.contracts import (
     AUTHORITATIVE_GOAL_SECTION_HEADER,
@@ -23,6 +23,7 @@ from kriya.agents.response_protocol import INVALID as RESPONSE_INVALID
 from kriya.agents.response_protocol import LEGACY_STRICT as LEGACY_PROTOCOL
 from kriya.agents.response_protocol import STRUCTURED as STRUCTURED_PROTOCOL
 from kriya.agents.response_protocol import (
+    changeset_contract,
     developer_response_protocol,
     parse_legacy_repair,
     parse_raw_payload,
@@ -1335,7 +1336,7 @@ class DeveloperAgent(BaseAgent):
         return fitted
 
     def _parse_file_answer(self, content: Any, filepath: str, *, prefer_anchored_edit: bool, apply_fix_analysis: bool,
-                           source: str = "developer_response") -> Dict[str, Any]:
+                           source: str = "developer_response", sibling_paths: Sequence[str] = ()) -> Dict[str, Any]:
         """One per-file answer as its file entry (the per-file loop's parse, moved verbatim; AGENTIC-CORE SO-4 parses a
         same-session edit repair answer through exactly this): the configured protocol parsed, never rewritten; a
         response that does not match it is refused typed."""
@@ -1351,7 +1352,7 @@ class DeveloperAgent(BaseAgent):
             # As with the legacy markers, a whole-file outcome is parsed and
             # then judged by the one operation-authority check downstream
             # (validate_operation_result / D1), never refused here.
-            parsed = parse_structured(content, filepath, patch_allowed=prefer_anchored_edit)
+            parsed = parse_structured(content, filepath, patch_allowed=prefer_anchored_edit, sibling_paths=sibling_paths)
         elif repair_protocol:
             parsed = parse_legacy_repair(content, filepath, patch_allowed=prefer_anchored_edit)
         else:
@@ -1421,7 +1422,45 @@ class DeveloperAgent(BaseAgent):
             file_entry["protocol_error"] = protocol_error
         if protocol_reason_code:
             file_entry["protocol_reason_code"] = protocol_reason_code
+        # CHANGESET-RESPONSE-001: the proposals for the other files of the change set, only from a response accepted as a
+        # whole (an invalid or truncated response refuses every block in it).
+        if not protocol_error and getattr(parsed, "siblings", ()):
+            file_entry["_changeset_siblings"] = parsed.siblings
         return file_entry
+
+    def _adopt_changeset_siblings(self, file_entry: Dict[str, Any], filepath: str, sent_prompt: str,
+                                  adopted: Dict[str, Dict[str, Any]], requested_operation: Callable[[str], str]) -> None:
+        """CHANGESET-RESPONSE-001: routes each other-file proposal of one accepted change-set response to that file's batch
+        entry, so its own per-file request is not sent. A proposal is a CANDIDATE answer for that file, nothing more: the
+        operation contract, the revision-bound anchor authority (the request that carried it is recorded for every target
+        of the invocation) and the one writer decide it downstream exactly as for a per-file answer. It is adopted here
+        only when that authority can be met from what this request carried and it has the shape the file's own request
+        would offer (``requested_operation``): an EDIT for a file requested as a repair, whose every SEARCH text occurs
+        verbatim in the prompt as sent; a FILE for a file requested as a creation or a whole-file repair. Anything else -
+        a NO_CHANGE, an EDIT anchored on text this request did not carry, a shape the file was not requested in - is not
+        adopted (recorded, typed): the file keeps its own per-file request, which carries its own exact source."""
+        for path, proposal in file_entry.pop("_changeset_siblings", ()):
+            operation = requested_operation(path)
+            entry: Optional[Dict[str, Any]] = None
+            decision = "SHAPE_NOT_REQUESTED"
+            if proposal.kind == RESPONSE_EDITS and operation != "create_full_file":
+                decision = "SIBLING_SOURCE_NOT_CARRIED"
+                if all(search and search in sent_prompt for search, _ in proposal.edits):
+                    entry = {"filepath": path, "content": None, "edits": proposal.edit_dicts()}
+            elif proposal.kind == RESPONSE_FILE and operation in ("create_full_file", "repair_with_full_file"):
+                entry = {"filepath": path, "content": proposal.content}
+            elif proposal.kind not in (RESPONSE_EDITS, RESPONSE_FILE):
+                decision = "NO_CHANGE_NOT_ADOPTED"
+            attempt_evidence_scope.record_developer_parse(
+                proposal, path, selected_protocol=STRUCTURED_PROTOCOL,
+                source="changeset_sibling" if entry is not None else f"changeset_sibling_not_adopted:{decision}")
+            if entry is None:
+                logger.info(f"Developer: the change-set response for '{filepath}' also answered '{path}', not adopted "
+                            f"({decision}); '{path}' keeps its own request.")
+                continue
+            entry["changeset_from"] = filepath
+            adopted[path] = entry
+            logger.info(f"Developer: the change-set response for '{filepath}' also answers '{path}' ({proposal.kind}).")
 
     async def repair_file_edit(self, filepath: str, feedback: str, request_fit: Any = None) -> Optional[Dict[str, Any]]:
         """AGENTIC-CORE SO-4: one same-session repair turn for a per-file anchored-edit answer this invocation got. The
@@ -1550,8 +1589,15 @@ class DeveloperAgent(BaseAgent):
 
         all_paths = [e["filepath"] for e in file_entries]
         files_out = []
-        for entry in file_entries:
+        # CHANGESET-RESPONSE-001: proposals an earlier response of THIS batch gave for a later file, adopted below.
+        changeset_adopted: Dict[str, Dict[str, Any]] = {}
+        for entry_index, entry in enumerate(file_entries):
             filepath = entry["filepath"]
+            if filepath in changeset_adopted:
+                logger.info(f"Developer: '{filepath}' was answered by the change-set response for "
+                            f"'{changeset_adopted[filepath]['changeset_from']}' - no separate generation call.")
+                files_out.append(changeset_adopted.pop(filepath))
+                continue
             if entry.get("content") or entry.get("edits"):
                 # Found live, 2026-08-15, forensically investigating a real
                 # run that kept failing STRUCTURAL CORRUPTION on the same
@@ -1694,6 +1740,14 @@ class DeveloperAgent(BaseAgent):
             # VERIFIER-REGENERATION-BLIND-001: set only for the exact file a person's expectation_invalid decision regenerates
             semantic_regeneration = (verifier_regeneration if verifier_regeneration is not None
                                      and getattr(verifier_regeneration, "path", None) == filepath else None)
+            # CHANGESET-RESPONSE-001: the later files of this batch still to be generated, which this request may also
+            # answer (structured protocol only; never a verifier's semantic regeneration of one file).
+            changeset_siblings = [
+                later["filepath"] for later in file_entries[entry_index + 1:]
+                if not (later.get("content") or later.get("edits")) and later["filepath"] != filepath
+                and later["filepath"] not in changeset_adopted
+            ] if (developer_response_protocol(self.llm.config) == STRUCTURED_PROTOCOL
+                  and semantic_regeneration is None) else []
             if requested_operation is None:
                 requested_operation = default_operation
             requested_operation_value = getattr(
@@ -2049,23 +2103,31 @@ class DeveloperAgent(BaseAgent):
                 # FILE-INTEGRITY-CONTRACT-001: the sentinel protocol replaces
                 # every legacy marker instruction; the task/mode text stays.
                 repair_outcomes = prefer_anchored_edit or apply_fix_analysis
+                # CHANGESET-RESPONSE-001: with change-set siblings the other files are governed by the CHANGE SET rule
+                # (appended below); without them every mode keeps its one-file wording unchanged.
                 if semantic_regeneration is not None:
                     mode_text = semantic_regeneration.mode_text
                 elif create_full_file or (requested_operation is None and not apply_fix_analysis):
                     mode_text = (
                         "MODE: CREATE_FULL_FILE.\nWrite the complete content of exactly one file - the "
                         f"requested file path '{filepath}'. Do not include conversational explanation or the "
-                        "content of any other file - even one you're told is also part of this batch; another "
-                        "file's change is out of scope for this response and is handled separately.\n"
+                        + ("content of any file outside this change set.\n" if changeset_siblings else
+                           "content of any other file - even one you're told is also part of this batch; another "
+                           "file's change is out of scope for this response and is handled separately.\n")
                     )
                 elif repair_full_file_without_failure:
                     mode_text = (
                         "MODE: REPAIR_WITH_FULL_FILE.\nReturn the complete replacement content of exactly one "
                         f"existing file - the requested path '{filepath}'. Preserve every correct declaration "
-                        "and behavior not changed by the task. Never return content for a sibling file.\n"
+                        "and behavior not changed by the task. "
+                        + ("Never return content for a file outside this change set.\n" if changeset_siblings else
+                           "Never return content for a sibling file.\n")
                     )
                 else:
                     mode_text = (
+                        f"MODE: REPAIR.\nRepair the existing file '{filepath}' - never touch a file outside this change "
+                        "set.\n"
+                    ) if changeset_siblings else (
                         f"MODE: REPAIR.\nRepair exactly one existing file, '{filepath}' - do not touch or return "
                         "content for any other file, even one you're told is also part of this batch.\n"
                     )
@@ -2079,9 +2141,12 @@ class DeveloperAgent(BaseAgent):
                         allow_no_change=repair_outcomes and semantic_regeneration is None,
                         allow_redirect=repair_outcomes and semantic_regeneration is None,
                     )
+                    + (changeset_contract(filepath, changeset_siblings) if changeset_siblings else "")
                 )
                 generation_directive = (
-                    f"Follow the RESPONSE PROTOCOL in the system prompt for '{filepath}' ONLY.\n"
+                    f"Follow the RESPONSE PROTOCOL in the system prompt for '{filepath}' ONLY.\n" if not changeset_siblings else
+                    f"Follow the RESPONSE PROTOCOL in the system prompt for '{filepath}', and the CHANGE SET rule for any other "
+                    "file of this change set the task requires you to change.\n"
                 )
                 fix_analysis_instruction = (
                     DeveloperAgent._build_incompatible_types_scaffold(prior_error_context)
@@ -2204,7 +2269,7 @@ class DeveloperAgent(BaseAgent):
                 logger.debug(f"Developer raw completion for '{filepath}' (pre-parse): {content!r}")
 
                 file_entry = self._parse_file_answer(content, filepath, prefer_anchored_edit=prefer_anchored_edit,
-                                                     apply_fix_analysis=apply_fix_analysis)
+                                                     apply_fix_analysis=apply_fix_analysis, sibling_paths=changeset_siblings)
                 if semantic_regeneration is None:
                     if isinstance(content, str):
                         self.__dict__.setdefault("file_requests", {})[filepath] = DeveloperFileRequest(
@@ -2232,6 +2297,10 @@ class DeveloperAgent(BaseAgent):
                 file_prompt = file_prompt + semantic_regeneration.correction_block(violation)
             if delivery_retry is not None:
                 file_entry["regeneration_delivery_retry"] = delivery_retry
+            self._adopt_changeset_siblings(
+                file_entry, filepath, file_prompt, changeset_adopted,
+                lambda path: str(getattr((operation_by_file or {}).get(path) or default_operation, "value",
+                                         (operation_by_file or {}).get(path) or default_operation)))
             files_out.append(file_entry)
         return files_out
 

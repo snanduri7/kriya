@@ -1,0 +1,115 @@
+The task requires updating production callers of `ConfigUtils.parseCommaSeparatedNames` and `ConfigUtils.parseCommaSeparatedUniqueNames` to directly call the new `ConfigUtilsParser` utility class instead of `ConfigUtils`. The affected files are:
+1. `Maven2RepositoryLayoutFactory.java` - has two calls to these methods
+2. `TrustedChecksumsArtifactResolverPostProcessor.java` - has one call
+3. `HttpTransporterUtils.java` - has one call
+
+The changes involve:
+- Adding import for `org.eclipse.aether.util.ConfigUtilsParser`
+- Replacing `ConfigUtils.parseCommaSeparatedUniqueNames(...)` with `ConfigUtilsParser.parseCommaSeparatedUniqueNames(...)`
+- Replacing `ConfigUtils.parseCommaSeparatedNames(...)` with `ConfigUtilsParser.parseCommaSeparatedNames(...)`
+
+All changes are limited to these three files and preserve existing behavior while migrating to the new utility class.
+
+<<<KRIYA:EDIT path="maven-resolver-impl/src/main/java/org/eclipse/aether/internal/impl/Maven2RepositoryLayoutFactory.java">>>
+<<<KRIYA:SEARCH>>>
+import org.eclipse.aether.util.ConfigUtils;
+<<<KRIYA:REPLACE>>>
+import org.eclipse.aether.util.ConfigUtils;
+import org.eclipse.aether.util.ConfigUtilsParser;
+<<<KRIYA:END_EDIT>>>
+<<<KRIYA:EDIT path="maven-resolver-impl/src/main/java/org/eclipse/aether/internal/impl/Maven2RepositoryLayoutFactory.java">>>
+<<<KRIYA:SEARCH>>>
+        List<String> downloadChecksumsAlgorithmNames = ConfigUtils.parseCommaSeparatedUniqueNames(ConfigUtils.getString(
+                session,
+                DEFAULT_CHECKSUMS_ALGORITHMS,
+                CONFIG_PROP_DOWNLOAD_CHECKSUMS_ALGORITHMS + "." + repository.getId(),
+                CONFIG_PROP_DOWNLOAD_CHECKSUMS_ALGORITHMS,
+                CONFIG_PROP_CHECKSUMS_ALGORITHMS + "." + repository.getId(),
+                CONFIG_PROP_CHECKSUMS_ALGORITHMS,
+                // MRESOLVER-701: support legacy properties for simpler transitioning
+                "aether.checksums.algorithms." + repository.getId(),
+                "aether.checksums.algorithms"));
+<<<KRIYA:REPLACE>>>
+        List<String> downloadChecksumsAlgorithmNames = ConfigUtilsParser.parseCommaSeparatedUniqueNames(ConfigUtils.getString(
+                session,
+                DEFAULT_CHECKSUMS_ALGORITHMS,
+                CONFIG_PROP_DOWNLOAD_CHECKSUMS_ALGORITHMS + "." + repository.getId(),
+                CONFIG_PROP_DOWNLOAD_CHECKSUMS_ALGORITHMS,
+                CONFIG_PROP_CHECKSUMS_ALGORITHMS + "." + repository.getId(),
+                CONFIG_PROP_CHECKSUMS_ALGORITHMS,
+                // MRESOLVER-701: support legacy properties for simpler transitioning
+                "aether.checksums.algorithms." + repository.getId(),
+                "aether.checksums.algorithms"));
+<<<KRIYA:END_EDIT>>>
+<<<KRIYA:EDIT path="maven-resolver-impl/src/main/java/org/eclipse/aether/internal/impl/Maven2RepositoryLayoutFactory.java">>>
+<<<KRIYA:SEARCH>>>
+        List<String> uploadChecksumsAlgorithmNames = ConfigUtils.parseCommaSeparatedUniqueNames(ConfigUtils.getString(
+                session,
+                DEFAULT_CHECKSUMS_ALGORITHMS,
+                CONFIG_PROP_UPLOAD_CHECKSUMS_ALGORITHMS + "." + repository.getId(),
+                CONFIG_PROP_UPLOAD_CHECKSUMS_ALGORITHMS,
+                CONFIG_PROP_CHECKSUMS_ALGORITHMS + "." + repository.getId(),
+                CONFIG_PROP_CHECKSUMS_ALGORITHMS,
+                // MRESOLVER-701: support legacy properties for simpler transitioning
+                "aether.checksums.algorithms." + repository.getId(),
+                "aether.checksums.algorithms"));
+<<<KRIYA:REPLACE>>>
+        List<String> uploadChecksumsAlgorithmNames = ConfigUtilsParser.parseCommaSeparatedUniqueNames(ConfigUtils.getString(
+                session,
+                DEFAULT_CHECKSUMS_ALGORITHMS,
+                CONFIG_PROP_UPLOAD_CHECKSUMS_ALGORITHMS + "." + repository.getId(),
+                CONFIG_PROP_UPLOAD_CHECKSUMS_ALGORITHMS,
+                CONFIG_PROP_CHECKSUMS_ALGORITHMS + "." + repository.getId(),
+                CONFIG_PROP_CHECKSUMS_ALGORITHMS,
+                // MRESOLVER-701: support legacy properties for simpler transitioning
+                "aether.checksums.algorithms." + repository.getId(),
+                "aether.checksums.algorithms"));
+<<<KRIYA:END_EDIT>>>
+<<<KRIYA:EDIT path="maven-resolver-impl/src/main/java/org/eclipse/aether/internal/impl/resolution/TrustedChecksumsArtifactResolverPostProcessor.java">>>
+<<<KRIYA:SEARCH>>>
+import org.eclipse.aether.util.ConfigUtils;
+<<<KRIYA:REPLACE>>>
+import org.eclipse.aether.util.ConfigUtils;
+import org.eclipse.aether.util.ConfigUtilsParser;
+<<<KRIYA:END_EDIT>>>
+<<<KRIYA:EDIT path="maven-resolver-impl/src/main/java/org/eclipse/aether/internal/impl/resolution/TrustedChecksumsArtifactResolverPostProcessor.java">>>
+<<<KRIYA:SEARCH>>>
+                        () -> checksumAlgorithmFactorySelector.selectList(
+                                ConfigUtils.parseCommaSeparatedUniqueNames(ConfigUtils.getString(
+                                        session, DEFAULT_CHECKSUM_ALGORITHMS, CONFIG_PROP_CHECKSUM_ALGORITHMS))));
+<<<KRIYA:REPLACE>>>
+                        () -> checksumAlgorithmFactorySelector.selectList(
+                                ConfigUtilsParser.parseCommaSeparatedUniqueNames(ConfigUtils.getString(
+                                        session, DEFAULT_CHECKSUM_ALGORITHMS, CONFIG_PROP_CHECKSUM_ALGORITHMS))));
+<<<KRIYA:END_EDIT>>>
+<<<KRIYA:EDIT path="maven-resolver-util/src/main/java/org/eclipse/aether/util/connector/transport/http/HttpTransporterUtils.java">>>
+<<<KRIYA:SEARCH>>>
+import org.eclipse.aether.util.ConfigUtils;
+<<<KRIYA:REPLACE>>>
+import org.eclipse.aether.util.ConfigUtils;
+import org.eclipse.aether.util.ConfigUtilsParser;
+<<<KRIYA:END_EDIT>>>
+<<<KRIYA:EDIT path="maven-resolver-util/src/main/java/org/eclipse/aether/util/connector/transport/http/HttpTransporterUtils.java">>>
+<<<KRIYA:SEARCH>>>
+        Set<Integer> result = new HashSet<>();
+        try {
+            for (String code : ConfigUtils.parseCommaSeparatedUniqueNames(stringValue)) {
+                result.add(Integer.parseInt(code));
+            }
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException(
+                    "Illegal HTTP codes for " + ConfigurationProperties.HTTP_RETRY_HANDLER_SERVICE_UNAVAILABLE
+                            + " (list of integers): " + stringValue);
+        }
+<<<KRIYA:REPLACE>>>
+        Set<Integer> result = new HashSet<>();
+        try {
+            for (String code : ConfigUtilsParser.parseCommaSeparatedUniqueNames(stringValue)) {
+                result.add(Integer.parseInt(code));
+            }
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException(
+                    "Illegal HTTP codes for " + ConfigurationProperties.HTTP_RETRY_HANDLER_SERVICE_UNAVAILABLE
+                            + " (list of integers): " + stringValue);
+        }
+<<<KRIYA:END_EDIT>>>

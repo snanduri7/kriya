@@ -66,15 +66,18 @@ def _call(name, **arguments):
     return {"id": f"call-{name}", "name": name, "arguments": arguments}
 
 
-def _run(tmp_path, developer, loop_turns, compiles, on_turn=None, gate_bytes=None, enforce=False):
+def _run(tmp_path, developer, loop_turns, compiles, on_turn=None, gate_bytes=None, enforce=False, base=None, goal=GOAL):
     """``developer``: per path, the answers in order (the last repeats). ``loop_turns``: the self-correction model's
     tool-call lists in order (an empty list ends the loop). ``compiles``: the compile gate's results in order, the
     loop's own recompile included (the last repeats). ``on_turn(messages)`` runs before each loop turn is answered.
-    ``gate_bytes`` (a list) receives, per compile check, the sandbox bytes of every BASE file the gate judged."""
+    ``gate_bytes`` (a list) receives, per compile check, the sandbox bytes of every BASE file the gate judged. ``base``
+    (default BASE) is the repository; its non-empty files are the planned files, in order."""
+    base = BASE if base is None else base
+    files = [rel for rel, text in base.items() if text]
     model_runtime.clear_model_runtime_cache()
     cfg = _config(tmp_path, enforce)
     workspace = tmp_path / "ws"
-    for rel, text in BASE.items():
+    for rel, text in base.items():
         (workspace / rel).parent.mkdir(parents=True, exist_ok=True)
         (workspace / rel).write_text(text)
     _git(workspace, "init", "-q")
@@ -90,7 +93,7 @@ def _run(tmp_path, developer, loop_turns, compiles, on_turn=None, gate_bytes=Non
         del llm, client, model, args, kwargs
         first = (system_prompt or "").splitlines()[0] if system_prompt else ""
         if "File List Planner" in first:
-            content = json.dumps({"files": [A, B]})
+            content = json.dumps({"files": files})
         elif "Developer Agent" in first:
             path = re.search(r'path="([^"]+)"', system_prompt).group(1)
             requests.append(path)
@@ -114,40 +117,41 @@ def _run(tmp_path, developer, loop_turns, compiles, on_turn=None, gate_bytes=Non
 
     def compile_check(validator, *_args, **_kwargs):
         if gate_bytes is not None:
-            gate_bytes.append({rel: (Path(validator.workspace_path) / rel).read_bytes() for rel in BASE})
+            gate_bytes.append({rel: (Path(validator.workspace_path) / rel).read_bytes() for rel in base})
         return dict(results.pop(0) if len(results) > 1 else results[0])
 
     engine = WorkflowEngine(Kernel(config=cfg), LLMClient(cfg))
     with contextlib.ExitStack() as stack:
         if enforce:                                                    # ONE planned unit over both files (the B1 shape)
-            for patcher in _one_unit_plan():
+            for patcher in _one_unit_plan(files):
                 stack.enter_context(patcher)
         return _execute(engine, cfg, enforce, transport, complete_with_tools, record_spy, compile_check,
-                        workspace, events, requests)
+                        workspace, events, requests, files, goal)
 
 
-def _one_unit_plan():
+def _one_unit_plan(files=(A, B)):
     plan = EngineeringPlan(plan_id="one-unit", kind=ChangeKind.TASK, subtasks=[Subtask(
         id="s1", description="Edit a and b", execution_method=ExecutionMethod.MODEL,
-        planned_files=[PlannedFile(path=A, action=FileAction.MODIFY), PlannedFile(path=B, action=FileAction.MODIFY)])])
+        planned_files=[PlannedFile(path=path, action=FileAction.MODIFY) for path in files])])
     return (patch("kriya.workflow.workflow_controller.parse_planner_structured_output", return_value=(MagicMock(), None)),
             patch("kriya.workflow.workflow_controller.build_engineering_plan_from_planner_output", return_value=plan),
             patch("kriya.workflow.workflow_controller.validate_plan",
                   new=AsyncMock(return_value=PlanValidationResult(valid=True))))
 
 
-def _execute(engine, cfg, enforce, transport, complete_with_tools, record_spy, compile_check, workspace, events, requests):
+def _execute(engine, cfg, enforce, transport, complete_with_tools, record_spy, compile_check, workspace, events, requests,
+             files=(A, B), goal=GOAL):
     with patch.object(LLMClient, "_request_once", new=transport), \
          patch.object(LLMClient, "complete_with_tools", new=complete_with_tools), \
          patch.object(GenerationState, "record_event", new=record_spy), \
          patch("kriya.tools.validate.PolymorphicValidator.run_compile_check", new=compile_check), \
          patch("kriya.tools.validate.PolymorphicValidator.run_tests", new=lambda *a, **k: dict(GREEN)):
-        common = {"goal": GOAL, "workspace_path": str(workspace), "approval_callback": AsyncMock(return_value=True)}
+        common = {"goal": goal, "workspace_path": str(workspace), "approval_callback": AsyncMock(return_value=True)}
         if enforce:                                                    # the CLI's own route into the controller
             result = asyncio.run(_dispatch_generation(engine, cfg, **common))
         else:
             result = asyncio.run(engine.run_generation_workflow(
-                **common, predetermined_plan="Edit a and b", predetermined_design="", predetermined_architect_files=[A, B]))
+                **common, predetermined_plan="Edit a and b", predetermined_design="", predetermined_architect_files=list(files)))
     return result, events, requests, workspace
 
 
