@@ -311,6 +311,15 @@ async def approval_gate(
             "\nBuild and tests: will run after you approve."
             "\nIf the application needs to be run, you will be asked separately before any command runs."
         )
+    carried = getattr(attempt_ctx, "formatted_candidate", None)
+    if need_human_approval and carried is not None:
+        # MAVEN-SPOTLESS-FORMATTER-CORRECTION-001 (held execution): the provenance of exactly these bytes, beside the policy note.
+        escalation_reason += (
+            f"\nCandidate provenance: the project's own formatter (spotless:apply, run offline on a copy) reformatted the candidate you approved in "
+            f"attempt {carried.approved_attempt}; no model wrote this candidate. Reformatted: {', '.join(carried.formatted_paths)} "
+            f"(revision {carried.source_revision[:19]} -> {carried.formatted_revision[:19]}). Approving lets exactly these bytes be built and tested; "
+            "rejecting applies nothing."
+        )
 
     # Stage 6 SME review, 2026-08-15, Finding 1: the Reviewer used to run
     # AFTER this gate - by the time its verdict existed, a human had

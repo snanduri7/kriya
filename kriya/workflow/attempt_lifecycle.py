@@ -138,6 +138,7 @@ def begin_attempt(state: RunState, attempt_ctx: Any) -> None:
     state.pending_skill_verifications.clear()   # P-B: a promotion earned by a superseded candidate is not this candidate's
     attempt_ctx.deferred_executing_gates = None
     attempt_ctx.post_source_review_guard = None
+    attempt_ctx.formatted_candidate = None     # the formatter carry an EARLIER attempt staged is not this candidate's provenance (a pending one stays)
 
 
 def record_phase_advanced(state: RunState, transition: Any, logger: Any) -> None:

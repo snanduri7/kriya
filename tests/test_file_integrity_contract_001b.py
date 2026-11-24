@@ -118,6 +118,10 @@ CANDIDATE_BYTE_SOURCES = {
     # operation-contract check there (candidate_transaction: last_candidate_contents / candidate_contents_cleared_at), and that attempt was
     # refused before any write for another file (pre_write_refused_attempt). It is NOT carried-forward content: no authority exemption,
     # it passes the ordinary operation contract again. A stale approval or an older refusal is never reused.
+    # MAVEN-SPOTLESS-FORMATTER-CORRECTION-001 (held execution, owner ruling 2026-11-24): the project formatter's output for the candidate the person
+    # approved in the previous attempt, carried as a FormattedCandidateCarry (the carried-candidate contract: every written file, raw-digest bound,
+    # held to it again after staging) and reviewed again before anything runs. Never model text; no new writer.
+    "ctx.formatted_candidate.generated_files()": "formatter carry: the project formatter's output of the approved candidate, digest-bound, reviewed again",
     "{'filepath': expected_path, 'content': cleared_content}":
         "sibling reuse: the Developer's own content approved by the operation contract in the attempt just refused before any write; re-checked, never exempt",
 }

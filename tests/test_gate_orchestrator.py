@@ -372,7 +372,7 @@ class _MavenOracle:
         return {"returncode": 0, "stdout": "[INFO] BUILD SUCCESS\n", "stderr": "", "timed_out": False}
 
 
-def _jvm_run(tmp_path: Path, *, autonomous: bool, target: str = APP, oracle: Any = None) -> Dict[str, Any]:
+def _jvm_run(tmp_path: Path, *, autonomous: bool, target: str = APP, oracle: Any = None, approval: Any = None) -> Dict[str, Any]:
     """A Maven project through the real legacy pipeline: the HOST's 'java' is JDK 17 and its 'mvn' JDK 26 (the host
     probe scripted and recorded - TOOLCHAIN-HOST-PROBE-AUTHORITY-001: a run must never ask it), the goal states
     Java 17, the first Developer answer does not compile."""
@@ -440,7 +440,7 @@ def _jvm_run(tmp_path: Path, *, autonomous: bool, target: str = APP, oracle: Any
         result = asyncio.run(WorkflowController(eng).execute(
             migration_mode="legacy", goal=JVM_GOAL if target == APP else "Name the project app in pom.xml.",
             workspace_path=str(workspace),
-            approval_callback=MagicMock(return_value=True)))
+            approval_callback=approval if approval is not None else MagicMock(return_value=True)))
     return {"outcome": kg.Outcome(result=result, workspace=str(workspace), cfg=_cfg,
                                   volatile_keys=("effective_config_fingerprint",)),
             "maven": oracle.calls, "probes": probes, "developer_calls": len(developer_calls)}

@@ -1659,6 +1659,11 @@ class AttemptContext:
     # stopping unit keeps its refused candidate for the enforce loop.
     carried_candidate: Optional[Any] = None
     capture_refused_candidate: bool = False
+    # MAVEN-SPOTLESS-FORMATTER-CORRECTION-001, held execution: the formatter's output for an approved candidate, waiting for the NEXT attempt
+    # (verifier_replay.FormattedCandidateCarry, set by the compile gate under post_source_review_guard), and the carry THIS attempt staged
+    # instead of a Developer request (reset by attempt_lifecycle.begin_attempt; the review shows its provenance).
+    formatter_carry: Optional[Any] = None
+    formatted_candidate: Optional[Any] = None
     # The one authorized verifier repair (kriya/workflow/verifier_repair.py): the transaction, and how many Developer generation passes this
     # invocation has started (the hard one-answer bound is enforced where every generation goes through).
     verifier_repair: Optional[Any] = None
@@ -2659,17 +2664,18 @@ async def _run_deferred_executing_gates(
     return await gate_orchestrator._run_deferred_executing_gates(_gate_deps(), state, ctx, skipping_candidate_gates, tree_binding, active_code_context)
 
 
-def _require_the_staged_candidate_is_the_carried_one(state: GenerationState, ctx: "AttemptContext") -> None:
+def _require_the_staged_candidate_is_the_carried_one(state: GenerationState, ctx: "AttemptContext", handle: Any = None,
+                                                     carried: str = "the carried verifier", refused: str = "replayed") -> None:
     """A replayed verifier is only what it claims to be if the bytes candidate authority staged are the carried ones, path for path. Anything
     else (a transform, a newline change, a file that was not written) is refused before any gate: the unit stops typed
     (VERIFIER_REPLAY_BYTES_MISMATCH) and the enforce loop regenerates the consumer instead."""
     from kriya.workflow.retry_strategy import NO_PROGRESS_STOP_KEY
     from kriya.workflow.verifier_replay import REPLAY_BYTES_MISMATCH, staged_bytes_mismatch
 
-    wrong = staged_bytes_mismatch(ctx.carried_candidate, state.candidate_digests, state.all_files_written)
+    wrong = staged_bytes_mismatch(handle if handle is not None else ctx.carried_candidate, state.candidate_digests, state.all_files_written)
     if not wrong:
         return
-    message = (f"{REPLAY_BYTES_MISMATCH}: the staged candidate is not the carried verifier ({', '.join(wrong)}); it is not replayed "
+    message = (f"{REPLAY_BYTES_MISMATCH}: the staged candidate is not {carried} ({', '.join(wrong)}); it is not {refused} "
                "and nothing was executed.")
     failure = Failure(type="verifier_replay_refused", message=message, raw_output=message, attempt=state.attempt_number,
                       diagnostics={"reason_code": REPLAY_BYTES_MISMATCH, "paths": wrong, NO_PROGRESS_STOP_KEY: REPLAY_BYTES_MISMATCH})
@@ -2792,6 +2798,11 @@ async def run_attempt(state: GenerationState, ctx: AttemptContext) -> None:
     )
     skipping_candidate_gates = bool(reusing_candidate and ctx.resume_plan.skip_candidate_gates)
     replaying_verifier = bool(ctx.carried_candidate is not None and state.attempt_number == 1 and not reusing_candidate)
+    # MAVEN-SPOTLESS-FORMATTER-CORRECTION-001 (held execution): the formatter's output for the candidate the person approved in the previous
+    # attempt is this attempt's candidate - staged through the same write path, reviewed again, no Developer request. Consumed once.
+    carrying_formatted = bool(getattr(ctx, "formatter_carry", None) is not None and not reusing_candidate and not replaying_verifier)
+    if carrying_formatted:
+        ctx.formatted_candidate, ctx.formatter_carry = ctx.formatter_carry, None
     # PRV-06 completion (2026-08-29, "MA8.1 <-> MA9 composition and
     # AttemptContext correctness"): a defensive baseline, not the real fix
     # (see the MA9-coordinated branch below, which now assigns a real,
@@ -2842,6 +2853,25 @@ async def run_attempt(state: GenerationState, ctx: AttemptContext) -> None:
             details={"paths": sorted(ctx.carried_candidate.candidate.paths), "digests": ctx.carried_candidate.expected_digests(),
                      "refused_by_failure": ctx.carried_candidate.candidate.failure_digest,
                      "plan_hash": ctx.carried_candidate.plan_hash},
+        ))
+        model_override = None
+        base_url_override = None
+        api_key_override = None
+        extra_body_override = None
+    elif carrying_formatted:
+        logger.info(
+            "Staging the project formatter's output for the candidate approved in attempt %s (%s) instead of generating; it is reviewed "
+            "again before anything runs.", ctx.formatted_candidate.approved_attempt, ", ".join(ctx.formatted_candidate.formatted_paths),
+        )
+        files = ctx.formatted_candidate.generated_files()
+        state.record_event(RunEvent(
+            kind="candidate.formatter_carried", attempt=state.attempt_number, source="attempt.run_attempt",
+            authority=EventAuthority.AUTHORITATIVE,
+            message="the project formatter's output of the approved candidate was staged byte for byte for review; no Developer request was made",
+            details={"formatted_paths": list(ctx.formatted_candidate.formatted_paths), "digests": ctx.formatted_candidate.expected_digests(),
+                     "approved_attempt": ctx.formatted_candidate.approved_attempt,
+                     "candidate_revision_before": ctx.formatted_candidate.source_revision,
+                     "candidate_revision_after": ctx.formatted_candidate.formatted_revision},
         ))
         model_override = None
         base_url_override = None
@@ -4243,6 +4273,8 @@ async def run_attempt(state: GenerationState, ctx: AttemptContext) -> None:
     # compilation, and a failed attempt is discarded by the worktree lifecycle.
     if replaying_verifier:
         _require_the_staged_candidate_is_the_carried_one(state, ctx)
+    if carrying_formatted:
+        _require_the_staged_candidate_is_the_carried_one(state, ctx, ctx.formatted_candidate, "the formatter's output", "reviewed")
     tree_binding = _bind_verification_tree(state, ctx)
     defer_executing_gates = defer_execution_until_source_review(state, ctx)
     if not defer_executing_gates:

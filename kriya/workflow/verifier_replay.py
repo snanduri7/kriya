@@ -224,14 +224,42 @@ class ReplayHandle:
         therefore carries the existing marker of Kriya-carried content (the key ``attempt.run_attempt`` sets on its own carried-forward
         entries and ``candidate_transaction._check_operation_contracts`` reads - its one consumer). No model path can set it: every
         Developer entry is rebuilt with a fixed key set (agents/agent.py). Write scope, review, approval and every gate are unchanged."""
-        return [{"filepath": file.path, "content": file.content, "_kriya_carried_forward_content": True} for file in self.candidate.files]
+        return carried_generated_files(self.candidate)
 
     def expected_digests(self) -> Dict[str, str]:
         return {file.path: file.raw_sha256 for file in self.candidate.files}
 
 
-def staged_bytes_mismatch(handle: ReplayHandle, staged_digests: Mapping[str, Optional[str]], written: Iterable[str]) -> List[str]:
-    """Paths whose staged bytes are not the carried ones, plus any path written that was not carried or carried and not written."""
+def carried_generated_files(candidate: RefusedCandidate) -> List[Dict[str, Any]]:
+    """The one shape carried bytes take into the attempt's write path (see ``ReplayHandle.generated_files``)."""
+    return [{"filepath": file.path, "content": file.content, "_kriya_carried_forward_content": True} for file in candidate.files]
+
+
+@dataclass(frozen=True)
+class FormattedCandidateCarry:
+    """MAVEN-SPOTLESS-FORMATTER-CORRECTION-001, held execution (owner ruling 2026-11-24, option a). The project formatter's output for a candidate a
+    person approved, carried - never staged behind that approval - into the unit's NEXT attempt, which stages exactly these bytes through the
+    ordinary write path instead of a Developer request and asks for review again. The same carried-candidate contract as ``ReplayHandle``: the
+    whole candidate (every file the unit wrote, the formatted ones with the formatter's bytes), each bound by raw digest and held to it again after
+    staging (``staged_bytes_mismatch``). ``source_revision`` is the approved revision the formatter ran on, ``formatted_revision`` the carried one
+    (``gate_orchestrator._candidate_revision``: the existing identity), so neither is formatted again."""
+
+    candidate: RefusedCandidate
+    formatted_paths: Tuple[str, ...]
+    source_revision: str
+    formatted_revision: str
+    approved_attempt: int
+
+    def generated_files(self) -> List[Dict[str, Any]]:
+        return carried_generated_files(self.candidate)
+
+    def expected_digests(self) -> Dict[str, str]:
+        return {file.path: file.raw_sha256 for file in self.candidate.files}
+
+
+def staged_bytes_mismatch(handle: Any, staged_digests: Mapping[str, Optional[str]], written: Iterable[str]) -> List[str]:
+    """Paths whose staged bytes are not the carried ones (``handle``: a ``ReplayHandle`` or a ``FormattedCandidateCarry``), plus any path written
+    that was not carried or carried and not written."""
     expected = handle.expected_digests()
     wrong = sorted(path for path, digest in expected.items() if staged_digests.get(path) != digest)
     return wrong + sorted(set(written) ^ set(expected))

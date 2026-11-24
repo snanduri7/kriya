@@ -645,5 +645,5 @@ def test_an_underivable_reactor_admits_no_creation_at_all(tmp_path):
 def test_every_formatter_outcome_is_one_closed_code():
     assert de.MAVEN_FORMATTER_REASON_CODES == {
         de.MAVEN_FORMATTER_APPLIED, de.MAVEN_FORMATTER_NO_CHANGE, de.MAVEN_FORMATTER_UNBOUND, de.MAVEN_FORMATTER_COPY_UNPROVEN,
-        de.MAVEN_FORMATTER_OFFLINE_UNAVAILABLE, de.MAVEN_FORMATTER_RUN_FAILED, de.MAVEN_FORMATTER_UNAUTHORIZED_CHANGE}
+        de.MAVEN_FORMATTER_OFFLINE_UNAVAILABLE, de.MAVEN_FORMATTER_RUN_FAILED, de.MAVEN_FORMATTER_UNAUTHORIZED_CHANGE, de.MAVEN_FORMATTER_STAGING_REFUSED}
     assert not de.MAVEN_FORMATTER_REASON_CODES & COMPILE_NO_VERDICT_CODES                            # a formatter outcome is never a compile verdict

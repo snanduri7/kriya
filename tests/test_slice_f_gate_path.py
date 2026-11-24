@@ -62,11 +62,11 @@ class _Scripted(tg._MavenOracle):
         return default
 
 
-def _engine(tmp_path, monkeypatch, oracle, *, autonomous=True):
+def _engine(tmp_path, monkeypatch, oracle, *, autonomous=True, approval=None):
     for key, value in kg.GIT_ENV.items():
         monkeypatch.setenv(key, value)
     tmp_path.mkdir(exist_ok=True)
-    run = tg._jvm_run(tmp_path, autonomous=autonomous, target="pom.xml", oracle=oracle)
+    run = tg._jvm_run(tmp_path, autonomous=autonomous, target="pom.xml", oracle=oracle, approval=approval)
     return run, (getattr(run["outcome"].result, "legacy_result", None) or {})
 
 
@@ -227,12 +227,73 @@ def test_a_formatter_that_changes_a_file_the_candidate_did_not_write_is_refused_
     assert (Path(run["outcome"].workspace) / tg.APP).read_text() == tg.APP_BASE              # the file it touched in its copy never reached the candidate
 
 
-def test_under_held_execution_the_reviewed_bytes_are_never_formatted(tmp_path, monkeypatch):
-    """Human-in-the-loop with an approver: the executing gates run only after the person approved these exact bytes (``post_source_review_guard``), so the
-    formatter is not permitted - neither run nor staged - and the Spotless rejection takes the ordinary path. The boundary a held-execution design would change."""
-    oracle = _Formatting(POM_REJECTION, None)
-    run, _legacy = _engine(tmp_path / "held", monkeypatch, oracle, autonomous=False)
-    assert oracle.formatter_runs == []
-    assert POM_FORMATTED not in oracle.compiled_poms
+# -- held execution (owner ruling 2026-11-24, option a): the formatter's output is carried to a NEW review, never staged behind the approval ------------------
+def _approvals(*answers):
+    from unittest.mock import MagicMock
+    return MagicMock(side_effect=list(answers))
+
+
+def test_under_held_execution_the_formatted_candidate_is_reviewed_again_without_a_developer_call(tmp_path, monkeypatch):
+    """Human-in-the-loop with an approver: the person approves the candidate, its compile meets the Spotless rejection, the formatter runs on a copy and
+    its output becomes the NEXT attempt's candidate - staged without a Developer request, shown again with its provenance, approved, and then
+    verified as exactly those bytes. The approved bytes themselves never change."""
+    oracle, approval = _Formatting(POM_REJECTION, None), _approvals(True, True)
+    run, legacy = _engine(tmp_path / "held", monkeypatch, oracle, autonomous=False, approval=approval)
+    assert len(oracle.formatter_runs) == 1
+    assert oracle.compiled_poms == [tg.POM_NAMED, POM_FORMATTED]          # attempt 1 built what was approved; attempt 2 built the reviewed formatted bytes
+    assert run["developer_calls"] == 1                                    # the formatting was never sent back to the Developer
+    assert approval.call_count == 2                                       # the formatted candidate needed its own approval
+    first_reason, second_reason = approval.call_args_list[0].args[1], approval.call_args_list[1].args[1]
+    assert "Candidate provenance" not in first_reason
+    assert "Candidate provenance: the project's own formatter (spotless:apply" in second_reason and "pom.xml" in second_reason
+    [carried] = _events(run, "candidate.formatter_output_carried")
+    [staged] = _events(run, "candidate.formatter_carried")
+    assert carried["attempt"] == 1 and staged["attempt"] == 2 and staged["details"]["formatted_paths"] == ["pom.xml"]
+    assert carried["details"]["candidate_revision_after"] == staged["details"]["candidate_revision_after"]
     assert not [e for e in _events(run, "candidate.deterministic_transformation") if e["details"].get("transformation") == "spotless_apply"]
-    assert _events(run, "candidate.formatter_refused") == []
+    assert legacy["quality_gates_passed"] is True
+    assert (Path(run["outcome"].workspace) / "pom.xml").read_text() == POM_FORMATTED
+
+
+def test_a_rejected_formatted_candidate_applies_nothing_and_never_falls_back_to_the_earlier_approval(tmp_path, monkeypatch):
+    oracle, approval = _Formatting(POM_REJECTION, None), _approvals(True, False)
+    run, legacy = _engine(tmp_path / "rejected", monkeypatch, oracle, autonomous=False, approval=approval)
+    assert approval.call_count == 2 and len(oracle.formatter_runs) == 1
+    assert oracle.compiled_poms == [tg.POM_NAMED]                          # the rejected formatted bytes were never built
+    pom = (Path(run["outcome"].workspace) / "pom.xml").read_text()
+    assert pom == tg.POM                                                   # neither the formatter's output nor the earlier approved candidate was applied
+    assert legacy.get("quality_gates_passed") is not True
+
+
+def test_the_formatted_candidate_is_never_formatted_again(tmp_path, monkeypatch):
+    """No automatic formatting/review loop: the formatted revision still fails the check, so the formatter (bound to one run per revision it produced)
+    does not run again; the next repair is the ordinary one."""
+    oracle, approval = _Formatting(POM_REJECTION, POM_REJECTION, None), _approvals(True, True, True, True, True)
+    run, _legacy = _engine(tmp_path / "once", monkeypatch, oracle, autonomous=False, approval=approval)
+    assert len(oracle.formatter_runs) == 1
+    assert len(_events(run, "candidate.formatter_output_carried")) == 1
+    assert run["developer_calls"] >= 2                                     # the second rejection went to the ordinary Developer repair
+
+
+def test_under_held_execution_an_unauthorized_formatter_change_is_refused_before_review(tmp_path, monkeypatch):
+    oracle, approval = _Formatting(POM_REJECTION, None, also_touch=tg.APP), _approvals(True, True, True, True)
+    run, _legacy = _engine(tmp_path / "held_refused", monkeypatch, oracle, autonomous=False, approval=approval)
+    assert len(oracle.formatter_runs) == 1 and POM_FORMATTED not in oracle.compiled_poms
+    assert _events(run, "candidate.formatter_output_carried") == [] and _events(run, "candidate.formatter_carried") == []
+    [refused] = _events(run, "candidate.formatter_refused")
+    assert refused["details"]["reason_code"] == "MAVEN_FORMATTER_UNAUTHORIZED_CHANGE"
+    assert all("Candidate provenance" not in call.args[1] for call in approval.call_args_list)
+
+
+def test_a_replayed_verifier_is_never_formatted():
+    """Rework of dab9230: a replayed verifier's bytes must stay the carried ones, so neither staging nor carrying is permitted on such an attempt."""
+    from types import SimpleNamespace
+
+    from kriya.policy.filesystem import WriteScopeMode
+    from kriya.workflow.gate_orchestrator import _formatter_correction_permitted
+
+    state = SimpleNamespace(run_events=[], candidate_digests={"a": "sha256:1"})
+    ctx = SimpleNamespace(verifier_repair=None, write_scope_mode=WriteScopeMode.ALLOWLIST, carried_candidate=None, post_source_review_guard=None)
+    assert _formatter_correction_permitted(state, ctx) is True
+    assert _formatter_correction_permitted(state, SimpleNamespace(**{**vars(ctx), "carried_candidate": object()})) is False
+    assert _formatter_correction_permitted(state, SimpleNamespace(**{**vars(ctx), "post_source_review_guard": lambda: True})) is True

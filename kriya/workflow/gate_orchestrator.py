@@ -54,7 +54,7 @@ from kriya.policy.egress import dependency_lookup_decision
 from kriya.policy.filesystem import AuthorizedFileWriter, WriteScopeMode
 from kriya.repository.project_view import BEFORE_CONTEXT_MAX_CHARS, render_before_context
 from kriya.repository.snapshot import display_text
-from kriya.tools.dependency_execution import MAVEN_FORMATTER_APPLIED
+from kriya.tools.dependency_execution import MAVEN_FORMATTER_APPLIED, MAVEN_FORMATTER_STAGING_REFUSED
 from kriya.tools.validate import MAVEN_VALIDATE_NO_VERDICT_CODES, execution_evidence
 from kriya.workflow.acceptance import output_confirms_nonzero_test_execution, subtask_owns_test_obligation
 from kriya.workflow.banners import log_gate_banner
@@ -351,6 +351,7 @@ def _apply_candidate_pom_corrections(
 # with both digests. The candidate's own bytes before formatting stay in its attempt evidence (``candidate.change``, recorded when the tree was bound).
 FORMATTER_TRANSFORMATION = "spotless_apply"
 FORMATTER_REFUSED_EVENT = "candidate.formatter_refused"
+FORMATTER_CARRIED_EVENT = "candidate.formatter_output_carried"
 
 
 def _candidate_revision(state: RunState) -> str:
@@ -360,15 +361,19 @@ def _candidate_revision(state: RunState) -> str:
 
 
 def _formatter_correction_permitted(state: RunState, ctx: AttemptCtx) -> bool:
-    """At most once per candidate revision, and never where the candidate must not change behind its reviewer or writer: after a person approved the
-    source (held execution), inside a verifier repair, or under DENY_ALL - the same exclusions as the self-correction micro-loop. A revision the formatter
-    already produced or already ran on (applied or refused) is not formatted again."""
-    if ctx.post_source_review_guard is not None or getattr(ctx, "verifier_repair", None) is not None or ctx.write_scope_mode == WriteScopeMode.DENY_ALL:
+    """At most once per candidate revision (a revision the formatter already produced or already ran on - applied, carried or refused - is not
+    formatted again), and never where the candidate's bytes are not its own to change: inside a verifier repair, under DENY_ALL, or while a carried
+    verifier is replayed (its bytes must stay the carried ones: ``attempt._require_the_staged_candidate_is_the_carried_one``; rework of dab9230, which
+    did not exclude it). After a source review (held execution) the formatter may run, but its output is carried to the next attempt's review, never
+    staged behind the approval (``_formatter_corrected_compile``)."""
+    if (getattr(ctx, "verifier_repair", None) is not None or ctx.write_scope_mode == WriteScopeMode.DENY_ALL
+            or getattr(ctx, "carried_candidate", None) is not None):
         return False
     revision = _candidate_revision(state)
     for event in state.run_events:
         details = event.details or {}
-        if (event.kind in ("candidate.deterministic_transformation", FORMATTER_REFUSED_EVENT) and details.get("transformation") == FORMATTER_TRANSFORMATION
+        if (event.kind in ("candidate.deterministic_transformation", FORMATTER_REFUSED_EVENT, FORMATTER_CARRIED_EVENT)
+                and details.get("transformation") == FORMATTER_TRANSFORMATION
                 and revision in (details.get("candidate_revision_before"), details.get("candidate_revision_after"))):
             return False
     return True
@@ -385,21 +390,71 @@ def _formatter_corrected_compile(
     if correction is None or compile_res.get("success"):
         return None
     revision_before = _candidate_revision(state)
-    staged = correction.reason_code == MAVEN_FORMATTER_APPLIED and _stage_formatter_output(deps, state, ctx, correction, tree_binding, revision_before)
+    if correction.reason_code == MAVEN_FORMATTER_APPLIED and ctx.post_source_review_guard is not None:
+        # Held execution: the person approved exactly the current bytes. The formatter's output is carried to the next attempt, which stages it and asks
+        # for review again; nothing is staged here, and this attempt's verdict - the Spotless rejection - stands and ends it.
+        if _carry_formatter_output(deps, state, ctx, correction, revision_before):
+            return None
+    staged = (correction.reason_code == MAVEN_FORMATTER_APPLIED and ctx.post_source_review_guard is None
+              and _stage_formatter_output(deps, state, ctx, correction, tree_binding, revision_before))
     if not staged:
+        reason = correction.reason_code if correction.reason_code != MAVEN_FORMATTER_APPLIED else MAVEN_FORMATTER_STAGING_REFUSED
         state.record_event(RunEvent(
             kind=FORMATTER_REFUSED_EVENT, attempt=state.attempt_number, source="gate.compile.spotless_apply", authority=EventAuthority.ADVISORY,
-            message=f"the project formatter's output was not staged ({correction.reason_code}); the Spotless rejection stands as an ordinary compile failure",
-            details={"transformation": FORMATTER_TRANSFORMATION, "reason_code": correction.reason_code, "violations": list(correction.violations),
+            message=f"the project formatter's output was not staged ({reason}); the Spotless rejection stands as an ordinary compile failure",
+            details={"transformation": FORMATTER_TRANSFORMATION, "reason_code": reason, "violations": list(correction.violations),
                      "returncode": correction.returncode, "detail": correction.detail[-500:], "candidate_revision_before": revision_before},
         ))
-        deps.logger.warning("Project formatter not applied (%s); the Spotless rejection goes to the ordinary repair path.", correction.reason_code)
+        deps.logger.warning("Project formatter not applied (%s); the Spotless rejection goes to the ordinary repair path.", reason)
         return None
     deps._require_worktree_matches_candidate(state, ctx)
     tree_binding.check("pre_compile_formatted")
     rerun = validator.run_compile_check(compile_known_files)
     deps._stop_on_environment_gate_result(state, rerun, "compile")
     return rerun
+
+
+def _carry_formatter_output(deps: GateDeps, state: RunState, ctx: AttemptCtx, correction: Any, revision_before: str) -> bool:
+    """The approved candidate with the formatter's bytes, as a carried candidate for the next attempt (``verifier_replay.FormattedCandidateCarry``): every
+    file this unit wrote, read from the sandbox and held to its staged digest, the formatted ones replaced. False (nothing carried) when a returned path
+    is not a file this unit wrote, a written file no longer holds its staged bytes, or a file is not exact UTF-8 text - the carried-candidate rule."""
+    from kriya.workflow.verifier_replay import CarriedFile, FormattedCandidateCarry, RefusedCandidate, failure_identity
+
+    formatted = dict(correction.formatted)
+    if not formatted or not set(formatted) <= set(state.all_files_written):
+        return False
+    files, digests = [], {}
+    for relpath in sorted(state.all_files_written):
+        try:
+            with open(os.path.join(ctx.worktree_path, relpath), "rb") as handle:
+                current = handle.read()
+            if raw_digest(current) != state.candidate_digests.get(relpath):
+                return False
+            data = formatted.get(relpath, current)
+            content = data.decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            return False
+        files.append(CarriedFile(relpath, content, raw_digest(data)))
+        digests[relpath] = raw_digest(data)
+    formatted_revision = "sha256:" + hashlib.sha256(json.dumps(sorted({**state.candidate_digests, **digests}.items()), separators=(",", ":"))
+                                                    .encode("utf-8")).hexdigest()
+    binding = getattr(state, "verified_candidate_binding", None)
+    ctx.formatter_carry = FormattedCandidateCarry(
+        candidate=RefusedCandidate(files=tuple(files), binding_digest=getattr(binding, "digest", None), failure_type="compile",
+                                   failure_digest=failure_identity("compile", correction.detail or None)),
+        formatted_paths=tuple(sorted(formatted)), source_revision=revision_before, formatted_revision=formatted_revision,
+        approved_attempt=state.attempt_number)
+    state.record_event(RunEvent(
+        kind=FORMATTER_CARRIED_EVENT, attempt=state.attempt_number, source="gate.compile.spotless_apply", authority=EventAuthority.ADVISORY,
+        message=(f"the project formatter (spotless:apply, offline, on a copy) reformatted {len(formatted)} file(s) of the approved candidate; the "
+                 "result is carried to the next attempt for review and is not staged behind this approval"),
+        details={"transformation": FORMATTER_TRANSFORMATION, "reason_code": correction.reason_code, "paths": sorted(formatted),
+                 "before_sha256": {path: state.candidate_digests.get(path) for path in sorted(formatted)},
+                 "after_sha256": {path: digests[path] for path in sorted(formatted)},
+                 "candidate_revision_before": revision_before, "candidate_revision_after": formatted_revision},
+    ))
+    deps.logger.info("Project formatter output carried to the next attempt's review: %s.", ", ".join(sorted(formatted)))
+    return True
 
 
 def _stage_formatter_output(deps: GateDeps, state: RunState, ctx: AttemptCtx, correction: Any, tree_binding: Any, revision_before: str) -> bool:
