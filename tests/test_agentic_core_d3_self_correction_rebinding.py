@@ -8,20 +8,25 @@ the commit base (``state.all_original_raw``) stayed as the transaction left them
 stubbed), so every write is made by Kriya's own code paths.
 """
 import asyncio
+import contextlib
 import json
 import re
 import subprocess
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from _protocol_responses import as_requested
 
+from kriya.cli import _dispatch_generation
 from kriya.config import AppConfig
 from kriya.core import model_runtime
 from kriya.core.kernel import Kernel
 from kriya.core.llm import LLMClient
+from kriya.workflow.plan_schema import EngineeringPlan, ExecutionMethod, FileAction, PlannedFile, Subtask
+from kriya.workflow.plan_validation import PlanValidationResult
 from kriya.workflow.state import GenerationState
+from kriya.workflow.triage import ChangeKind
 from kriya.workflow.workflow import WorkflowEngine
 
 A, B = "pkg/a.py", "pkg/b.py"
@@ -37,8 +42,9 @@ def _git(workspace, *args):
                    capture_output=True)
 
 
-def _config(tmp_path):
+def _config(tmp_path, enforce=False):
     cfg = AppConfig()
+    cfg.workflow_controller.enabled, cfg.workflow_controller.mode = (True, "enforce") if enforce else (False, "shadow")
     cfg.llm.model = "dev-model"
     cfg.llm.context_window = 32768
     cfg.llm.extra_body = {}
@@ -60,13 +66,13 @@ def _call(name, **arguments):
     return {"id": f"call-{name}", "name": name, "arguments": arguments}
 
 
-def _run(tmp_path, developer, loop_turns, compiles, on_turn=None, gate_bytes=None):
+def _run(tmp_path, developer, loop_turns, compiles, on_turn=None, gate_bytes=None, enforce=False):
     """``developer``: per path, the answers in order (the last repeats). ``loop_turns``: the self-correction model's
     tool-call lists in order (an empty list ends the loop). ``compiles``: the compile gate's results in order, the
     loop's own recompile included (the last repeats). ``on_turn(messages)`` runs before each loop turn is answered.
     ``gate_bytes`` (a list) receives, per compile check, the sandbox bytes of every BASE file the gate judged."""
     model_runtime.clear_model_runtime_cache()
-    cfg = _config(tmp_path)
+    cfg = _config(tmp_path, enforce)
     workspace = tmp_path / "ws"
     for rel, text in BASE.items():
         (workspace / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -112,14 +118,36 @@ def _run(tmp_path, developer, loop_turns, compiles, on_turn=None, gate_bytes=Non
         return dict(results.pop(0) if len(results) > 1 else results[0])
 
     engine = WorkflowEngine(Kernel(config=cfg), LLMClient(cfg))
+    with contextlib.ExitStack() as stack:
+        if enforce:                                                    # ONE planned unit over both files (the B1 shape)
+            for patcher in _one_unit_plan():
+                stack.enter_context(patcher)
+        return _execute(engine, cfg, enforce, transport, complete_with_tools, record_spy, compile_check,
+                        workspace, events, requests)
+
+
+def _one_unit_plan():
+    plan = EngineeringPlan(plan_id="one-unit", kind=ChangeKind.TASK, subtasks=[Subtask(
+        id="s1", description="Edit a and b", execution_method=ExecutionMethod.MODEL,
+        planned_files=[PlannedFile(path=A, action=FileAction.MODIFY), PlannedFile(path=B, action=FileAction.MODIFY)])])
+    return (patch("kriya.workflow.workflow_controller.parse_planner_structured_output", return_value=(MagicMock(), None)),
+            patch("kriya.workflow.workflow_controller.build_engineering_plan_from_planner_output", return_value=plan),
+            patch("kriya.workflow.workflow_controller.validate_plan",
+                  new=AsyncMock(return_value=PlanValidationResult(valid=True))))
+
+
+def _execute(engine, cfg, enforce, transport, complete_with_tools, record_spy, compile_check, workspace, events, requests):
     with patch.object(LLMClient, "_request_once", new=transport), \
          patch.object(LLMClient, "complete_with_tools", new=complete_with_tools), \
          patch.object(GenerationState, "record_event", new=record_spy), \
          patch("kriya.tools.validate.PolymorphicValidator.run_compile_check", new=compile_check), \
          patch("kriya.tools.validate.PolymorphicValidator.run_tests", new=lambda *a, **k: dict(GREEN)):
-        result = asyncio.run(engine.run_generation_workflow(
-            goal=GOAL, workspace_path=str(workspace), predetermined_plan="Edit a and b", predetermined_design="",
-            predetermined_architect_files=[A, B], approval_callback=AsyncMock(return_value=True)))
+        common = {"goal": GOAL, "workspace_path": str(workspace), "approval_callback": AsyncMock(return_value=True)}
+        if enforce:                                                    # the CLI's own route into the controller
+            result = asyncio.run(_dispatch_generation(engine, cfg, **common))
+        else:
+            result = asyncio.run(engine.run_generation_workflow(
+                **common, predetermined_plan="Edit a and b", predetermined_design="", predetermined_architect_files=[A, B]))
     return result, events, requests, workspace
 
 

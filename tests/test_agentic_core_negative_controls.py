@@ -100,11 +100,16 @@ def test_4_a_verification_that_never_passes_never_yields_accepted_or_applied_suc
         assert (workspace / rel).read_text() == text
 
 
-def test_lifecycle_smoke_direct_mode_commits_exactly_the_verified_bytes_and_runs_the_full_closer_sequence(tmp_path):
-    """Run 9 configuration (direct mode, SO-4 repair turns 2, repair loop on). Generate -> compile red -> the loop
+# The enforce terminal gate runs the requirement closers only under autonomy.spec_compliance_enabled
+# (terminal_gate_service._requirement_gap, TRACED), which this harness and the B1 configuration leave off: the closer
+# sequence is asserted on the direct path only; the enforce case proves the controller route, one unit, the bind and bytes.
+@pytest.mark.parametrize("enforce, expect_closers", [(False, True), (True, False)], ids=["direct", "enforce"])
+def test_lifecycle_smoke_commits_exactly_the_verified_bytes(tmp_path, enforce, expect_closers):
+    """The Core configuration (SO-4 repair turns 2, repair loop on), on the direct path and through the CLI's route
+    into the enforce controller with ONE planned unit (the shape a production-profile B1 runs). Generate -> compile red -> the loop
     reads, patches and recompiles green in the SAME attempt (no Developer retry) -> targeted tests -> the shared
     requirement-closer sequence -> commit. The committed bytes are exactly the bytes the last green gate judged."""
-    from kriya.workflow import development_loop
+    from kriya.workflow import development_loop, requirement_closers
     from kriya.workflow.requirement_closers import CLOSER_SEQUENCE
 
     closer_runs, gate_bytes = [], []
@@ -114,15 +119,19 @@ def test_lifecycle_smoke_direct_mode_commits_exactly_the_verified_bytes_and_runs
         closer_runs.append(tuple(bindings))
         return await real_closers(bindings, **kwargs)
 
-    with patch.object(development_loop, "run_requirement_closers", new=spy_closers):
-        result, _events, requests, workspace = _run(
+    with patch.object(development_loop, "run_requirement_closers", new=spy_closers), \
+         patch.object(requirement_closers, "run_requirement_closers", new=spy_closers):   # the enforce terminal gate's import
+        result, events, requests, workspace = _run(
             tmp_path, DEVELOPER,
             loop_turns=[[_call("read_file", filepath=B),
                          _call("apply_patch", filepath=B, edits=[{"search": "return 20 +", "replace": "return 20"}]),
                          _call("recompile")], []],
-            compiles=[RED, GREEN], gate_bytes=gate_bytes)
+            compiles=[RED, GREEN], gate_bytes=gate_bytes, enforce=enforce)
     assert result.get("quality_gates_passed") is True, result.get("status")
     assert requests == [A, B]                                            # repaired in-attempt, never regenerated
     assert (workspace / B).read_text() == "def b():\n    return 20\n"
     assert gate_bytes and {rel: (workspace / rel).read_bytes() for rel in BASE} == gate_bytes[-1]
-    assert closer_runs and set(CLOSER_SEQUENCE) <= set(closer_runs[-1]), closer_runs
+    assert any(e.kind == "candidate.self_correction_bound" for e in events)
+    assert sum(e.kind == "attempt.started" for e in events) == 1                 # one unit, one attempt
+    assert bool(closer_runs) is expect_closers, closer_runs
+    assert not closer_runs or set(CLOSER_SEQUENCE) <= set(closer_runs[-1]), closer_runs
