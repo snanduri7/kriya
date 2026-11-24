@@ -3,7 +3,7 @@ import logging
 import os
 import re
 from abc import ABC
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Tuple, Union
 
 from kriya.agents.contracts import (
     AUTHORITATIVE_GOAL_SECTION_HEADER,
@@ -374,6 +374,22 @@ def _coerce_bool_field(value: Any, field_name: str, context: str) -> bool:
 # =====================================================================
 # 1. Base Agent
 # =====================================================================
+
+class DeveloperFileRequest(NamedTuple):
+    """AGENTIC-CORE SO-4: one per-file Developer request exactly as this invocation dispatched it (the fitted prompt and
+    the completion options, so the same binding) and the raw answer it got - what a same-session edit repair turn
+    re-sends, never rebuilt."""
+
+    system_prompt: str
+    prompt: str
+    completion_options: Dict[str, Any]
+    answer: str
+    prefer_anchored_edit: bool
+    apply_fix_analysis: bool
+
+
+EDIT_REPAIR_HEADER = "=== EDIT REPAIR: YOUR ANSWER ABOVE WAS REFUSED BEFORE ANYTHING WAS WRITTEN ==="
+
 
 class BaseAgent(ABC):
     """Abstract Base Class for Kriya specialized agents."""
@@ -1318,6 +1334,118 @@ class DeveloperAgent(BaseAgent):
                                "reason": "request_fit", "file": filepath, **details})
         return fitted
 
+    def _parse_file_answer(self, content: Any, filepath: str, *, prefer_anchored_edit: bool, apply_fix_analysis: bool,
+                           source: str = "developer_response") -> Dict[str, Any]:
+        """One per-file answer as its file entry (the per-file loop's parse, moved verbatim; AGENTIC-CORE SO-4 parses a
+        same-session edit repair answer through exactly this): the configured protocol parsed, never rewritten; a
+        response that does not match it is refused typed."""
+        edits = None
+        analysis = None
+        protocol_error = None
+        protocol_reason_code = None
+        # FILE-INTEGRITY-CONTRACT-001: parse the protocol, never rewrite
+        # the payload; a response that does not match it is refused typed.
+        protocol = developer_response_protocol(self.llm.config)
+        repair_protocol = prefer_anchored_edit or apply_fix_analysis
+        if protocol == STRUCTURED_PROTOCOL:
+            # As with the legacy markers, a whole-file outcome is parsed and
+            # then judged by the one operation-authority check downstream
+            # (validate_operation_result / D1), never refused here.
+            parsed = parse_structured(content, filepath, patch_allowed=prefer_anchored_edit)
+        elif repair_protocol:
+            parsed = parse_legacy_repair(content, filepath, patch_allowed=prefer_anchored_edit)
+        else:
+            parsed = self.parse_file_payload(content, filepath)
+        attempt_evidence_scope.record_developer_parse(parsed, filepath, selected_protocol=protocol,
+                                                      source=source)
+        analysis = parsed.analysis if repair_protocol or protocol == STRUCTURED_PROTOCOL else None
+        content = None
+        if parsed.kind == RESPONSE_INVALID:
+            protocol_error, protocol_reason_code = parsed.error, parsed.reason_code
+        elif parsed.kind == RESPONSE_EDITS:
+            edits = parsed.edit_dicts()
+            logger.info(f"Developer returned an anchored edit for '{filepath}' instead of full content.")
+        elif parsed.kind == RESPONSE_FILE:
+            content = parsed.content
+            if parsed.protocol == LEGACY_PROTOCOL and repair_protocol:
+                unwrapped = self._unwrap_file_content_envelope(content or "", filepath)
+                content = unwrapped if unwrapped is not None else content
+        if analysis:
+            logger.info(f"Developer fix analysis for '{filepath}': {analysis}")
+
+        # PRD-015: truncated output is never a file. A completion the
+        # provider stopped at the output budget may still parse as code
+        # (a Python module cut at a line boundary compiles), so the
+        # normalized finish state decides, not the text.
+        truncation_error = _truncated_completion_error(self.llm, filepath)
+        if truncation_error:
+            protocol_error = truncation_error
+
+        if protocol_error:
+            logger.warning(
+                f"Developer returned a malformed repair response for '{filepath}': "
+                f"{protocol_error}. Refusing to treat response prose as source code."
+            )
+            edits = None
+            content = None
+
+        # Threaded out (not just logged) so kriya/workflow/attribution.py's
+        # self_diagnosis tier can check whether this text names a DIFFERENT
+        # known file than the one it's attached to - closes a real gap found
+        # live (2026-08-13, ignite_qpid_protocol validation): the model's own
+        # analysis correctly named the real cause in a sibling file, but
+        # nothing downstream ever read this text again after logging it.
+        if truncation_error:
+            protocol_reason_code = OUTPUT_TRUNCATED
+        if edits:
+            file_entry = {"filepath": filepath, "content": None, "edits": edits}
+        else:
+            sanitized = content
+            list_answer_error = self._file_list_protocol_answer_error(sanitized, filepath)
+            if list_answer_error:
+                logger.warning(
+                    f"Developer returned a file-list protocol answer instead of content for "
+                    f"'{filepath}': {sanitized!r}. Refusing to write it as the file."
+                )
+                sanitized = None
+                protocol_error = list_answer_error
+                protocol_reason_code = FILE_LIST_PROTOCOL_ANSWER_AS_CONTENT
+            file_entry = {"filepath": filepath, "content": sanitized}
+        if analysis:
+            file_entry["analysis"] = analysis
+        # W3-4: the ONLY carrier of a redirect. Only a valid structured REDIRECT line from a
+        # repair response that was accepted as a response; the analysis prose never becomes one.
+        if repair_protocol and parsed.redirect is not None and not protocol_error:
+            file_entry["redirect_to"] = [parsed.redirect.to_file]
+        if protocol_error:
+            file_entry["protocol_error"] = protocol_error
+        if protocol_reason_code:
+            file_entry["protocol_reason_code"] = protocol_reason_code
+        return file_entry
+
+    async def repair_file_edit(self, filepath: str, feedback: str, request_fit: Any = None) -> Optional[Dict[str, Any]]:
+        """AGENTIC-CORE SO-4: one same-session repair turn for a per-file anchored-edit answer this invocation got. The
+        SAME system prompt and the SAME fitted user prompt (a stable prefix), then the model's own answer and the typed
+        refusal with the exact current source (``feedback``), sent with the answer's own completion options (the same
+        binding) and fitted into its capacity like every Developer request (so the anchor authority reads back exactly
+        what was dispatched). The answer is parsed by the same parser. None - nothing was asked - when this invocation
+        has no anchored-edit request for the file or the turn does not fit; the caller then keeps today's outcome."""
+        record = (getattr(self, "file_requests", None) or {}).get(filepath)
+        if record is None or not record.prefer_anchored_edit:
+            return None
+        prompt = (f"{record.prompt}\n\n{EDIT_REPAIR_HEADER}\n=== Your previous answer for {filepath} ===\n{record.answer}\n"
+                  f"=== End of your previous answer ===\n{feedback}")
+        try:
+            if request_fit is not None:
+                prompt, _details = request_fit.fit(record.system_prompt, prompt)
+            content = await self._complete_file(record.system_prompt, prompt, **record.completion_options)
+        except ContextBudgetUnsatisfiableError:
+            return None
+        if isinstance(content, str):
+            self.file_requests[filepath] = record._replace(answer=content)
+        return self._parse_file_answer(content, filepath, prefer_anchored_edit=record.prefer_anchored_edit,
+                                       apply_fix_analysis=record.apply_fix_analysis, source="developer_edit_repair")
+
     async def _fill_missing_content(
         self,
         file_entries: List[Dict[str, Any]],
@@ -2075,89 +2203,13 @@ class DeveloperAgent(BaseAgent):
                 # visible verbatim, not swallowed by print-formatting.
                 logger.debug(f"Developer raw completion for '{filepath}' (pre-parse): {content!r}")
 
-                edits = None
-                analysis = None
-                protocol_error = None
-                protocol_reason_code = None
-                # FILE-INTEGRITY-CONTRACT-001: parse the protocol, never rewrite
-                # the payload; a response that does not match it is refused typed.
-                protocol = developer_response_protocol(self.llm.config)
-                repair_protocol = prefer_anchored_edit or apply_fix_analysis
-                if protocol == STRUCTURED_PROTOCOL:
-                    # As with the legacy markers, a whole-file outcome is parsed and
-                    # then judged by the one operation-authority check downstream
-                    # (validate_operation_result / D1), never refused here.
-                    parsed = parse_structured(content, filepath, patch_allowed=prefer_anchored_edit)
-                elif repair_protocol:
-                    parsed = parse_legacy_repair(content, filepath, patch_allowed=prefer_anchored_edit)
-                else:
-                    parsed = self.parse_file_payload(content, filepath)
-                attempt_evidence_scope.record_developer_parse(parsed, filepath, selected_protocol=protocol,
-                                                              source="developer_response")
-                analysis = parsed.analysis if repair_protocol or protocol == STRUCTURED_PROTOCOL else None
-                content = None
-                if parsed.kind == RESPONSE_INVALID:
-                    protocol_error, protocol_reason_code = parsed.error, parsed.reason_code
-                elif parsed.kind == RESPONSE_EDITS:
-                    edits = parsed.edit_dicts()
-                    logger.info(f"Developer returned an anchored edit for '{filepath}' instead of full content.")
-                elif parsed.kind == RESPONSE_FILE:
-                    content = parsed.content
-                    if parsed.protocol == LEGACY_PROTOCOL and repair_protocol:
-                        unwrapped = self._unwrap_file_content_envelope(content or "", filepath)
-                        content = unwrapped if unwrapped is not None else content
-                if analysis:
-                    logger.info(f"Developer fix analysis for '{filepath}': {analysis}")
-
-                # PRD-015: truncated output is never a file. A completion the
-                # provider stopped at the output budget may still parse as code
-                # (a Python module cut at a line boundary compiles), so the
-                # normalized finish state decides, not the text.
-                truncation_error = _truncated_completion_error(self.llm, filepath)
-                if truncation_error:
-                    protocol_error = truncation_error
-
-                if protocol_error:
-                    logger.warning(
-                        f"Developer returned a malformed repair response for '{filepath}': "
-                        f"{protocol_error}. Refusing to treat response prose as source code."
-                    )
-                    edits = None
-                    content = None
-
-                # Threaded out (not just logged) so kriya/workflow/attribution.py's
-                # self_diagnosis tier can check whether this text names a DIFFERENT
-                # known file than the one it's attached to - closes a real gap found
-                # live (2026-08-13, ignite_qpid_protocol validation): the model's own
-                # analysis correctly named the real cause in a sibling file, but
-                # nothing downstream ever read this text again after logging it.
-                if truncation_error:
-                    protocol_reason_code = OUTPUT_TRUNCATED
-                if edits:
-                    file_entry = {"filepath": filepath, "content": None, "edits": edits}
-                else:
-                    sanitized = content
-                    list_answer_error = self._file_list_protocol_answer_error(sanitized, filepath)
-                    if list_answer_error:
-                        logger.warning(
-                            f"Developer returned a file-list protocol answer instead of content for "
-                            f"'{filepath}': {sanitized!r}. Refusing to write it as the file."
-                        )
-                        sanitized = None
-                        protocol_error = list_answer_error
-                        protocol_reason_code = FILE_LIST_PROTOCOL_ANSWER_AS_CONTENT
-                    file_entry = {"filepath": filepath, "content": sanitized}
-                if analysis:
-                    file_entry["analysis"] = analysis
-                # W3-4: the ONLY carrier of a redirect. Only a valid structured REDIRECT line from a
-                # repair response that was accepted as a response; the analysis prose never becomes one.
-                if repair_protocol and parsed.redirect is not None and not protocol_error:
-                    file_entry["redirect_to"] = [parsed.redirect.to_file]
-                if protocol_error:
-                    file_entry["protocol_error"] = protocol_error
-                if protocol_reason_code:
-                    file_entry["protocol_reason_code"] = protocol_reason_code
+                file_entry = self._parse_file_answer(content, filepath, prefer_anchored_edit=prefer_anchored_edit,
+                                                     apply_fix_analysis=apply_fix_analysis)
                 if semantic_regeneration is None:
+                    if isinstance(content, str):
+                        self.__dict__.setdefault("file_requests", {})[filepath] = DeveloperFileRequest(
+                            file_sys_prompt, file_prompt, dict(completion_options), content, prefer_anchored_edit,
+                            apply_fix_analysis)
                     break
                 violation = semantic_regeneration.response_violation(file_entry)
                 if violation is None:
@@ -2322,6 +2374,9 @@ class DeveloperAgent(BaseAgent):
 
         sibling_content_budget: see _fill_missing_content."""
         from kriya.core.model_capabilities import generation_protocol_for_model
+
+        # AGENTIC-CORE SO-4: the per-file requests of THIS invocation only (a repair turn never re-sends an older one)
+        self.file_requests = {}
 
         generation_protocol = generation_protocol_for_model(
             self.llm.config, model_override or self.llm.model,

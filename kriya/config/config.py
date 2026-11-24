@@ -895,6 +895,12 @@ class AutonomyConfig(BaseModel):
     # stays a narrow, additive recovery path, not a parallel generation architecture.
     self_correction_loop_enabled: bool = Field(default=False)
     self_correction_loop_max_turns: int = Field(default=4)
+    # AGENTIC-CORE SO-4 (2026-11-24): how many same-session repair turns a per-file anchored-edit answer the staging
+    # would refuse (an anchor not in the file, or not in source the request showed) gets before the attempt is
+    # refused as today: the same request re-sent on the same binding with the model's answer, the typed refusal and
+    # the exact current source (kriya/workflow/edit_repair.py). 0 (the default) is today's behaviour. Grants nothing:
+    # the repaired edits pass the unchanged candidate transaction, write scope and gates.
+    developer_edit_repair_turns: int = Field(default=0, ge=0, le=2)
     # DEV-INV-001 (2026-09-19): off by default for the same reason as
     # self_correction_loop_enabled above - a genuinely new capability (the
     # Developer may request bounded, read-only repository evidence -

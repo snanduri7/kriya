@@ -88,6 +88,7 @@ class GenerationDeps:
     _run_developer_generation_as_developer: Callable[..., Any]
     _developer_request_profile: Callable[..., Any]
     _patch_required_files: Callable[..., Any]
+    _candidate_deps: Callable[..., Any]
     _substitute_for_required_patch: Callable[..., Any]
     # the bodies' function-local imports, done where they were done
     load_model_role: Callable[[], Any]
@@ -591,6 +592,115 @@ def _refuse_second_verifier_repair_answer(state: RunState, ctx: AttemptCtx) -> N
     ctx.developer_generation_passes += 1
 
 
+EDIT_REPAIR_OUTCOMES = ("accepted", "still_refused", "answer_not_edits", "not_dispatched", "capability_stale",
+                        "time_budget")
+
+
+def _edit_repair_turns(ctx: AttemptCtx) -> int:
+    turns = getattr(ctx.kernel.config.autonomy, "developer_edit_repair_turns", 0)
+    return turns if isinstance(turns, int) and not isinstance(turns, bool) and turns > 0 else 0
+
+
+def _record_sent_requests(state: RunState, capabilities: Any, request_fit: Any) -> None:
+    """P3-A: what this invocation really sent, for the anchor check (also re-recorded when the invocation ends)."""
+    for path in capabilities:
+        state.edit_capability_sent[path] = tuple(request_fit.fitted)
+
+
+def _repair_time_admitted(deps: GenerationDeps, state: RunState, ctx: AttemptCtx) -> bool:
+    """A repair turn is one more per-file request inside the attempt the budget already admitted (and the work ledger
+    already granted): it runs only while the run's generation time budget still holds one file's estimate plus the gate
+    reserve. No second grant - a repair turn is not a new attempt."""
+    autonomy = ctx.kernel.config.autonomy
+    budget = autonomy.generation_time_budget_seconds
+    if budget is None:
+        return True
+    remaining = budget - (deps.time.monotonic() - state.budget_started_monotonic)
+    return remaining >= autonomy.generation_seconds_per_file_estimate + autonomy.generation_gate_reserve_seconds
+
+
+def _edit_repair_feedback(path: str, refusal: Any) -> str:
+    return (f"Kriya refused it: {refusal.message}\n"
+            f"Answer again for {path} with the same response protocol: anchored edits for {path} only, every SEARCH block "
+            "copied verbatim from the EXACT CURRENT SOURCE below (the file as it is now, complete). Do not edit any other "
+            "file.\n"
+            f"=== EXACT CURRENT SOURCE: {path} ===\n{refusal.current}\n=== END EXACT CURRENT SOURCE: {path} ===\n")
+
+
+async def _repair_refused_edits(deps: GenerationDeps, state: RunState, ctx: AttemptCtx, result: Any, kwargs: Dict[str, Any],
+                                request_fit: Any, capabilities: Any, active_model: Any) -> Any:
+    """AGENTIC-CORE SO-4 (CORE_DESIGN D2): same-session anchored-edit repair. Measured (B1 run 8, s1 attempts 2-3): one
+    anchored edit whose SEARCH block was not in the file (ANCHOR_NOT_IN_FILE) or not in source the request showed
+    (ANCHOR_OUTSIDE_AUTHORITATIVE_CONTEXT) refused the whole attempt, and the next attempt restarted investigation and
+    generation from nothing. Here, at the one entry every Developer generation passes, each per-file anchored-edit answer
+    the candidate staging WOULD refuse (candidate_transaction.edit_application_refusal: the same snapshot, anchor
+    authority and edit engine, nothing recorded) is asked again in the same session - the same request on the same
+    binding, the model's answer, the typed refusal and the exact current source - at most
+    ``autonomy.developer_edit_repair_turns`` times. Everything after it (prose and masking checks, operation contracts,
+    the transaction, the gates) judges the final answer unchanged, so a repair that does not converge is refused there
+    with today's recording. Not attempted for a verifier repair's one answer, a verifier regeneration, an answer this
+    invocation has no per-file request for, a stale edit capability or a spent time budget."""
+    from kriya.workflow import candidate_transaction
+    from kriya.workflow.edit_safety import content_revision
+
+    turns = _edit_repair_turns(ctx)
+    if (not turns or getattr(ctx, "verifier_repair", None) is not None or kwargs.get("verifier_regeneration") is not None
+            or not isinstance(result, list)):
+        return result
+    records = getattr(ctx.developer, "file_requests", None)
+    if not isinstance(records, dict) or not records:
+        return result
+    paths = [entry.get("filepath") for entry in result if isinstance(entry, dict)]
+    shown = kwargs.get("existing_code_context")
+    shown = shown if isinstance(shown, str) else ""
+    candidate = deps._candidate_deps()
+    repaired = list(result)
+    for index, entry in enumerate(result):
+        path = entry.get("filepath") if isinstance(entry, dict) else None
+        if (not path or not entry.get("edits") or entry.get("protocol_error") or entry.get("redirect_to")
+                or paths.count(path) != 1 or path not in records):
+            continue
+        used, reasons, outcome = 0, [], None
+        while True:
+            _record_sent_requests(state, capabilities, request_fit)
+            refusal = candidate_transaction.edit_application_refusal(candidate, state, ctx, path, entry["edits"], shown)
+            if refusal is None:
+                outcome = "accepted" if used else None
+                break
+            if used >= turns:
+                outcome = "still_refused"
+                break
+            capability = candidate._current_edit_capability(state, path)
+            if capability is not None and capability.revision != content_revision(refusal.current):
+                outcome = "capability_stale"
+                break
+            if not _repair_time_admitted(deps, state, ctx):
+                outcome = "time_budget"
+                break
+            used += 1
+            reasons.append(refusal.reason_code)
+            deps.logger.info("Developer edit repair turn %d/%d for '%s': %s", used, turns, path, refusal.reason_code)
+            answer = await ctx.developer.repair_file_edit(path, _edit_repair_feedback(path, refusal), request_fit)
+            if answer is None:
+                outcome = "not_dispatched"
+                break
+            if not answer.get("edits") or answer.get("protocol_error") or answer.get("redirect_to"):
+                outcome = "answer_not_edits"
+                break
+            entry = answer
+        _record_sent_requests(state, capabilities, request_fit)
+        if outcome is None:
+            continue
+        repaired[index] = entry
+        state.record_event(RunEvent(
+            kind="developer.edit_repair", attempt=state.attempt_number, source="developer", authority=EventAuthority.ADVISORY,
+            message=f"same-session edit repair for {path}: {outcome} after {used} turn(s)",
+            details={"path": path, "outcome": outcome, "turns_used": used, "turns_allowed": turns, "refusals": reasons,
+                     "model": active_model},
+        ))
+    return repaired
+
+
 async def _run_developer_generation_as_developer(
     deps: GenerationDeps, state: RunState, ctx: AttemptCtx, **kwargs,
 ) -> List[Dict[str, str]]:
@@ -643,6 +753,7 @@ async def _run_developer_generation_as_developer(
                 "output_budget_protocol_fallback",
                 {path: getattr(op, "value", op) for path, op in (retry_kwargs.get("operation_by_file") or {}).items()})
             result = await ctx.developer.run_generation(**retry_kwargs)
+        result = await _repair_refused_edits(deps, state, ctx, result, kwargs, request_fit, capabilities, active_model)
         succeeded = True
         if regeneration is not None:
             _record_regeneration_delivery(state, semantics, regeneration, result, active_model)

@@ -212,6 +212,8 @@ AUDITED_REPOSITORY_SAFE = {
     "autonomy.auto_index_missing_dependency_graph": "index + embedding calls to the already-authorized endpoint; the conventions-Skill write is J1B/OI-120",
     "autonomy.best_of_n_first_attempt": "each candidate goes through run_attempt and its Gap B deferral (TRACED)",
     "autonomy.brownfield_full_regression_baseline_policy": "closed enum over EXISTING tests (VAL-001 G1-R3 argument)",
+    "autonomy.developer_edit_repair_turns": ("a re-ask of the same Developer request; the answer goes through the unchanged candidate "
+                                             "transaction, write scope, approval and gates (AGENTIC-CORE SO-4, TRACED)"),
     "autonomy.developer_investigation_enabled": "read-only through AuthorizedFileReader",
     "autonomy.developer_investigation_max_turns": "bound of a read-only loop",
     "autonomy.generation_gate_reserve_seconds": "time budget",

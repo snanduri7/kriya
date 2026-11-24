@@ -1135,6 +1135,7 @@ def _generation_deps() -> "generation_service.GenerationDeps":
         load_model_entry=_load_model_entry, load_retry_identity=_load_retry_identity,
         load_resolve_model_capability_profile=_load_resolve_model_capability_profile,
         load_investigation=_load_investigation, load_investigation_search=_load_investigation_search,
+        _candidate_deps=_candidate_deps,
     )
 
 

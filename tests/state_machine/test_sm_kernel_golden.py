@@ -16,6 +16,10 @@ outcome record carries ``egress`` and no host ``resources`` (rlimit evidence exi
 is the pytest stand-in's class name: these goldens prove the kernel's observable shape under the containment seam, not isolation (real OCI tests own that). No behavioural key,
 terminal path, attempt count or lifecycle changed.
 
+AGENTIC-CORE SO-4 (2026-11-24) added one AppConfig field (autonomy.developer_edit_repair_turns, default 0): 13 goldens were regenerated
+from that tree and differ from the committed ones in ONE leaf family only, ``effective_config_fingerprint`` (MEASURED leaf by leaf; the new
+default config minus that one field fingerprints to the old value 070c0d47..., the new one is 2fdd4903...). No other leaf changed.
+
 HX1 (OI-41) made them portable: they pass at any absolute checkout path, under load and without the checkout's untracked
 ``./memory`` (the controls at the end of this file pin each normalization and the isolation).
 """

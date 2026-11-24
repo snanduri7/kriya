@@ -577,7 +577,7 @@ def test_every_generation_collaborator_is_attempts_own_binding_resolved_at_call_
         for name in _injected_names(deps_class):
             source = "_" + name if name.startswith("load_") else name
             assert getattr(deps, name) is getattr(attempt, source), name
-    assert len(_injected_names(generation_service.GenerationDeps)) == 45
+    assert len(_injected_names(generation_service.GenerationDeps)) == 46   # +_candidate_deps (AGENTIC-CORE SO-4)
     assert len(_injected_names(fallback_decision.FallbackDeps)) == 11
 
 

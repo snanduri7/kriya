@@ -122,6 +122,10 @@ _REPOSITORY_SAFE_FIELDS: frozenset = frozenset({
     # regardless of this flag's value, and grants no new execution/network/
     # filesystem/policy authority of its own).
     ("autonomy", "developer_investigation_enabled"), ("autonomy", "developer_investigation_max_turns"),
+    # AGENTIC-CORE SO-4: bounded same-session re-asks of a Developer answer the staging would refuse; the answer is
+    # judged by the unchanged candidate transaction, write scope and gates - no new execution, network, filesystem or
+    # policy authority.
+    ("autonomy", "developer_edit_repair_turns"),
     ("autonomy", "best_of_n_first_attempt"),
     # S3b (OI-132): shell_command_timeout_seconds and run_verification_timeout_seconds are NOT here - see
     # _VALUE_BOUNDED_FIELDS (a repository may lower them, never raise them).

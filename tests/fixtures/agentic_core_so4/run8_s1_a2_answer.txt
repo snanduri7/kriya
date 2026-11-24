@@ -1,0 +1,64 @@
+The error indicates there's a duplicate method definition in ConfigUtils.java at line 432. Looking at the existing code, I can see that there are already two definitions of `parseCommaSeparatedNames` and `parseCommaSeparatedUniqueNames` methods in the file - one with the actual implementation and another that's deprecated and delegates to the new utility class.
+
+The problem is that both methods are defined twice in the same class. Based on the investigation evidence, I need to:
+1. Remove the duplicate method definitions
+2. Keep the deprecated delegate methods that call the new utility class
+3. Ensure there's only one implementation of each method
+
+Let me examine the current state and fix it properly.
+<<<KRIYA:EDIT path="maven-resolver-util/src/main/java/org/eclipse/aether/util/ConfigUtils.java">>>
+<<<KRIYA:SEARCH>>>
+    public static List<String> parseCommaSeparatedNames(String commaSeparatedNames) {
+        if (commaSeparatedNames == null || commaSeparatedNames.trim().isEmpty()) {
+            return Collections.emptyList();
+        }
+        return Arrays.stream(commaSeparatedNames.split(","))
+                .filter(s -> !s.trim().isEmpty())
+                .collect(toList());
+    }
+
+    /**
+     * Parses a comma-separated list of names into a list of strings, trimming whitespace from each name and
+     * filtering out empty strings. Returns an empty list if the input is null or empty.
+     *
+     * @param commaSeparatedNames The comma-separated names to parse.
+     * @return A list of non-empty, trimmed names.
+     * @deprecated Use {@link CommaSeparatedNamesUtils#parseCommaSeparatedNames(String)} instead.
+     */
+    @Deprecated
+    public static List<String> parseCommaSeparatedNames(String commaSeparatedNames) {
+        return CommaSeparatedNamesUtils.parseCommaSeparatedNames(commaSeparatedNames);
+    }
+<<<KRIYA:REPLACE>>>
+    /**
+     * Parses a comma-separated list of names into a list of strings, trimming whitespace from each name and
+     * filtering out empty strings. Returns an empty list if the input is null or empty.
+     *
+     * @param commaSeparatedNames The comma-separated names to parse.
+     * @return A list of non-empty, trimmed names.
+     * @deprecated Use {@link CommaSeparatedNamesUtils#parseCommaSeparatedNames(String)} instead.
+     */
+    @Deprecated
+    public static List<String> parseCommaSeparatedNames(String commaSeparatedNames) {
+        return CommaSeparatedNamesUtils.parseCommaSeparatedNames(commaSeparatedNames);
+    }
+<<<KRIYA:END_EDIT>>>
+<<<KRIYA:EDIT path="maven-resolver-util/src/main/java/org/eclipse/aether/util/ConfigUtils.java">>>
+<<<KRIYA:SEARCH>>>
+    public static List<String> parseCommaSeparatedUniqueNames(String commaSeparatedNames) {
+        return CommaSeparatedNamesUtils.parseCommaSeparatedUniqueNames(commaSeparatedNames);
+    }
+<<<KRIYA:REPLACE>>>
+    /**
+     * Parses a comma-separated list of names into a list of unique strings, trimming whitespace from each name and
+     * filtering out empty strings. Returns an empty list if the input is null or empty.
+     *
+     * @param commaSeparatedNames The comma-separated names to parse.
+     * @return A list of unique, non-empty, trimmed names.
+     * @deprecated Use {@link CommaSeparatedNamesUtils#parseCommaSeparatedUniqueNames(String)} instead.
+     */
+    @Deprecated
+    public static List<String> parseCommaSeparatedUniqueNames(String commaSeparatedNames) {
+        return CommaSeparatedNamesUtils.parseCommaSeparatedUniqueNames(commaSeparatedNames);
+    }
+<<<KRIYA:END_EDIT>>>

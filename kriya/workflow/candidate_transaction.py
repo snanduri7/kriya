@@ -648,31 +648,61 @@ def _authorize_anchors(deps: CandidateDeps, state: RunState, path: str, edits: L
     in the exact source this invocation was authorized to rely on. An anchor
     that is real but was never shown records its lines as loci for the next
     window; one that is not in the file at all is fabricated or stale."""
+    refusal = _anchor_refusal(deps, state, path, edits, current, record=True)
+    if refusal is not None:
+        raise refusal
+
+
+def _anchor_refusal(deps: CandidateDeps, state: RunState, path: str, edits: List[Dict[str, str]], current: str, *,
+                    record: bool) -> Optional[ValueError]:
+    """The one anchor-authority decision (_authorize_anchors' body): the refusal the first unauthorized SEARCH block
+    raises, or None. ``record`` False decides exactly the same without recording the authorizations it grants
+    (AGENTIC-CORE SO-4: the Developer's same-session edit repair asks whether the transaction WOULD refuse; only the
+    transaction records)."""
     (ANCHOR_OUTSIDE_AUTHORITATIVE_CONTEXT, INSERTION_ONLY) = deps.load_anchor_statuses()
 
     capability = deps._current_edit_capability(state, path)
     if capability is None:
-        return
+        return None
     for index, edit in enumerate(edits, 1):
         status = capability.anchor_status(edit.get("search", ""), current)
         if status is None:
             continue
         if status == INSERTION_ONLY:
-            deps._authorize_structural_insertion(state, capability, path, index, edit, current)
+            if record:
+                try:
+                    deps._authorize_structural_insertion(state, capability, path, index, edit, current)
+                except ValueError as refusal:
+                    return refusal
+                continue
+            problem = _structural_insertion_problem(deps, state, capability, path, edit, current)
+            if problem is not None:
+                return ValueError(f"{problem} (edit #{index})")
             continue
-        if status == ANCHOR_OUTSIDE_AUTHORITATIVE_CONTEXT and deps._sent_exact_source_covers(
-                state, capability, path, edit.get("search", ""), current):
+        if status == ANCHOR_OUTSIDE_AUTHORITATIVE_CONTEXT and (
+                deps._sent_exact_source_covers(state, capability, path, edit.get("search", ""), current) if record
+                else _sent_exact_source_piece_covers(state, capability, path, edit.get("search", ""), current)):
             continue
         if status == ANCHOR_OUTSIDE_AUTHORITATIVE_CONTEXT:
-            raise ValueError(
+            return ValueError(
                 f"{status}: Anchor matching failed for edit #{index}: the search block is real source, but not "
                 "source this attempt was authorized to rely on (it was not in the exact current source shown). "
                 "Its location is now shown as exact source."
             )
-        raise ValueError(
+        return ValueError(
             f"{status}: Anchor matching failed for edit #{index}: the search block does not occur in the "
             "current file (fabricated or stale). Copy SEARCH text only from the EXACT CURRENT SOURCE shown."
         )
+    return None
+
+
+def _structural_insertion_problem(deps: CandidateDeps, state: RunState, capability: Any, path: str, edit: Dict[str, str],
+                                  current: str) -> Optional[str]:
+    """P3-D's decision alone (verify_insertion of this one edit applied to the current bytes), nothing recorded."""
+    verify_insertion = deps.load_verify_insertion()
+
+    after = deps.apply_anchored_edits(current, [edit], "")
+    return verify_insertion(capability.insertion, current, after, state.edit_capability_sent.get(path) or ())
 
 
 def _authorize_structural_insertion(
@@ -683,11 +713,8 @@ def _authorize_structural_insertion(
     insertion at the locus of exactly this revision whose carrier the
     dispatched request carried (verify_insertion); anything else is refused
     with its typed reason and the existing source is never touched."""
-    verify_insertion = deps.load_verify_insertion()
-
     locus = capability.insertion
-    after = deps.apply_anchored_edits(current, [edit], "")
-    problem = verify_insertion(locus, current, after, state.edit_capability_sent.get(path) or ())
+    problem = _structural_insertion_problem(deps, state, capability, path, edit, current)
     if problem is not None:
         raise ValueError(f"{problem} (edit #{index})")
     state.record_event(RunEvent(
@@ -698,16 +725,8 @@ def _authorize_structural_insertion(
     ))
 
 
-def _sent_exact_source_covers(state: RunState, capability: Any, path: str, search: str, current: str) -> bool:
-    """P3-A: an anchor outside the capability's spans is still one the model
-    relied on exact source for when the request this invocation actually
-    dispatched (as fitted) carried, verbatim, the whole current file or a
-    current exact member unit containing it - the byte rule
-    _decide_edit_capabilities applies to mandatory text, applied to what was
-    really sent (optional text the fit trimmed stays unseen). Only the
-    capability's own revision qualifies, and it authorizes this anchor only:
-    the operations offered, the write scope and full-file authority (D1's
-    alone) are untouched."""
+def _sent_exact_source_piece_covers(state: RunState, capability: Any, path: str, search: str, current: str) -> bool:
+    """_sent_exact_source_covers' decision alone, nothing recorded."""
     from kriya.workflow.edit_safety import normalize_whitespace
 
     sent = state.edit_capability_sent.get(path) or ()
@@ -720,13 +739,26 @@ def _sent_exact_source_covers(state: RunState, capability: Any, path: str, searc
         if member.is_exact and member.content and (not member.revision or member.revision == revision)
         and any(member.content in prompt for prompt in sent))
     norm_search = normalize_whitespace(search)
-    if not any(norm_search in normalize_whitespace(piece) for piece in pieces):
+    return any(norm_search in normalize_whitespace(piece) for piece in pieces)
+
+
+def _sent_exact_source_covers(state: RunState, capability: Any, path: str, search: str, current: str) -> bool:
+    """P3-A: an anchor outside the capability's spans is still one the model
+    relied on exact source for when the request this invocation actually
+    dispatched (as fitted) carried, verbatim, the whole current file or a
+    current exact member unit containing it - the byte rule
+    _decide_edit_capabilities applies to mandatory text, applied to what was
+    really sent (optional text the fit trimmed stays unseen). Only the
+    capability's own revision qualifies, and it authorizes this anchor only:
+    the operations offered, the write scope and full-file authority (D1's
+    alone) are untouched."""
+    if not _sent_exact_source_piece_covers(state, capability, path, search, current):
         return False
     state.record_event(RunEvent(
         kind="context.anchor_authorized_by_sent_request", attempt=state.attempt_number,
         source="attempt._authorize_anchors", authority=EventAuthority.AUTHORITATIVE,
         message=f"anchor in {path} lies in exact current source the dispatched request carried verbatim",
-        details={"path": path, "revision": revision, "capability": capability.digest},
+        details={"path": path, "revision": content_revision(current), "capability": capability.digest},
     ))
     return True
 
@@ -886,6 +918,68 @@ def _capture_originals(deps: CandidateDeps, state: RunState, ctx: AttemptCtx, fi
         deps._capture_original(state, ctx, filepath)
 
 
+def _edit_source_path(ctx: AttemptCtx, filepath: str) -> str:
+    """The file an anchored edit applies to: the worktree's copy, else the workspace's."""
+    current_file_path = os.path.join(ctx.worktree_path, filepath)
+    if not os.path.exists(current_file_path):
+        current_file_path = os.path.join(ctx.workspace_path, filepath)
+    return current_file_path
+
+
+def _other_written_files(state: RunState, ctx: AttemptCtx, filepath: str) -> Dict[str, str]:
+    """Every OTHER already-written file, read straight from the worktree, for the misdirected-edit check. Unioned with
+    ctx.established_files (see that field's own docstring) - a misdirected edit could legitimately belong to an
+    established file from an earlier milestone, not just another file this attempt itself wrote."""
+    other_files: Dict[str, str] = {}
+    for other_filepath in set(state.all_files_written) | set(ctx.established_files):
+        if other_filepath == filepath:
+            continue
+        other_full_path = os.path.join(ctx.worktree_path, other_filepath)
+        try:
+            with open(other_full_path, "r", encoding="utf-8", errors="replace") as fh:
+                other_files[other_filepath] = fh.read()
+        except OSError:
+            continue
+    return other_files
+
+
+@dataclass(frozen=True)
+class EditRefusal:
+    """Why the staging would refuse a file's anchored edits, and the exact current source it judged them against."""
+
+    reason_code: str
+    message: str
+    current: str
+
+
+def edit_application_refusal(deps: CandidateDeps, state: RunState, ctx: AttemptCtx, filepath: str,
+                             edits: List[Dict[str, str]], shown_context: str) -> Optional[EditRefusal]:
+    """AGENTIC-CORE SO-4: would _stage_candidate_writes refuse this file's anchored edits? The same source snapshot,
+    the same anchor authority (_anchor_refusal, nothing recorded) and the same edit engine, applied to the bytes the
+    staging will read. None when the staging would accept them, and also for every refusal a repair turn does not
+    address, which the staging then decides exactly as before: a file that cannot be read as text (every deterministic
+    file-integrity stop - an unsupported encoding, mixed newlines - is raised there), a misdirected edit (its search
+    block belongs to another written file). Decides nothing itself: the transaction still judges whatever is finally
+    answered."""
+    try:
+        snapshot = load_snapshot(_edit_source_path(ctx, filepath))
+        current = snapshot.text
+    except (OSError, ValueError):
+        return None
+    try:
+        refusal = _anchor_refusal(deps, state, filepath, edits, current, record=False)
+        if refusal is None:
+            snapshot.encode(deps.apply_anchored_edits(current, edits, shown_context))
+            return None
+    except ValueError as engine_refusal:
+        refusal = engine_refusal
+    if deps.find_misdirected_edit_target(edits, current, _other_written_files(state, ctx, filepath)):
+        return None
+    message = str(refusal)
+    reason = message.split(":", 1)[0]
+    return EditRefusal(reason if reason.isupper() else "ANCHORED_EDIT_REFUSED", message, current)
+
+
 def _stage_candidate_writes(deps: CandidateDeps, state: RunState, ctx: AttemptCtx, files: Iterable[Dict[str, Any]],
                             active_code_context: str, self_diagnosed: List[str]) -> List[StagedFileWrite]:
     """run_attempt's staging loop and its setup (moved verbatim, E10): per file, the write scope, the one edit engine
@@ -979,10 +1073,7 @@ def _stage_candidate_writes(deps: CandidateDeps, state: RunState, ctx: AttemptCt
         os.makedirs(os.path.dirname(full_path), exist_ok=True)
 
         if edits:
-            current_file_path = os.path.join(ctx.worktree_path, filepath)
-            if not os.path.exists(current_file_path):
-                current_file_path = os.path.join(ctx.workspace_path, filepath)
-
+            current_file_path = _edit_source_path(ctx, filepath)
             source_snapshot = load_snapshot(current_file_path)
             orig_text = display_text(source_snapshot.raw_bytes)
             try:
@@ -1017,21 +1108,7 @@ def _stage_candidate_writes(deps: CandidateDeps, state: RunState, ctx: AttemptCt
                 # match the file it was constrained to. Reads every OTHER
                 # already-written file straight from the worktree (nothing keeps
                 # their content in memory this late in the per-file write loop).
-                other_files: Dict[str, str] = {}
-                # Unioned with ctx.established_files (see that field's own
-                # docstring) - a misdirected edit could legitimately belong to
-                # an established file from an earlier milestone, not just
-                # another file this attempt itself wrote.
-                for other_filepath in set(state.all_files_written) | set(ctx.established_files):
-                    if other_filepath == filepath:
-                        continue
-                    other_full_path = os.path.join(ctx.worktree_path, other_filepath)
-                    try:
-                        with open(other_full_path, "r", encoding="utf-8", errors="replace") as fh:
-                            other_files[other_filepath] = fh.read()
-                    except OSError:
-                        continue
-
+                other_files = _other_written_files(state, ctx, filepath)
                 misdirected_target = deps.find_misdirected_edit_target(edits, orig_text, other_files)
                 if misdirected_target:
                     # raw_output (not just message) carries both filenames - it's

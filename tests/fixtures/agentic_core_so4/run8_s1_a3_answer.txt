@@ -1,0 +1,64 @@
+The issue is that there are two definitions of `parseCommaSeparatedNames` method in `ConfigUtils.java` - one at line 413-420 (the old implementation) and another at line 432-434 (the deprecated delegate). This causes a compilation error because Java doesn't allow duplicate method signatures. The goal is to move the logic to a new utility class `CommaSeparatedNamesUtils` and keep only the deprecated delegates in `ConfigUtils`.
+
+Based on the existing code analysis, I need to:
+1. Remove the old implementation of `parseCommaSeparatedNames` from ConfigUtils (lines 413-420)
+2. Keep only the deprecated delegate method that calls the new utility class
+3. Ensure the deprecated `parseCommaSeparatedUniqueNames` method also remains as a delegate
+
+The fix will involve removing the duplicate method definition and keeping only the delegate methods.
+
+<<<KRIYA:EDIT path="maven-resolver-util/src/main/java/org/eclipse/aether/util/ConfigUtils.java">>>
+<<<KRIYA:SEARCH>>>
+    public static List<String> parseCommaSeparatedNames(String commaSeparatedNames) {
+        if (commaSeparatedNames == null || commaSeparatedNames.trim().isEmpty()) {
+            return Collections.emptyList();
+        }
+        return Arrays.stream(commaSeparatedNames.split(","))
+                .filter(s -> !s.trim().isEmpty())
+                .collect(toList());
+    }
+
+    /**
+     * Utility method to parse configuration string that contains comma separated list of names into
+     * {@code List<String>} with unique elements (duplicates, if any, are discarded), never returns {@code null}.
+     *
+     * @since 1.9.0
+     */
+    /**
+     * @deprecated Use {@link CommaSeparatedNamesUtils#parseCommaSeparatedNames(String)} instead.
+     */
+    @Deprecated
+    public static List<String> parseCommaSeparatedNames(String commaSeparatedNames) {
+        return CommaSeparatedNamesUtils.parseCommaSeparatedNames(commaSeparatedNames);
+    }
+
+    /**
+     * @deprecated Use {@link CommaSeparatedNamesUtils#parseCommaSeparatedUniqueNames(String)} instead.
+     */
+    @Deprecated
+    public static List<String> parseCommaSeparatedUniqueNames(String commaSeparatedNames) {
+        return CommaSeparatedNamesUtils.parseCommaSeparatedUniqueNames(commaSeparatedNames);
+    }
+<<<KRIYA:REPLACE>>>
+    /**
+     * Utility method to parse configuration string that contains comma separated list of names into
+     * {@code List<String>} with unique elements (duplicates, if any, are discarded), never returns {@code null}.
+     *
+     * @since 1.9.0
+     */
+    /**
+     * @deprecated Use {@link CommaSeparatedNamesUtils#parseCommaSeparatedNames(String)} instead.
+     */
+    @Deprecated
+    public static List<String> parseCommaSeparatedNames(String commaSeparatedNames) {
+        return CommaSeparatedNamesUtils.parseCommaSeparatedNames(commaSeparatedNames);
+    }
+
+    /**
+     * @deprecated Use {@link CommaSeparatedNamesUtils#parseCommaSeparatedUniqueNames(String)} instead.
+     */
+    @Deprecated
+    public static List<String> parseCommaSeparatedUniqueNames(String commaSeparatedNames) {
+        return CommaSeparatedNamesUtils.parseCommaSeparatedUniqueNames(commaSeparatedNames);
+    }
+<<<KRIYA:END_EDIT>>>
