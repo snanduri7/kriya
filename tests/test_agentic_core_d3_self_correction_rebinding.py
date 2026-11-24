@@ -58,10 +58,10 @@ def _call(name, **arguments):
     return {"id": f"call-{name}", "name": name, "arguments": arguments}
 
 
-def _run(tmp_path, developer, loop_turns, compiles):
+def _run(tmp_path, developer, loop_turns, compiles, on_turn=None):
     """``developer``: per path, the answers in order (the last repeats). ``loop_turns``: the self-correction model's
     tool-call lists in order (an empty list ends the loop). ``compiles``: the compile gate's results in order, the
-    loop's own recompile included (the last repeats)."""
+    loop's own recompile included (the last repeats). ``on_turn(messages)`` runs before each loop turn is answered."""
     model_runtime.clear_model_runtime_cache()
     cfg = _config(tmp_path)
     workspace = tmp_path / "ws"
@@ -94,7 +94,9 @@ def _run(tmp_path, developer, loop_turns, compiles):
                 "finish_reason": "stop", "provider_metadata": {}}
 
     async def complete_with_tools(self, messages, tools, **kwargs):
-        del self, messages, tools, kwargs
+        del self, tools, kwargs
+        if on_turn is not None:
+            on_turn(messages)
         return {"content": "", "tool_calls": turns.pop(0) if turns else []}
 
     def record_spy(state, event):
