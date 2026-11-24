@@ -649,7 +649,7 @@ def _stop_unverified_no_change(state: GenerationState) -> None:
 
 def _settle_no_change_proposal(
     state: GenerationState, structured_plan: Any, subtask_id: Optional[str], worktree_path: str, *,
-    reopened_owner: bool = False, before_regression: bool = False,
+    reopened_owner: bool = False, before_regression: bool = False, established_sources: Optional[Mapping[str, Any]] = None,
 ) -> None:
     """ENFORCE-VERIFIED-NO-CHANGE-001: decide a unit's NO CHANGE proposal
     from the final attempt's deterministic evidence, after every normal gate
@@ -666,17 +666,34 @@ def _settle_no_change_proposal(
     the refusal (``no_change_refusal_certain``) - the same refusal, without
     the regression that cannot change it - and otherwise returns, leaving the
     decision to the call after the regression. It only ever refuses, and never
-    for a reopened owner (its own ordering is unchanged)."""
+    for a reopened owner (its own ordering is unchanged).
+
+    ``established_sources`` (ENFORCE-NO-CHANGE-ESTABLISHED-UPSTREAM-001): what earlier completed units established, with each file's
+    writer and recorded digest (``StageContext.established_sources``). A proposal whose every path a unit of this unit's dependency
+    closure established, still at those bytes in this candidate, is not refused early and is decided after the regression by
+    ``verify_no_change_unit(established_upstream=...)``."""
     from kriya.workflow.milestone_completion import workspace_evidence_hash
     from kriya.workflow.verified_no_change import (
+        NO_CHANGE_ESTABLISHED_UPSTREAM,
         VERIFIED_NO_CHANGE,
         VERIFIED_NO_CHANGE_REFUSED,
         no_change_refusal_certain,
         unit_coverage_items,
+        upstream_established_paths,
         verify_no_change_unit,
     )
 
-    if before_regression and (reopened_owner or structured_plan is None or not subtask_id
+    def _candidate_digest(path: str) -> Optional[str]:
+        try:
+            with open(os.path.join(worktree_path, path), "rb") as handle:
+                return hashlib.sha256(handle.read()).hexdigest()
+        except OSError:
+            return None
+
+    established_upstream = (
+        upstream_established_paths(structured_plan, subtask_id, state.no_change_proposal, established_sources, _candidate_digest)
+        if structured_plan is not None and subtask_id and not reopened_owner else None)
+    if before_regression and (reopened_owner or structured_plan is None or not subtask_id or established_upstream
                               or not no_change_refusal_certain(structured_plan, subtask_id)):
         # A reopened owner's identical regeneration keeps its order: the owner's gates and the regression run first
         # (BACKEND-FINAL-CLOSURE-005); only a planned unit's NO CHANGE the plan alone refuses is decided early.
@@ -721,7 +738,7 @@ def _settle_no_change_proposal(
         "deterministic_gate_evidence": deterministic_gate_evidence(state.gate_outcomes, attempt),
         "acceptance_coverage": unit_coverage_items(structured_plan, subtask_id, state.gate_outcomes, attempt),
     }
-    binding, refusal = verify_no_change_unit(structured_plan, subtask_id, result)
+    binding, refusal = verify_no_change_unit(structured_plan, subtask_id, result, established_upstream=established_upstream)
     if refusal is not None:
         identical = sorted(set(state.no_change_proposal) & state.identical_rewrites)
         answered = [path for path in state.no_change_proposal if path not in state.identical_rewrites]
@@ -754,12 +771,15 @@ def _settle_no_change_proposal(
         # Unreachable by no_change_refusal_certain's construction; never a verified completion before the regression ran.
         raise RuntimeError("RUN5-NO-CHANGE-ORDERING-001: a NO CHANGE refusal decided by the plan was not refused")
     written = sorted(state.all_files_written)
-    # NO-CHANGE-RUNTIME-PROOF-OWNER-001: a deferred binding proves nothing - its own kind and event, never "verified".
-    deferred = binding["kind"] != VERIFIED_NO_CHANGE
+    # NO-CHANGE-RUNTIME-PROOF-OWNER-001: a deferred binding proves nothing - its own kind and event, never "verified";
+    # ENFORCE-NO-CHANGE-ESTABLISHED-UPSTREAM-001: neither does an upstream-established one.
+    event_kind = ("unit.verified_no_change" if binding["kind"] == VERIFIED_NO_CHANGE
+                  else "unit.no_change_established_upstream" if binding["kind"] == NO_CHANGE_ESTABLISHED_UPSTREAM
+                  else "unit.no_change_deferred")
     if not written:
         state.completion_kind = binding["kind"]
     state.record_event(RunEvent(
-        kind="unit.no_change_deferred" if deferred else "unit.verified_no_change", attempt=attempt, source="workflow",
+        kind=event_kind, attempt=attempt, source="workflow",
         authority=EventAuthority.AUTHORITATIVE,
         details={**binding, "subtask": subtask_id, "paths": list(state.no_change_proposal),
                  "partial": bool(written), "written_paths": written,

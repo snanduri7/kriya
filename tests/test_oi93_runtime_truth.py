@@ -209,15 +209,20 @@ def test_a_deferred_criterion_is_never_satisfied_without_the_verifiers_execution
     assert [e.details["subtask"] for e in _deferred(run)] == [REDUNDANT], _why(run)          # the unit did defer; that changed nothing about the verdict
 
 
-def test_when_the_later_runtime_verifier_claims_another_criterion_the_unchanged_unit_is_refused_as_before(tmp_path):
+def test_when_the_later_runtime_verifier_claims_another_criterion_nothing_is_deferred(tmp_path):
     """Negative control through the controller: the runtime verifier exists and depends on the unit, but does not claim the unit's
-    criterion. Nothing is deferred; the existing refusal stands and the run does not succeed."""
+    criterion. Nothing is deferred. Until ENFORCE-NO-CHANGE-ESTABLISHED-UPSTREAM-001 (B1 run 8, owner directive 2026-11-24) the
+    unit's NO CHANGE was then refused to the end of the run; but its pom.xml is exactly the bytes its own dependency s1 established
+    and its gates passed on them, so it completes as NO_CHANGE_ESTABLISHED_UPSTREAM - nothing proven, nothing deferred - and the
+    runtime verifier still runs: success still implies the application really ran (the OI-93 invariant)."""
     run = _redundant_run(tmp_path, plan=_plan_with_redundant_pom_unit(verifier_claims="ac9"))
     assert _deferred(run) == [], _why(run)
-    assert _statuses(run).get(REDUNDANT) != "completed" and run.result.legacy_result["status"] != "success", _why(run)
-    refused = [e for e in run.events if e.kind == "unit.verified_no_change_refused"]
-    assert refused and refused[0].details["refusal"]["code"] == "ACCEPTANCE_COVERAGE_INCOMPLETE", _why(run)
-    assert run.executed == [], _why(run)
+    assert not [e for e in run.events if e.kind == "unit.verified_no_change_refused"], _why(run)
+    upstream = [e for e in run.events if e.kind == "unit.no_change_established_upstream"]
+    assert len(upstream) == 1 and upstream[0].details["established_by"] == {POM: "s1"}, _why(run)
+    [redundant] = [result for result in run.result.subtask_results if result.subtask_id == REDUNDANT]
+    assert "NO_CHANGE_ESTABLISHED_UPSTREAM" in redundant.reason_codes and DEFERRED not in redundant.reason_codes, _why(run)
+    assert run.executed and _assert_no_success_without_execution(run) == "success", _why(run)
 
 
 def test_a_unit_that_also_writes_a_file_is_an_ordinary_mutation_and_defers_nothing(tmp_path):

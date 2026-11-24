@@ -5,6 +5,7 @@ run_generation_workflow() once per subtask (the same real pattern
 kriya/workflow/milestones.py::run_milestones() already uses per milestone)
 rather than reimplementing edit-application/verification/approval."""
 
+import hashlib
 import inspect
 import json
 import os
@@ -1871,7 +1872,8 @@ async def test_enforce_threads_established_files_forward_to_the_next_subtask(tmp
     # level, so this file still collects on a revision without the type - the owner check's pre-fix run.)
     from kriya.repository.project_view import EstablishedSource
     assert calls[0]["established_sources"] == {}
-    assert calls[1]["established_sources"] == {"a.py": EstablishedSource("s1", "print('a')")}
+    # ENFORCE-NO-CHANGE-ESTABLISHED-UPSTREAM-001: with the raw digest EstablishedProvenance recorded when s1 established it
+    assert calls[1]["established_sources"] == {"a.py": EstablishedSource("s1", "print('a')", hashlib.sha256(b"print('a')").hexdigest())}
 
 
 @pytest.mark.asyncio

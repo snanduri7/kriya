@@ -264,9 +264,12 @@ BEFORE_CONTEXT_MAX_CHARS = 8_000        # review prompts carry a bounded BEFORE:
 
 class EstablishedSource(NamedTuple):
     """A file an earlier, COMPLETED step of this run established, as the Developer of this step was shown it (the enforce loop's
-    ``established_file_context`` projection; ``writer`` from ``EstablishedProvenance``, None when no writer was recorded)."""
+    ``established_file_context`` projection; ``writer`` from ``EstablishedProvenance``, None when no writer was recorded). ``digest``:
+    the raw-byte sha256 ``EstablishedProvenance`` recorded when the writer established it (None when none was recorded) - the
+    identity ``verified_no_change.upstream_established_paths`` compares the unit's current bytes with."""
     writer: Optional[str]
     content: str
+    digest: Optional[str] = None
 
 
 def render_before_context(view: ProjectView, paths: Iterable[str], *, max_chars: int = BEFORE_CONTEXT_MAX_CHARS,

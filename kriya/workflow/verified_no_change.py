@@ -20,7 +20,7 @@ Reviewer opinion, or an unparseable test count is never evidence.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from kriya.workflow import milestone_completion as mc
 from kriya.workflow.plan_schema import EngineeringPlan, ExecutionRole, RequirementOwnershipRelation
@@ -34,6 +34,12 @@ NO_CHANGE_UNVERIFIED = "NO_CHANGE_UNVERIFIED"
 # nothing and PROVED nothing; the plan's own later runtime-verification unit
 # is the one that must prove the criterion. Never VERIFIED_NO_CHANGE.
 NO_CHANGE_DEFERRED = "NO_CHANGE_DEFERRED_TO_RUNTIME_VERIFIER"
+# ENFORCE-NO-CHANGE-ESTABLISHED-UPSTREAM-001 (B1 run 8): every proposed file was established in this run by a unit in the
+# proposing unit's dependency closure and still holds exactly those bytes; the unit's own gates and the terminal regression passed.
+# Proves no criterion (they are recorded as they are) - never VERIFIED_NO_CHANGE.
+NO_CHANGE_ESTABLISHED_UPSTREAM = "NO_CHANGE_ESTABLISHED_UPSTREAM"
+# The completion kinds a unit that changed nothing may finish with (the enforce loop reports them as the unit's reason code).
+NO_CHANGE_COMPLETION_KINDS = (VERIFIED_NO_CHANGE, NO_CHANGE_DEFERRED, NO_CHANGE_ESTABLISHED_UPSTREAM)
 
 # A criterion's tool -> the coverage kind milestone_completion's rule knows.
 _TOOL_COVERAGE_KIND = {
@@ -138,6 +144,44 @@ def runtime_proof_owner(plan: EngineeringPlan, subtask_id: str, criterion_id: st
     return None
 
 
+def dependency_closure(plan: EngineeringPlan, subtask_id: str) -> FrozenSet[str]:
+    """Every unit ``subtask_id`` builds on through the plan's ``depends_on``, directly or through a chain (the plan is the authority;
+    the unit itself is not in it)."""
+    upstream: set = set()
+    frontier = [subtask_id]
+    while frontier:
+        current = plan.subtask_by_id(frontier.pop())
+        for dependency in (current.depends_on if current is not None else ()):
+            if dependency not in upstream and dependency != subtask_id:
+                upstream.add(dependency)
+                frontier.append(dependency)
+    return frozenset(upstream)
+
+
+def upstream_established_paths(
+    plan: EngineeringPlan, subtask_id: str, paths: Iterable[str], established: Optional[Mapping[str, Any]],
+    current_digest: Callable[[str], Optional[str]],
+) -> Optional[Dict[str, str]]:
+    """ENFORCE-NO-CHANGE-ESTABLISHED-UPSTREAM-001: {path: writer} when EVERY one of ``paths`` (at least one) was established in this
+    run by a unit in ``subtask_id``'s dependency closure (``established``: path -> ``project_view.EstablishedSource``, the enforce
+    loop's ``EstablishedProvenance`` record as the unit was given it) with a recorded raw digest that ``current_digest(path)`` - the
+    bytes the unit's own gates ran on - still equals; else None. No writer, a writer outside the closure (an unrelated sibling, a
+    later unit, the unit itself), no recorded digest or changed bytes: None, and the proposal is decided by the criteria alone."""
+    wanted = sorted(set(paths))
+    if not wanted or not established:
+        return None
+    closure = dependency_closure(plan, subtask_id)
+    writers: Dict[str, str] = {}
+    for path in wanted:
+        source = established.get(path)
+        writer = getattr(source, "writer", None)
+        recorded = getattr(source, "digest", None)
+        if writer is None or writer not in closure or not recorded or current_digest(path) != recorded:
+            return None
+        writers[path] = writer
+    return writers
+
+
 def no_change_refusal_certain(plan: EngineeringPlan, subtask_id: str) -> bool:
     """RUN5-NO-CHANGE-ORDERING-001: True when ``verify_no_change_unit`` refuses this unit's NO CHANGE whatever evidence the gates
     still to run produce - decided from the plan alone, by that function's own rule: the unit has no acceptance criterion, or one
@@ -158,6 +202,7 @@ def no_change_refusal_certain(plan: EngineeringPlan, subtask_id: str) -> bool:
 
 def verify_no_change_unit(
     plan: EngineeringPlan, subtask_id: str, result: Dict[str, Any],
+    *, established_upstream: Optional[Mapping[str, str]] = None,
 ) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
     """(binding, None) when every acceptance criterion of the unit is covered
     by deterministic evidence in ``result`` (``deterministic_gate_evidence`` +
@@ -171,7 +216,14 @@ def verify_no_change_unit(
     is of that kind, the binding is NO_CHANGE_DEFERRED: nothing is marked
     proven, the named units must still run. A failed, unavailable or
     test-less criterion, a criterion with no such owner and a unit with no
-    criteria are refused as before."""
+    criteria are refused as before.
+
+    ``established_upstream`` ({path: writer} from ``upstream_established_paths``, covering every proposed path; ENFORCE-NO-CHANGE-
+    ESTABLISHED-UPSTREAM-001): when the criteria alone would refuse, the proposal completes as NO_CHANGE_ESTABLISHED_UPSTREAM - the
+    change this unit planned is already in the bytes a unit it depends on established and its gates accepted, and this unit's own
+    gates passed on them. A unit is never asked for stronger evidence to change nothing than to change the file (B1 run 8: s1 passed
+    on its gates with the same judgment criterion s2's NO CHANGE was refused for). Nothing is marked proven; the run's terminal
+    requirement closers still judge the original goal on the final candidate."""
     subtask = plan.subtask_by_id(subtask_id)
     criteria = list(subtask.acceptance_criteria_ids) if subtask is not None else []
     covered, statuses = mc.criterion_coverage(criteria, result)
@@ -181,6 +233,10 @@ def verify_no_change_unit(
                   for criterion, status in statuses.items() if status == mc.UNCOVERED}
         unproven = [criterion for criterion, status in statuses.items()
                     if status not in (mc.PASS_WITH_TESTS, mc.PASSED) and not owners.get(criterion)]
+        if (not statuses or unproven) and established_upstream:
+            # Only where the rules above would refuse: a deferral keeps its own binding (the later verifier must still prove it).
+            return {"kind": NO_CHANGE_ESTABLISHED_UPSTREAM, "acceptance_coverage": covered, "criteria": dict(statuses),
+                    "established_by": dict(sorted(established_upstream.items()))}, None
         if not statuses or unproven:
             return None, refusal
         return {"kind": NO_CHANGE_DEFERRED, "acceptance_coverage": covered, "criteria": dict(statuses),

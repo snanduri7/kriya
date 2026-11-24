@@ -77,6 +77,7 @@ from kriya.workflow.verification_contract import (
     ContractVerdictState,
     classify_contract_verdict,
 )
+from kriya.workflow.verified_no_change import NO_CHANGE_COMPLETION_KINDS
 from kriya.workflow.verifier_repair import (
     REFUSED_AUTHORIZATION_STALE,
     UNAVAILABLE_ALREADY_ASKED,
@@ -2089,7 +2090,8 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                 recovery_contract_block=recovery_context,
                 grounded_locations=list(grounded_locations),
                 established_files=sorted(established_file_context.keys()),
-                established_sources={path: EstablishedSource(established_provenance.writer.get(path), content)
+                established_sources={path: EstablishedSource(established_provenance.writer.get(path), content,
+                                                             established_provenance.digest.get(path))
                                      for path, content in shown_established.items()},
                 predetermined_plan=deps.build_subtask_plan_text(target),
                 predetermined_design=deps.BOUNDED_SUBTASK_DESIGN,
@@ -4754,7 +4756,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                     # no mutation, on deterministic evidence - recorded, never
                     # implied by an empty file list.
                     else tuple(verification_reason_codes) + (str(call_result["completion_kind"]),)
-                    if passed and call_result.get("completion_kind") in ("VERIFIED_NO_CHANGE", "NO_CHANGE_DEFERRED_TO_RUNTIME_VERIFIER")
+                    if passed and call_result.get("completion_kind") in NO_CHANGE_COMPLETION_KINDS
                     else verification_reason_codes
                 ),
             )

@@ -1242,7 +1242,8 @@ def run_terminal_regression(ctx: StageContext, deps: StageDeps, run: Development
         # RUN5-NO-CHANGE-ORDERING-001: a NO CHANGE the plan alone already refuses (a judgment-only unit) is refused here, by the
         # same decision, before a full regression that cannot change it; every other proposal is decided after the regression.
         deps._settle_no_change_proposal(state, structured_plan, current_subtask_id, worktree_path,
-                                        reopened_owner=attempt_ctx.reopened_owner, before_regression=True)
+                                        reopened_owner=attempt_ctx.reopened_owner, before_regression=True,
+                                        established_sources=ctx.established_sources)
     # If targeted gates passed, run the full regression suite against
     # the still-isolated candidate. The real application workspace is
     # deliberately untouched until this terminal gate passes.
@@ -1788,7 +1789,7 @@ def run_terminal_regression(ctx: StageContext, deps: StageDeps, run: Development
     })
     if state.no_change_proposal:
         deps._settle_no_change_proposal(state, structured_plan, current_subtask_id, worktree_path,
-                                   reopened_owner=attempt_ctx.reopened_owner)
+                                   reopened_owner=attempt_ctx.reopened_owner, established_sources=ctx.established_sources)
     elif (state.identical_rewrites and not state.all_files_written
           and not attempt_ctx.no_change_verifier_downstream):
         deps._stop_unverified_no_change(state)
