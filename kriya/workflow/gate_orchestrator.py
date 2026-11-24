@@ -43,6 +43,7 @@ import of ``kriya.tools.validate`` (tests patch the class there). This module ne
 ``kriya.workflow.attempt.AttemptContext``; both are spelled ``Any`` (``kriya/workflow/stage_context.py`` says why the
 state module is not imported; AttemptContext lives in attempt.py, OI-46).
 """
+import contextlib
 import hashlib
 import json
 import os
@@ -794,9 +795,16 @@ async def _run_executing_candidate_gates(
         validator.last_formatter_correction = None
 
         _compile_started = deps.time.monotonic()
-        compile_res = validator.run_compile_check(compile_known_files)
-        deps._stop_on_environment_gate_result(state, compile_res, "compile")
-        formatted_res = _formatter_corrected_compile(deps, state, ctx, validator, tree_binding, compile_known_files, compile_res)
+        # FORMATTED-RECOMPILE-SCOPE-001 (B1 Run 9, MEASURED: each unit's first compile was refused only by Spotless; the formatted
+        # re-run opened a fresh, empty dependency layer and acquired everything again, ~50 s per unit): the compile gate and its one
+        # formatted re-run are ONE verification of one candidate - the re-run's verdict replaces the first - so they share that
+        # gate's R3 dependency layer (kriya/tools/dependency_cache.py: one ephemeral layer per outermost verification scope; a
+        # gate nested in it shares it). Every other gate keeps its own fresh layer; the views stay per gate.
+        cache_scope = getattr(validator, "dependency_cache_scope", None)
+        with cache_scope() if callable(cache_scope) else contextlib.nullcontext():
+            compile_res = validator.run_compile_check(compile_known_files)
+            deps._stop_on_environment_gate_result(state, compile_res, "compile")
+            formatted_res = _formatter_corrected_compile(deps, state, ctx, validator, tree_binding, compile_known_files, compile_res)
         if formatted_res is not None:
             compile_res = formatted_res
         # R1 Deliverable 5 - observational only, timing the primary compile

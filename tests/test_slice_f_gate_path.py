@@ -166,6 +166,7 @@ class _Formatting(_Scripted):
         self.also_touch = also_touch
         self.formatter_runs: List[Any] = []
         self.compiled_poms: List[str] = []
+        self.compile_caches: List[str] = []
 
     def __call__(self, validator, goals, cwd, *args, **kwargs):
         if goals and goals[0] == "spotless:apply":
@@ -179,6 +180,7 @@ class _Formatting(_Scripted):
             return {"returncode": 0, "stdout": "[INFO] BUILD SUCCESS\n", "stderr": "", "timed_out": False}
         if goals and goals[0] in ("clean", "compile"):
             self.compiled_poms.append((Path(cwd) / "pom.xml").read_text())
+            self.compile_caches.append(validator._maven_cache_dir())
         return super().__call__(validator, goals, cwd, *args, **kwargs)
 
 
@@ -202,6 +204,8 @@ def test_a_formatting_rejection_is_corrected_by_the_project_formatter_and_the_fo
     [formatter] = oracle.formatter_runs                                                    # once, offline, in its own copy - never the view or the worktree
     assert formatter["offline_only"] is True and formatter["workspace_path"] == formatter["cwd"] != formatter["view"]
     assert oracle.compiled_poms == [tg.POM_NAMED, POM_FORMATTED]                            # the next gate built exactly the formatter's bytes
+    # FORMATTED-RECOMPILE-SCOPE-001: the formatted re-run is part of the same compile verification - same dependency layer, no new acquisition
+    assert len(oracle.compile_caches) == 2 and oracle.compile_caches[0] == oracle.compile_caches[1]
     [event] = [e for e in _events(run, "candidate.deterministic_transformation") if e["details"].get("transformation") == "spotless_apply"]
     from kriya.workflow.file_integrity import raw_digest
     assert event["details"]["paths"] == ["pom.xml"] and event["details"]["reason_code"] == "MAVEN_FORMATTER_APPLIED"
