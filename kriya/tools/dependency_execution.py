@@ -596,11 +596,118 @@ def classify_compile_failure(build_system: str, returncode: int, timed_out: bool
         return None
     if returncode in _POSIX_SIGNAL_EXIT_CODE_RANGE:
         return GRADLE_COMPILE_TERMINATED if gradle else MAVEN_COMPILE_TERMINATED
-    if not gradle and returncode > 0 and candidate_context is not None:
-        rejection = maven_spotless_check_rejection(combined_output)
-        if rejection is not None and maven_formatter_rejection_is_candidate_owned(rejection, candidate_context):
-            return None
+    if not gradle and _owned_spotless_rejection(returncode, combined_output, candidate_context) is not None:
+        return None
     return GRADLE_COMPILE_NO_DIAGNOSTICS if gradle else MAVEN_COMPILE_NO_DIAGNOSTICS
+
+
+def _owned_spotless_rejection(returncode: int, combined_output: str, candidate_context: Optional[MavenCandidateContext]) -> Optional[MavenFormatterRejection]:
+    """The one Spotless conviction (MAVEN-SPOTLESS-CHECK-ATTRIBUTION-001): the rejection a positive exit's output names, when every named file is provably the current
+    work unit's own; None otherwise. ``classify_compile_failure`` convicts with it and ``maven_candidate_formatter_rejection`` triggers the formatter with it."""
+    if returncode <= 0 or candidate_context is None:
+        return None
+    rejection = maven_spotless_check_rejection(combined_output)
+    if rejection is not None and maven_formatter_rejection_is_candidate_owned(rejection, candidate_context):
+        return rejection
+    return None
+
+
+def maven_candidate_formatter_rejection(returncode: int, timed_out: bool, combined_output: str, *, model_text_untrustworthy: Optional[str],
+                                        candidate_context: Optional[MavenCandidateContext]) -> Optional[MavenFormatterRejection]:
+    """MAVEN-SPOTLESS-FORMATTER-CORRECTION-001: the owned Spotless rejection that IS this failed compile's verdict, or None. The same decision
+    ``classify_compile_failure`` takes, in its order, never a second parse: every no-verdict comes first, a located compiler diagnostic convicts the source (a source
+    failure is the Developer's, never the formatter's), and only then the owned rejection - the formatter's only trigger."""
+    if classify_compile_failure("maven", returncode, timed_out, combined_output, model_text_untrustworthy=model_text_untrustworthy,
+                                candidate_context=candidate_context) is not None:
+        return None
+    if _MAVEN_LOCATED_SOURCE_ERROR_RE.search(combined_output):
+        return None
+    return _owned_spotless_rejection(returncode, combined_output, candidate_context)
+
+
+# MAVEN-SPOTLESS-FORMATTER-CORRECTION-001 (owner GO 2026-11-24). MEASURED (b1/spotless_char, 2026-11-24): the frozen experiment-3 candidate fails the project's own
+# `spotless:check` (base ef1d769 passes it); the project's own `spotless:apply` on a disposable copy changed exactly 4 candidate-written files (+25/-25) and nothing
+# else, and the applied tree passes the check. The correction runs inside the compile gate that convicted (its R3 dependency layer, offline, network denied), on a
+# Kriya-owned copy of the bound tree; only the formatted bytes of candidate-written files come back, and the gate orchestrator stages them through the authorized
+# writer. Every outcome is one closed code; anything but APPLIED leaves the original rejection as the ordinary repairable compile failure it already is.
+MAVEN_FORMATTER_APPLIED = "MAVEN_FORMATTER_APPLIED"                          # only candidate-written files changed: their formatted bytes are returned
+MAVEN_FORMATTER_NO_CHANGE = "MAVEN_FORMATTER_NO_CHANGE"                      # the formatter ran and changed nothing
+MAVEN_FORMATTER_UNBOUND = "MAVEN_FORMATTER_UNBOUND"                          # no bound gate view: no proven tree to copy
+MAVEN_FORMATTER_COPY_UNPROVEN = "MAVEN_FORMATTER_COPY_UNPROVEN"              # the copy does not hold the bound content
+MAVEN_FORMATTER_OFFLINE_UNAVAILABLE = "MAVEN_FORMATTER_OFFLINE_UNAVAILABLE"  # the offline run misses an artifact: never acquired here
+MAVEN_FORMATTER_RUN_FAILED = "MAVEN_FORMATTER_RUN_FAILED"                    # any other failed, timed-out, killed or never-started run
+MAVEN_FORMATTER_UNAUTHORIZED_CHANGE = "MAVEN_FORMATTER_UNAUTHORIZED_CHANGE"  # a creation, deletion, mode or link change, or a change outside the authorized files
+MAVEN_FORMATTER_REASON_CODES = frozenset({
+    MAVEN_FORMATTER_APPLIED, MAVEN_FORMATTER_NO_CHANGE, MAVEN_FORMATTER_UNBOUND, MAVEN_FORMATTER_COPY_UNPROVEN,
+    MAVEN_FORMATTER_OFFLINE_UNAVAILABLE, MAVEN_FORMATTER_RUN_FAILED, MAVEN_FORMATTER_UNAUTHORIZED_CHANGE,
+})
+
+
+@dataclass(frozen=True)
+class MavenFormatterCorrection:
+    """One formatter run's outcome. ``formatted`` (workspace-relative path, formatted bytes) is non-empty only for APPLIED; ``violations`` names what refused it."""
+    reason_code: str
+    formatted: Tuple[Tuple[str, bytes], ...] = ()
+    violations: Tuple[str, ...] = ()
+    returncode: Optional[int] = None
+    detail: str = ""
+
+
+def tree_file_identities(root: str) -> Dict[str, Optional[str]]:
+    """Every file and link under ``root`` with its content identity (``kriya.repository.snapshot``: permission bits + raw digest, or the link target), the root's
+    own ``.git`` / ``.kriya`` (containment's mount targets in a Kriya-owned tree, never candidate content) excluded. A linked directory is a link, never walked."""
+    from kriya.repository.snapshot import _content_identity
+
+    found: Dict[str, Optional[str]] = {}
+    for directory, dirnames, filenames in os.walk(root):
+        relative = os.path.relpath(directory, root)
+        dirnames[:] = [name for name in dirnames if not (relative == "." and name in (".git", ".kriya"))]
+        for name in list(dirnames) + filenames:
+            path = os.path.join(directory, name)
+            if name in filenames or os.path.islink(path):
+                found[os.path.normpath(os.path.join(relative, name))] = _content_identity(path)
+        dirnames[:] = [name for name in dirnames if not os.path.islink(os.path.join(directory, name))]
+    return found
+
+
+def maven_module_build_dirs(root: str) -> Tuple[str, ...]:
+    """The ``target`` directory of every reactor module declared from ``root``'s POM (relative to ``root``): where a Maven plugin's own output may appear. Empty when
+    the reactor cannot be derived completely, so nothing may be created at all (fail closed)."""
+    modules = _maven_reactor_module_dirs(root)
+    if modules is None:
+        return ()
+    real_root = os.path.realpath(root)
+    dirs = sorted({os.path.normpath(os.path.join(os.path.relpath(path, real_root), "target")) for paths in modules.values() for path in paths})
+    return tuple(path for path in dirs if not (path == os.pardir or path.startswith(os.pardir + os.sep)))
+
+
+def formatter_tree_changes(before: Mapping[str, Optional[str]], after: Mapping[str, Optional[str]], authorized: Sequence[str],
+                           creation_roots: Sequence[str]) -> Tuple[Tuple[str, ...], Tuple[str, ...]]:
+    """(changed, violations) between two ``tree_file_identities`` of the formatter's copy. Changed: an authorized regular file whose bytes changed and whose
+    permission bits did not. A violation is everything else that differs: a deletion, a change to any other path, a mode change, a link, and a creation anywhere
+    but under ``creation_roots`` (the reactor's build directories, where the formatter keeps its own index). ``spotlessFiles`` or the plugin's own scoping is never
+    the boundary: this comparison of the whole copy is."""
+    allowed = {os.path.normpath(path) for path in authorized}
+    changed: List[str] = []
+    violations: List[str] = []
+    for path in sorted(set(before) | set(after)):
+        old, new = before.get(path), after.get(path)
+        if old == new:
+            continue
+        if old is None:
+            in_build_dir = any(path.startswith(root + os.sep) for root in creation_roots)
+            if not (in_build_dir and isinstance(new, str) and not new.startswith("link:") and new != "dir"):
+                violations.append(f"created {path}")
+            continue
+        if new is None:
+            violations.append(f"deleted {path}")
+        elif path not in allowed:
+            violations.append(f"changed {path}")
+        elif old.startswith("link:") or new.startswith("link:") or old.split(":", 1)[0] != new.split(":", 1)[0]:
+            violations.append(f"mode or kind changed {path}")
+        else:
+            changed.append(path)
+    return tuple(changed), tuple(violations)
 
 
 def classify_javac_failure(returncode: int, timed_out: bool, stderr: str, source_paths: Sequence[str]) -> Optional[str]:

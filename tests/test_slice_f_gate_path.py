@@ -145,3 +145,94 @@ def test_a_spotless_rejection_of_a_file_this_candidate_did_not_write_stays_an_in
     assert run["developer_calls"] == 1
     assert legacy["quality_gates_passed"] is False and legacy["failure_category"] == "environment_failure"
     assert f"({MAVEN_COMPILE_NO_DIAGNOSTICS})" in legacy["environment_failure"]
+
+
+# -- MAVEN-SPOTLESS-FORMATTER-CORRECTION-001 (owner GO 2026-11-24): the project's own formatter as a deterministic candidate transformation -------------------
+# The candidate is pom.xml (``_engine``): its only defect is formatting - Spotless's ``sortPom`` step rejects it - so the formatted candidate is what passes and
+# what is delivered. The ``mvn`` process seam stands in for Maven: the gate's ``spotless:apply`` reaches it with the formatter's OWN copy as cwd.
+POM_FORMATTED = tg.POM_NAMED.replace("<version>1.0</version>\n  <name>app</name>", "<version>1.0</version>\n\n  <name>app</name>")
+POM_REJECTION = {"returncode": 1, "timeout": False, "stderr": "", "stdout": (
+    "[INFO] BUILD FAILURE\n"
+    "[ERROR] Failed to execute goal com.diffplug.spotless:spotless-maven-plugin:3.10.2:check (default) on project app: The following files had format violations:\n"
+    "[ERROR]     pom.xml\n[ERROR]         @@ -5,3 +5,4 @@\n[ERROR]         +\n[ERROR] Run 'mvn spotless:apply' to fix these violations.\n[ERROR] -> [Help 1]\n")}
+
+
+class _Formatting(_Scripted):
+    """``spotless:apply`` formats pom.xml in the copy it runs in, writes the formatter's own index into the build directory and - for the negative control -
+    also changes ``also_touch``, a file the candidate did not write. Every compile records the pom.xml it built."""
+
+    def __init__(self, *results: Any, also_touch: Any = None):
+        super().__init__(*results)
+        self.also_touch = also_touch
+        self.formatter_runs: List[Any] = []
+        self.compiled_poms: List[str] = []
+
+    def __call__(self, validator, goals, cwd, *args, **kwargs):
+        if goals and goals[0] == "spotless:apply":
+            self.formatter_runs.append({"goals": list(goals), "cwd": cwd, "offline_only": kwargs.get("offline_only"),
+                                        "workspace_path": kwargs.get("workspace_path"), "view": validator.workspace_path})
+            (Path(cwd) / "pom.xml").write_text(POM_FORMATTED)
+            (Path(cwd) / "target").mkdir(exist_ok=True)
+            (Path(cwd) / "target" / "spotless-index").write_text("index\n")
+            if self.also_touch:
+                (Path(cwd) / self.also_touch).write_text("// reformatted\n")
+            return {"returncode": 0, "stdout": "[INFO] BUILD SUCCESS\n", "stderr": "", "timed_out": False}
+        if goals and goals[0] in ("clean", "compile"):
+            self.compiled_poms.append((Path(cwd) / "pom.xml").read_text())
+        return super().__call__(validator, goals, cwd, *args, **kwargs)
+
+
+def _events(run, kind):
+    import json
+    import sqlite3
+
+    from kriya.core.state_paths import trace_db_path
+
+    conn = sqlite3.connect(trace_db_path(run["outcome"].cfg))
+    try:
+        rows = [row[0] for row in conn.execute("SELECT run_events FROM runs ORDER BY timestamp, rowid")]
+    finally:
+        conn.close()
+    return [event for row in rows for event in json.loads(row or "[]") if event.get("kind") == kind]
+
+
+def test_a_formatting_rejection_is_corrected_by_the_project_formatter_and_the_formatted_candidate_is_what_passes(tmp_path, monkeypatch):
+    oracle = _Formatting(POM_REJECTION, None)
+    run, legacy = _engine(tmp_path / "formatted", monkeypatch, oracle)
+    [formatter] = oracle.formatter_runs                                                    # once, offline, in its own copy - never the view or the worktree
+    assert formatter["offline_only"] is True and formatter["workspace_path"] == formatter["cwd"] != formatter["view"]
+    assert oracle.compiled_poms == [tg.POM_NAMED, POM_FORMATTED]                            # the next gate built exactly the formatter's bytes
+    [event] = [e for e in _events(run, "candidate.deterministic_transformation") if e["details"].get("transformation") == "spotless_apply"]
+    from kriya.workflow.file_integrity import raw_digest
+    assert event["details"]["paths"] == ["pom.xml"] and event["details"]["reason_code"] == "MAVEN_FORMATTER_APPLIED"
+    assert event["details"]["after_sha256"] == {"pom.xml": raw_digest(POM_FORMATTED.encode())}
+    assert event["details"]["before_sha256"] == {"pom.xml": raw_digest(tg.POM_NAMED.encode())}
+    assert run["developer_calls"] == 1                                                     # no repair round trip was spent on formatting
+    assert legacy["quality_gates_passed"] is True
+    assert (Path(run["outcome"].workspace) / "pom.xml").read_text() == POM_FORMATTED       # ... and the formatted candidate is what was delivered
+
+
+def test_a_formatter_that_changes_a_file_the_candidate_did_not_write_is_refused_before_anything_is_staged(tmp_path, monkeypatch):
+    """Negative control: the whole copy is the boundary. One unauthorized change refuses the run's output entirely; the rejection stays the ordinary repairable
+    failure, and the same candidate revision is never formatted again."""
+    oracle = _Formatting(POM_REJECTION, None, also_touch=tg.APP)
+    run, _legacy = _engine(tmp_path / "refused", monkeypatch, oracle)
+    assert len(oracle.formatter_runs) == 1
+    assert POM_FORMATTED not in oracle.compiled_poms                                         # no gate ever saw the formatter's bytes
+    assert not [e for e in _events(run, "candidate.deterministic_transformation") if e["details"].get("transformation") == "spotless_apply"]
+    [refused] = _events(run, "candidate.formatter_refused")
+    assert refused["details"]["reason_code"] == "MAVEN_FORMATTER_UNAUTHORIZED_CHANGE"
+    assert f"changed {tg.APP}" in refused["details"]["violations"]
+    assert (Path(run["outcome"].workspace) / "pom.xml").read_text() != POM_FORMATTED
+    assert (Path(run["outcome"].workspace) / tg.APP).read_text() == tg.APP_BASE              # the file it touched in its copy never reached the candidate
+
+
+def test_under_held_execution_the_reviewed_bytes_are_never_formatted(tmp_path, monkeypatch):
+    """Human-in-the-loop with an approver: the executing gates run only after the person approved these exact bytes (``post_source_review_guard``), so the
+    formatter is not permitted - neither run nor staged - and the Spotless rejection takes the ordinary path. The boundary a held-execution design would change."""
+    oracle = _Formatting(POM_REJECTION, None)
+    run, _legacy = _engine(tmp_path / "held", monkeypatch, oracle, autonomous=False)
+    assert oracle.formatter_runs == []
+    assert POM_FORMATTED not in oracle.compiled_poms
+    assert not [e for e in _events(run, "candidate.deterministic_transformation") if e["details"].get("transformation") == "spotless_apply"]
+    assert _events(run, "candidate.formatter_refused") == []

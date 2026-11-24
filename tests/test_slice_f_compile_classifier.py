@@ -581,3 +581,69 @@ def test_the_process_facts_and_the_existing_no_verdicts_outrank_the_spotless_cas
     assert classify_compile_failure("maven", 137, False, SPOTLESS_OUT, candidate_context=context) == MAVEN_COMPILE_TERMINATED
     assert classify_compile_failure("maven", 1, False, SPOTLESS_OUT, candidate_context=context,
                                     model_text_untrustworthy="<packaging> in pom.xml contains a line break") == de.MAVEN_COMPILE_MODEL_TEXT_CONTAMINATED
+
+
+# -- MAVEN-SPOTLESS-FORMATTER-CORRECTION-001 (owner GO 2026-11-24): the formatter's trigger and its whole-copy boundary ----------------------------------------
+def test_the_formatter_trigger_is_exactly_the_owned_spotless_conviction(tmp_path):
+    """One decision owner: the trigger is the classifier's own Spotless conviction, in its order - never a second parse, never a located source failure."""
+    base, cand = _trees(tmp_path)
+    owned = _context(base, cand)
+
+    def trigger(output=SPOTLESS_OUT, rc=1, timed_out=False, context=owned, untrustworthy=None):
+        return de.maven_candidate_formatter_rejection(rc, timed_out, output, model_text_untrustworthy=untrustworthy, candidate_context=context)
+
+    assert trigger() == de.MavenFormatterRejection(UTIL, (SPOTLESS_PATH,))
+    assert trigger(context=_context(base, cand, written=())) is None                              # not this work unit's file
+    assert trigger(context=None) is None                                                          # no candidate gate: no provenance
+    assert trigger(LOCATED_MAVEN + "\n" + SPOTLESS_OUT) is None                                    # a located diagnostic is the Developer's
+    assert trigger(rc=0) is None and trigger(rc=-1, timed_out=True) is None and trigger(rc=137) is None
+    assert trigger(untrustworthy="<packaging> in pom.xml contains a line break") is None
+    assert trigger(_replaced(GOAL_LINE, GOAL_LINE.replace(":check (default)", ":apply (default)"))) is None                      # not the measured check block
+
+
+def _formatter_tree(root):
+    """A reactor copy as the formatter sees it: two modules, two candidate files and one repository file."""
+    tree = _reactor(root, {SPOTLESS_FILE: "class New\n{\n}\n", OTHER_FILE: "class Other {}\n",
+                           "maven-resolver-api/src/main/java/Api.java": "interface Api {}\n"})
+    return tree, de.tree_file_identities(str(tree))
+
+
+@pytest.mark.parametrize("name, act, violation", [
+    ("a_file_outside_the_authorized_set", lambda t: (t / "maven-resolver-api/src/main/java/Api.java").write_text("interface Api { }\n"),
+     "changed maven-resolver-api/src/main/java/Api.java"),
+    ("a_deletion", lambda t: (t / OTHER_FILE).unlink(), f"deleted {OTHER_FILE}"),
+    ("a_creation_outside_a_build_directory", lambda t: (t / f"{UTIL}/Extra.java").write_text("class Extra {}\n"), f"created {UTIL}/Extra.java"),
+    ("a_mode_change_of_an_authorized_file", lambda t: os.chmod(t / SPOTLESS_FILE, 0o755), f"mode or kind changed {SPOTLESS_FILE}"),
+    ("a_link_in_a_build_directory", lambda t: os.symlink("/etc/hosts", t / UTIL / "target" / "x"),
+     f"created {UTIL}/target/x"),
+])
+def test_the_formatter_copy_admits_only_byte_changes_of_authorized_files(tmp_path, name, act, violation):
+    """The whole copy is the boundary, never the plugin's own file scoping: the authorized change alone is staged-able; every other difference refuses."""
+    tree, before = _formatter_tree(tmp_path / "copy")
+    (tree / SPOTLESS_FILE).write_text("class New {}\n")
+    (tree / UTIL / "target").mkdir(exist_ok=True)
+    (tree / UTIL / "target" / "spotless-index").write_text("index\n")                                 # the formatter's own index, in a reactor build directory
+    roots = de.maven_module_build_dirs(str(tree))
+    assert f"{UTIL}{os.sep}target" in roots and f"maven-resolver-api{os.sep}target" in roots
+    authorized = (SPOTLESS_FILE, OTHER_FILE)
+    assert de.formatter_tree_changes(before, de.tree_file_identities(str(tree)), authorized, roots) == ((SPOTLESS_FILE,), ())
+    act(tree)
+    changed, violations = de.formatter_tree_changes(before, de.tree_file_identities(str(tree)), authorized, roots)
+    assert violation in violations, name
+
+
+def test_an_underivable_reactor_admits_no_creation_at_all(tmp_path):
+    tree, before = _formatter_tree(tmp_path / "copy")
+    (tree / UTIL / "pom.xml").write_text("<project", encoding="utf-8")                               # malformed: the reactor cannot be derived
+    before = de.tree_file_identities(str(tree))
+    (tree / UTIL / "target").mkdir()
+    (tree / UTIL / "target" / "spotless-index").write_text("index\n")
+    assert de.maven_module_build_dirs(str(tree)) == ()
+    assert de.formatter_tree_changes(before, de.tree_file_identities(str(tree)), (SPOTLESS_FILE,), ())[1] == (f"created {UTIL}/target/spotless-index",)
+
+
+def test_every_formatter_outcome_is_one_closed_code():
+    assert de.MAVEN_FORMATTER_REASON_CODES == {
+        de.MAVEN_FORMATTER_APPLIED, de.MAVEN_FORMATTER_NO_CHANGE, de.MAVEN_FORMATTER_UNBOUND, de.MAVEN_FORMATTER_COPY_UNPROVEN,
+        de.MAVEN_FORMATTER_OFFLINE_UNAVAILABLE, de.MAVEN_FORMATTER_RUN_FAILED, de.MAVEN_FORMATTER_UNAUTHORIZED_CHANGE}
+    assert not de.MAVEN_FORMATTER_REASON_CODES & COMPILE_NO_VERDICT_CODES                            # a formatter outcome is never a compile verdict

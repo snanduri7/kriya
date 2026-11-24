@@ -51,6 +51,7 @@ from kriya.tools.dependency_cache import (
 from kriya.tools.dependency_execution import (
     MAVEN_INVOCATION_FAILED,
     PYTHON_ENVIRONMENT_UNAVAILABLE,
+    MavenFormatterCorrection,
     OfflineFailureKind,
     classify_maven_offline_failure_text,
     classify_maven_validate_failure,
@@ -618,6 +619,11 @@ class PolymorphicValidator:
         # MAVEN-SPOTLESS-CHECK-ATTRIBUTION-001: the current work unit's authorized-writer set (GenerationState.all_files_written), handed over by the candidate
         # gate together with the bound tree. None on every other validator (baseline, replay, acceptance, recovery): nothing is attributed to a candidate there.
         self.candidate_write_paths: Optional[frozenset] = None
+        # MAVEN-SPOTLESS-FORMATTER-CORRECTION-001: whether the compile gate may run the project's formatter on an owned Spotless rejection (set only by the
+        # candidate gate, True only when its orchestrator permits it), and that run's outcome, handed back beside the gate's result (never inside it: the
+        # result is recorded as gate evidence, the formatted bytes are not). False / None on every other validator.
+        self.formatter_correction_permitted: bool = False
+        self.last_formatter_correction: Optional[MavenFormatterCorrection] = None
         # FS-1A: the structured report destination of the test gate now
         # running (run_tests); the adapters pass it to the runner and record
         # the runner process on it.
@@ -1846,7 +1852,8 @@ class PolymorphicValidator:
         return marked
 
     def _run_maven_cmd(self, goals: List[str], cwd: str, timeout: int = 300, stdin_payload: Optional[str] = None,
-                       deadline: Optional[float] = None, tooling_only: bool = False) -> Dict[str, Any]:
+                       deadline: Optional[float] = None, tooling_only: bool = False, offline_only: bool = False,
+                       workspace_path: Optional[str] = None) -> Dict[str, Any]:
         """The `contained_execution_required`-aware replacement for a
         direct `_run_cmd_with_timeout(["mvn"] + goals, ...)` call - SEC-001
         live-validation follow-up (2026-09-11): the ORIGINAL version of
@@ -1897,7 +1904,10 @@ class PolymorphicValidator:
         once more. A command that names no plugin goal gets no acquisition.
         Compile and test keep the goal-derived acquisition above: those goals
         build and test candidate code by design, and their dependency set is
-        not knowable without the project's own build."""
+        not knowable without the project's own build.
+
+        ``offline_only`` (MAVEN-SPOTLESS-FORMATTER-CORRECTION-001): exactly one offline attempt in the CURRENT scope's layer and its result, whatever it
+        is - never an acquisition. ``workspace_path``: the tree the container mounts when ``cwd`` is a Kriya-owned copy, not this validator's tree."""
         cache_dir = self._maven_cache_dir()
 
         def _bounded(seconds: int) -> int:
@@ -1913,6 +1923,7 @@ class PolymorphicValidator:
                 cwd=cwd, timeout=_bounded(timeout), network=NetworkAuthority.DENIED,
                 dependency_cache_path=cache_dir, dependency_cache_writable=True,
                 **({"stdin_payload": stdin_payload} if stdin_payload is not None else {}),
+                **({"workspace_path": workspace_path} if workspace_path is not None else {}),
             )
 
         def _deadline_exhausted() -> bool:
@@ -1966,6 +1977,8 @@ class PolymorphicValidator:
             return acquisition_evidence(argv, result)
 
         first = _offline_attempt()
+        if offline_only:
+            return first
         if first["returncode"] == 0 or first.get("target_started") is False:  # a Maven that never started has nothing to acquire for
             return first
         first_output = first.get("stdout", "") + first.get("stderr", "")
@@ -2114,6 +2127,66 @@ class PolymorphicValidator:
             version = re.sub(r"^\$\{([^}]+)\}$", lambda m: properties.get(m.group(1), ""), fields.get("version", ""))
             return f"{group}:{fields['artifactId']}" + (f":{version}" if version and "$" not in version else "")
         return None
+
+    def format_bound_copy_offline(self, goals: List[str], authorized: Sequence[str], *, deadline: Optional[float] = None,
+                                  timeout: int = 300) -> MavenFormatterCorrection:
+        """MAVEN-SPOTLESS-FORMATTER-CORRECTION-001: run the project's own formatter ``goals`` (``mvn``, offline) on a Kriya-owned COPY of the bound tree, from
+        INSIDE the gate that convicted - its view, its binding and its R3 dependency layer, which already holds the plugin the build's own check just ran.
+        The view, the worktree and the binding are never written: the copy is proven against the binding (``copy_and_prove``), the whole copy is compared
+        after the run (``formatter_tree_changes``), and only the formatted bytes of ``authorized`` files (the candidate's own) are returned. Never an
+        acquisition, never a host process; a containment setup failure propagates. Anything else that is not exactly "only authorized files changed"
+        is a typed refusal with nothing returned. The copy follows ``_acquire_maven_tooling``'s scratch unit (owned, under the state root, removed after)."""
+        from kriya.repository.bound_tree import BoundTreeError, copy_and_prove
+        from kriya.tools.dependency_execution import (
+            MAVEN_FORMATTER_APPLIED,
+            MAVEN_FORMATTER_COPY_UNPROVEN,
+            MAVEN_FORMATTER_NO_CHANGE,
+            MAVEN_FORMATTER_OFFLINE_UNAVAILABLE,
+            MAVEN_FORMATTER_RUN_FAILED,
+            MAVEN_FORMATTER_UNAUTHORIZED_CHANGE,
+            MAVEN_FORMATTER_UNBOUND,
+            formatter_tree_changes,
+            maven_module_build_dirs,
+            tree_file_identities,
+        )
+
+        view, binding = self._gate_view, self._gate_view_binding
+        if self._gate is None or view is None or binding is None:
+            return MavenFormatterCorrection(MAVEN_FORMATTER_UNBOUND, detail="no bound gate view is open: there is no proven tree to copy")
+        manifest = binding.view_manifest()
+        paths = {path for path, identity in manifest.items() if identity is not None} | set(binding.view_untracked())
+        scratch = create_ephemeral_cache(self._state_root(), "formatter")
+        self._owned_trees.add(scratch)  # Kriya created it and removes it below: containment may prepare a Git-metadata mount target in it
+        try:
+            try:
+                copy_and_prove(self.workspace_path, scratch, paths, {path: manifest[path] for path in paths if path in manifest}, manifest_given=True)
+            except BoundTreeError as error:
+                return MavenFormatterCorrection(MAVEN_FORMATTER_COPY_UNPROVEN, detail=str(error)[:500])
+            creation_roots = maven_module_build_dirs(scratch)
+            before = tree_file_identities(scratch)
+            result = self._run_maven_cmd(goals, cwd=scratch, timeout=timeout, deadline=deadline, offline_only=True, workspace_path=scratch)
+            if (not isinstance(result, dict) or not isinstance(result.get("returncode"), int) or result.get("target_started") is False
+                    or result.get("timeout") or result.get("timed_out")):
+                return MavenFormatterCorrection(MAVEN_FORMATTER_RUN_FAILED, returncode=(result or {}).get("returncode") if isinstance(result, dict) else None,
+                                                detail="the formatter did not run to an exit status")
+            output = f"{result.get('stdout', '')}\n{result.get('stderr', '')}"
+            if result["returncode"] != 0:
+                missing = classify_maven_offline_failure_text(output) == OfflineFailureKind.MISSING_DEPENDENCY
+                return MavenFormatterCorrection(MAVEN_FORMATTER_OFFLINE_UNAVAILABLE if missing else MAVEN_FORMATTER_RUN_FAILED,
+                                                returncode=result["returncode"], detail=output[-2000:])
+            changed, violations = formatter_tree_changes(before, tree_file_identities(scratch), authorized, creation_roots)
+            if violations:
+                return MavenFormatterCorrection(MAVEN_FORMATTER_UNAUTHORIZED_CHANGE, violations=violations[:50], returncode=0)
+            if not changed:
+                return MavenFormatterCorrection(MAVEN_FORMATTER_NO_CHANGE, returncode=0)
+            formatted = []
+            for relpath in changed:
+                with open(os.path.join(scratch, relpath), "rb") as handle:
+                    formatted.append((relpath, handle.read()))
+            return MavenFormatterCorrection(MAVEN_FORMATTER_APPLIED, formatted=tuple(formatted), returncode=0)
+        finally:
+            self._owned_trees.discard(scratch)
+            remove_ephemeral_cache(scratch)  # never raises and never changes the outcome decided above
 
     def _acquire_maven_tooling(self, goals: List[str], cache_dir: str, timeout: int) -> Dict[str, Any]:
         """D2B: resolve exactly the plugins ``goals`` invoke - nothing of the

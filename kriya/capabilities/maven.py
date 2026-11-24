@@ -54,6 +54,7 @@ class MavenBuildAdapter(BuildAdapter):
             classify_compile_failure,
             compile_environment_result,
             compile_no_verdict_result,
+            maven_candidate_formatter_rejection,
             maven_model_text_assessment,
         )
         from kriya.tools.validate import get_pom_reactor_modules, maven_compile_selection
@@ -211,11 +212,23 @@ class MavenBuildAdapter(BuildAdapter):
                 # from, the gate's file list and - the provenance - the candidate gate's authorized-writer set, absent on every other validator); the classifier owns
                 # the decision and fails closed on anything it cannot prove from those.
                 written = getattr(v, "candidate_write_paths", None)
+                candidate_context = MavenCandidateContext(
+                    v.workspace_path, v.original_workspace_path, tuple(str(path) for path in files),
+                    tuple(sorted(written)) if isinstance(written, frozenset) and all(isinstance(path, str) for path in written) else None)
                 no_verdict = classify_compile_failure(
                     "maven", res["returncode"], bool(res.get("timeout")), captured, model_text_untrustworthy=untrustworthy,
-                    candidate_context=MavenCandidateContext(
-                        v.workspace_path, v.original_workspace_path, tuple(str(path) for path in files),
-                        tuple(sorted(written)) if isinstance(written, frozenset) and all(isinstance(path, str) for path in written) else None))
+                    candidate_context=candidate_context)
+                # MAVEN-SPOTLESS-FORMATTER-CORRECTION-001: when - and only when - the verdict IS an owned Spotless rejection and the candidate gate permitted it,
+                # the project's own formatter runs once, offline, on a copy of the bound tree, inside THIS gate (its layer holds the plugin the check just
+                # ran). Only bytes of candidate-written files of this gate come back; the verdict returned below is unchanged, and staging is the caller's.
+                if no_verdict is None and getattr(v, "formatter_correction_permitted", False) is True:
+                    rejection = maven_candidate_formatter_rejection(
+                        res["returncode"], bool(res.get("timeout")), captured, model_text_untrustworthy=untrustworthy, candidate_context=candidate_context)
+                    if rejection is not None and candidate_context.candidate_write_paths is not None:
+                        gate_files = {os.path.normpath(str(path)) for path in files}
+                        authorized = sorted(os.path.normpath(path) for path in candidate_context.candidate_write_paths
+                                            if os.path.normpath(path) in gate_files)
+                        v.last_formatter_correction = v.format_bound_copy_offline(["spotless:apply", *selection], authorized, deadline=deadline)
                 if no_verdict is not None:
                     return compile_no_verdict_result(v._validation_result(
                         False, f"Maven returned no trustworthy compilation verdict ({no_verdict}{': ' + untrustworthy if no_verdict == MAVEN_COMPILE_MODEL_TEXT_CONTAMINATED else ''}); "

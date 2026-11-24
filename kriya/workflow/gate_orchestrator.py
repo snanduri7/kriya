@@ -43,6 +43,7 @@ import of ``kriya.tools.validate`` (tests patch the class there). This module ne
 ``kriya.workflow.attempt.AttemptContext``; both are spelled ``Any`` (``kriya/workflow/stage_context.py`` says why the
 state module is not imported; AttemptContext lives in attempt.py, OI-46).
 """
+import hashlib
 import json
 import os
 from dataclasses import dataclass
@@ -52,6 +53,8 @@ from kriya.core.attempt_evidence import scope as attempt_evidence_scope
 from kriya.policy.egress import dependency_lookup_decision
 from kriya.policy.filesystem import AuthorizedFileWriter, WriteScopeMode
 from kriya.repository.project_view import BEFORE_CONTEXT_MAX_CHARS, render_before_context
+from kriya.repository.snapshot import display_text
+from kriya.tools.dependency_execution import MAVEN_FORMATTER_APPLIED
 from kriya.tools.validate import MAVEN_VALIDATE_NO_VERDICT_CODES, execution_evidence
 from kriya.workflow.acceptance import output_confirms_nonzero_test_execution, subtask_owns_test_obligation
 from kriya.workflow.banners import log_gate_banner
@@ -340,6 +343,99 @@ def _apply_candidate_pom_corrections(
                  "before_sha256": snapshot.raw_sha256, "after_sha256": raw_digest(data)},
     ))
 
+
+
+# MAVEN-SPOTLESS-FORMATTER-CORRECTION-001: the project's own formatter (Spotless ``apply``) as a deterministic candidate transformation. The compile gate runs it
+# (kriya/capabilities/maven.py, inside the gate that convicted, offline, on a proven copy); THIS module decides whether it may, and stages what came back exactly
+# like the candidate pom corrections above: the authorized staged writer against each file's raw revision, the new digests, the binding re-recorded, one event
+# with both digests. The candidate's own bytes before formatting stay in its attempt evidence (``candidate.change``, recorded when the tree was bound).
+FORMATTER_TRANSFORMATION = "spotless_apply"
+FORMATTER_REFUSED_EVENT = "candidate.formatter_refused"
+
+
+def _candidate_revision(state: RunState) -> str:
+    """The candidate as staged, as one identity: every candidate path with its raw digest."""
+    payload = json.dumps(sorted(state.candidate_digests.items()), separators=(",", ":"))
+    return "sha256:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _formatter_correction_permitted(state: RunState, ctx: AttemptCtx) -> bool:
+    """At most once per candidate revision, and never where the candidate must not change behind its reviewer or writer: after a person approved the
+    source (held execution), inside a verifier repair, or under DENY_ALL - the same exclusions as the self-correction micro-loop. A revision the formatter
+    already produced or already ran on (applied or refused) is not formatted again."""
+    if ctx.post_source_review_guard is not None or getattr(ctx, "verifier_repair", None) is not None or ctx.write_scope_mode == WriteScopeMode.DENY_ALL:
+        return False
+    revision = _candidate_revision(state)
+    for event in state.run_events:
+        details = event.details or {}
+        if (event.kind in ("candidate.deterministic_transformation", FORMATTER_REFUSED_EVENT) and details.get("transformation") == FORMATTER_TRANSFORMATION
+                and revision in (details.get("candidate_revision_before"), details.get("candidate_revision_after"))):
+            return False
+    return True
+
+
+def _formatter_corrected_compile(
+    deps: GateDeps, state: RunState, ctx: AttemptCtx, validator: Any, tree_binding: Any, compile_known_files: List[str], compile_res: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    """After a failed compile: stage the formatter's output when the gate produced one, then run the compile gate again - once, with the formatter off - on
+    the formatted candidate, whose verdict replaces the first (None: nothing was staged and the first verdict stands, an ordinary repairable failure). A
+    refused formatter run is recorded with its closed reason code and never hides the rejection."""
+    correction, validator.last_formatter_correction = getattr(validator, "last_formatter_correction", None), None
+    validator.formatter_correction_permitted = False
+    if correction is None or compile_res.get("success"):
+        return None
+    revision_before = _candidate_revision(state)
+    staged = correction.reason_code == MAVEN_FORMATTER_APPLIED and _stage_formatter_output(deps, state, ctx, correction, tree_binding, revision_before)
+    if not staged:
+        state.record_event(RunEvent(
+            kind=FORMATTER_REFUSED_EVENT, attempt=state.attempt_number, source="gate.compile.spotless_apply", authority=EventAuthority.ADVISORY,
+            message=f"the project formatter's output was not staged ({correction.reason_code}); the Spotless rejection stands as an ordinary compile failure",
+            details={"transformation": FORMATTER_TRANSFORMATION, "reason_code": correction.reason_code, "violations": list(correction.violations),
+                     "returncode": correction.returncode, "detail": correction.detail[-500:], "candidate_revision_before": revision_before},
+        ))
+        deps.logger.warning("Project formatter not applied (%s); the Spotless rejection goes to the ordinary repair path.", correction.reason_code)
+        return None
+    deps._require_worktree_matches_candidate(state, ctx)
+    tree_binding.check("pre_compile_formatted")
+    rerun = validator.run_compile_check(compile_known_files)
+    deps._stop_on_environment_gate_result(state, rerun, "compile")
+    return rerun
+
+
+def _stage_formatter_output(deps: GateDeps, state: RunState, ctx: AttemptCtx, correction: Any, tree_binding: Any, revision_before: str) -> bool:
+    """The formatted bytes through the authorized staged writer, each against the raw revision the gate verified. False (nothing written) when a returned
+    path is not a file this work unit wrote or no longer holds its staged bytes - the formatter's authority is the candidate's own files only."""
+    writes, before, after = [], {}, {}
+    for relpath, data in correction.formatted:
+        path = os.path.join(ctx.worktree_path, relpath)
+        if relpath not in state.all_files_written or not os.path.isfile(path):
+            return False
+        snapshot = load_snapshot(path)
+        if state.candidate_digests.get(relpath) != snapshot.raw_sha256:
+            return False
+        writes.append(StagedFileWrite(target_path=path, content=display_text(data), base_path=path, expected_base_revision=snapshot.raw_sha256,
+                                      content_bytes=data, mode=snapshot.file_mode))
+        before[relpath], after[relpath] = snapshot.raw_sha256, raw_digest(data)
+    AuthorizedFileWriter(
+        ctx.worktree_path,
+        protected_relpaths=(ctx.protected_relpath,) if ctx.protected_relpath else (),
+        allowed_relpaths=ctx.allowed_write_relpaths,
+        write_scope_mode=ctx.write_scope_mode,
+        project_authority_relpaths=ctx.project_authority_relpaths,
+    ).commit_batch(writes)
+    for relpath, digest in after.items():
+        state.candidate_digests[relpath] = digest
+        tree_binding.authorize(relpath)
+    state.record_event(RunEvent(
+        kind="candidate.deterministic_transformation", attempt=state.attempt_number,
+        source="gate.compile.spotless_apply", authority=EventAuthority.ADVISORY,
+        message=f"the project formatter (spotless:apply, offline, on a copy) reformatted {len(after)} candidate file(s) before the compile gate ran again",
+        details={"transformation": FORMATTER_TRANSFORMATION, "reason_code": correction.reason_code, "paths": sorted(after),
+                 "before_sha256": before, "after_sha256": after,
+                 "candidate_revision_before": revision_before, "candidate_revision_after": _candidate_revision(state)},
+    ))
+    deps.logger.info("Project formatter applied to %s; running the compile gate again on the formatted candidate.", ", ".join(sorted(after)))
+    return True
 
 
 def _bind_verification_tree(deps: GateDeps, state: RunState, ctx: AttemptCtx) -> VerificationTreeBinding:
@@ -637,10 +733,16 @@ async def _run_executing_candidate_gates(
         # MAVEN-SPOTLESS-CHECK-ATTRIBUTION-001: the provenance of this candidate, read here because _require_worktree_matches_candidate has just proved the sandbox
         # holds exactly the staged bytes. A snapshot: a later write this gate did not see is not attributed.
         validator.candidate_write_paths = frozenset(state.all_files_written)
+        # MAVEN-SPOTLESS-FORMATTER-CORRECTION-001: the gate may run the project's formatter on an owned Spotless rejection, at most once per candidate revision.
+        validator.formatter_correction_permitted = _formatter_correction_permitted(state, ctx)
+        validator.last_formatter_correction = None
 
         _compile_started = deps.time.monotonic()
         compile_res = validator.run_compile_check(compile_known_files)
         deps._stop_on_environment_gate_result(state, compile_res, "compile")
+        formatted_res = _formatter_corrected_compile(deps, state, ctx, validator, tree_binding, compile_known_files, compile_res)
+        if formatted_res is not None:
+            compile_res = formatted_res
         # R1 Deliverable 5 - observational only, timing the primary compile
         # gate call (the main full-set/targeted path's own compile check,
         # not every secondary/verification-only call site in this module -
