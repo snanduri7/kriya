@@ -58,6 +58,7 @@ from kriya.tools.dependency_execution import MAVEN_FORMATTER_APPLIED, MAVEN_FORM
 from kriya.tools.validate import MAVEN_VALIDATE_NO_VERDICT_CODES, execution_evidence
 from kriya.workflow.acceptance import output_confirms_nonzero_test_execution, subtask_owns_test_obligation
 from kriya.workflow.banners import log_gate_banner
+from kriya.workflow.candidate_transaction import bind_self_correction_writes
 from kriya.workflow.edit_safety import StagedFileWrite, read_file_revision
 from kriya.workflow.failure import Failure, FileLocation, QualityGateFailure
 from kriya.workflow.failure_grounding import (
@@ -846,6 +847,8 @@ async def _run_executing_candidate_gates(
                 deps._record_self_correction_scope_conflict(
                     state, ctx, self_correction_result, "compile",
                 )
+                # AGENTIC-CORE D3: whatever the outcome, the loop's writes are part of the candidate from here on.
+                bind_self_correction_writes(state, ctx, self_correction_result, "compile")
                 for incident in getattr(self_correction_result, "incidents", []):
                     state.record_event(RunEvent(
                         kind="auxiliary.failed",
@@ -1113,6 +1116,7 @@ async def _run_executing_candidate_gates(
                     deps._record_self_correction_scope_conflict(
                         state, ctx, test_repair_result, "targeted_test",
                     )
+                    bind_self_correction_writes(state, ctx, test_repair_result, "targeted_test")  # AGENTIC-CORE D3
                     for incident in getattr(test_repair_result, "incidents", []):
                         state.record_event(RunEvent(
                             kind="auxiliary.failed", attempt=state.attempt_number,

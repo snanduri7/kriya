@@ -289,6 +289,10 @@ class SelfCorrectionResult:
     # caller converts this deterministic ownership conflict into plan-level
     # recovery instead of allowing a micro-loop to bypass subtask scope.
     scope_conflict_files: List[str] = field(default_factory=list)
+    # AGENTIC-CORE D3: filepath -> the raw revision AuthorizedFileWriter returned for this loop's LAST write of it (the
+    # bytes this loop authored, whatever the outcome). The caller binds exactly these into candidate authority
+    # (candidate_transaction.bind_self_correction_writes) - never the decoded text above, never a fresh read of the disk.
+    written_revisions: Dict[str, str] = field(default_factory=dict)
 
 
 def _to_openai_tool_call_dicts(tool_calls: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -570,6 +574,11 @@ def _dispatch_tool_call(
     return f"ERROR: unknown tool '{name}'."
 
 
+def _written_revisions(modified_files: Dict[str, str], observed_revisions: Dict[str, str]) -> Dict[str, str]:
+    """The writer's revision of every file this loop wrote (``observed_revisions`` holds it from the write on)."""
+    return {path: observed_revisions[path] for path in sorted(modified_files)}
+
+
 async def run_self_correction_loop(
     llm: LLMClient,
     worktree_path: str,
@@ -675,7 +684,7 @@ async def run_self_correction_loop(
             logger.info("Self-correction loop: the conversation no longer fits its request; stopping (request_full).")
             return SelfCorrectionResult(
                 resolved=False, turns_used=turns_used, final_compile_output=last_compile_output,
-                modified_files=modified_files, transcript=transcript,
+                modified_files=modified_files, written_revisions=_written_revisions(modified_files, observed_revisions), transcript=transcript,
                 incidents=[{"source": "self_correction", "type": "request_full",
                             "message": f"conversation exceeds the request capacity ({request_capacity.tokens} tokens)"}],
             )
@@ -722,7 +731,7 @@ async def run_self_correction_loop(
                 resolved=False,
                 turns_used=turns_used,
                 final_compile_output=last_compile_output,
-                modified_files=modified_files,
+                modified_files=modified_files, written_revisions=_written_revisions(modified_files, observed_revisions),
                 transcript=transcript,
                 incidents=[{
                     "source": "self_correction",
@@ -765,7 +774,7 @@ async def run_self_correction_loop(
                     resolved=False,
                     turns_used=turns_used,
                     final_compile_output=last_compile_output,
-                    modified_files=modified_files,
+                    modified_files=modified_files, written_revisions=_written_revisions(modified_files, observed_revisions),
                     transcript=transcript,
                     scope_conflict_files=sorted(scope_conflict_files),
                 )
@@ -777,7 +786,7 @@ async def run_self_correction_loop(
                         resolved=True,
                         turns_used=turns_used,
                         final_compile_output=tool_result_text,
-                        modified_files=modified_files,
+                        modified_files=modified_files, written_revisions=_written_revisions(modified_files, observed_revisions),
                         transcript=transcript,
                     )
 
@@ -785,7 +794,7 @@ async def run_self_correction_loop(
         resolved=False,
         turns_used=turns_used,
         final_compile_output=last_compile_output,
-        modified_files=modified_files,
+        modified_files=modified_files, written_revisions=_written_revisions(modified_files, observed_revisions),
         transcript=transcript,
     )
 

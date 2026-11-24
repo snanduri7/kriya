@@ -74,6 +74,7 @@ from kriya.workflow.acceptance import (
     classify_runtime_entrypoint,
     runtime_verification_infrastructure_reason,
 )
+from kriya.workflow.candidate_transaction import bind_self_correction_writes
 from kriya.workflow.failure import Failure, QualityGateFailure
 from kriya.workflow.failure_grounding import (
     _build_quality_gate_failure,
@@ -2296,6 +2297,7 @@ async def _approve_and_execute_runtime_verification(
                 deps._record_self_correction_scope_conflict(
                     state, ctx, self_correction_result, "run_verification",
                 )
+                bind_self_correction_writes(state, ctx, self_correction_result, "run_verification")  # AGENTIC-CORE D3
                 for incident in getattr(self_correction_result, "incidents", []):
                     state.record_event(RunEvent(
                         kind="auxiliary.failed",

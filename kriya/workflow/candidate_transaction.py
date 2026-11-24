@@ -61,6 +61,7 @@ from kriya.workflow.exception_masking import find_unsafe_exception_masking
 from kriya.workflow.failure import Failure, FileLocation, QualityGateFailure
 from kriya.workflow.file_integrity import (
     DETERMINISTIC_FILE_INTEGRITY_STOPS,
+    WORKTREE_CONTENT_MISMATCH,
     FileIntegrityError,
     display_text,
     file_raw_digest,
@@ -161,6 +162,56 @@ def _capture_original(state: RunState, ctx: AttemptCtx, relpath: str) -> None:
         return
     state.all_original_raw[relpath] = data
     state.all_original_contents.setdefault(relpath, "" if data is None else display_text(data))
+
+
+SELF_CORRECTION_BOUND_EVENT = "candidate.self_correction_bound"
+
+
+def bind_self_correction_writes(state: RunState, ctx: AttemptCtx, result: Any, gate: str) -> None:
+    """AGENTIC-CORE D3: the bounded self-correction loop (kriya/workflow/self_correction.py) writes the sandbox through
+    its own AuthorizedFileWriter; every file it wrote becomes part of this unit's candidate here, whatever the loop's
+    outcome - a resolved loop's bytes are the ones the gate just passed, and an unresolved loop's bytes stay in the
+    sandbox the next attempt is staged on and verified against. Per path, from the revision the loop's writer returned
+    (``result.written_revisions``): its commit base captured once per run (the workspace bytes), the path joins the
+    terminal batch (``all_files_written``) and ``candidate_digests`` holds the loop's revision, so the next pre-gate
+    check, a carried candidate and the terminal binding all judge what the loop wrote. A file that no longer holds the
+    loop's revision was written by something else after it: the unit stops (WORKTREE_CONTENT_MISMATCH), never adopted.
+    Called right after the loop returns at each in-attempt call site (compile, targeted test, runtime verification)."""
+    written = dict(getattr(result, "written_revisions", None) or {})
+    if not written:
+        return
+    drifted = [relpath for relpath, revision in sorted(written.items())
+               if not os.path.lexists(os.path.join(ctx.worktree_path, relpath))
+               or file_raw_digest(os.path.join(ctx.worktree_path, relpath)) != revision]
+    if drifted:
+        message = (f"{WORKTREE_CONTENT_MISMATCH}: candidate file(s) {', '.join(drifted[:10])} no longer hold the bytes "
+                   "the self-correction loop wrote; verification is not run on them")
+        failure = Failure(
+            type="internal_framework_error", message=message, raw_output=message, source="orchestrator",
+            authority="deterministic", attempt=state.attempt_number,
+            diagnostics={"reason_code": WORKTREE_CONTENT_MISMATCH, "paths": drifted[:50]},
+        )
+        state.record_gate_outcome(failure.to_gate_outcome())
+        raise QualityGateFailure(failure)
+    before: Dict[str, Optional[str]] = {}
+    joined = []
+    for relpath, revision in sorted(written.items()):
+        if relpath not in state.all_files_written:
+            _capture_original(state, ctx, relpath)
+            state.all_files_written.add(relpath)
+            joined.append(relpath)
+        before[relpath] = state.candidate_digests.get(relpath)
+        state.candidate_digests[relpath] = revision
+        if state.verification_tree_binding is not None:
+            state.verification_tree_binding.authorize(relpath)
+    state.record_event(RunEvent(
+        kind=SELF_CORRECTION_BOUND_EVENT, attempt=state.attempt_number, source=f"gate.{gate}.self_correction",
+        authority=EventAuthority.ADVISORY,
+        message=(f"the self-correction loop's write(s) to {len(written)} file(s) are bound into the candidate"
+                 + (f"; {len(joined)} file(s) joined the terminal batch" if joined else "")),
+        details={"gate": gate, "resolved": bool(getattr(result, "resolved", False)), "paths": sorted(written),
+                 "joined_terminal_batch": joined, "before_sha256": before, "after_sha256": dict(sorted(written.items()))},
+    ))
 
 
 def _completeness_gated_operation(
