@@ -190,12 +190,14 @@ def test_a_valid_sibling_before_an_invalid_response_is_refused_with_it(tmp_path)
     assert all(disk == BASELINE for _kind, _payload, disk in run.emitted)
 
 
-def test_an_invalid_first_response_refuses_before_its_valid_sibling_is_evaluated(tmp_path):
-    """Order matters only for what is evaluated: file 1 invalid -> file 2 (valid) is never looked at."""
+def test_an_invalid_first_response_refuses_the_attempt_and_its_valid_sibling_is_still_judged(tmp_path):
+    """RETRY-CONTINUITY-001 (Run 9 s3): file 1 invalid refuses the whole attempt (nothing written), and file 2 (valid) is
+    still judged by the contract loop and recorded as cleared, so the next attempt can carry it instead of regenerating."""
     run = _Run(tmp_path, [{"filepath": B, **INVALID}, {"filepath": C, "content": "C = 3\n"}], architect=[B, C])
     run.run()
     assert run.failure is not None and (run.failure.type, run.failure.likely_files) == ("operation_contract", [B])
-    assert run.state.last_candidate_contents == {} and run.state.candidate_contents_cleared_at == {}   # unchecked: nothing to reuse
+    assert run.state.last_candidate_contents == {C: "C = 3\n"}
+    assert run.state.candidate_contents_cleared_at == {C: run.state.attempt_number}
     assert run.state.pre_write_refused_attempt == run.state.attempt_number
     assert run.disk() == BASELINE and run.state.candidate_digests == {}
 
@@ -1028,9 +1030,10 @@ def test_the_scenario04_attempts_are_refused_transactions(tmp_path, monkeypatch)
         likely_files=[s04.PROTOCOL], attempted_edits=[], diagnostics={"reason_code": "INVALID_EDIT_PROTOCOL"}, attempt=3)
     s04._replay_attempt(tmp_path / "a4", {s04.PROTOCOL: 11, s04.PARSER: 12}, 3, previous4)
     third, fourth = made
-    assert third.proposals == (_proposal(s04.PROTOCOL, 0, "invalid", "INVALID_EDIT_PROTOCOL", "refused"),
-                               _proposal(s04.PARSER, 1))
-    assert (third.decision, third.refused) == ("refused", ((s04.PROTOCOL, "INVALID_EDIT_PROTOCOL"),))
+    # CHANGESET-RESPONSE-001: attempt 3's Protocol answer also answered ProtocolParser (one change set); the attempt is
+    # refused on Protocol.java's own no-op edit, and the parser proposal is still never staged.
+    assert third.proposals == (_proposal(s04.PROTOCOL, 0, "ok", "no_op_edit", "refused"), _proposal(s04.PARSER, 1))
+    assert (third.decision, third.refused) == ("refused", ((s04.PROTOCOL, "no_op_edit"),))
     assert fourth.proposals == (_proposal(s04.PROTOCOL, 0, "ok", "INDENTATION_STYLE_MISMATCH", "refused"),
                                 _proposal(s04.PARSER, 1))
     assert (fourth.decision, fourth.refused) == ("refused", ((s04.PROTOCOL, "INDENTATION_STYLE_MISMATCH"),))

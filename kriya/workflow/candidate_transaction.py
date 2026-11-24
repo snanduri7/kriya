@@ -818,7 +818,10 @@ def _check_operation_contracts(deps: CandidateDeps, state: RunState, ctx: Attemp
                                attempt_operation: Any) -> None:
     """run_attempt's per-file operation-contract loop (moved verbatim, E10): every file's response against the
     operation this attempt requested for it and against its whole-file authority, before any write is prepared.
-    The first refusal raises (the whole attempt is refused)."""
+    A refusal refuses the whole attempt (nothing is written); RETRY-CONTINUITY-001: every file is still judged, so
+    the answers that cleared are recorded for the next attempt (S1-SIBLING-REUSE-001's fold-in), and the FIRST
+    refusal is raised after the loop, exactly as before."""
+    failures: List[Failure] = []
     # Enforce the selected response contract before attribution heuristics or
     # writes.  Classification is based on the target's real existence, so the
     # same full-content shape is CREATE for an absent file and REPAIR for an
@@ -858,9 +861,8 @@ def _check_operation_contracts(deps: CandidateDeps, state: RunState, ctx: Attemp
                 ),
                 attempt=state.attempt_number,
             )
-            state.pre_write_refused_attempt = state.attempt_number   # S1-SIBLING-REUSE-001: refused here, nothing written
-            state.record_gate_outcome(failure.to_gate_outcome())
-            raise QualityGateFailure(failure)
+            failures.append(failure)
+            continue
         # VAL-001 G1 D1-A (2026-09-18): independent of `mandatory_patch`
         # above (which only ever reflects the REQUESTED operation - see
         # _validate_actual_mutation_authority()'s own docstring for the
@@ -922,9 +924,8 @@ def _check_operation_contracts(deps: CandidateDeps, state: RunState, ctx: Attemp
                 attempt=state.attempt_number,
             )
             deps._record_edit_protocol_failure(state, filepath, failure.type)
-            state.pre_write_refused_attempt = state.attempt_number   # S1-SIBLING-REUSE-001: refused here, nothing written
-            state.record_gate_outcome(failure.to_gate_outcome())
-            raise QualityGateFailure(failure)
+            failures.append(failure)
+            continue
         if actual_operation in (deps.CodeOperation.CREATE_FULL_FILE, deps.CodeOperation.REPAIR_WITH_FULL_FILE):
             state.edit_failure_capability.pop(filepath, None)  # an authorized whole-file edit was accepted
         # VAL-001 G1 D1-B: only reached once this file's actual mutation
@@ -939,6 +940,11 @@ def _check_operation_contracts(deps: CandidateDeps, state: RunState, ctx: Attemp
         if _candidate_content is not None:
             state.last_candidate_contents[filepath] = _candidate_content
             state.candidate_contents_cleared_at[filepath] = state.attempt_number   # S1-SIBLING-REUSE-001
+        elif file_obj.get("edits") and file_exists:
+            # RETRY-CONTINUITY-001: an anchored-edit answer for an existing file, with the evidence it was given under.
+            state.last_candidate_edits[filepath] = (
+                state.attempt_number, tuple(dict(edit) for edit in file_obj["edits"]), _current_revision(filepath, ctx),
+                deps._current_edit_capability(state, filepath), tuple(state.edit_capability_sent.get(filepath) or ()))
         if actual_operation is not expected_operation:
             state.record_event(RunEvent(
                 kind="operation.fallback",
@@ -956,6 +962,35 @@ def _check_operation_contracts(deps: CandidateDeps, state: RunState, ctx: Attemp
                     "returned": actual_operation.value,
                 },
             ))
+    if failures:
+        state.pre_write_refused_attempt = state.attempt_number   # S1-SIBLING-REUSE-001: refused here, nothing written
+        state.record_gate_outcome(failures[0].to_gate_outcome())
+        raise QualityGateFailure(failures[0])
+
+
+def carried_sibling_edits(state: RunState, ctx: AttemptCtx, path: str, refused_attempt: int) -> Optional[List[Dict[str, str]]]:
+    """RETRY-CONTINUITY-001: the anchored edits for the existing file ``path`` that cleared the operation contract in
+    ``refused_attempt`` (refused for ANOTHER file before anything was written), or None. Only while the file still
+    holds the exact revision those edits were given against; the answer's own authority evidence (its EditCapability
+    and the exact requests it answered) is put back for this attempt, so the transaction's anchor authority judges the
+    carried edits exactly as it would have in that attempt - never waived, never re-derived from this attempt's
+    requests. A file this attempt's own invocation decided a capability for is never carried (a fresh answer wins)."""
+    record = state.last_candidate_edits.get(path)
+    if record is None:
+        return None
+    attempt, edits, revision, capability, sent = record
+    if attempt != refused_attempt or not edits or revision is None or _current_revision(path, ctx) != revision:
+        return None
+    if capability is not None and getattr(capability, "revision", revision) != revision:
+        return None
+    if state.edit_capabilities_attempt != state.attempt_number:
+        state.edit_capabilities, state.edit_capabilities_attempt = {}, state.attempt_number
+    if path in state.edit_capabilities:
+        return None
+    if capability is not None:
+        state.edit_capabilities[path] = capability
+        state.edit_capability_sent[path] = sent
+    return [dict(edit) for edit in edits]
 
 
 def _capture_originals(deps: CandidateDeps, state: RunState, ctx: AttemptCtx, files: Iterable[Dict[str, Any]]) -> None:
@@ -1711,8 +1746,17 @@ class CandidateTransaction:
             raise
 
     def check_operation_contracts(self) -> None:
-        self._phase(lambda: _check_operation_contracts(
-            self._load_deps(), self._state, self._ctx, self._walk(), self._attempt_operation))
+        def run() -> None:
+            try:
+                _check_operation_contracts(self._load_deps(), self._state, self._ctx, self._walk(), self._attempt_operation)
+            except QualityGateFailure as error:
+                # RETRY-CONTINUITY-001: the loop judges every file and raises the first refusal after it, so the refusing
+                # file is the one that failure names (each contract failure is built with likely_files=[that file]).
+                refused_path = (error.failure.likely_files or [None])[0]
+                self._at = next((seq for seq, proposal in enumerate(self._proposals) if proposal.path == refused_path), None)
+                raise
+
+        self._phase(run)
 
     def capture_originals(self) -> None:
         self._phase(lambda: _capture_originals(self._load_deps(), self._state, self._ctx, self._walk()))

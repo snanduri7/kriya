@@ -339,6 +339,30 @@ def _target_exists(ctx: "AttemptContext", filepath: str) -> bool:
     return candidate_transaction._target_exists(ctx, filepath)
 
 
+def _required_files_not_carried(state: "GenerationState", ctx: "AttemptContext") -> List[str]:
+    """RETRY-CONTINUITY-001: when the previous attempt was refused before any write, the planned files that are neither
+    written nor carried into this attempt by run_attempt's S1-SIBLING-REUSE-001 fold-in (a cleared creation, or cleared
+    anchored edits of an unchanged existing file). Read-only: the fold-in itself decides and installs the carry."""
+    refused = state.attempt_number - 1
+    if state.api_contract_recovery is not None or refused < 1 or state.pre_write_refused_attempt != refused:
+        return []
+    abandoned = set(state.ownership_redirect_recovery.get("abandoned_candidates", []))
+    missing = []
+    for path in ctx.architect_files:
+        if path in state.all_files_written or path in abandoned:
+            continue
+        if _target_exists(ctx, path):
+            record = state.last_candidate_edits.get(path)
+            if (record is not None and record[0] == refused and record[1]
+                    and record[2] == candidate_transaction._current_revision(path, ctx)):
+                continue
+        elif (state.candidate_contents_cleared_at.get(path) == refused
+              and state.last_candidate_contents.get(path) is not None):
+            continue
+        missing.append(path)
+    return missing
+
+
 def _brownfield_owner_contract_block(ctx: "AttemptContext", target_files: Optional[List[str]]) -> str:
     """CTX-001 P1 WP7 (A3): INSTRUCTION TEXT ONLY now - this function's own
     source-content responsibility (a naive 24,000-combined-char prefix cap,
@@ -3049,6 +3073,10 @@ async def run_attempt(state: GenerationState, ctx: AttemptContext) -> None:
                 )
             else:
                 state.model_hops.append(ctx.kernel.config.llm.model)
+                # RETRY-CONTINUITY-001: after an attempt refused before any write, a required file that will not be
+                # carried into this attempt is asked again here, so this retry and the completeness check agree.
+                retry_targets = list(state.last_implicated_files) + [
+                    path for path in _required_files_not_carried(state, ctx) if path not in state.last_implicated_files]
 
                 dev_stream = (lambda token: ctx.stream_callback("Code Generation", token)) if ctx.stream_callback else None
                 files = await _run_developer_generation(
@@ -3063,7 +3091,7 @@ async def run_attempt(state: GenerationState, ctx: AttemptContext) -> None:
                     base_url_override=base_url_override,
                     api_key_override=api_key_override,
                     extra_body_override=extra_body_override,
-                    known_target_files=state.last_implicated_files,
+                    known_target_files=retry_targets,
                     prior_error_context=retry_error_context or None,
                     implicated_files=state.last_implicated_files,
                     error_source_context=state.last_error_source_context or None,
@@ -3072,7 +3100,7 @@ async def run_attempt(state: GenerationState, ctx: AttemptContext) -> None:
                     files_with_current_content=state.all_files_written,
                     sibling_content_budget=_reserve_sibling_content_budget(allocation_window(ctx.kernel.config)),
                     operation_by_file=_operation_map(
-                        ctx, state.last_implicated_files, attempt_operation, state,
+                        ctx, retry_targets, attempt_operation, state,
                     ),
                     default_operation=attempt_operation,
                 )
@@ -3725,19 +3753,31 @@ async def run_attempt(state: GenerationState, ctx: AttemptContext) -> None:
     #   stale and stays out - the file is then reported missing as before);
     # - this attempt did not return the file (a fresh answer always wins);
     # - the file does not exist in the candidate tree or the workspace (a
-    #   planned creation; an existing file's replacement is NOT carried).
+    #   planned creation; an existing file's whole-file replacement is NOT
+    #   carried).
+    # RETRY-CONTINUITY-001 (Run 9 s3, MEASURED): an existing file's ANCHORED
+    # EDITS that cleared the loop are carried too, while the file holds the
+    # exact revision they were given against, with that answer's own anchor
+    # evidence (candidate_transaction.carried_sibling_edits). The loop now
+    # judges every file of a refused attempt, so the files after the refused
+    # one are recorded as well; the refused file itself never is.
     # The entry is NOT marked `_kriya_carried_forward_content`: it takes the
-    # contract loop's ordinary path again, with no authority exemption. The
-    # refused file and any file after it were never recorded and are never
-    # carried. API-contract recovery keeps its own fold-in above.
+    # contract loop's ordinary path again, with no authority exemption.
+    # API-contract recovery keeps its own fold-in above.
     refused_attempt = state.attempt_number - 1
     if state.api_contract_recovery is None and refused_attempt >= 1 and state.pre_write_refused_attempt == refused_attempt:
         returned_paths = {file_obj["filepath"] for file_obj in files}
         reused_siblings = []
         for expected_path in ctx.architect_files:
-            if (expected_path in returned_paths
-                    or state.candidate_contents_cleared_at.get(expected_path) != refused_attempt
-                    or _target_exists(ctx, expected_path)):
+            if expected_path in returned_paths:
+                continue
+            if _target_exists(ctx, expected_path):
+                carried_edits = candidate_transaction.carried_sibling_edits(state, ctx, expected_path, refused_attempt)
+                if carried_edits is not None:
+                    files.append({"filepath": expected_path, "content": None, "edits": carried_edits})
+                    reused_siblings.append(expected_path)
+                continue
+            if state.candidate_contents_cleared_at.get(expected_path) != refused_attempt:
                 continue
             cleared_content = state.last_candidate_contents.get(expected_path)
             if cleared_content is None:

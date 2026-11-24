@@ -66,18 +66,22 @@ def _call(name, **arguments):
     return {"id": f"call-{name}", "name": name, "arguments": arguments}
 
 
-def _run(tmp_path, developer, loop_turns, compiles, on_turn=None, gate_bytes=None, enforce=False, base=None, goal=GOAL):
+def _run(tmp_path, developer, loop_turns, compiles, on_turn=None, gate_bytes=None, enforce=False, base=None, goal=GOAL,
+         absent=(), plan=None):
     """``developer``: per path, the answers in order (the last repeats). ``loop_turns``: the self-correction model's
     tool-call lists in order (an empty list ends the loop). ``compiles``: the compile gate's results in order, the
     loop's own recompile included (the last repeats). ``on_turn(messages)`` runs before each loop turn is answered.
     ``gate_bytes`` (a list) receives, per compile check, the sandbox bytes of every BASE file the gate judged. ``base``
-    (default BASE) is the repository; its non-empty files are the planned files, in order."""
+    (default BASE) is the repository; its non-empty files are the planned files, in order. ``absent``: planned files
+    that are not in the repository (planned creations)."""
     base = BASE if base is None else base
     files = [rel for rel, text in base.items() if text]
     model_runtime.clear_model_runtime_cache()
     cfg = _config(tmp_path, enforce)
     workspace = tmp_path / "ws"
     for rel, text in base.items():
+        if rel in absent:
+            continue
         (workspace / rel).parent.mkdir(parents=True, exist_ok=True)
         (workspace / rel).write_text(text)
     _git(workspace, "init", "-q")
@@ -117,22 +121,24 @@ def _run(tmp_path, developer, loop_turns, compiles, on_turn=None, gate_bytes=Non
 
     def compile_check(validator, *_args, **_kwargs):
         if gate_bytes is not None:
-            gate_bytes.append({rel: (Path(validator.workspace_path) / rel).read_bytes() for rel in base})
+            gate_bytes.append({rel: (Path(validator.workspace_path) / rel).read_bytes() for rel in base if rel not in absent})
         return dict(results.pop(0) if len(results) > 1 else results[0])
 
     engine = WorkflowEngine(Kernel(config=cfg), LLMClient(cfg))
     with contextlib.ExitStack() as stack:
         if enforce:                                                    # ONE planned unit over both files (the B1 shape)
-            for patcher in _one_unit_plan(files):
+            for patcher in _one_unit_plan(files, absent, plan):
                 stack.enter_context(patcher)
         return _execute(engine, cfg, enforce, transport, complete_with_tools, record_spy, compile_check,
                         workspace, events, requests, files, goal)
 
 
-def _one_unit_plan(files=(A, B)):
-    plan = EngineeringPlan(plan_id="one-unit", kind=ChangeKind.TASK, subtasks=[Subtask(
+def _one_unit_plan(files=(A, B), absent=(), plan=None):
+    """The enforce route's Planner + validation stubbed to ``plan`` (default: ONE unit over ``files``)."""
+    plan = plan or EngineeringPlan(plan_id="one-unit", kind=ChangeKind.TASK, subtasks=[Subtask(
         id="s1", description="Edit a and b", execution_method=ExecutionMethod.MODEL,
-        planned_files=[PlannedFile(path=path, action=FileAction.MODIFY) for path in files])])
+        planned_files=[PlannedFile(path=path, action=FileAction.CREATE if path in absent else FileAction.MODIFY)
+                       for path in files])])
     return (patch("kriya.workflow.workflow_controller.parse_planner_structured_output", return_value=(MagicMock(), None)),
             patch("kriya.workflow.workflow_controller.build_engineering_plan_from_planner_output", return_value=plan),
             patch("kriya.workflow.workflow_controller.validate_plan",

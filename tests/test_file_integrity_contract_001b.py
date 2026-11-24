@@ -124,6 +124,12 @@ CANDIDATE_BYTE_SOURCES = {
     "ctx.formatted_candidate.generated_files()": "formatter carry: the project formatter's output of the approved candidate, digest-bound, reviewed again",
     "{'filepath': expected_path, 'content': cleared_content}":
         "sibling reuse: the Developer's own content approved by the operation contract in the attempt just refused before any write; re-checked, never exempt",
+    # RETRY-CONTINUITY-001 (Run 9 s3): the same sibling reuse for an EXISTING file's anchored edits - the Developer's own edits that cleared the
+    # operation contract in the attempt just refused before any write, carried only while the file holds the exact revision they were given against,
+    # with that answer's own EditCapability and dispatched requests reinstated (candidate_transaction.carried_sibling_edits), so the anchor
+    # authority and the edit engine judge them again exactly as in that attempt. Never exempt, never model text from another file.
+    "{'filepath': expected_path, 'content': None, 'edits': carried_edits}":
+        "sibling reuse (edits): the Developer's own cleared anchored edits of an unchanged existing file; anchor authority reinstated, re-checked",
 }
 
 

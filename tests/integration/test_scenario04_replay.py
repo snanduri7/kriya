@@ -258,7 +258,8 @@ def _attempt_context(tmp_path: Path, responses: Dict[str, int]) -> AttemptContex
     asked: List[str] = []
 
     async def complete_file(system_prompt: str, prompt: str, **_options) -> str:
-        named = re.search(r"for '([^']+)' ONLY", prompt)  # the per-file request's single-target sentence
+        # the per-file request's target sentence (CHANGESET-RESPONSE-001: with later batch files it names the CHANGE SET rule)
+        named = re.search(r"for '([^']+)'(?: ONLY|, and the CHANGE SET rule)", prompt)
         path = named.group(1) if named else f"<no single-file target in a {len(system_prompt)}-char request>"
         asked.append(path)
         return recorded[path]
@@ -339,12 +340,17 @@ def test_transaction_characterization(tmp_path):
         type="anchored_edit", message=f"ANCHORED EDIT FAILURE in {PARSER}: ANCHOR_NOT_IN_FILE",
         raw_output="ANCHOR_NOT_IN_FILE", file_locations=[FileLocation(filepath=PARSER)], likely_files=[PARSER],
         attempted_edits=[], diagnostics={"reason_code": "ANCHOR_NOT_IN_FILE"}, attempt=2))
-    assert ctx.asked == [PROTOCOL, PARSER] and (state.attempt_number, state.last_attempt_mode) == (3, "targeted")
-    assert failure.message == _logged_failure("targeted, full-set 1/4 + targeted 1/3: ")  # CHARACTERIZATION: flips in G4
-    assert (failure.type, failure.likely_files) == ("operation_contract", [PROTOCOL])  # CHARACTERIZATION: flips in G4
-    assert failure.diagnostics == {"reason_code": "INVALID_EDIT_PROTOCOL"}  # CHARACTERIZATION: flips in G4
-    assert after == before  # CHARACTERIZATION: flips in G4 (the valid parser proposal is never staged)
-    assert state.files_written == []  # CHARACTERIZATION: flips in G4
+    # CHANGESET-RESPONSE-001 (this recorded answer is a second live instance of Run 9's s3 shape): call 09, asked for
+    # Protocol.java, also carries an EDIT block for ProtocolParser.java, the later file of the same batch. It is now one
+    # change set: ProtocolParser.java is answered by it (not asked on its own) and Protocol.java's own block is judged
+    # on its content - a no-op edit (REPLACE == SEARCH), refused typed by the edit engine. Still one atomic candidate:
+    # nothing is written.
+    assert ctx.asked == [PROTOCOL] and (state.attempt_number, state.last_attempt_mode) == (3, "targeted")
+    assert failure.message.startswith(f"NO-OP EDIT in {PROTOCOL}: in every SEARCH/REPLACE pair of your response the REPLACE "
+                                      "text is the SEARCH text unchanged")
+    assert (failure.type, failure.likely_files) == ("no_op_edit", [PROTOCOL])
+    assert after == before  # the attempt is refused whole: the parser proposal is not staged
+    assert state.files_written == []
 
     # attempt 4: the Protocol edit fails in the edit engine (write loop); the parser edit is refused with it
     failure, ctx, state, before, after = _replay_attempt(tmp_path / "attempt4", {PROTOCOL: 11, PARSER: 12}, 3, Failure(

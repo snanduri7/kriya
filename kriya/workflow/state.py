@@ -447,6 +447,13 @@ class GenerationState:
     # (see the fold-in there). An older stamp is never reused.
     candidate_contents_cleared_at: Dict[str, int] = field(default_factory=dict)
     pre_write_refused_attempt: int = 0
+    # RETRY-CONTINUITY-001 (Run 9 s3, MEASURED: two well-formed answers for existing files were discarded with the
+    # attempt another file's answer refused, and the targeted retry then failed INCOMPLETE GENERATION): path -> the
+    # anchored-edit answer for an EXISTING file that cleared the operation contract, as (attempt, edits, the file's
+    # revision then, the EditCapability and the exact requests that answer was given under). Carried into the next
+    # attempt only by candidate_transaction.carried_sibling_edits, never as authority of its own.
+    last_candidate_edits: Dict[str, Tuple[int, Tuple[Dict[str, str], ...], Optional[str], Any, Tuple[str, ...]]] = field(
+        default_factory=dict)
     # VAL-001 G1 D1 (2026-09-18): path -> the ContextItem actually shown to the
     # Developer for that file THIS attempt, whenever it was built through
     # build_known_target_context() (attempt.py's own known_target_package/
