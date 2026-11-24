@@ -1885,7 +1885,7 @@ def _fit_whole_file(content: str, remaining_tokens: int) -> Optional[Tuple[str, 
     return ("skeleton", projection.content, "known_target_bounded_excerpt", True)
 
 
-def _render_known_target_block(items: List[Any], omitted: List[Dict[str, Any]]) -> str:
+def _render_known_target_block(items: List[Any], omitted: List[Dict[str, Any]], members_only_paths: Sequence[str] = ()) -> str:
     """Mirrors RetryPackage.render_context()'s own established pattern
     (retry_package.py's "=== Additional files omitted from retry evidence
     budget ===" block) - generalized here rather than reinvented. Renders a
@@ -1911,6 +1911,13 @@ def _render_known_target_block(items: List[Any], omitted: List[Dict[str, Any]]) 
             "(see run trace for reason/path detail - do not assume it matches the code above) ===\n"
             + ", ".join(omitted_paths)
         )
+    if members_only_paths:
+        # DEVELOPER-CONTEXT-AUTHORITY-001: the owner contract says the targets' real current source is provided; for a target too large to
+        # show whole, say exactly what is (run 6: the Developer rebuilt a whole file from member excerpts and fabricated its SEARCH text).
+        blocks.append(
+            "=== Shown as members only (the complete file did not fit): " + ", ".join(members_only_paths) + " ===\n"
+            "Only the members listed above are shown from these files; their other lines are NOT shown. Never reconstruct or quote "
+            "source you were not shown - copy SEARCH text only from the exact lines above.")
     return (
         "\n\n=== AUTHORITATIVE BROWNFIELD OWNER CONTRACT: EXISTING SOURCE ===\n"
         + "\n\n".join(blocks)
@@ -1963,8 +1970,13 @@ def build_known_target_context(
     cache: "Optional[SourceDerivationCache]" = None,
     exact_member_budget: Optional[int] = None,
     code_intelligence: Any = None,
+    whole_when_fits: bool = False,
 ) -> Tuple[str, Any]:
-    """Code Intelligence R1 slice 2: ``exact_member_budget`` is T0's own
+    """DEVELOPER-CONTEXT-AUTHORITY-001: ``whole_when_fits`` (the attempt-1 known-target package only - the one producer whose targets
+    planned_source excludes, so the whole file cannot appear twice) shows a member-admitted target as its complete current source when
+    that fits; a target still shown as members only is labelled so in the rendered block.
+
+    Code Intelligence R1 slice 2: ``exact_member_budget`` is T0's own
     room - a grounded member's exact current body (``member_exact``) is
     admitted against it whatever skills, learned reference or optional
     context took from ``budget_limit``, so they can never evict T0; a
@@ -2004,7 +2016,12 @@ def build_known_target_context(
     to be appended to active_code_context (source content), never task_desc
     (instructions) - see the module-level split this function implements."""
     from kriya.policy.trust import TrustLevel
-    from kriya.workflow.context_package import build_context_package, make_context_item, make_omitted_entry
+    from kriya.workflow.context_package import (
+        KNOWN_TARGET_FULL_SOURCE_UPGRADED,
+        build_context_package,
+        make_context_item,
+        make_omitted_entry,
+    )
     from kriya.workflow.context_source import (
         CurrentSourceResolver,
         boundaries_matching_member_id,
@@ -2225,6 +2242,7 @@ def build_known_target_context(
             })
 
     # Pass 2: enrichment, in rank order, from what is left.
+    upgraded: set = set()
     for rank, path, resolved, units, first_boundary, whole_file_deferred in pending:
         if whole_file_deferred:
             fit = _fit_whole_file(resolved.content, budget_limit - consumed)
@@ -2246,6 +2264,31 @@ def build_known_target_context(
                 ))
             continue
 
+        # DEVELOPER-CONTEXT-AUTHORITY-001 (B1 run 6, MEASURED): pass 1 admitted this target's grounded member as its minimum unit; when the
+        # COMPLETE current source then fits the shared limit (what is left plus what this target's members already hold), the target is shown
+        # whole, exactly once: run 6 s1 attempt 1 showed ConfigUtils.java as member excerpts (getMap/getObject among them) and the Developer,
+        # with neither the imports nor the class boundary to anchor on and no whole-file outcome offered, fabricated a 240-line SEARCH.
+        # The member units stay as unrendered grounding records; pass 1's every-target minimum guarantee is untouched (the upgrade only
+        # spends what pass 1 left, within budget_limit, never T0's protected room).
+        held = sum(estimate_tokens(item.content) for item in items_by_path.get(path, []))
+        full_cost = estimate_tokens(resolved.content)
+        if whole_when_fits and 0 < full_cost <= (budget_limit - consumed) + held:
+            consumed -= held
+            consumed_exact -= held
+            for member_id, boundary in units:
+                items_by_path[path].append(make_context_item(
+                    path=path, content=extract_member_body(resolved.content, boundary.start_line, boundary.end_line),
+                    reason="known_target_member_exact", source_type="named_in_request", trust_level=TrustLevel.REPOSITORY,
+                    score=effective_score(path), member_id=member_id, start_line=boundary.start_line, end_line=boundary.end_line,
+                    tier="member_exact", is_exact=True, revision=resolved.revision, omitted_regions=False,
+                ))
+            admit(make_context_item(
+                path=path, content=resolved.content, reason=KNOWN_TARGET_FULL_SOURCE_UPGRADED,
+                source_type="named_in_request", trust_level=TrustLevel.REPOSITORY, score=effective_score(path),
+                tier="full", is_exact=True, revision=resolved.revision, omitted_regions=False,
+            ), full_cost, mandatory=True)
+            upgraded.add(path)
+            continue
         for member_id, boundary in units:
             admit_member(rank, path, resolved, member_id, boundary)
         sibling_remaining = budget_limit - consumed
@@ -2282,11 +2325,15 @@ def build_known_target_context(
                     ))
 
     items = [item for path in ordered_paths for item in items_by_path.get(path, [])]
+    # An upgraded target is rendered once, whole: its member records are not shown again, and an earlier member omission for it no longer holds.
+    shown = [item for item in items if not (item.path in upgraded and item.reason != KNOWN_TARGET_FULL_SOURCE_UPGRADED)]
+    omitted = [entry for entry in omitted if entry["path"] not in upgraded or entry["reason"] == REASON_STALE_REVISION_REJECTED]
 
     package = build_context_package(
         relevant_files=tuple(items),
         omitted=tuple(omitted),
-        token_count=sum(estimate_tokens(item.content) for item in items),
+        token_count=sum(estimate_tokens(item.content) for item in shown),
     )
-    rendered = _render_known_target_block(items, omitted)
+    partial = sorted({item.path for item in shown if item.tier == "member_exact"}) if whole_when_fits else []
+    rendered = _render_known_target_block(shown, omitted, members_only_paths=partial)
     return rendered, package

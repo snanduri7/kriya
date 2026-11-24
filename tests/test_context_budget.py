@@ -15,6 +15,7 @@ from kriya.workflow.context_budget import (
     build_code_context,
     build_code_context_package,
     build_known_target_context,
+    estimate_tokens,
 )
 
 
@@ -586,3 +587,66 @@ def test_source_derivation_cache_performance_counters_report_reuse(tmp_path):
     assert cache.derivation_hits > 0
     assert cache.content_reads > first_reads  # a read attempt still happens...
     assert cache.content_read_hits > 0  # ...but is itself a cache hit (mtime unchanged)
+
+
+# --- DEVELOPER-CONTEXT-AUTHORITY-001 (B1 run 6, 2026-11-23): the exact run-6 inputs - ConfigUtils.java at ef1d769 and the four members
+# retrieval grounded for s1 attempt 1 (its recorded context.known_target_package) ------------------------------------------------------------
+RUN6_TARGET = "maven-resolver-util/src/main/java/org/eclipse/aether/util/ConfigUtils.java"
+RUN6_SOURCE = open(os.path.join(os.path.dirname(__file__), "fixtures", "b1_run6", "ConfigUtils.java"), encoding="utf-8").read()
+RUN6_HINTS = {RUN6_TARGET: ["ConfigUtils.parseCommaSeparatedNames", "ConfigUtils.parseCommaSeparatedUniqueNames",
+                            "ConfigUtils.getMap", "ConfigUtils.getObject"]}
+
+
+def _run6_package(tmp_path, limit, whole_when_fits):
+    _write(str(tmp_path), RUN6_TARGET, RUN6_SOURCE)
+    return build_known_target_context([RUN6_TARGET], str(tmp_path), str(tmp_path), limit, member_hints=RUN6_HINTS,
+                                      exact_member_budget=limit, whole_when_fits=whole_when_fits)
+
+
+def _shown_lines(rendered):
+    lines = [line for line in RUN6_SOURCE.splitlines() if line.strip()]
+    return sum(1 for line in lines if line in rendered), len(lines)
+
+
+def test_run6_attempt1_target_that_fits_is_shown_whole_exactly_once(tmp_path):
+    """FIRST RED at 6f617d8 (no whole_when_fits): run 6 s1 attempt 1 got member excerpts of ConfigUtils.java and fabricated its SEARCH."""
+    before, _ = _run6_package(tmp_path, 27000, whole_when_fits=False)      # every other caller (retries): unchanged member view
+    assert _shown_lines(before)[0] < 120 and RUN6_SOURCE not in before
+    rendered, package = _run6_package(tmp_path, 27000, whole_when_fits=True)
+    assert _shown_lines(rendered) == (390, 390)
+    assert rendered.count(RUN6_SOURCE) == 1 and rendered.count("=== EXISTING OWNER (") == 1 and "Shown as members only" not in rendered
+    full = [item for item in package.relevant_files if item.tier == "full"]
+    assert [(item.reason, item.is_exact, item.member_id, item.content) for item in full] == [
+        ("known_target_full_source_upgraded", True, None, RUN6_SOURCE)]
+    members = {item.member_id for item in package.relevant_files if item.tier == "member_exact"}
+    assert members == set(RUN6_HINTS[RUN6_TARGET])                            # kept as unrendered grounding records
+    assert package.token_count == estimate_tokens(RUN6_SOURCE) and package.omitted == ()
+
+
+def test_run6_attempt1_target_too_large_keeps_its_member_view_and_says_so(tmp_path):
+    rendered, package = _run6_package(tmp_path, estimate_tokens(RUN6_SOURCE) - 1, whole_when_fits=True)
+    assert RUN6_SOURCE not in rendered and not [item for item in package.relevant_files if item.tier == "full"]
+    assert [item.tier for item in package.relevant_files][0] == "member_exact"
+    assert f"Shown as members only (the complete file did not fit): {RUN6_TARGET}" in rendered
+
+
+def test_an_upgraded_target_is_recorded_as_whole_file_authority_with_its_members_as_grounding(tmp_path):
+    from types import SimpleNamespace
+
+    from kriya.workflow.candidate_transaction import _has_authoritative_full_source
+    from kriya.workflow.repair_orchestrator import _record_known_target_package
+    from kriya.workflow.state import GenerationState
+
+    ctx = SimpleNamespace(worktree_path=str(tmp_path), workspace_path=str(tmp_path))
+    for whole, expected_tier, authority in ((True, "full", True), (False, "member_exact", False)):
+        _rendered, package = _run6_package(tmp_path, 27000, whole_when_fits=whole)
+        state = GenerationState()
+        _record_known_target_package(state, package.relevant_files)
+        assert state.known_target_context_items[RUN6_TARGET].tier == expected_tier
+        assert len(state.known_target_member_items[RUN6_TARGET]) == 6         # member units stay grounding either way
+        assert _has_authoritative_full_source(RUN6_TARGET, ctx, state) is authority
+    _rendered, package = _run6_package(tmp_path, 27000, whole_when_fits=True)
+    state = GenerationState()
+    _record_known_target_package(state, package.relevant_files)
+    _write(str(tmp_path), RUN6_TARGET, RUN6_SOURCE + "// changed after the package was built\n")
+    assert _has_authoritative_full_source(RUN6_TARGET, ctx, state) is False   # a stale full item authorizes nothing

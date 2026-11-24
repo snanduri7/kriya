@@ -34,6 +34,12 @@ from kriya.control.artifacts import ArtifactRecord
 from kriya.control.contracts import ContractRecord
 from kriya.policy.trust import TrustLevel
 
+# DEVELOPER-CONTEXT-AUTHORITY-001 (B1 run 6): the reason of the one exact whole-file item a known target is upgraded to when its member units were
+# admitted first and its complete current source then fits (context_budget.build_known_target_context). Its member units stay in the package as
+# grounding records (insertion locus, sent-request anchor authority) but are not rendered a second time; the path's record is this item
+# (repair_orchestrator._record_known_target_package), so whole-file authority reads it like any other full exact item.
+KNOWN_TARGET_FULL_SOURCE_UPGRADED = "known_target_full_source_upgraded"
+
 
 def _content_hash(content: str) -> str:
     return hashlib.sha256(content.encode("utf-8")).hexdigest()

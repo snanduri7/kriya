@@ -139,27 +139,21 @@ def _run(tmp_path, goal):
     return developer, events
 
 
-def test_developer_receives_exact_current_t0_with_its_package_never_the_indexed_body(tmp_path):
+def test_first_attempt_shows_the_exact_current_target_whole_once_never_the_indexed_body(tmp_path):
+    """DEVELOPER-CONTEXT-AUTHORITY-001: attempt 1's target fits, so it is shown whole - its CURRENT bytes, exactly once, in one
+    owner block - and no retry grounding runs before any failure (6f617d8 rendered a retry member view first, then the attempt-1
+    package again: two owner blocks; B1 run 6 s1 attempt 1 carried ConfigUtils.java twice)."""
     developer, events = _run(tmp_path, "OrderService.total must also subtract the loyalty credit exactly once")
     assert developer, "no Developer request was made"
     prompt = developer[0]
-    owner = prompt[prompt.index("=== EXISTING OWNER (member OrderService.total"):]
-    header, body = owner.split("===\n", 1)[0], owner.split("===\n", 1)[1]
-    # T0: the CURRENT bytes, bound to their exact lines and raw revision.
-    assert "lines 13-15" in header and "revision " in header and "tier=member_exact" in header
-    assert CURRENT_BODY in body.split("=== EXISTING OWNER")[0]
+    assert prompt.count("=== EXISTING OWNER") == 1 and prompt.count("OWNER CONTRACT: EXISTING SOURCE") == 1
+    assert "=== EXISTING OWNER (full source, tier=full): " + TARGET + " ===" in prompt
+    assert prompt.count(_source(CURRENT_BODY)) == 1 and prompt.count(CURRENT_BODY) == 1
+    assert "tier=member_exact" not in prompt
     assert INDEXED_BODY not in prompt
-    # The package beside it, from the same current bytes.
-    assert "#### Enclosing declarations (read-only)" in prompt
-    assert "package shop;" in prompt and "public class OrderService" in prompt
-    assert '@Value("${orders.discount}") private int discount' in prompt
-    assert "import java.util.List;" not in prompt  # imports the member does not use stay out
-    assert "int loyaltyCredit(int subtotal)" in prompt  # sibling signatures
-    assert "src/main/resources/application.properties:1  orders.discount=5" in prompt  # T3
-    [composition, *_] = [e.details for e in events if e.kind == "developer.prompt_composition"]
-    assert composition["t0_member_tokens"] > 0 and composition["t0_header_tokens"] > 0
-    assert composition["t3_tokens"] > 0 and composition["sibling_signatures_tokens"] > 0
-    assert composition["prompt_tokens_reported"] > composition["t0_member_tokens"]
+    assert not [e for e in events if e.kind == "context.retry_member_hint_package" and e.attempt == 1]
+    [package] = [e.details for e in events if e.kind == "context.known_target_package" and e.attempt == 1]
+    assert {(tier["path"], tier["tier"]) for tier in package["tiers"] if tier["member_id"] is None} == {(TARGET, "full")}
     # The goal names the member exactly: deterministic localization is
     # clear, so no model is consulted (CI-6 is ambiguity-only).
     [decision] = [e.details for e in events if e.kind == "localization.decision"]
@@ -167,6 +161,34 @@ def test_developer_receives_exact_current_t0_with_its_package_never_the_indexed_
     retrieval = [e for e in events if e.kind == "retrieval.code_intelligence"]
     assert retrieval and retrieval[0].details["source"] == "code_intelligence"
     assert retrieval[0].details["candidates"][0]["lookup_key"] == "shop.OrderService.total"
+
+
+def test_a_genuine_retry_receives_exact_current_t0_with_its_package_never_the_indexed_body(tmp_path):
+    """After a real failure the retry keeps the grounded member (a173191: a failure with no locator still grounds the planned
+    targets), bound to its lines and raw revision, with the Code Intelligence package beside it - all from the current bytes."""
+    developer, events = _run(tmp_path, "OrderService.total must also subtract the loyalty credit exactly once")
+    assert len(developer) >= 2, "the scripted no-op edit must fail attempt 1 and reach a retry"
+    prompt = developer[1]
+    owner = prompt[prompt.index("=== EXISTING OWNER (member OrderService.total"):]
+    header, body = owner.split("===\n", 1)[0], owner.split("===\n", 1)[1]
+    # T0: the CURRENT bytes, bound to their exact lines and raw revision.
+    assert "lines 13-15" in header and "revision " in header and "tier=member_exact" in header
+    assert CURRENT_BODY in body.split("=== EXISTING OWNER")[0]
+    assert INDEXED_BODY not in prompt
+    # The package beside it, from the same current bytes.
+    contract = prompt[prompt.index("OWNER CONTRACT: EXISTING SOURCE"):]
+    assert "#### Enclosing declarations (read-only)" in contract
+    assert "package shop;" in contract and "public class OrderService" in contract
+    assert '@Value("${orders.discount}") private int discount' in contract
+    assert "import java.util.List;" not in contract  # imports the member does not use stay out of the package
+    assert "int loyaltyCredit(int subtotal)" in contract  # sibling signatures
+    assert "src/main/resources/application.properties:1  orders.discount=5" in contract  # T3
+    [retry] = [e.details for e in events if e.kind == "context.retry_member_hint_package" and e.attempt == 2]
+    assert TARGET in retry["target_files"]
+    composition = [e.details for e in events if e.kind == "developer.prompt_composition"][1]
+    assert composition["t0_member_tokens"] > 0 and composition["t0_header_tokens"] > 0
+    assert composition["t3_tokens"] > 0 and composition["sibling_signatures_tokens"] > 0
+    assert composition["prompt_tokens_reported"] > composition["t0_member_tokens"]
 
 
 def test_skills_and_optional_context_cannot_evict_t0(tmp_path):

@@ -169,6 +169,16 @@ async def _maybe_run_developer_investigation(
     remaining = configured_max - used_so_far
     if remaining <= 0:
         return
+    shown_whole = _targets_already_shown_whole(deps, state, ctx, kwargs)
+    if shown_whole:
+        state.record_event(RunEvent(
+            kind="investigation.skipped", attempt=state.attempt_number, source="generation_service._maybe_run_developer_investigation",
+            authority=EventAuthority.ADVISORY,
+            message="every writable target's complete current source is already in this request and no failure-implicated file lies outside "
+                    "them: no investigation pre-pass",
+            details={"reason_code": "TARGETS_SHOWN_WHOLE", "targets": shown_whole},
+        ))
+        return
 
     resolve_model_capability_profile = deps.load_resolve_model_capability_profile()
     InvestigationDependencies, render_investigation_evidence, run_investigation_loop = deps.load_investigation()
@@ -428,6 +438,45 @@ def _planned_source_context(
     return f"\n\n{PLANNED_SOURCE_HEADER}\n{body}" if body else ""
 
 
+def _targets_already_shown_whole(deps: GenerationDeps, state: RunState, ctx: AttemptCtx, kwargs: Dict[str, Any]) -> Optional[List[str]]:
+    """DEVELOPER-CONTEXT-AUTHORITY-001 (B1 run 6, MEASURED: 13 investigation calls, 623 s - 42% of the Developer's model time - every one
+    inspect_member on the file being edited, five of them while its complete source was already in the request): the writable targets
+    when EVERY one's current bytes are already in this request, else None (the pre-pass runs as before). Decided on bytes, never on a
+    tier label: the mandatory text, or the planned_source section when the request holds it whole within 90% of its capacity (the fitter
+    gives planned_source room first and trims it only when the mandatory text alone leaves too little). A new file (nothing to show
+    yet), an unreadable target, or a failure-implicated file outside the targets keeps the investigation."""
+    targets = list(dict.fromkeys(kwargs.get("known_target_files") or ()))
+    if not targets or any(path not in targets for path in (getattr(state, "last_implicated_files", None) or ())):
+        return None
+    sections = tuple(kwargs.get("optional_sections") or ())
+    code_context = str(kwargs.get("existing_code_context") or "")
+    mandatory = code_context
+    for section in sections:
+        if section.text:
+            mandatory = mandatory.replace(section.text, "", 1)
+    shown = [mandatory]
+    planned = next((section for section in sections if section.kind == "planned_source" and section.text), None)
+    if planned is not None and planned.text in code_context:
+        capacity = deps.DeveloperRequestFit(
+            ctx.kernel.config, deps._chain_binding(ctx, kwargs.get("model_override")), sections).capacity()
+        fixed = mandatory + str(kwargs.get("task_description") or "") + str(kwargs.get("design_context") or "")
+        if capacity.count(fixed) + capacity.count(planned.text) <= capacity.tokens * 9 // 10:
+            shown.append(planned.text)
+    from kriya.repository.snapshot import read_shown_text
+
+    for path in targets:
+        full = os.path.join(ctx.worktree_path, path)
+        if not os.path.exists(full):
+            full = os.path.join(ctx.workspace_path, path)
+        try:
+            content = read_shown_text(full)[0]
+        except OSError:
+            return None
+        if not content.strip() or not any(content in text for text in shown):
+            return None
+    return targets
+
+
 def _developer_optional_sections(
     deps: GenerationDeps, ctx: AttemptCtx, graph_context: str, graph_exclude: Any, learned_reference: str,
     planned_source: str = "", new_java_files: Tuple[str, ...] = (),
@@ -455,6 +504,7 @@ def _developer_optional_sections(
 
 def _target_package_with_goal_member_fallback(
     deps: GenerationDeps, ctx: AttemptCtx, paths: List[str], limit: int, prompt_window: int, member_hints: Dict[str, List[str]],
+    whole_when_fits: bool = False,
 ) -> Tuple[str, Any, Optional[Dict[str, Any]]]:
     """KNOWN-TARGET-GOAL-NAMED-MEMBER-HINT-001: the attempt-1 package, rebuilt
     once with the goal's own named members of a target as member hints when -
@@ -463,7 +513,7 @@ def _target_package_with_goal_member_fallback(
     protected room: P4-T2's Element.java). A target that fits whole, or that
     already has a hint, is never demoted to a member-only view. Returns
     (rendered, package, fallback evidence or None)."""
-    rendered, package = deps._target_package_with_window_reserve(ctx, paths, limit, prompt_window, member_hints)
+    rendered, package = deps._target_package_with_window_reserve(ctx, paths, limit, prompt_window, member_hints, whole_when_fits)
     unfit = sorted({
         entry["path"] for entry in package.omitted
         if entry.get("reason") == deps.REASON_MINIMUM_AUTHORITY_UNFIT and entry["path"] not in member_hints
@@ -474,7 +524,7 @@ def _target_package_with_goal_member_fallback(
     if not goal_hints:
         return rendered, package, None
     merged = {**member_hints, **goal_hints}
-    rendered, package = deps._target_package_with_window_reserve(ctx, paths, limit, prompt_window, merged)
+    rendered, package = deps._target_package_with_window_reserve(ctx, paths, limit, prompt_window, merged, whole_when_fits)
     return rendered, package, {"unfit_targets": unfit, "goal_member_hints": goal_hints,
                                "tiers": [{"path": item.path, "member_id": item.member_id, "tier": item.tier}
                                          for item in package.relevant_files]}
@@ -482,6 +532,7 @@ def _target_package_with_goal_member_fallback(
 
 def _target_package_with_window_reserve(
     deps: GenerationDeps, ctx: AttemptCtx, paths: List[str], limit: int, prompt_window: int, member_hints: Dict[str, List[str]],
+    whole_when_fits: bool = False,
 ) -> Tuple[str, Any]:
     """build_known_target_context at its full budget; when a target is not
     shown whole and exact there, exact windows may be added to the request
@@ -495,7 +546,7 @@ def _target_package_with_window_reserve(
     try:
         rendered, package = deps.build_known_target_context(
             paths, ctx.workspace_path, ctx.worktree_path, limit, member_hints=member_hints, cache=ctx.source_cache,
-            exact_member_budget=exact_member_budget, code_intelligence=service,
+            exact_member_budget=exact_member_budget, code_intelligence=service, whole_when_fits=whole_when_fits,
         )
         shown_whole = {item.path for item in package.relevant_files if item.tier == "full" and item.is_exact}
         if set(paths) <= shown_whole:
@@ -503,7 +554,7 @@ def _target_package_with_window_reserve(
         return deps.build_known_target_context(
             paths, ctx.workspace_path, ctx.worktree_path, max(0, limit - deps.exact_window_reserve(prompt_window)),
             member_hints=member_hints, cache=ctx.source_cache, exact_member_budget=exact_member_budget,
-            code_intelligence=service,
+            code_intelligence=service, whole_when_fits=whole_when_fits,
         )
     finally:
         if service is not None:

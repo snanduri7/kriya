@@ -622,3 +622,47 @@ def test_oi45_this_listed_file_runs_from_a_fresh_working_directory_with_an_empty
     assert cwd != repository and repository not in cwd.parents
     assert (cwd / "memory").is_dir() and not any((cwd / "memory").iterdir())
     assert Path(AppConfig().paths.memory).resolve() == (cwd / "memory").resolve()      # the unchanged relative value, resolved here
+
+
+# --- DEVELOPER-CONTEXT-AUTHORITY-001 (B1 run 6): no investigation pre-pass for targets whose complete source is already in the request --
+def _gate_run(tmp_path, monkeypatch, existing_code_context, *, targets=("A.java",), implicated=(), sections=()):
+    from kriya.workflow import attempt, investigation
+
+    (tmp_path / "A.java").write_text("class A {\n    void a() {}\n}\n")
+    calls = []
+
+    async def loop(**kwargs):
+        calls.append(kwargs)
+        from types import SimpleNamespace
+        return SimpleNamespace(turns_used=1, events=[], evidence=[])
+    monkeypatch.setattr(investigation, "run_investigation_loop", loop)
+    state = GenerationState()
+    state.last_implicated_files = list(implicated)
+    kwargs = {"existing_code_context": existing_code_context, "task_description": "t", "design_context": "d",
+              "known_target_files": list(targets), "optional_sections": tuple(sections)}
+    asyncio.run(attempt._maybe_run_developer_investigation(state, _investigating_ctx(tmp_path), kwargs, "some-model"))
+    return calls, [event for event in state.run_events if event.kind == "investigation.skipped"]
+
+
+def test_a_target_already_shown_whole_runs_no_investigation_pre_pass(tmp_path, monkeypatch):
+    """FIRST RED at 6f617d8: run 6 spent 13 investigation calls (623 s) inspecting the file whose complete source the request held."""
+    calls, skipped = _gate_run(tmp_path, monkeypatch, "=== File: A.java ===\nclass A {\n    void a() {}\n}\n")
+    assert calls == [] and [event.details for event in skipped] == [{"reason_code": "TARGETS_SHOWN_WHOLE", "targets": ["A.java"]}]
+
+
+@pytest.mark.parametrize("case", ["members_only", "implicated_elsewhere", "new_file", "only_in_an_untrusted_optional_section"])
+def test_investigation_still_runs_when_something_is_not_shown(tmp_path, monkeypatch, case):
+    from kriya.workflow.context_budget import OptionalSection
+
+    whole = "class A {\n    void a() {}\n}\n"
+    context, kwargs = f"=== File: A.java ===\n{whole}", {}
+    if case == "members_only":
+        context = "=== EXISTING OWNER (member A.a): A.java ===\n    void a() {}\n"
+    elif case == "implicated_elsewhere":
+        kwargs["implicated"] = ("B.java",)
+    elif case == "new_file":
+        kwargs["targets"] = ("A.java", "New.java")
+    else:   # the full source only inside an optional section that is not planned_source (the fitter may trim it first)
+        kwargs["sections"] = (OptionalSection("graph_context", context, lambda budget: ""),)
+    calls, skipped = _gate_run(tmp_path, monkeypatch, context, **kwargs)
+    assert len(calls) == 1 and skipped == []

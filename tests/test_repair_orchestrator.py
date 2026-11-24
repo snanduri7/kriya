@@ -978,6 +978,41 @@ def _prepared(state, ctx, **kwargs):
     return attempt._prepare_retry_context(state, ctx, **kwargs)
 
 
+# DEVELOPER-CONTEXT-AUTHORITY-001 (B1 run 6, CONFIRMED): run_attempt calls _prepare_retry_context on a clean first attempt too.
+# The planned-file grounding fallback (a173191: a failure without a locator keeps the grounded T0) is retry grounding: before any
+# failure it rendered a member view of run 6's ConfigUtils.java ahead of the attempt-1 package, which showed the same target again.
+RUN6_TARGET = "maven-resolver-util/src/main/java/org/eclipse/aether/util/ConfigUtils.java"
+RUN6_FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures", "b1_run6")
+
+
+def _run6_ctx(tmp_path):
+    workspace = str(tmp_path)
+    target = Path(workspace, RUN6_TARGET)
+    target.parent.mkdir(parents=True)
+    target.write_text(Path(RUN6_FIXTURES, "ConfigUtils.java").read_text(encoding="utf-8"), encoding="utf-8")
+    goal = Path(RUN6_FIXTURES, "goal.md").read_text(encoding="utf-8")
+    hints = {RUN6_TARGET: ["ConfigUtils.parseCommaSeparatedNames", "ConfigUtils.parseCommaSeparatedUniqueNames"]}
+    return _ctx(workspace, _config(chain=False), goal=goal, architect_files=[RUN6_TARGET], expected_files_upfront=[RUN6_TARGET],
+                architect_basename_to_path={"ConfigUtils.java": RUN6_TARGET}, retrieval_member_hints=hints)
+
+
+def test_no_retry_grounding_runs_before_a_failure_but_a_locator_less_retry_keeps_it(tmp_path):
+    ctx = _run6_ctx(tmp_path)
+    first = GenerationState()
+    first.attempt_number = 1
+    clean = _prepared(first, ctx, target_files=[])
+    assert (clean.member_hints, clean.member_hint_rendered) == ({}, "")
+    assert not [event for event in first.run_events if event.kind == "context.retry_member_hint_package"]
+    assert RUN6_TARGET not in first.known_target_context_items
+    # The same request after a real failure that names no source line (a173191's case): the planned target stays grounded.
+    retry = _failed()
+    retry.last_attempt_mode = "full_set"
+    grounded = _prepared(retry, ctx, target_files=[])
+    assert set(grounded.member_hints) == {RUN6_TARGET}
+    assert "=== EXISTING OWNER (member ConfigUtils.parseCommaSeparatedNames" in grounded.member_hint_rendered
+    assert [event.attempt for event in retry.run_events if event.kind == "context.retry_member_hint_package"] == [2]
+
+
 def _retry_state(**failure):
     state = _failed(**failure)
     state.last_attempt_mode = "targeted"

@@ -921,20 +921,22 @@ def _new_java_files(ctx: "AttemptContext", known_target_files: Optional[List[str
 
 def _target_package_with_goal_member_fallback(
     ctx: "AttemptContext", paths: List[str], limit: int, prompt_window: int, member_hints: Dict[str, List[str]],
+    whole_when_fits: bool = False,
 ) -> Tuple[str, Any, Optional[Dict[str, Any]]]:
     """KNOWN-TARGET-GOAL-NAMED-MEMBER-HINT-001: the attempt-1 known-target package. The body is
     kriya/workflow/generation_service.py (E6)."""
     return generation_service._target_package_with_goal_member_fallback(_generation_deps(), ctx, paths, limit, prompt_window,
-                                                                    member_hints)
+                                                                    member_hints, whole_when_fits)
 
 
 def _target_package_with_window_reserve(
     ctx: "AttemptContext", paths: List[str], limit: int, prompt_window: int, member_hints: Dict[str, List[str]],
+    whole_when_fits: bool = False,
 ) -> Tuple[str, Any]:
     """CONTEXT-EDIT-PROTOCOL-001: the known-target package with the exact-window reserve held back when needed. The
     body is kriya/workflow/generation_service.py (E6)."""
     return generation_service._target_package_with_window_reserve(_generation_deps(), ctx, paths, limit, prompt_window,
-                                                              member_hints)
+                                                              member_hints, whole_when_fits)
 
 
 def _code_intelligence_for(ctx: "AttemptContext") -> Any:
@@ -3418,8 +3420,10 @@ async def run_attempt(state: GenerationState, ctx: AttemptContext) -> None:
             # gets {} and build_known_target_context() falls back to its
             # existing file-level handling unchanged.
             known_target_member_hints = _resolve_known_target_member_hints(ctx, known_target_files)
+            # DEVELOPER-CONTEXT-AUTHORITY-001: attempt 1 is the producer planned_source excludes known targets for, so a target whose
+            # complete current source fits is shown whole here - once - instead of as member excerpts (B1 run 6 s1 attempt 1).
             known_target_rendered, known_target_package, goal_member_fallback = _target_package_with_goal_member_fallback(
-                ctx, known_target_files, known_target_limit, active_prompt_window, known_target_member_hints,
+                ctx, known_target_files, known_target_limit, active_prompt_window, known_target_member_hints, whole_when_fits=True,
             )
             if goal_member_fallback:
                 state.record_event(RunEvent(

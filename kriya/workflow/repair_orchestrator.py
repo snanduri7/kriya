@@ -43,7 +43,7 @@ from kriya.core.attempt_evidence import scope as attempt_evidence_scope
 from kriya.policy.filesystem import WriteScopeMode
 from kriya.repository.commit import content_revision
 from kriya.repository.snapshot import load_snapshot
-from kriya.workflow.context_package import ContextItem, make_context_item
+from kriya.workflow.context_package import KNOWN_TARGET_FULL_SOURCE_UPGRADED, ContextItem, make_context_item
 from kriya.workflow.failure import Failure, QualityGateFailure
 from kriya.workflow.retry_progress import SAMPLING_NOT_PERMITTED, SAMPLING_RESAMPLE, sampling_resample_permitted
 from kriya.workflow.run_events import EventAuthority, RunEvent
@@ -658,7 +658,12 @@ def _prepare_retry_context(
     # failure with no locator leaves a full-set retry without failure targets:
     # the grounding then covers the attempt's own planned file set (live:
     # value_chain, the exact body vanished from every full-set retry).
-    grounded_paths = list(target_files or ()) or list(ctx.expected_files_upfront or ())
+    # DEVELOPER-CONTEXT-AUTHORITY-001 (B1 run 6, CONFIRMED): the planned-file fallback is retry grounding, so it applies only after a
+    # real failure. run_attempt calls this on a clean first attempt too (no failure, no failure targets), where the fallback rendered a
+    # member view of every planned target BEFORE the attempt-1 known-target package rendered the same target again: run 6 s1 attempt 1
+    # carried ConfigUtils.java's owner block twice. Attempt 1's single producer of target source is the known-target package.
+    retry_fallback = list(ctx.expected_files_upfront or ()) if state.last_failure is not None else []
+    grounded_paths = list(target_files or ()) or retry_fallback
     for path, member_ids in deps._resolve_known_target_member_hints(ctx, grounded_paths).items():
         hinted = retry_member_hints.setdefault(path, [])
         hinted.extend(member_id for member_id in member_ids if member_id not in hinted)
@@ -1177,13 +1182,17 @@ def _record_known_target_package(state: RunState, items: Iterable[ContextItem]) 
     rank order: the path's record is its highest-ranked member - never
     whichever unit happened to be listed last - and every member unit is kept
     in ``known_target_member_items`` for edit authority. A path without
-    member units records its last (broadest) item, as before."""
+    member units records its last (broadest) item, as before. A path the
+    package upgraded to its complete current source (DEVELOPER-CONTEXT-
+    AUTHORITY-001) records that full exact item - what the request showed -
+    while its member units stay recorded as grounding."""
     by_path: Dict[str, List[ContextItem]] = {}
     for item in items:
         by_path.setdefault(item.path, []).append(item)
     for path, path_items in by_path.items():
         members = [item for item in path_items if item.tier == "member_exact" and item.member_id is not None]
-        state.known_target_context_items[path] = members[0] if members else path_items[-1]
+        upgraded = [item for item in path_items if item.reason == KNOWN_TARGET_FULL_SOURCE_UPGRADED]
+        state.known_target_context_items[path] = upgraded[0] if upgraded else (members[0] if members else path_items[-1])
         if members:
             state.known_target_member_items[path] = members
         else:
