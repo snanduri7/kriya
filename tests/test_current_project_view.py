@@ -310,3 +310,81 @@ def test_the_rendering_degrades_with_the_requests_room_and_never_exceeds_it(proj
     assert render_project_view(view, max_chars=10) == ""
     for limit in (len(full), len(names_only), len(few), 400, 250):
         assert len(render_project_view(view, max_chars=limit)) <= limit
+
+
+# ---- REVIEWER-ESTABLISHED-CONTEXT-001: B1 run 7 s2, deterministically ------------------------------------------------------------------------------------
+def _run7_shaped(project):
+    """B1 run 7's shape: a project whose sorted paths put the step's files far beyond the bounded inventory (maven-resolver: ConfigUtils.java is path 1,522 of
+    1,789), a touched EXISTING file too long for the BEFORE budget (ConfigUtils.java: 19,416 chars), and the earlier step's new file next to it."""
+    for index in range(pv.MAX_LISTED_PATHS + 5):
+        _put(project, f"api/src/A{index:03d}.java", f"class A{index:03d} {{}}\n")
+    _put(project, "util/src/ConfigUtils.java", "class ConfigUtils {\n" + "    // existing body\n" * 1_200 + "}\n")
+    _git(project, "add", "-A")
+    _git(project, "commit", "-q", "-m", "base")
+    parser = "public final class ConfigUtilsParser {\n    public static List<String> parseCommaSeparatedNames(String names) { return null; }\n}\n"
+    _put(project, "util/src/ConfigUtilsParser.java", parser)          # what step s1 applied
+    _journal(project, ("CREATE", "util/src/ConfigUtilsParser.java"))
+    return parser
+
+
+def test_run7_shape_the_reviewer_before_carries_the_earlier_steps_file_with_its_provenance_and_calls_the_edited_file_existing(project):
+    parser = _run7_shaped(project)
+    view = _view(project)
+    assert view.get("util/src/ConfigUtils.java") is None and view.get("util/src/ConfigUtilsParser.java") is None   # both beyond the bounded inventory
+    text = render_before_context(view, ["util/src/ConfigUtils.java"], established={"util/src/ConfigUtilsParser.java": pv.EstablishedSource("s1", parser)})
+    assert "- util/src/ConfigUtilsParser.java: established by step 's1' of this run (completed before this step; not changed by this candidate)" in text
+    assert "parseCommaSeparatedNames(String names)" in text
+    assert "util/src/ConfigUtils.java: EXISTING file (not in the bounded project inventory" in text and "NEW file" not in text
+
+
+def test_negative_control_without_the_established_sources_the_before_does_not_carry_the_earlier_steps_file(project):
+    """What the s2 Reviewer received (attempt evidence call 25): the view alone never names the earlier step's file - the structured source is what supplies it."""
+    _run7_shaped(project)
+    text = render_before_context(_view(project), ["util/src/ConfigUtils.java"])
+    assert "ConfigUtilsParser" not in text
+
+
+def test_an_established_file_too_long_for_the_budget_is_still_named_with_its_provenance(project):
+    """A budget that fits the headings and names but not the established file's content (owner check v1 used ~140 chars, below even the names-only form,
+    so the BEFORE's existing all-or-nothing fallback returned nothing - a test budget defect, rework)."""
+    _run7_shaped(project)
+    parser = "public final class ConfigUtilsParser {\n" + "    // body\n" * 300 + "    public static List<String> parseCommaSeparatedNames(String names) { return null; }\n}\n"
+    text = render_before_context(_view(project), ["util/src/ConfigUtils.java"], max_chars=2_000,
+                                 established={"util/src/ConfigUtilsParser.java": pv.EstablishedSource(None, parser)})
+    assert len(parser) > 2_000
+    assert "- util/src/ConfigUtilsParser.java: established by an earlier step of this run" in text and "(its content is too long to show here)" in text
+    assert "parseCommaSeparatedNames" not in text
+
+
+def test_a_path_that_is_not_in_the_project_is_still_new(project):
+    _run7_shaped(project)
+    assert "util/src/Brand.java: NEW file (it does not exist in the project before this change)" in render_before_context(_view(project), ["util/src/Brand.java"])
+
+
+def test_the_reviewer_stage_hands_its_units_established_sources_to_the_before(project):
+    """stage_review._project_before (pre-approval and final review) reads ctx.established_sources - the field the enforce loop fills."""
+    from types import SimpleNamespace
+
+    from kriya.workflow.stage_review import _project_before
+    parser = _run7_shaped(project)
+    capacity = SimpleNamespace(room=lambda *texts: 100_000)
+    deps = SimpleNamespace(config=None, reviewer=SimpleNamespace(system_prompt=""), agent_request_capacity=lambda *args, **kwargs: capacity)
+    ctx = SimpleNamespace(goal="g", project_view=_view(project), established_sources={"util/src/ConfigUtilsParser.java": pv.EstablishedSource("s1", parser)})
+    text = _project_before(ctx, deps, ["util/src/ConfigUtils.java"])
+    assert "established by step 's1' of this run" in text and "parseCommaSeparatedNames(String names)" in text
+    assert "ConfigUtilsParser" not in _project_before(SimpleNamespace(goal="g", project_view=_view(project)), deps, ["util/src/ConfigUtils.java"])
+
+
+def test_a_touched_path_the_read_policy_hides_is_never_called_new(project):
+    """Membership is the bound tree's: a secret-bearing name the inventory never lists still exists - the BEFORE names it EXISTING, never NEW, and shows nothing of it."""
+    _put(project, ".env", "API_KEY=abc\n")
+    _put(project, "main.py")
+    view = _view(project)
+    assert ".env" not in view.paths
+    text = render_before_context(view, [".env"])
+    assert ".env: EXISTING file (not in the bounded project inventory" in text and "NEW file" not in text and "API_KEY" not in text
+
+
+def test_a_view_without_resolved_membership_never_calls_a_path_new():
+    view = pv.ProjectView(files=(), omitted_paths=0, contents_included=True)
+    assert "NEW file" not in render_before_context(view, ["util/src/Brand.java"]) and "existence before this change not established" in render_before_context(view, ["util/src/Brand.java"])

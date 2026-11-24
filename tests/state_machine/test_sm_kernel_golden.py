@@ -687,3 +687,31 @@ def test_the_budget_stop_golden_differs_from_its_pre_run9_form_only_in_the_attri
     # negative control: the kept reference is not a second accepted golden - the kernel no longer produces it
     form = _form(name, tmp_path)
     assert form == _golden(name) and form != (PRE_RUN9_BUDGET_DIR / f"{name}.json").read_text(encoding="utf-8")
+
+
+# --- REVIEWER-ESTABLISHED-CONTEXT-001 (owner GO 2026-11-24, Fix A) --------------------------------------------------------------------------------------
+# The goldens that correction re-recorded: a later enforce unit's Reviewer request now carries the files earlier completed units established (as its
+# Developer was shown them), so that request's prompt-fit record (prompt.sections, the review group's room_tokens: 25359 -> 25319 in
+# enforce_success_with_verification_unit, MEASURED from the raw payloads of both revisions) is the only observable change. The forms it replaced are kept in
+# PRE_REVIEWER_ESTABLISHED_DIR; the delta is pinned below - every changed line is a prompt.sections payload digest, nothing added, removed or reordered.
+PRE_REVIEWER_ESTABLISHED_DIR = kg.GOLDEN_DIR.parent / "kernel_pre_reviewer_established_context"
+REVIEWER_ESTABLISHED_DELTA = {
+    "enforce_success_with_verification_unit": [("sha256:e376c0bd95d755f9", "sha256:bfdbfcf97761d423")],
+    "enforce_verification_only_failed": [("sha256:18543a5e59b06e4e", "sha256:e1e70962c33dee0e"),
+                                         ("sha256:d86847e3201ada40", "sha256:a1f6329b948fc82f")],
+}
+
+
+@pytest.mark.parametrize("name", sorted(REVIEWER_ESTABLISHED_DELTA))
+def test_the_reviewer_established_context_goldens_differ_only_in_the_review_prompt_fit(name, tmp_path):
+    assert sorted(path.stem for path in PRE_REVIEWER_ESTABLISHED_DIR.glob("*.json")) == sorted(REVIEWER_ESTABLISHED_DELTA)
+    before = (PRE_REVIEWER_ESTABLISHED_DIR / f"{name}.json").read_text(encoding="utf-8").splitlines()
+    after = _golden(name).splitlines()
+    assert len(before) == len(after)
+    changed = [index for index, (old, new) in enumerate(zip(before, after, strict=True)) if old != new]
+    assert [(before[i].strip().rstrip(","), after[i].strip().rstrip(",")) for i in changed] == [
+        (f'"payload": "{old}"', f'"payload": "{new}"') for old, new in REVIEWER_ESTABLISHED_DELTA[name]]
+    assert all(after[i - 1].strip() == '"kind": "prompt.sections",' for i in changed)
+    # negative control: the kept form is not a second accepted golden - the kernel no longer produces it
+    form = _form(name, tmp_path)
+    assert form == _golden(name) and form != (PRE_REVIEWER_ESTABLISHED_DIR / f"{name}.json").read_text(encoding="utf-8")

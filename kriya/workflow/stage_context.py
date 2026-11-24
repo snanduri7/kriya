@@ -416,6 +416,7 @@ class StageContext:
     recovery_contract_block: str = ""
     grounded_locations: Optional[Sequence[Mapping[str, Any]]] = None
     established_files: Optional[List[str]] = None
+    established_sources: Optional[Mapping[str, Any]] = None   # path -> project_view.EstablishedSource: what earlier completed units established, as this unit's Developer was shown it
     authorized_semantic_regions: Optional[List[Any]] = None
     required_verification: Optional[List[Dict[str, Any]]] = None
     runtime_verification_required: Optional[bool] = None

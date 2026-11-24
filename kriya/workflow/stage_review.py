@@ -28,14 +28,15 @@ from kriya.workflow.stage_context import StageContext, StageDeps
 def _project_before(ctx: StageContext, deps: StageDeps, written: Any, *fixed_texts: str) -> str:
     """The BEFORE half of what the Reviewer judges (owner ruling 2026-11-07): the Current Project View's current content of every EXISTING file the candidate touches, the new files named as
     new, and the project's other files by name - from the ONE view the Planner was shown, built before any candidate existed. A candidate's text alone cannot tell "changed the existing
-    application" from "wrote a different file" (measured: run 20261107T182659-f963bb85). Empty when no view could be built."""
+    application" from "wrote a different file" (measured: run 20261107T182659-f963bb85). Empty when no view could be built.
+    The files earlier completed units established come with it, as this unit's Developer was shown them (``ctx.established_sources``, REVIEWER-ESTABLISHED-CONTEXT-001)."""
     view = getattr(ctx, "project_view", None)
     if view is None:
         return ""
     # The header is ONE string every role candidate receives and can never be trimmed per candidate, so the BEFORE is sized for the role-chain model with the LEAST room, after the system prompt and the
     # header text it sits in (goal, evidence/diff): a small served window - or a smaller fallback - degrades it (content -> names) instead of failing the request (test_prompt_fit_role_chain_001).
     room = max(0, deps.agent_request_capacity(deps.config, deps.reviewer, "reviewer", smallest=True).room(deps.reviewer.system_prompt, ctx.goal, *fixed_texts))
-    return render_before_context(view, written, max_chars=min(BEFORE_CONTEXT_MAX_CHARS, room))
+    return render_before_context(view, written, max_chars=min(BEFORE_CONTEXT_MAX_CHARS, room), established=getattr(ctx, "established_sources", None))
 
 
 async def pre_approval_review(

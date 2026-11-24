@@ -26,7 +26,7 @@ import hashlib
 import os
 import stat
 from dataclasses import dataclass
-from typing import Callable, Dict, FrozenSet, Iterable, Optional, Tuple
+from typing import Callable, Dict, FrozenSet, Iterable, Mapping, NamedTuple, Optional, Tuple
 
 from kriya.policy.filesystem import AuthorizedFileReader
 from kriya.repository.bound_tree import NO_GIT_REPOSITORY, bound_tree_declaration, workspace_root_class
@@ -66,6 +66,12 @@ class ProjectView:
     files: Tuple[ProjectFile, ...]   # sorted by path, at most MAX_LISTED_PATHS
     omitted_paths: int               # visible paths beyond the bounded inventory
     contents_included: bool          # False: a large project - names only, contents stay with the existing retrieval
+    # The bound tree's membership (``bound_tree_declaration``: tracked | untracked, the existing authority on which paths exist) - NAMES only, never listed
+    # to a model and never a read: only so a renderer calls a path NEW when the authority says it is absent, never because the bounded inventory (or the
+    # read policy, which hides a secret-bearing name) left it out. MEASURED, B1 run 7 s2: the reviewer was told the edited ConfigUtils.java (path 1,522 of
+    # 1,789) "does not exist in the project before this change". ``membership_resolved`` False (a view built without it): nothing is called NEW.
+    members: FrozenSet[str] = frozenset()
+    membership_resolved: bool = False
 
     @property
     def paths(self) -> FrozenSet[str]:
@@ -157,9 +163,10 @@ def build_current_project_view(workspace_path: str, *, exclude_directory: Option
     nothing beneath one is project content, so nothing beneath one is listed - the caller supplies the same predicate the repository analyzer uses. Raises the bound tree's typed ``BoundTreeError`` when membership cannot be listed (a caller must not read that
     as "no files"); every other refusal is per path and visible in the entry (or the path is not listed: a secret-bearing or out-of-roots name is never exposed)."""
     if workspace_root_class(workspace_path) == NO_GIT_REPOSITORY:
-        return ProjectView((), 0, True)      # a folder that is not a Git work tree reached a run only through U4's emptiness admission: it holds no project files yet
+        return ProjectView((), 0, True, frozenset(), True)      # a folder that is not a Git work tree reached a run only through U4's emptiness admission: it holds no project files yet
     tracked, untracked = bound_tree_declaration(workspace_path)
     accepted = accepted_paths(workspace_path)
+    members = frozenset(tracked | untracked)
     reader = AuthorizedFileReader(workspace_path)
     listed = []
     excluded_memo: Dict[str, bool] = {}
@@ -201,7 +208,7 @@ def build_current_project_view(workspace_path: str, *, exclude_directory: Option
             files.append(ProjectFile(path, klass, was_accepted, kind, size, text_digest[1], None, WITHHELD_PROJECT_TOO_LARGE))
         else:
             files.append(ProjectFile(path, klass, was_accepted, kind, size, None, None, withheld.get(path, WITHHELD_UNREADABLE)))
-    return ProjectView(tuple(files), omitted, contents_included)
+    return ProjectView(tuple(files), omitted, contents_included, members, True)
 
 
 _CLASS_LABEL = {
@@ -255,17 +262,34 @@ def render_project_view(view: ProjectView, *, max_chars: Optional[int] = None) -
 BEFORE_CONTEXT_MAX_CHARS = 8_000        # review prompts carry a bounded BEFORE: a file whose content does not fit is named as EXISTING with its content withheld
 
 
-def render_before_context(view: ProjectView, paths: Iterable[str], *, max_chars: int = BEFORE_CONTEXT_MAX_CHARS) -> str:
+class EstablishedSource(NamedTuple):
+    """A file an earlier, COMPLETED step of this run established, as the Developer of this step was shown it (the enforce loop's
+    ``established_file_context`` projection; ``writer`` from ``EstablishedProvenance``, None when no writer was recorded)."""
+    writer: Optional[str]
+    content: str
+
+
+def render_before_context(view: ProjectView, paths: Iterable[str], *, max_chars: int = BEFORE_CONTEXT_MAX_CHARS,
+                          established: Optional[Mapping[str, EstablishedSource]] = None) -> str:
     """The Reviewer/spec-compliance BEFORE rendering: what the project held before this candidate, bounded to ``max_chars`` of file content in total. The files the candidate touches come first
-    (an existing one with its CURRENT content, a created one named NEW), then the project's other files - their current content while the budget lasts, then by name - because a goal that
-    refers to "the app" can be judged only against the application that already exists, not against the candidate's own text. Empty when there is nothing to show."""
+    (an existing one with its CURRENT content, a created one named NEW), then the files earlier completed steps of this run established (``established``, REVIEWER-ESTABLISHED-CONTEXT-001:
+    the same projection the Developer was shown, never re-read here), then the project's other files - their current content while the budget lasts, then by name - because a goal that
+    refers to "the app" can be judged only against the application that already exists, not against the candidate's own text. Empty when there is nothing to show.
+
+    MEASURED, B1 run 7 s2 (attempt evidence call 25): the Developer was shown s1's ConfigUtilsParser.java; the Reviewer was not (it sorts at 1,523 of 1,789 paths, beyond the bounded
+    inventory and the 40 names) and reported the class missing."""
     touched = sorted(set(paths))
     touched_set = set(touched)
+    earlier = {path: source for path, source in sorted((established or {}).items()) if path not in touched_set}
     budget = max_chars
     lines = []
     for path in touched:
         entry = view.get(path)
-        if entry is None:
+        if entry is None and path in view.members:
+            lines.append(f"- {path}: EXISTING file (not in the bounded project inventory; its content before this change is not shown here)")
+        elif entry is None and not view.membership_resolved:
+            lines.append(f"- {path}: existence before this change not established here (its content is not shown)")
+        elif entry is None:
             lines.append(f"- {path}: NEW file (it does not exist in the project before this change)")
         elif entry.content is not None and len(entry.content) <= budget:
             budget -= len(entry.content)
@@ -274,9 +298,20 @@ def render_before_context(view: ProjectView, paths: Iterable[str], *, max_chars:
             lines.append(f"- {path}: EXISTING file (its content before this change is too long to show here)")
         else:
             lines.append(f"- {path}: EXISTING file (content not shown: {entry.withheld})")
+
+    def provenance(path: str, source: EstablishedSource) -> str:
+        step = f"step {source.writer!r}" if source.writer else "an earlier step"
+        return f"- {path}: established by {step} of this run (completed before this step; not changed by this candidate)"
+
+    for path, source in earlier.items():
+        if len(source.content) <= budget:
+            budget -= len(source.content)
+            lines.append(f"{provenance(path, source)}, its current content as the Developer was shown it:\n{source.content}")
+        else:
+            lines.append(f"{provenance(path, source)} (its content is too long to show here)")
     shown, named = [], []
     for entry in view.files:
-        if entry.path in touched_set:
+        if entry.path in touched_set or entry.path in earlier:
             continue
         if entry.content is not None and len(entry.content) <= budget:
             budget -= len(entry.content)
@@ -295,7 +330,14 @@ def render_before_context(view: ProjectView, paths: Iterable[str], *, max_chars:
     if len(text) <= max_chars + len(head) + 400:      # content is bounded by max_chars; the headings and names around it get a fixed margin
         return text
     every_name = [entry.path for entry in view.files]
-    names_only = build([f"- {path}: {'EXISTING' if view.get(path) else 'NEW'} file" for path in touched], [name for name in every_name if name not in touched_set])
+    def status(path: str) -> str:
+        if view.get(path) is not None or path in view.members:
+            return "EXISTING file"
+        return "NEW file" if view.membership_resolved else "existence before this change not established here"
+
+    names_only = build([f"- {path}: {status(path)}" for path in touched]
+                       + [provenance(path, source) for path, source in earlier.items()],
+                       [name for name in every_name if name not in touched_set and name not in earlier])
     return names_only if len(names_only) <= max_chars + len(head) + 400 else ""
 
 

@@ -53,6 +53,7 @@ from kriya.policy.approval import (
 from kriya.repository.atomic_write import DurableWriteError
 from kriya.repository.bound_tree import BoundTreeError, admit_workspace_for_mutation
 from kriya.repository.git import RepositoryContentFilterRefused
+from kriya.repository.project_view import EstablishedSource
 from kriya.tools.tool import ToolEffectBoundary
 from kriya.workflow.accepted_candidate import capture_unit, replayable_units, snapshot_document
 from kriya.workflow.control_context import WorkflowControlContext
@@ -2057,14 +2058,16 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                 subtask_id for subtask_id, status in approved_stage_states.items()
                 if status == deps.SubtaskStatus.COMPLETED.value
             )
+            # REVIEWER-ESTABLISHED-CONTEXT-001: the ONE dependency-scoped projection of earlier completed units' files, rendered for the Developer
+            # and handed, structured with each file's recorded writer, to the Reviewer's BEFORE (B1 run 7 s2: only the Developer was shown it).
+            shown_established = established_context_for_dependencies(established_file_context, established_provenance.writer, plan, target.id)
             unit_result = await deps.workflow_engine.run_generation_workflow(
                 goal=target_goal,
                 workspace_path=plan_workspace_path,
                 supplementary_context="\n\n".join(filter(None, (
                     deps.build_subtask_constraint_context(goal),
                     deps.build_subtask_semantic_context(plan, target),
-                    deps.render_established_file_context(established_context_for_dependencies(
-                        established_file_context, established_provenance.writer, plan, target.id)),
+                    deps.render_established_file_context(shown_established),
                     target_context_text,
                     deps.findings_prompt_block([f for f in ownership_findings if f.subtask_id == target.id]),
                 ))),
@@ -2086,6 +2089,8 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                 recovery_contract_block=recovery_context,
                 grounded_locations=list(grounded_locations),
                 established_files=sorted(established_file_context.keys()),
+                established_sources={path: EstablishedSource(established_provenance.writer.get(path), content)
+                                     for path, content in shown_established.items()},
                 predetermined_plan=deps.build_subtask_plan_text(target),
                 predetermined_design=deps.BOUNDED_SUBTASK_DESIGN,
                 predetermined_architect_files=target_files,

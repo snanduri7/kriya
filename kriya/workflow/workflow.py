@@ -2305,6 +2305,7 @@ class WorkflowEngine:
         recovery_contract_block: str = "",
         grounded_locations: Optional[Sequence[Mapping[str, Any]]] = None,
         established_files: Optional[List[str]] = None,
+        established_sources: Optional[Mapping[str, Any]] = None,
         predetermined_plan: Optional[str] = None,
         predetermined_design: Optional[str] = None,
         predetermined_architect_files: Optional[List[str]] = None,
@@ -2464,6 +2465,17 @@ class WorkflowEngine:
         file was never a valid redirect target, since only files THIS attempt
         itself wrote were ever considered "known". None (the default)
         preserves today's exact behavior for every other caller.
+
+        established_sources: REVIEWER-ESTABLISHED-CONTEXT-001 - the structured
+        twin of the established text in supplementary_context: path ->
+        kriya.repository.project_view.EstablishedSource (the recorded writer
+        unit and the exact projection this unit's Developer is shown), from
+        the enforce loop's established_file_context / EstablishedProvenance.
+        Read only by the Reviewer's BEFORE (stage_review._project_before), so
+        the Reviewer judges a delegation to an earlier unit's file against
+        that file (MEASURED, B1 run 7 s2: it was shown only to the Developer
+        and the Reviewer called the class missing). None (the default) shows
+        no established file, today's behavior for every other caller.
 
         resolved_knowledge_coordinates carries a run-level, coordinate-scoped
         KnowledgeGuard acknowledgement into bounded execution. Only matching
@@ -3167,7 +3179,7 @@ class WorkflowEngine:
             resume_restored_ledger=resume_restored_ledger, protected_relpath=protected_relpath,
             project_authority_relpaths=project_authority_relpaths,
             planned_source_files=planned_source_files, recovery_contract_block=recovery_contract_block,
-            grounded_locations=grounded_locations, established_files=established_files,
+            grounded_locations=grounded_locations, established_files=established_files, established_sources=established_sources,
             authorized_semantic_regions=authorized_semantic_regions, required_verification=required_verification,
             runtime_verification_required=runtime_verification_required, strict_spec_compliance=strict_spec_compliance,
             execution_scope=execution_scope, reopened_owner=reopened_owner, migration_resolution=migration_resolution,

@@ -1867,6 +1867,11 @@ async def test_enforce_threads_established_files_forward_to_the_next_subtask(tmp
     assert calls[0]["established_files"] == []
     assert calls[1]["established_files"] == ["a.py"]
     assert "print('a')" in calls[1]["supplementary_context"]
+    # REVIEWER-ESTABLISHED-CONTEXT-001: the same projection, structured with its recorded writer, for the Reviewer's BEFORE. (Imported here, not at module
+    # level, so this file still collects on a revision without the type - the owner check's pre-fix run.)
+    from kriya.repository.project_view import EstablishedSource
+    assert calls[0]["established_sources"] == {}
+    assert calls[1]["established_sources"] == {"a.py": EstablishedSource("s1", "print('a')")}
 
 
 @pytest.mark.asyncio
