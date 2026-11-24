@@ -77,7 +77,6 @@ from kriya.workflow.verification_contract import (
     ContractVerdictState,
     classify_contract_verdict,
 )
-from kriya.workflow.verified_no_change import NO_CHANGE_COMPLETION_KINDS
 from kriya.workflow.verifier_repair import (
     REFUSED_AUTHORIZATION_STALE,
     UNAVAILABLE_ALREADY_ASKED,
@@ -4756,7 +4755,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                     # no mutation, on deterministic evidence - recorded, never
                     # implied by an empty file list.
                     else tuple(verification_reason_codes) + (str(call_result["completion_kind"]),)
-                    if passed and call_result.get("completion_kind") in NO_CHANGE_COMPLETION_KINDS
+                    if passed and call_result.get("completion_kind") in _NO_CHANGE_COMPLETION_KINDS
                     else verification_reason_codes
                 ),
             )
@@ -5371,6 +5370,11 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
 _VERIFIER_REPAIR_OUTCOME_MAX_CHARS = 12_000    # the gate output shown to the operator and to the one repair request
 
 DEPENDENT_VERIFICATION_PENDING_ROLES = frozenset({"owner_recovery", "may_change_owner_recovery", "verification_owner_recovery"})
+
+# A completed NO CHANGE unit's recorded kinds (kriya.workflow.verified_no_change.NO_CHANGE_COMPLETION_KINDS, the owner).
+# Spelled here, not imported: verified_no_change's own imports reach back into this module (an import cycle the
+# architecture guard refuses); tests/test_enforce_no_change_established_upstream_001.py pins the two equal.
+_NO_CHANGE_COMPLETION_KINDS = ("VERIFIED_NO_CHANGE", "NO_CHANGE_DEFERRED_TO_RUNTIME_VERIFIER", "NO_CHANGE_ESTABLISHED_UPSTREAM")
 
 
 def established_context_for_dependencies(established: Mapping[str, str], writers: Mapping[str, str], plan: EngineeringPlan,

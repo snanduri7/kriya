@@ -144,3 +144,9 @@ def test_verify_no_change_unit_keeps_the_stronger_verdict_and_records_the_upstre
     # without the upstream facts the same evidence is refused exactly as before
     binding, refusal = vnc.verify_no_change_unit(plan, "s2", {"deterministic_gate_evidence": [], "acceptance_coverage": []})
     assert binding is None and refusal["code"] == "ACCEPTANCE_COVERAGE_INCOMPLETE"
+
+
+def test_the_enforce_loop_records_every_no_change_completion_kind_the_owner_defines():
+    from kriya.workflow import enforce_loop
+
+    assert enforce_loop._NO_CHANGE_COMPLETION_KINDS == vnc.NO_CHANGE_COMPLETION_KINDS
