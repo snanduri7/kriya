@@ -721,3 +721,7 @@ def test_a_real_unit_reentered_as_a_dependent_reverifies_unchanged_after_its_gat
     assert legacy["status"] == "success", legacy
     assert (workspace / files["s1"]).read_text() == first["s1"]
     assert (workspace / files["s0"]).read_text() == recovered_owner
+
+
+# EXECUTION-UNIT-SELECTION-001 (P3): every case here is about what happens BETWEEN planned units, scripted per unit; the units stay apart.
+pytestmark = pytest.mark.usefixtures("keep_planned_units")

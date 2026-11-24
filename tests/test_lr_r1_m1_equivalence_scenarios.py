@@ -272,6 +272,7 @@ ENFORCE_SCENARIOS = {
 }
 
 
+@pytest.mark.usefixtures("keep_planned_units")   # enforce_success asserts both planned units
 @pytest.mark.parametrize("scenario", sorted(ENFORCE_SCENARIOS))
 def test_enforce_paths_are_unchanged_by_the_recorder(tmp_path, monkeypatch, scenario):
     spec = ENFORCE_SCENARIOS[scenario]

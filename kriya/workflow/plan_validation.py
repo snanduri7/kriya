@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import fnmatch
 import os
+import re
 from dataclasses import dataclass, field, replace
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
@@ -543,6 +544,47 @@ def required_integration_decision_findings(plan: EngineeringPlan, required: Opti
     return findings
 
 
+
+# PLAN-INVARIANT-SCOPE-CONTRADICTION-001 (B1 Run 9, MEASURED): the Planner declared gi1 "All changes must be contained
+# within the maven-resolver-util module ..." while its own unit s3 planned files in maven-resolver-impl, and validation
+# accepted the plan. Global invariants are not write authority (TRACED: they feed spec compliance, the semantic verifier and
+# process-boundary prompts, never a write scope), so the risk is a FALSE requirement judgment of correct work - and a
+# contradictory plan must not be approved or merged. Only an EXPLICIT restriction is recognised: in one sentence, the
+# changes themselves ("changes" / "modifications" / "edits") restricted ("contained / confined / limited / restricted
+# to / within", "only within") to a token that is literally a module directory or path prefix of the plan's own files. Ambiguous
+# wording is never read as a scope (no new authority).
+PLAN_INVARIANT_SCOPE_CONTRADICTION = "PLAN_INVARIANT_SCOPE_CONTRADICTION"
+_SCOPE_RESTRICTION_RE = re.compile(
+    r"\b(?:changes|modifications|edits)\b[^.;]*?\b(?:(?:contained|confined|limited|restricted)\s+(?:to|with\s*in|in)|"
+    r"only\s+(?:with\s*in|in|to))\s+(?:the\s+)?[`'\"]?([A-Za-z0-9_.][A-Za-z0-9_.\-/]*[A-Za-z0-9_])[`'\"]?",
+    re.IGNORECASE)
+_SCOPE_TOKEN_RE = re.compile(r"[A-Za-z0-9_.][A-Za-z0-9_.\-/]*[A-Za-z0-9_]")
+
+
+def invariant_scope_contradictions(plan: EngineeringPlan) -> List[Tuple[str, str, List[str]]]:
+    """(invariant id, the restricted scope, the planned files outside it) for every global invariant whose statement
+    explicitly restricts all changes to a module or path that the plan's own planned files leave."""
+    planned = [pf.path.replace("\\", "/") for st in plan.subtasks for pf in st.planned_files]
+    if not planned:
+        return []
+    found = []
+    for invariant in plan.global_invariants:
+        statement = invariant.statement or ""
+        for match in _SCOPE_RESTRICTION_RE.finditer(statement):
+            # the restricted clause runs to the end of its sentence; every token in it that is literally a module or path
+            # prefix of the plan's files is part of the allowed scope ("within the util and impl modules": both)
+            clause = re.split(r"[.;]", statement[match.start(1):], maxsplit=1)[0]
+            scopes = [token.strip("/") for token in _SCOPE_TOKEN_RE.findall(clause)
+                      if any(path == token.strip("/") or path.startswith(token.strip("/") + "/") for path in planned)]
+            if not scopes or scopes[0] != match.group(1).strip("/"):
+                continue        # the restricted token is not literally a scope of this plan's files: never guessed
+            outside = sorted({path for path in planned
+                              if not any(path == scope or path.startswith(scope + "/") for scope in scopes)})
+            if outside:
+                found.append((invariant.id, " and ".join(scopes), outside))
+                break
+    return found
+
 async def validate_plan(
     plan: EngineeringPlan,
     *,
@@ -638,6 +680,13 @@ async def validate_plan(
                 f"subtask(s) {missing_invariant_projection!r} receive no relevant_global_invariants"
             )
             reason_codes.append("SUBTASK_GLOBAL_INVARIANTS_MISSING")
+
+    for invariant_id, scope, outside in invariant_scope_contradictions(plan):
+        errors.append(
+            f"global invariant {invariant_id!r} restricts all changes to {scope!r}, but the plan's own planned files "
+            f"{outside!r} lie outside it - the invariant contradicts the plan"
+        )
+        reason_codes.append(PLAN_INVARIANT_SCOPE_CONTRADICTION)
 
     if runtime_verification_required:
         runtime_owner_ids = sorted({

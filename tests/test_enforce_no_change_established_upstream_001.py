@@ -150,3 +150,7 @@ def test_the_enforce_loop_records_every_no_change_completion_kind_the_owner_defi
     from kriya.workflow import enforce_loop
 
     assert enforce_loop._NO_CHANGE_COMPLETION_KINDS == vnc.NO_CHANGE_COMPLETION_KINDS
+
+
+# EXECUTION-UNIT-SELECTION-001 (P3): every case here is about what happens BETWEEN planned units, scripted per unit; the units stay apart.
+pytestmark = pytest.mark.usefixtures("keep_planned_units")

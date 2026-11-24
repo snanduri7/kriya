@@ -57,6 +57,7 @@ from kriya.repository.project_view import EstablishedSource
 from kriya.tools.tool import ToolEffectBoundary
 from kriya.workflow.accepted_candidate import capture_unit, replayable_units, snapshot_document
 from kriya.workflow.control_context import WorkflowControlContext
+from kriya.workflow.execution_units import select_execution_units
 from kriya.workflow.outcome import workspace_commit_failure_fields
 from kriya.workflow.plan_schema import EngineeringPlan, Subtask, VerificationMethodType, planner_output_json_schema
 from kriya.workflow.recovery_plan import (
@@ -1466,6 +1467,27 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                 "  %s files=%s depends_on=%s",
                 stage.id.upper(), [pf.path for pf in stage.planned_files], stage.depends_on,
             )
+        # EXECUTION-UNIT-SELECTION-001 (B1 Run 9): the controller's execution-unit decision on the VALIDATED plan - one
+        # cohesive change set runs as one governed unit; every real boundary keeps the Planner's units. Pure, recorded.
+        # An absent OR unreadable autonomy mode keeps the Planner's units (one approval boundary per unit); the unreadable
+        # mode's typed refusal stays with its own owner downstream - this decision never raises it first.
+        autonomy_mode = getattr(autonomy, "mode", None)
+        try:
+            selection_hitl = True if autonomy_mode is None else is_human_in_the_loop(autonomy_mode)
+        except AutonomyModeError:
+            selection_hitl = True
+        unit_selection = select_execution_units(
+            plan, deps.topological_subtask_order(plan), workspace_path=workspace_path,
+            human_in_the_loop=selection_hitl,
+            context_window_tokens=int(getattr(getattr(kernel_config, "llm", None), "context_window", None) or 0),
+            resumed_unit_ids=tuple((getattr(prior_control_state, "subtask_states", None) or {}).keys()),
+        )
+        if unit_selection.coalesced:   # a kept plan is logged only: the run's records stay those of the plan as planned
+            ledger.record_and_persist(workspace_path, "execution_unit_selection", run_id=run_id, **unit_selection.summary())
+        deps.logger.info("Execution units: %s (%s) %s -> %s %s", unit_selection.summary()["decision"], unit_selection.reason,
+                         list(unit_selection.source_unit_ids), [unit.id for unit in unit_selection.plan.subtasks],
+                         unit_selection.detail)
+        plan = unit_selection.plan
         deps.record_plan_created(ledger, plan)
         assert raw_plan is not None
         current_plan_hash = raw_plan.content_hash()

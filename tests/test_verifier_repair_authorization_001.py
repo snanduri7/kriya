@@ -191,6 +191,7 @@ def _authoritative_test(run: Any) -> Optional[str]:
 
 # ------------------------------------------------------------------------------------------------------------ no authority, no repair
 
+@pytest.mark.usefixtures("keep_planned_units")   # the verifier is a later planned unit of its own
 def test_unattended_mode_never_asks_and_never_repairs_the_verifier(tmp_path):
     scene = Scene([V0, V1])
     run = scene.run(tmp_path, mode="guardrails")

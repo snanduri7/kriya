@@ -791,3 +791,7 @@ def test_the_plan_decides_the_refusal_exactly_when_no_evidence_can_change_it(pla
     if certain:
         binding, refusal = _verify(plan, PASSING_EVIDENCE)
         assert binding is None and refusal is not None
+
+
+# EXECUTION-UNIT-SELECTION-001 (P3): every case here is about what happens BETWEEN planned units, scripted per unit; the units stay apart.
+pytestmark = pytest.mark.usefixtures("keep_planned_units")

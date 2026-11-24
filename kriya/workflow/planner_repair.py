@@ -139,6 +139,7 @@ PLANNER_POLICY_REJECTION_CODES = frozenset({
     "MISSING_GROUNDED_PRODUCTION_ARTIFACT", "MISWIRED_GROUNDED_DEPENDENCY_EDGE",
     "GROUNDED_SEMANTIC_PROVIDER_MISMATCH", "PLAN_TARGET_UNKNOWN",
     "PLANNED_EDIT_INFEASIBLE",  # PLAN-EDIT-FEASIBILITY-001 (BACKEND-READINESS-V2)
+    "PLAN_INVARIANT_SCOPE_CONTRADICTION",  # PLAN-INVARIANT-SCOPE-CONTRADICTION-001 (B1 run 9)
     # Milestone plans (kriya/workflow/milestone_validation.py): judged
     # against the repository's topology.
     "UNJUSTIFIED_ENTRYPOINT", "UNJUSTIFIED_BUILD_BOUNDARY",
@@ -564,6 +565,12 @@ def build_structured_plan_repair_prompt(
             f"- The {route_kind.value if route_kind else 'current'} route requires a real "
             "extension point. Set extension_points using only these existing relative paths: "
             f"{json.dumps(candidates)}. Do not invent a path.\n"
+        )
+    if "PLAN_INVARIANT_SCOPE_CONTRADICTION" in reason_codes:
+        targeted_correction += (
+            "- A global invariant restricts all changes to a module or path that files this plan must change lie "
+            "outside of (named in the errors). Correct that invariant's statement, keeping its id, so it states the real "
+            "scope of the change. Do not drop or move the planned files the goal requires.\n"
         )
     if "REFACTOR_BASELINE_MISSING" in reason_codes:
         targeted_correction += (

@@ -74,6 +74,7 @@ FILE_RULES: Dict[str, Tuple[str, str]] = {'tests/architecture/test_containment_d
  'tests/test_agentic_core_negative_controls.py': ('N', 'F'),
  'tests/test_changeset_response_001.py': ('N', 'F'),
  'tests/test_retry_continuity_001.py': ('N', 'F'),
+ 'tests/test_execution_unit_selection_001.py': ('N', 'F'),
  'tests/test_agentic_core_so4_edit_repair.py': ('N', 'F'),
  'tests/test_counter_evidence_monotonic.py': ('S', 'M'),
  'tests/test_d001_workspace_authority.py': ('S', 'M'),

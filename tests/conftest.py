@@ -1432,3 +1432,18 @@ def _git_maintenance_cannot_race_a_repository_snapshot(request):
     messages = _git_quiescence.judge(_git_quiescence.violations_of_current_test(), bool(request.node.get_closest_marker(_git_quiescence.PRODUCT_MARKER)))
     if messages:
         pytest.fail("\n".join(messages), pytrace=False)
+
+
+@pytest.fixture
+def keep_planned_units(monkeypatch):
+    """EXECUTION-UNIT-SELECTION-001 (P3): a test about the machinery BETWEEN planned units (owner recovery across units, a
+    later unit's own review, ...) keeps its units apart - the plans such tests script (dependent compile-only units) are
+    otherwise executed as one cohesive unit under a non-human-in-the-loop mode. The REAL selection runs, asked as for a
+    human-in-the-loop run (one approval boundary per unit), so the kept decision is the product's own. Opt in by name."""
+    from kriya.workflow import enforce_loop, execution_units
+
+    def _kept(plan, order, **kwargs):
+        kwargs["human_in_the_loop"] = True
+        return execution_units.select_execution_units(plan, order, **kwargs)
+
+    monkeypatch.setattr(enforce_loop, "select_execution_units", _kept)

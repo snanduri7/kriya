@@ -19,6 +19,7 @@ import sys
 from collections import Counter
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from _chaos_harness import attempt_ceiling, audit_run_records, chaos, git_workspace
 from _protocol_responses import sentinel
 
@@ -181,3 +182,7 @@ def test_negative_control_a_complete_producer_makes_the_same_plan_succeed(tmp_pa
     assert run.result["status"] == "success" and run.result["quality_gates_passed"] is True
     assert run.calls["s1"] == 1
     assert (run.workspace / ENGINE).read_text() == ENGINE_FULL and (run.workspace / TEST).read_text() == STRONG_TEST
+
+
+# EXECUTION-UNIT-SELECTION-001 (P3): every case here is about what happens BETWEEN planned units, scripted per unit; the units stay apart.
+pytestmark = pytest.mark.usefixtures("keep_planned_units")

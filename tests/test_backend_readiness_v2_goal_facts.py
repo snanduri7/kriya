@@ -451,7 +451,13 @@ def test_the_enforce_planner_request_carries_the_callers_and_planning_authority_
 # --- PLAN-NEW-TYPE-FILE-001 (B1 run 6, 2026-11-23): the exact recorded goal and accepted plan (tests/fixtures/b1_run6/, copied from the run's planning diagnostics) -----
 RUN6_DIR = Path(__file__).parent / "fixtures" / "b1_run6"
 RUN6_GOAL = (RUN6_DIR / "goal.md").read_text()
-RUN6_PLAN = json.loads((RUN6_DIR / "accepted_plan.json").read_text())
+RUN6_PLAN_AS_MEASURED = json.loads((RUN6_DIR / "accepted_plan.json").read_text())
+# PLAN-INVARIANT-SCOPE-CONTRADICTION-001: run 6's gi1 confined "all changes" to maven-resolver-util while s3 planned two
+# maven-resolver-impl files (run 9 repeated it) - admission now refuses that plan for the contradiction. The type-obligation
+# cases below use the plan with ONLY gi1's statement made consistent, so each asserts its own decision.
+RUN6_PLAN = copy.deepcopy(RUN6_PLAN_AS_MEASURED)
+RUN6_PLAN["global_invariants"][0]["statement"] = ("All changes must be confined to the planned files of this change and must not modify "
+                                                  "any pom.xml files, existing tests, or unrelated files.")
 RUN6_UTIL_ROOT = "maven-resolver-util/src/main/java/"
 RUN6_NEW_FILE = RUN6_UTIL_ROOT + "org/eclipse/aether/util/ConfigUtilsParser.java"
 
@@ -491,7 +497,9 @@ def test_run6_accepted_plan_is_refused_at_admission_and_a_plan_that_creates_the_
     """FIRST RED at f2b408a: run 6 logged 'Plan validation: PASSED' for this plan; s1 'Create a new public utility class' planned only `modify ConfigUtils.java`."""
     ws = _run6_workspace(tmp_path)
     required = goal_facts.required_new_java_types(RUN6_GOAL, str(ws))
-    assert _admission(ws, RUN6_PLAN, []).valid is True                     # without the obligation: exactly what run 6 measured
+    assert _admission(ws, RUN6_PLAN, []).valid is True                     # without the obligation: run 6's plan, gi1 made consistent
+    as_measured = _admission(ws, RUN6_PLAN_AS_MEASURED, [])
+    assert as_measured.reason_codes == ["PLAN_INVARIANT_SCOPE_CONTRADICTION"] and "'gi1'" in as_measured.errors[-1]
     refused = _admission(ws, RUN6_PLAN, required)
     assert refused.valid is False and refused.reason_codes == ["PLAN_NEW_TYPE_FILE_UNPLANNED"]
     assert "action 'create'" in refused.errors[-1] and RUN6_UTIL_ROOT in refused.errors[-1]

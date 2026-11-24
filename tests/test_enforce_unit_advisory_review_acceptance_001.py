@@ -185,6 +185,7 @@ def _real_run(tmp_path, monkeypatch, cut_off_unit, mode="guardrails"):
     return run, log
 
 
+@pytest.mark.usefixtures("keep_planned_units")   # two planned units, each with its own review
 @pytest.mark.parametrize("mode", ["human-in-the-loop", "guardrails"])
 def test_a_cut_off_review_in_unit_two_keeps_both_units_work_and_is_reported_as_not_performed(tmp_path, monkeypatch, mode):
     """The sealed R2 scenario, inverted: the plan succeeds, both files are committed, the upstream unit stays
@@ -215,6 +216,7 @@ def test_a_cut_off_review_in_unit_two_keeps_both_units_work_and_is_reported_as_n
     assert run.result.control_state.subtask_completion_scope == "workspace"
 
 
+@pytest.mark.usefixtures("keep_planned_units")
 def test_complete_reviews_report_no_unperformed_review(tmp_path, monkeypatch):
     run, log = _real_run(tmp_path, monkeypatch, cut_off_unit=None)
     legacy = run.result.legacy_result

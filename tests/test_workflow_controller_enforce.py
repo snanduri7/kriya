@@ -4906,7 +4906,7 @@ async def test_attempt_owner_recovery_self_correction_returns_candidate_on_real_
     assert result == {"status": "success", "quality_gates_passed": True, "files": ["App.java"]}
 
 
-@pytest.mark.usefixtures("requirements_closed")   # S6 (C-02): this test is not about requirement truth; see tests/_requirement_truth.py
+@pytest.mark.usefixtures("requirements_closed", "keep_planned_units")   # S6 (C-02): this test is not about requirement truth; see tests/_requirement_truth.py
 @pytest.mark.asyncio
 async def test_enforce_recovery_plan_self_correction_produces_candidate_and_resumes_consumer(tmp_path):
     """Full-controller integration: self-correction produces a REAL fix for
@@ -4980,6 +4980,7 @@ async def test_enforce_recovery_plan_self_correction_produces_candidate_and_resu
     assert events[0]["owner_recovery_passed"] is True
 
 
+@pytest.mark.usefixtures("keep_planned_units")   # cross-unit owner recovery: the two units stay apart
 @pytest.mark.asyncio
 async def test_enforce_recovery_plan_self_correction_still_wrong_fix_caught_by_no_progress(tmp_path):
     """Safety proof: self-correction's own `resolved=True` must NOT bypass
