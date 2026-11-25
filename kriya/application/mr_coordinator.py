@@ -43,7 +43,9 @@ MR_WRITE_SCOPE_EXCEEDED = "MR_WRITE_SCOPE_EXCEEDED"           # a candidate writ
 MR_PROMOTION_FAILED = "MR_PROMOTION_FAILED"
 MR_UPSTREAM_NOT_CONSUMED = "MR_UPSTREAM_NOT_CONSUMED"         # B's prepared record does not bind the promoted artifact
 MR_ARTIFACT_SUBSTITUTED = "MR_ARTIFACT_SUBSTITUTED"           # a bound artifact's stored bytes are not the bound bytes (checked before any apply)
-MR_COORDINATOR_REASON_CODES = frozenset({"MR_RUNNER_NO_RESULT", MR_MANIFEST_INVALID, MR_REPOSITORY_NOT_READY, MR_BASE_NOT_DECLARED, MR_WRITE_SCOPE_EXCEEDED,
+MR_BUILDER_CONFIG_REFUSED = "MR_BUILDER_CONFIG_REFUSED"       # the upstream's declared kriya config could not be loaded / was refused (SEC-009)
+MR_BUILDER_NOT_PROVIDED = "MR_BUILDER_NOT_PROVIDED"           # a promotion was reached by a coordinator built without a builder (apply never builds)
+MR_COORDINATOR_REASON_CODES = frozenset({"MR_RUNNER_NO_RESULT", MR_BUILDER_CONFIG_REFUSED, MR_BUILDER_NOT_PROVIDED, MR_MANIFEST_INVALID, MR_REPOSITORY_NOT_READY, MR_BASE_NOT_DECLARED, MR_WRITE_SCOPE_EXCEEDED,
                                          MR_PROMOTION_FAILED, MR_UPSTREAM_NOT_CONSUMED, MR_ARTIFACT_SUBSTITUTED,
                                          *mr_promotion.PROMOTION_REASON_CODES})   # the contained Maven builder's (kriya/workflow/mr_promotion.py)
 
@@ -165,7 +167,7 @@ def _sha256_file(path: str) -> str:
 
 
 class MRCoordinator:
-    def __init__(self, manifest: Manifest, runner: RepositoryRunner, builder: ArtifactBuilder) -> None:
+    def __init__(self, manifest: Manifest, runner: RepositoryRunner, builder: Optional[ArtifactBuilder]) -> None:
         self.manifest = manifest
         self.runner = runner
         self.builder = builder
@@ -224,6 +226,8 @@ class MRCoordinator:
         store = os.path.join(mr_approval.store_directory(), "artifacts", upstream_record["subject_digest"],
                              f"{publication.group_id}.{publication.artifact_id}.{publication.version}")
         jar_name, pom_name = f"{publication.artifact_id}-{publication.version}.jar", f"{publication.artifact_id}-{publication.version}.pom"
+        if self.builder is None:
+            raise self._fail(state, MR_BUILDER_NOT_PROVIDED, "this coordinator was built without a promotion builder")
         try:
             with tempfile.TemporaryDirectory(prefix="kriya-mr-build-") as out_dir:
                 jar, pom = self.builder.build(root=spec.root, base_commit=spec.base_commit, overlay=overlay, publication=publication, out_dir=out_dir)
@@ -396,10 +400,15 @@ def contained_builder_for(spec: RepositorySpec) -> ArtifactBuilder:
     kriya config (its containment/R3 policy), bound to its checkout. No config declared -> refused: the builder never guesses a policy."""
     if spec.config is None:
         raise _refuse(MR_MANIFEST_INVALID, f"repository {spec.name!r} publishes an artifact and must declare its kriya config")
+    import yaml
+
     from kriya.config.config import load_config
     from kriya.tools.validate import PolymorphicValidator
 
-    autonomy = load_config(spec.config).autonomy
+    try:
+        autonomy = load_config(spec.config).autonomy
+    except (ValueError, OSError, yaml.YAMLError) as error:   # ConfigAuthorityError (SEC-009) and validation errors are ValueErrors
+        raise _refuse(MR_BUILDER_CONFIG_REFUSED, f"repository {spec.name!r} config {spec.config}: {type(error).__name__}: {error}") from error
 
     def validator_factory(export: str) -> Any:
         return PolymorphicValidator(export, original_workspace_path=spec.root, autonomy_cfg=autonomy)
@@ -407,26 +416,31 @@ def contained_builder_for(spec: RepositorySpec) -> ArtifactBuilder:
     return mr_promotion.ContainedMavenBuilder(validator_factory)
 
 
-def _real_coordinator(manifest_path: str, builder: Optional[ArtifactBuilder] = None) -> MRCoordinator:
+def _real_coordinator(manifest_path: str, builder: Optional[ArtifactBuilder] = None, *, promotes: bool) -> MRCoordinator:
+    """``promotes``: only prepare builds the upstream artifact, so only prepare loads the upstream config and constructs the builder; apply never
+    touches either (it consumes the promotion recorded at prepare time)."""
     import sys
 
     manifest = load_manifest(manifest_path)
     executable = os.path.join(os.path.dirname(sys.executable), "kriya")
     runner = CliRepositoryRunner(executable, configs={spec.root: spec.config for spec in manifest.ordered},
                                  extra_args={spec.root: spec.generate_args for spec in manifest.ordered})
-    return MRCoordinator(manifest, runner, builder or contained_builder_for(manifest.upstream))
+    if builder is None and promotes:
+        builder = contained_builder_for(manifest.upstream)
+    return MRCoordinator(manifest, runner, builder)
 
 
 def run_prepare(manifest_path: str, builder: Optional[ArtifactBuilder] = None) -> Dict[str, Any]:
     import asyncio
 
-    return asyncio.run(_real_coordinator(manifest_path, builder).prepare())
+    coordinator = _real_coordinator(manifest_path, builder, promotes=True)
+    return asyncio.run(coordinator.prepare())
 
 
 def run_apply(manifest_path: str, set_digest: str) -> Dict[str, Any]:
     import asyncio
 
     try:
-        return asyncio.run(_real_coordinator(manifest_path).apply(set_digest))
+        return asyncio.run(_real_coordinator(manifest_path, promotes=False).apply(set_digest))
     except (mr_approval.MRApprovalRefused, mr_prepare.PreparedApplyRefused) as refusal:
         raise _refuse(refusal.reason_code, refusal.detail) from refusal

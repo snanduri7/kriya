@@ -359,3 +359,24 @@ def test_promotion_refuses_candidate_bytes_the_prepared_record_does_not_bind(cha
         asyncio.run(coordinator.prepare())
     assert refused.value.reason_code == mc.MR_PROMOTION_FAILED and "PREPARED_CANDIDATE_NOT_REPRODUCIBLE" in refused.value.detail
     assert builder.builds == [] and coordinator.state()["global_state"] == mc.FAILED
+
+
+def test_only_prepare_loads_the_upstream_config_and_a_refused_config_is_a_typed_refusal(tmp_path, monkeypatch):
+    """`kriya mr apply` consumes the promotion recorded at prepare time: it never loads the upstream config nor builds a builder (a manifest
+    whose upstream config is absent or refused still applies). Prepare reports a SEC-009-refused config as the typed MR_BUILDER_CONFIG_REFUSED."""
+    a_root, a_base = _repo(tmp_path / "repos" / "liba", "liba")
+    b_root, b_base = _repo(tmp_path / "repos" / "libb", "libb")
+    refused = tmp_path / "upstream-kriya.yaml"
+    refused.write_text("autonomy:\n  containment_backend: oci\n")   # a security-authority field from a path outside the workspace: SEC-009 refuses it
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({"schema": mc.MANIFEST_SCHEMA, "goal": GOAL, "repositories": [
+        {"name": "liba", "root": str(a_root), "base_commit": a_base, "write_paths": ["liba"], "config": str(refused),
+         "publishes": {"group_id": "org.example", "artifact_id": "liba", "version": "1.0-SNAPSHOT"}},
+        {"name": "libb", "root": str(b_root), "base_commit": b_base, "write_paths": ["libb"], "depends_on": "liba"}]}))
+    built = []
+    real = mc.contained_builder_for
+    monkeypatch.setattr(mc, "contained_builder_for", lambda spec: built.append(spec.name) or real(spec))
+    assert mc._real_coordinator(str(manifest), promotes=False).builder is None and built == []
+    with pytest.raises(mc.MRCoordinatorRefused) as refusal:
+        mc.run_prepare(str(manifest))
+    assert refusal.value.reason_code == mc.MR_BUILDER_CONFIG_REFUSED and "ConfigAuthorityError" in refusal.value.detail and built == ["liba"]
