@@ -312,3 +312,12 @@ replace; staged read-only asset copies and the candidate export inside a scratch
 
 **Full modularization D2 (checkpoint store moved, count-neutral).** The checkpoint store moved from `kriya/workflow/checkpoint.py` to its STATE owner `kriya/control/checkpoint.py` with its three counted sites unchanged (`save_checkpoint`'s temp-file write and `os.replace`, `delete_checkpoint`'s `os.remove`; all inside `<workspace>/.kriya/checkpoints/`, SAFE_NON_SOURCE as before). `kriya/workflow/checkpoint.py` keeps one site, the scratch-index removal of `compute_workspace_content_hash` (a Kriya temp file). Counts: `kriya/workflow/checkpoint.py` 4 -> 1, `kriya/control/checkpoint.py` 0 -> 3.
 
+
+## Direct-write audit addendum (MR-2 step C, 2026-11-25)
+
+`kriya/config/mr_approval.py` gains two counted sites in `_write_private`: `os.fdopen(fd, "w")` on a staging file created `O_EXCL` mode 0600,
+and `os.replace(staging, final)`. Classification: Kriya-owned AUTHORITY state only - the MR global approval and its application journal
+under `<authority home>/mr/` (KRIYA_AUTHORITY_HOME, else ~/.kriya/authority), a directory made private by `kriya.platform.private_store`
+and checked to lie OUTSIDE every member repository on every approval write and load. Never a target-repository file, never model/tool
+content; the approval body is written only by `grant_set_approval` (reached only from the interactive `kriya mr approve`). Count: new file, 2.
+The prepared-candidate and apply-outcome documents add no site: they go through `kriya/control/persistence.py::_save_json_document`.
