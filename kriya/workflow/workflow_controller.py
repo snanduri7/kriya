@@ -200,9 +200,11 @@ from kriya.workflow.migration import (
 )
 from kriya.workflow.mr_prepare import FAILED as MR_FAILED
 from kriya.workflow.mr_prepare import (
+    MODEL_FREE_MODES,
     MR_MODE_APPLY,
     MR_MODE_REQUIRES_ENFORCE,
     PreparedApplyRefused,
+    PreparedPreflightPassed,
     record_apply_outcome,
 )
 from kriya.workflow.obligations import (
@@ -1434,7 +1436,7 @@ class WorkflowController:
             refused_model_calls: Optional[List[str]] = None
             try:
                 # MR-2 step C: an apply run makes no model request at all (kriya/core/llm.py::model_calls_forbidden).
-                with (model_calls_forbidden() if legacy_kwargs.get("mr_mode") == MR_MODE_APPLY else contextlib.nullcontext()) as refused_model_calls:
+                with (model_calls_forbidden() if legacy_kwargs.get("mr_mode") in MODEL_FREE_MODES else contextlib.nullcontext()) as refused_model_calls:
                     legacy_result, plan, subtask_results, decisions, verification_report, control_state = (
                         await self._run_structured_enforce(
                             goal, workspace_path, route, run_id, control_context, control_state, legacy_kwargs,
@@ -1448,6 +1450,14 @@ class WorkflowController:
                 # exactly as it was, and nothing about this run can later be mistaken for the work a resume continues.
                 logger.error(f"WorkflowController enforce run {run_id!r}: {refusal}")
                 legacy_result = resume_ledger_refused_result(refusal.reason_code, run_id=run_id)
+                self._write_enforce_trace(run_id, goal, legacy_result, enforce_started)
+                return WorkflowResult(run_id=run_id, control_state=control_state, route=route, legacy_result=legacy_result)
+            except PreparedPreflightPassed as passed:
+                # MR-2 R3: the model-free preflight re-admitted the frozen plan and found every unit replay-eligible; nothing ran, nothing was written
+                # but the record's promotion. Returned WITHOUT saving this run's ControlState (the prepared run's state is what the apply resumes).
+                legacy_result = {"status": "ready_to_apply", "quality_gates_passed": False, "files": [], "reason_codes": [], "run_id": run_id,
+                                 "mr_prepare": {"state": passed.record["state"], "subject_digest": passed.record["subject_digest"]},
+                                 "refused_model_calls": list(refused_model_calls or ())}
                 self._write_enforce_trace(run_id, goal, legacy_result, enforce_started)
                 return WorkflowResult(run_id=run_id, control_state=control_state, route=route, legacy_result=legacy_result)
             except PreparedApplyRefused as refusal:

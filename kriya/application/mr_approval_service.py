@@ -25,6 +25,7 @@ class ApprovalRequest:
     members: Tuple[Dict[str, Any], ...]
     set_digest: str
     diffs: Tuple[Tuple[str, str], ...]     # (repository root, unified diff of its prepared change against the current workspace)
+    reviews: Tuple[Tuple[str, str, str], ...] = ()   # (repository root, unit, the prepare-time advisory Reviewer text bound to that unit's work)
 
 
 def _prepared_diff(root: str) -> str:
@@ -50,7 +51,13 @@ def approval_request(repositories: Sequence[str]) -> ApprovalRequest:
         digest = set_digest_of(members)
     except (PreparedApplyRefused, MRApprovalRefused) as refusal:
         raise SetNotApprovable(str(refusal)) from refusal
-    return ApprovalRequest(members=members, set_digest=digest, diffs=tuple((root, _prepared_diff(root)) for root in roots))
+    return ApprovalRequest(members=members, set_digest=digest, diffs=tuple((root, _prepared_diff(root)) for root in roots),
+                           reviews=tuple(review for root in roots for review in _prepared_reviews(root)))
+
+
+def _prepared_reviews(root: str) -> List[Tuple[str, str, str]]:
+    units = (load_accepted_candidate(root) or {}).get("units") or {}
+    return [(root, unit, units[unit]["review"]) for unit in sorted(units) if isinstance(units[unit].get("review"), str)]
 
 
 def approve_confirmed_set(request: ApprovalRequest, typed_confirmation: str) -> str:

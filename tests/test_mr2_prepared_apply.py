@@ -39,11 +39,20 @@ def _never(*_a: Any) -> str:
     raise AssertionError("the Developer was asked during an apply")
 
 
-def _prepare(root: Path) -> Run:
+def _prepare(root: Path, *, preflight: bool = True) -> Run:
+    """prepare (VERIFIED) and, by default, the model-free preflight that promotes the record to READY_TO_APPLY (R3)."""
     root.mkdir(parents=True, exist_ok=True)
     run = run_enforce(root, plan=_plan(), goal=GOAL, mode="guardrails", units={"s1": (A, SOURCES[A]), "s2": (B, SOURCES[B])},
                       base_files={"shop/__init__.py": "", "README.md": "base\n"}, execute_kwargs={"mr_mode": "prepare"})
+    if preflight:
+        checked = _preflight(root, run)
+        assert _legacy(checked)["status"] == "ready_to_apply", (_legacy(checked).get("reason_codes"), _legacy(checked).get("error"))
     return run
+
+
+def _preflight(root: Path, prepared: Run, *, plan: Optional[EngineeringPlan] = None, parse_result: Any = None) -> Run:
+    return run_enforce(root, plan=plan or _plan(), goal=GOAL, mode="guardrails", units={"s1": (A, _never), "s2": (B, _never)},
+                       existing_workspace=prepared.workspace, parse_result=parse_result, execute_kwargs={"mr_mode": "preflight"})
 
 
 def _apply(root: Path, prepared: Run, set_digest: Optional[str], *, plan: Optional[EngineeringPlan] = None, goal: str = GOAL,
@@ -86,13 +95,18 @@ def _assert_refused_nothing_applied(run: Run, reason: str) -> None:
 
 
 def test_prepare_never_applies_then_a_new_process_applies_the_exact_candidate_model_free_after_exact_set_approval(tmp_path):
-    prepared = _prepare(tmp_path / "a")
+    prepared = _prepare(tmp_path / "a", preflight=False)
     legacy = _legacy(prepared)
     assert legacy["status"] == "ready_to_apply", (legacy.get("status"), legacy.get("reason_codes"), legacy.get("error"))
+    assert load_prepared_candidate(str(prepared.workspace))["state"] == "VERIFIED", "verified, not yet shown to reproduce model-free"
     # prepare: every gate ran, the record is durable, and the target is untouched although no approval trigger fired
     assert _tracked_changes(prepared.workspace) == [] and prepared.approvals == []
     # ... and the canonical mutation path was never even entered (not merely refused by the commit seam's own approval rule)
     assert "workspace_commit_failure" not in legacy and "commit_evidence" not in legacy, legacy.get("workspace_commit_failure")
+    # R3: the model-free preflight re-admits the frozen artifact first-pass and checks replay eligibility - no unit, no gate, no model
+    checked = _preflight(tmp_path / "a", prepared)
+    assert _legacy(checked)["status"] == "ready_to_apply", (_legacy(checked).get("reason_codes"), _legacy(checked).get("error"))
+    assert checked.planner_calls == 0 and checked.model_calls == [] and checked.developer_calls == [] and checked.builds == []
     record = load_prepared_candidate(str(prepared.workspace))
     assert record["state"] == "READY_TO_APPLY" and sorted(record["accepted_units"]) == ["s1", "s2"]
     assert record["planning_artifact"]["plan_text"] == "structured plan" and record["planning_artifact"]["repair_attempts"] == 0
@@ -143,18 +157,31 @@ def test_a_changed_goal_is_a_changed_authority(tmp_path):
     _assert_refused_nothing_applied(_apply(tmp_path / "a", prepared, digest, goal="Write a and b differently"), mr_prepare.PREPARED_AUTHORITY_CHANGED)
 
 
-def test_a_frozen_artifact_that_yields_another_plan_is_refused(tmp_path):
-    prepared = _prepare(tmp_path / "a")
-    digest = _approve_and_begin(prepared)
-    _assert_refused_nothing_applied(_apply(tmp_path / "a", prepared, digest, plan=_plan(description="author")),
-                                    mr_prepare.PREPARED_PLAN_NOT_REPRODUCIBLE)
+def test_a_frozen_artifact_that_yields_another_plan_never_becomes_ready(tmp_path):
+    prepared = _prepare(tmp_path / "a", preflight=False)
+    _assert_refused_nothing_applied(_preflight(tmp_path / "a", prepared, plan=_plan(description="author")), mr_prepare.PREPARED_PLAN_NOT_REPRODUCIBLE)
+    assert load_prepared_candidate(str(prepared.workspace))["state"] == "VERIFIED"
 
 
-def test_a_frozen_artifact_that_needs_repair_is_refused_without_asking_the_planner(tmp_path):
+def test_a_frozen_artifact_that_needs_repair_first_pass_never_becomes_ready_and_the_planner_is_not_asked(tmp_path):
+    prepared = _prepare(tmp_path / "a", preflight=False)
+    _assert_refused_nothing_applied(_preflight(tmp_path / "a", prepared, parse_result=(None, "not json")), mr_prepare.PREPARED_PLAN_NOT_REPRODUCIBLE)
+    with pytest.raises(mr_prepare.PreparedApplyRefused):      # not READY: it cannot even be offered for approval
+        _member(prepared)
+
+
+def test_a_replay_needs_no_invocation_allowance_even_when_prepare_used_the_whole_ceiling(tmp_path):
+    from kriya.control.persistence import work_ledger_path
+    from kriya.control.work_ledger import UNIT_INVOCATION_CEILING
     prepared = _prepare(tmp_path / "a")
     digest = _approve_and_begin(prepared)
-    _assert_refused_nothing_applied(_apply(tmp_path / "a", prepared, digest, parse_result=(None, "not json")),
-                                    mr_prepare.PREPARED_PLAN_NOT_REPRODUCIBLE)
+    path = Path(work_ledger_path(str(prepared.workspace)))
+    ledger = json.loads(path.read_text())
+    ledger["unit_invocations"] = {"s1": UNIT_INVOCATION_CEILING, "s2": UNIT_INVOCATION_CEILING}   # prepare's recoveries used every invocation
+    path.write_text(json.dumps(ledger))
+    applied = _apply(tmp_path / "a", prepared, digest)
+    assert _legacy(applied).get("mr_apply", {}).get("state") == "APPLIED", (_legacy(applied).get("reason_codes"), _legacy(applied).get("error"))
+    assert json.loads(path.read_text())["unit_invocations"] == {"s1": UNIT_INVOCATION_CEILING, "s2": UNIT_INVOCATION_CEILING}
 
 
 def test_a_replay_the_fresh_gates_refuse_is_never_regenerated(tmp_path):
@@ -260,6 +287,7 @@ def test_a_member_re_prepared_after_validation_is_not_covered_by_its_unchanged_s
     re_prepared = run_enforce(tmp_path / "a", plan=_plan(), goal=GOAL, mode="guardrails", units={"s1": (A, SOURCES[A]), "s2": (B, SOURCES[B])},
                               existing_workspace=prepared.workspace, execute_kwargs={"mr_mode": "prepare"})
     assert _legacy(re_prepared)["status"] == "ready_to_apply", _legacy(re_prepared).get("reason_codes")
+    assert _legacy(_preflight(tmp_path / "a", re_prepared))["status"] == "ready_to_apply"
     now = _member(re_prepared)
     assert now["subject_digest"] == approved_member["subject_digest"] and now["base_commit"] != approved_member["base_commit"]
     _assert_refused_nothing_applied(_apply(tmp_path / "a", re_prepared, digest), mr_approval.MR_APPROVAL_SET_MISMATCH)
@@ -295,6 +323,7 @@ def test_the_approve_service_records_nothing_without_the_exact_typed_confirmatio
     prepared = _prepare(tmp_path / "a")
     request = approval_request([str(prepared.workspace)])
     assert "+def a():" in request.diffs[0][1], "the person sees the prepared change"
+    assert [(unit, review) for _root, unit, review in request.reviews] == [("s1", "Review: Approved"), ("s2", "Review: Approved")]
     store = Path(mr_approval.store_directory())
     with pytest.raises(SetNotApprovable):
         approve_confirmed_set(request, request.set_digest[:11])

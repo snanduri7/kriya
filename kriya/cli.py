@@ -4425,6 +4425,10 @@ def mr_approve(repositories: Tuple[str, ...]) -> None:
         click.secho(f"\n[{position}/{len(request.members)}] {root}", bold=True)
         click.echo(f"  base {member['base_commit']}  subject {member['subject_digest']}  upstream artifacts {member['upstream_artifacts']}")
         click.echo(diff)
+        for review_root, unit, review in request.reviews:
+            if review_root == root:
+                click.secho(f"  Advisory review recorded at prepare time for unit {unit} (historical; it is not re-run at apply):", italic=True)
+                click.echo("    " + review.replace("\n", "\n    "))
     click.secho(f"\nSet digest: {request.set_digest}", bold=True)
     typed = click.prompt("Type the first 12 characters of the set digest to approve this complete set (anything else declines)",
                          default="", show_default=False)

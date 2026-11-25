@@ -697,8 +697,10 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
         mr_prepared: Optional[Dict[str, Any]] = None
         if mr_mode is not None:
             mr_prepare.refuse_model_backed_gates(autonomy)
-        if mr_mode == mr_prepare.MR_MODE_APPLY:
-            mr_prepared = mr_prepare.load_valid_prepared(workspace_path, deps.load_prepared_candidate)
+        if mr_mode in mr_prepare.MODEL_FREE_MODES:
+            mr_prepared = mr_prepare.load_valid_prepared(
+                workspace_path, deps.load_prepared_candidate,
+                state=mr_prepare.VERIFIED if mr_mode == mr_prepare.MR_MODE_PREFLIGHT else mr_prepare.READY_TO_APPLY)
             mr_prepare.check_apply_preconditions(
                 mr_prepared, workspace_path=workspace_path, goal=goal,
                 base_commit=deps.compute_base_commit(workspace_path), tree_hash=deps.compute_tree_hash(workspace_path),
@@ -706,7 +708,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
         elif mr_mode == mr_prepare.MR_MODE_PREPARE and deps.load_prepared_candidate(workspace_path) is not None:
             # A new prepare supersedes an earlier record before anything runs: a failed re-prepare can never leave an older READY_TO_APPLY behind.
             deps.save_prepared_candidate(workspace_path, mr_prepare.superseded_record(run_id))
-        if legacy_kwargs.get("resume") or legacy_kwargs.get("resume_id") or mr_mode == mr_prepare.MR_MODE_APPLY:
+        if legacy_kwargs.get("resume") or legacy_kwargs.get("resume_id") or mr_mode in mr_prepare.MODEL_FREE_MODES:
             prior_control_state = deps.load_control_state(workspace_path)
             # S8 (C-08): a requested resume continues the SAME work ledger - consumed generation time, Developer attempts, unit invocations and retry-family history -
             # or it is REFUSED, here, before planning and before any model call (the controller returns the typed ``resume_refused`` result). It is never continued
@@ -1823,6 +1825,23 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
         # begin. ControlState remains the compact resume index; this owned
         # document is the durable source for what was approved and how each
         # ordered execution stage progressed.
+        if mr_prepared is not None:
+            # MR-2 step C: every authority the prepared run ran under is the current one, and every unit of the plan replays from the prepared
+            # snapshot - before this run writes any state (the plan document, the ControlState): a preflight or a refusal leaves the prepared run's state intact.
+            mr_prepare.check_authorities(
+                mr_prepared, requirement_contract_digest=getattr(deps.bound_requirement_contract(deps.workflow_engine), "digest", None),
+                acceptance_approval_digest=getattr(deps.bound_approval(deps.workflow_engine), "digest", None),
+                verification_contract_digest=verification_contract.digest,
+            )
+            mr_prepare.check_full_replay(mr_prepared, resume_decision=enforce_resume_decision, replayable=resume_replay_candidates,
+                                         plan_unit_ids=[st.id for st in plan.subtasks])
+            if mr_mode == mr_prepare.MR_MODE_PREFLIGHT:
+                # R3: the frozen artifact re-admitted from a clean first-pass context (no repair, same raw and effective plan) and every unit is
+                # replay-eligible - established WITHOUT a unit invocation or a gate. Only now is the record READY_TO_APPLY.
+                ready = mr_prepare.ready_record(mr_prepared, run_id)
+                deps.save_prepared_candidate(workspace_path, ready)
+                raise mr_prepare.PreparedPreflightPassed(ready)
+
         deps.annotate_run(workspace_path, approved_plan_hash=current_plan_hash)
         deps.save_approved_plan(
             workspace_path, plan.plan_id,
@@ -2076,17 +2095,6 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                 return "", ADVISORY_REVIEW_STALE
             return record["review"], ADVISORY_REVIEW_INCLUDED
 
-        if mr_prepared is not None:
-            # MR-2 step C: every authority the prepared run ran under is the current one, and every unit of the plan replays from the prepared
-            # snapshot - before the first invocation. Nothing is generated in an apply.
-            mr_prepare.check_authorities(
-                mr_prepared, requirement_contract_digest=getattr(deps.bound_requirement_contract(deps.workflow_engine), "digest", None),
-                acceptance_approval_digest=getattr(deps.bound_approval(deps.workflow_engine), "digest", None),
-                verification_contract_digest=verification_contract.digest,
-            )
-            mr_prepare.check_full_replay(mr_prepared, resume_decision=enforce_resume_decision, replayable=resume_replay_candidates,
-                                         plan_unit_ids=[st.id for st in plan.subtasks])
-
         async def _invoke_bounded_subtask(target: Subtask, target_position: int, **options: Any) -> Dict[str, Any]:
             """S8 (C-08): the ONE way a unit of this plan is invoked (planned run, owner recovery, consumer retry, replay, verifier repair). The invocation is durably
             granted on the run's work ledger BEFORE it starts; a unit that has used its ceiling - in this run or in the runs this one resumes - is not invoked again
@@ -2097,6 +2105,11 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                 raise mr_prepare.PreparedApplyRefused(
                     mr_prepare.PREPARED_CANDIDATE_NOT_REPRODUCIBLE,
                     f"an apply never generates: unit {target.id!r} was to be invoked as {options.get('execution_role', 'planned')!r}")
+            if mr_prepared is not None:
+                # R3: a model-free replay is not a generation and needs no allowance: it is exempt from the unit invocation ceiling. Bounded by
+                # construction - the guard above admits exactly one replay per unit in an apply and nothing else.
+                with deps.work_unit_scope(target.id):
+                    return await _invoke_granted_subtask(target, target_position, **options)
             work_refusal = deps.grant_unit_invocation(target.id)
             if work_refusal is not None:
                 deps.logger.error("WorkflowController enforce run %r: subtask %r is not invoked: %s", run_id, target.id, work_refusal)

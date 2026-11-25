@@ -250,3 +250,11 @@ Two modes of the ordinary enforce run (`mr_mode`, `kriya/workflow/mr_prepare.py`
   `migration_mode="enforce"` is `MR_MODE_REQUIRES_ENFORCE` before triage; the approval store uses `kriya.platform.private_store`.
   Skills are not bound: they shape only Planner/Developer prompts, which an apply never sends (any skill-gap model check is refused by
   `model_calls_forbidden`).
+- Owner rulings R1/R3 (2026-11-25): prepare now writes the record VERIFIED; a model-free `mr_mode="preflight"` run (the apply path, stopping
+  before the run writes any state: plan document, ControlState) re-admits the frozen artifact from a clean first-pass context (no repair,
+  same raw/effective hash), checks authorities and full replay eligibility, and only then promotes the record to READY_TO_APPLY (the only
+  state `prepared_member`/approval and apply accept). An apply/preflight replay is exempt from the unit invocation ceiling (no generation;
+  the choke-point guard admits exactly one replay per unit). The reused review is labelled historical in the result, and `kriya mr approve`
+  shows each unit's prepare-time advisory review beside the diffs. R2 (fixture applicability of run verification) is recorded with the
+  Step G task: with `run_verification_enabled: false` a contract that REQUIRES execution still fails closed
+  (`REQUIRED_RUNTIME_VERIFICATION_DISABLED`, kriya/workflow/runtime_verification.py).

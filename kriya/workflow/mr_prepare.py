@@ -48,12 +48,15 @@ from kriya.policy.approval import (
 from kriya.tools.protected_artifacts import binding_identity, load_protected_artifacts
 
 MR_MODE_PREPARE = "prepare"
+MR_MODE_PREFLIGHT = "preflight"     # R3: model-free first-pass re-admission + full-replay eligibility; promotes VERIFIED -> READY_TO_APPLY
 MR_MODE_APPLY = "apply"
-MR_MODES = (MR_MODE_PREPARE, MR_MODE_APPLY)
+MR_MODES = (MR_MODE_PREPARE, MR_MODE_PREFLIGHT, MR_MODE_APPLY)
+MODEL_FREE_MODES = (MR_MODE_PREFLIGHT, MR_MODE_APPLY)
 MR_KWARGS = ("mr_mode", "mr_set_digest")      # run options of the enforce loop only; never forwarded to a unit's run_generation_workflow
 
 PREPARED_SCHEMA = "kriya.mr.prepared_candidate/1"
-READY_TO_APPLY = "READY_TO_APPLY"
+VERIFIED = "VERIFIED"               # prepare: every gate passed on exactly this candidate; not yet shown to reproduce model-free
+READY_TO_APPLY = "READY_TO_APPLY"   # preflight: the frozen artifact re-admits first-pass and every unit is replay-eligible
 TRIGGER_MR_GLOBAL_APPROVAL = "mr_global_approval"
 
 PREPARED_CANDIDATE_NOT_REPRODUCIBLE = "PREPARED_CANDIDATE_NOT_REPRODUCIBLE"    # a unit cannot be replayed exactly / a regeneration was attempted
@@ -83,6 +86,14 @@ _RESUME_REASON_REFUSAL = {
     "REQUIREMENT_CONTRACT_CHANGED": PREPARED_AUTHORITY_CHANGED, "ACCEPTANCE_APPROVAL_CHANGED": PREPARED_AUTHORITY_CHANGED,
     "VERIFICATION_CONTRACT_CHANGED": PREPARED_AUTHORITY_CHANGED, "PLAN_CHANGED": PREPARED_PLAN_NOT_REPRODUCIBLE,
 }
+
+
+class PreparedPreflightPassed(Exception):
+    """The preflight's only success exit (before any unit invocation or gate): ``record`` is now READY_TO_APPLY."""
+
+    def __init__(self, record: Mapping[str, Any]) -> None:
+        super().__init__("READY_TO_APPLY")
+        self.record = dict(record)
 
 
 class PreparedApplyRefused(Exception):
@@ -154,7 +165,7 @@ def build_prepared_record(
     base_commit: Optional[str], tree_hash: Optional[str], accepted_units: Mapping[str, str], unit_reviews: Mapping[str, str], subject_digest: str,
 ) -> Dict[str, Any]:
     return {
-        "schema": PREPARED_SCHEMA, "state": READY_TO_APPLY, "run_id": run_id,
+        "schema": PREPARED_SCHEMA, "state": VERIFIED, "run_id": run_id,
         "root": os.path.realpath(workspace_path), "workspace_id": workspace_identity(workspace_path),
         "base_commit": base_commit, "tree_hash": tree_hash, "goal_digest": goal_digest(goal),
         # The exact Planner response the run ADMITTED (after any bounded repair): the apply run's plan is re-derived from these bytes.
@@ -182,7 +193,11 @@ def prepared_digest(record: Mapping[str, Any]) -> str:
     return _digest({key: record[key] for key in sorted(record) if not key.startswith("_")})
 
 
-def load_valid_prepared(workspace_path: str, load: Any) -> Dict[str, Any]:
+def ready_record(record: Mapping[str, Any], run_id: str) -> Dict[str, Any]:
+    return {**{key: value for key, value in record.items() if not key.startswith("_")}, "state": READY_TO_APPLY, "preflight_run": run_id}
+
+
+def load_valid_prepared(workspace_path: str, load: Any, *, state: str = READY_TO_APPLY) -> Dict[str, Any]:
     try:
         record = load(workspace_path)
     except Exception as error:      # another workspace's document, an unreadable store
@@ -194,9 +209,9 @@ def load_valid_prepared(workspace_path: str, load: Any) -> Dict[str, Any]:
                 "contract_registry")
     artifact = record.get("planning_artifact") if isinstance(record, Mapping) else None
     if (not isinstance(record, Mapping) or any(key not in record for key in required) or record["schema"] != PREPARED_SCHEMA
-            or record["state"] != READY_TO_APPLY or not isinstance(artifact, Mapping) or not isinstance(artifact.get("plan_text"), str)
+            or record["state"] != state or not isinstance(artifact, Mapping) or not isinstance(artifact.get("plan_text"), str)
             or not isinstance(record["accepted_units"], Mapping) or not record["accepted_units"]):
-        raise PreparedApplyRefused(PREPARED_RECORD_INVALID, "the prepared record is not a READY_TO_APPLY record")
+        raise PreparedApplyRefused(PREPARED_RECORD_INVALID, f"the prepared record is not a {state} record")
     return dict(record)
 
 
