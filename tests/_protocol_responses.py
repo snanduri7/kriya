@@ -79,3 +79,77 @@ def as_requested(answer: str, system_prompt: str, filepath: str = None) -> str:
         return sentinel(filepath, analysis=parsed.analysis or "", edits=parsed.edits)
     assert parsed.kind == FILE
     return sentinel(filepath, analysis=parsed.analysis or "", content=parsed.content)
+
+
+def per_file_from_envelope(answer: str, system_prompt: str) -> str:
+    """EDIT-FIRST-ALTERNATIVES-001 (2bae24f): scripts that answer every Developer call with the legacy multi-file JSON envelope
+    ([{"filepath", "content" | "edits"}]) relied on a first modification of an existing file being requested as RAW content, which
+    the raw-content parser unwrapped. That request is now the structured alternatives contract (EDIT first, the whole file as its
+    alternative). For a structured PER-FILE request this renders the envelope's entry for that file as the same intent in the shape
+    requested (content -> the FILE alternative, edits -> the EDIT alternative); every other request gets the envelope unchanged. An
+    envelope without an entry for the requested file, or an unreadable one, is passed through unchanged (and stays refused)."""
+    import json
+
+    match = re.search(r'path="([^"]+)"', system_prompt or "")
+    if not wants_structured(system_prompt) or match is None:
+        return answer
+    try:
+        entries = json.loads(answer)
+    except (TypeError, ValueError):
+        return answer
+    entry = next((e for e in entries if isinstance(e, dict) and e.get("filepath") == match.group(1)), None) \
+        if isinstance(entries, list) else None
+    if entry is None:
+        return answer
+    if entry.get("content") is not None:
+        return sentinel(match.group(1), analysis="the requested change.", content=entry["content"])
+    if entry.get("edits"):
+        return sentinel(match.group(1), analysis="the requested change.",
+                        edits=[(edit["search"], edit["replace"]) for edit in entry["edits"]])
+    return answer
+
+
+def whole_file_answer(content: str, system_prompt: str) -> str:
+    """EDIT-FIRST-ALTERNATIVES-001 (2bae24f): a script's raw whole-file answer for a request that offers the FILE outcome for
+    its own path (a first modification is now the structured alternatives contract, which a raw answer does not satisfy):
+    rendered as that FILE block - the same whole-file intent. Any other request (no structured FILE offer for a per-file path)
+    gets ``content`` unchanged."""
+    match = re.search(r'path="([^"]+)"', system_prompt or "")
+    if (not isinstance(content, str) or match is None or SENTINEL_PREFIX in content
+            or f'<<<KRIYA:FILE path="{match.group(1)}">>>' not in (system_prompt or "")):
+        return content
+    return sentinel(match.group(1), analysis="the requested change.", content=content)
+
+
+def developer_whole_files(llm) -> None:
+    """Wrap a scripted ``llm.complete`` so its Developer per-file answers pass through whole_file_answer / per_file_from_envelope
+    (raw whole files and legacy JSON envelopes alike); every other role's answer is returned unchanged."""
+    from unittest.mock import AsyncMock
+
+    scripted = llm.complete
+
+    async def complete(system_prompt, *args, **kwargs):
+        answer = await scripted(system_prompt, *args, **kwargs)
+        if isinstance(answer, str) and answer.lstrip().startswith("[{"):
+            return per_file_from_envelope(answer, system_prompt)
+        return whole_file_answer(answer, system_prompt)
+    llm.complete = AsyncMock(side_effect=complete)       # still a mock: call_args_list records the same calls
+
+
+class FirstRequestPerFile:
+    """per_file_from_envelope for the FIRST per-file request of each (unit, path) only - the request that was a raw-content
+    request before EDIT-first (attempt 1). A later request for the same file repairs a failure, where the legacy envelope was
+    always refused; it is returned unchanged, so the script's retry behaviour is exactly what it was."""
+
+    def __init__(self):
+        self.seen = set()
+
+    def __call__(self, answer: str, system_prompt: str, unit=None) -> str:
+        match = re.search(r'path="([^"]+)"', system_prompt or "")
+        if match is None or not wants_structured(system_prompt):
+            return answer
+        key = (unit, match.group(1))
+        if key in self.seen:
+            return answer
+        self.seen.add(key)
+        return per_file_from_envelope(answer, system_prompt)

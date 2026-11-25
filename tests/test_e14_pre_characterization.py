@@ -33,6 +33,7 @@ from typing import Any, Dict, List, Optional
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from _protocol_responses import sentinel, wants_structured
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "state_machine"))
 import _kernel_golden as kg  # noqa: E402 - needs the sys.path entry above  # pylint: disable=wrong-import-position
@@ -448,6 +449,10 @@ def _milestone_run(tmp_path: Path, workspace: Path, answers: Dict[int, str]):
         first = (system_prompt or "").splitlines()[0] if system_prompt else ""
         if "Developer Agent" in first:
             content = answers.get(units[-1])
+            if content is not None and wants_structured(system_prompt):
+                # EDIT-FIRST-ALTERNATIVES-001 (2bae24f): a first modification of the existing calc.py is now a structured request
+                # offering EDIT first and the whole file as ALTERNATIVE 2 - the same whole-file answer, in the shape requested
+                return sentinel("calc.py", analysis="add the function.", content=content)
             return "[]" if content is None else json.dumps([{"filepath": "calc.py", "content": content}])
         if "File List Planner" in first:
             return '["calc.py"]'

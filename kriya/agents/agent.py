@@ -1911,6 +1911,10 @@ class DeveloperAgent(BaseAgent):
                 # retry.
                 _first_attempt_scope_reason = (
                     "the reported error in this file" if apply_fix_analysis
+                    # EDIT-FIRST-ALTERNATIVES-001 follow-up: the whole file WAS shown when its capability authorizes it
+                    else "the requested change in this file - its complete current content is shown above; change only "
+                    "what the requested change needs"
+                    if (file_operations is not None and "full_file_replacement" in file_operations)
                     else "the requested change in this file - the complete current content of "
                     "this file was not available to you this attempt, so only a change grounded "
                     "in the source actually shown to you above is safe"
@@ -1954,6 +1958,11 @@ class DeveloperAgent(BaseAgent):
                     "This is a RETRY: the previous attempt at this file failed the error described "
                     "in the Task section above."
                 ) if apply_fix_analysis else (
+                    # EDIT-FIRST-ALTERNATIVES-001 follow-up: when this file's capability authorizes the whole file, its
+                    # complete source WAS shown - saying otherwise would contradict the request (legacy protocol text).
+                    "This file's complete current content is shown above - prefer a small, localized edit so no "
+                    "unrelated code is rewritten."
+                ) if (file_operations is not None and "full_file_replacement" in file_operations) else (
                     "This file's complete current content was not available to you this attempt "
                     "(only a partial/summarized view was shown) - a full rewrite risks silently "
                     "discarding correct, unrelated code you never saw."

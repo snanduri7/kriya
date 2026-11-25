@@ -25,6 +25,7 @@ from _chaos_harness import (
     run_direct,
     snapshot_tree,
 )
+from _protocol_responses import per_file_from_envelope
 
 from kriya.control.control_store import ControlStorePathError, write_control_file
 from kriya.policy.errors import PolicyDeniedError
@@ -200,8 +201,9 @@ def test_an_unplanned_control_path_in_a_developer_answer_never_lands(tmp_path):
                         {"filepath": ".kriya/control/runs/forged.json", "content": PAYLOAD}])
 
     def responder(role, request):
-        if role == "developer":
-            return batch
+        if role == "developer":  # EDIT-FIRST-ALTERNATIVES-001: the same answer in the shape a structured per-file request asks for
+            system = next((str(m.get("content") or "") for m in request.messages if m.get("role") == "system"), "")
+            return per_file_from_envelope(batch, system)
         return benign_roles(role, request)
 
     runtime = ChaosRuntime(responder)

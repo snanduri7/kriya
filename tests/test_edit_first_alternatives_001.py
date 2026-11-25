@@ -41,3 +41,21 @@ async def test_the_whole_file_stays_the_only_offer_outside_the_plain_modificatio
     entry, system = await _ask(operations, **extra)
     assert f'<<<KRIYA:EDIT path="{CONFIG_UTILS}">>>' not in system and "ALTERNATIVE" not in system
     assert not entry.get("edits")                                        # the EDIT answer is refused, never adapted
+
+
+@pytest.mark.asyncio
+async def test_a_legacy_request_never_claims_the_whole_file_was_not_shown_when_it_was():
+    """Found classifying the EDIT-first fallout (2026-11-25, MEASURED): under the legacy protocol the first-attempt anchored-edit
+    instruction always said the file's complete content "was not available to you this attempt" - false once the capability
+    authorizes the whole file (it was shown). The claim now follows the capability; the structured protocol never carried it."""
+    from test_e13_agents_characterization import LEGACY
+
+    async def ask(operations):
+        agent, _llm, recorder = _developer(["FIX ANALYSIS: x\nNO CHANGE NEEDED: y"], LEGACY)
+        await _fill(agent, [CONFIG_UTILS], default_operation="repair_with_full_file", edit_operations={CONFIG_UTILS: operations})
+        return recorder.calls[0]["system"] + recorder.calls[0]["prompt"]
+
+    shown = await ask(BOTH)
+    assert "was not available to you this attempt" not in shown and "complete current content is shown above" in shown
+    # negative control: an anchored-edit-only capability (the file was NOT shown whole) keeps the original warning
+    assert "was not available to you this attempt" in await ask(["anchored_edit"])

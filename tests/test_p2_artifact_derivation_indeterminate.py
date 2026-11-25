@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, List
 
 import pytest
+from _protocol_responses import FirstRequestPerFile
 from test_gate_f_milestone_artifact_registry import (
     CALC,
     INTEGRATION,
@@ -221,7 +222,9 @@ class ManifestRun(Run):
             name, content = self.m2
             if "Developer Agent" in first:
                 self.developer_units.append(unit)
-                return json.dumps([{"filepath": "calc.py", "content": WITH_DIV}, {"filepath": name, "content": content}])
+                answer = json.dumps([{"filepath": "calc.py", "content": WITH_DIV}, {"filepath": name, "content": content}])
+                # the unit's first Developer request only (a retry repairs a failure: the envelope stays refused, as before)
+                return self.__dict__.setdefault("_first_request", FirstRequestPerFile())(answer, system_prompt, unit)  # EDIT-FIRST-ALTERNATIVES-001: the same answer in the shape a structured per-file request asks for
             if "Architect Agent" in first:
                 return f"Design: edit calc.py and {name}"
             if "Planner Agent" in first:

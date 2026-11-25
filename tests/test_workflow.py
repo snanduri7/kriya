@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from _dependency_scope import hold_dependency_scope
+from _protocol_responses import developer_whole_files
 from _skill_owner import operator_owner
 from _strict_doubles import developer_double
 
@@ -8239,6 +8240,7 @@ async def test_workflow_full_set_prompt_includes_existing_dependencies_checklist
         "<project></project>",
         "Review: Approved",
     ])
+    developer_whole_files(llm)  # EDIT-FIRST-ALTERNATIVES-001: raw whole-file answers in the shape a structured per-file request asks for
 
     we = WorkflowEngine(kernel, llm)
 
@@ -16205,6 +16207,7 @@ async def test_workflow_full_regression_check_tests_the_applied_change_not_stale
         "def add(a, b):\n    return a + b\n",  # Developer
         "Review: Approved"                     # Reviewer
     ])
+    developer_whole_files(llm)  # EDIT-FIRST-ALTERNATIVES-001: raw whole-file answers in the shape a structured per-file request asks for
 
     we = WorkflowEngine(kernel, llm)
 
@@ -17983,6 +17986,7 @@ async def test_future_owner_verification_end_to_end_through_real_run_generation_
         }]),
         "Review: Approved",
     ])
+    developer_whole_files(llm)  # EDIT-FIRST-ALTERNATIVES-001: raw whole-file answers in the shape a structured per-file request asks for
 
     with patch(
         "kriya.tools.validate.PolymorphicValidator.run_compile_check",

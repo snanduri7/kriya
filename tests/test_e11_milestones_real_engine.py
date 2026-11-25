@@ -23,6 +23,7 @@ from typing import Any, Dict, List
 from unittest.mock import AsyncMock
 
 import pytest
+from _protocol_responses import FirstRequestPerFile
 
 from kriya.config.config import AppConfig
 from kriya.context.workspace_identity import WorkspaceOwnershipMissing
@@ -93,7 +94,11 @@ class Run:
             unit = self.units[-1]
             self.developer_units.append(unit)
             content = self.answers.get(unit)
-            return "[]" if content is None else json.dumps([{"filepath": "calc.py", "content": content}])
+            answer = json.dumps([{"filepath": "calc.py", "content": content}])
+            # only the unit's FIRST Developer request was a raw-content request before EDIT-first; a retry repairs a failure,
+            # where the legacy envelope was always refused - kept exactly so
+            first_request = self.__dict__.setdefault("_first_request", FirstRequestPerFile())
+            return "[]" if content is None else first_request(answer, system_prompt, unit)  # EDIT-FIRST-ALTERNATIVES-001: the same answer in the shape a structured per-file request asks for
         if "File List Planner" in first:
             return '["calc.py"]'
         if "Planner Agent" in first:
