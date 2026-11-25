@@ -133,6 +133,29 @@ def test_the_validator_mounts_the_store_read_only_at_the_exact_gav_inside_the_sc
         assert profile.dependency_cache_paths == [cache]
 
 
+@pytest.mark.parametrize("shape", ["plan_sandbox", "execution_copy"])
+def test_a_validator_for_a_sandbox_or_copy_of_the_bound_workspace_mounts_that_workspace_binding(tmp_path, state, shape):
+    """The binding belongs to the downstream WORKSPACE, not to the tree a gate happens to execute in. MR prepare runs every gate in a plan sandbox
+    (PolymorphicValidator(worktree, original_workspace_path=workspace): kriya/workflow/gate_orchestrator.py) and a verification authority runs in
+    a declared execution copy; both must build against exactly the bound bytes - never resolve the GAV some other way."""
+    from kriya.tools.containment import declare_execution_copy
+
+    workspace, tree = tmp_path / "repo", tmp_path / shape
+    workspace.mkdir()
+    tree.mkdir()
+    store, digests = _store(tmp_path)
+    _bind(workspace, [_entry(store, digests)])
+    cfg = AutonomyConfig(contained_execution_required=True, containment_backend="oci")
+    validator = PolymorphicValidator(str(tree), original_workspace_path=str(workspace), autonomy_cfg=cfg)
+    if shape == "execution_copy":
+        declare_execution_copy(validator, str(tree))
+    with validator.dependency_cache_scope():
+        cache = validator._maven_cache_dir()  # pylint: disable=protected-access
+        profile, _backend = validator.build_containment_profile_and_backend(dependency_cache_path=cache, dependency_cache_writable=True)
+        assert [m for m in profile.additional_mounts if m.host_path == str(store)] == [
+            MountSpec(host_path=str(store), container_path=f"{MAVEN_CACHE_MOUNT}/{GAV_DIR}", writable=False)]
+
+
 def test_without_a_binding_the_profile_is_unchanged(tmp_path, state):
     workspace = tmp_path / "repo"
     workspace.mkdir()

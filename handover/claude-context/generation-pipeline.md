@@ -266,7 +266,9 @@ independent repositories (upstream first; name, root, 40-hex base_commit, write_
 `prepare`: each repository's existing enforce workflow via a `RepositoryRunner` port (prepare -> preflight READY_TO_APPLY), base == declared,
 candidate paths inside write_paths, then promotion: an `ArtifactBuilder` port builds A's declared base overlaid with A's exact candidate bytes
 (the S8 snapshot), the jar/pom are copied into `<authority home>/mr/artifacts/<A subject>/<gav>/` and B's binding is written through
-`persistence.save_protected_artifact_binding`; B must then prepare against exactly that binding (`MR_UPSTREAM_NOT_CONSUMED`). The approval
+`persistence.save_protected_artifact_binding`; B must then prepare against exactly that binding (`MR_UPSTREAM_NOT_CONSUMED`). The validator reads
+the binding of the WORKSPACE it acts for (`original_workspace_path`, else its own tree) - so B's plan-sandbox gates and a verification authority's
+execution copy mount the bound store too (`_protected_artifact_mounts`; before 2026-11-25 it read the executed tree and found none). The approval
 request is the complete ordered set. `apply`: in-doubt members reconciled; every bound store re-verified (`MR_ARTIFACT_SUBSTITUTED`) and
 `begin_set_application` validates the whole set BEFORE any member applies; A then B through apply runs; an earlier failure stops the sequence;
 APPLIED+FAILED is RECOVERY_REQUIRED. An apply whose report was lost (journal APPLYING) is settled by `kriya/workflow/mr_reconcile.py` from

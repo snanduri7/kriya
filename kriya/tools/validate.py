@@ -1502,7 +1502,10 @@ class PolymorphicValidator:
         workspace, nested at their GAV directories inside the Maven local repository this command mounts. Nothing when no binding exists. A binding
         with a non-isolating backend, or with a dependency directory that is not this scope's Maven repository (Gradle has no such layout here),
         is a typed refusal: the command never runs without the bound bytes."""
-        artifacts = load_protected_artifacts(self._origin_root())
+        # The binding belongs to the WORKSPACE this validator acts for, not to the tree it executes in: MR prepare runs every gate in a plan
+        # sandbox (gate_orchestrator: PolymorphicValidator(worktree, original_workspace_path=workspace)) and an authority / acceptance oracle in a
+        # declared execution copy; keyed by _origin_root() both found no binding and resolved the GAV without the bound bytes (MEASURED 2026-11-25).
+        artifacts = load_protected_artifacts(self.original_workspace_path or self._origin_root())
         if not artifacts or dependency_cache_path is None:
             return ()
         if not backend_provides_isolation(backend):
