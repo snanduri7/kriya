@@ -2669,9 +2669,10 @@ async def _dispatch_generation(we: "WorkflowEngine", cfg: AppConfig, **kwargs: A
     ExecutionPlan (PRD-008A). Module-level (not a nested closure inside
     `generate()`) so it's independently unit-testable without invoking the
     full CLI command."""
-    if cfg.workflow_controller.enabled:
+    if cfg.workflow_controller.enabled or "mr_mode" in kwargs or "mr_set_digest" in kwargs:
+        # MR-2: an MR run always goes through the controller, which refuses it typed (MR_MODE_REQUIRES_ENFORCE) off the enforce path.
         result = await WorkflowController(we).execute(
-            migration_mode=cfg.workflow_controller.mode, **kwargs,
+            migration_mode=cfg.workflow_controller.mode if cfg.workflow_controller.enabled else "legacy", **kwargs,
         )
         return result.legacy_result
     return await we.run_generation_workflow(**kwargs)
@@ -2788,12 +2789,20 @@ def _mark_run_in_progress(cfg: AppConfig, run_id: Optional[str], goal: str) -> N
 @click.option('--requirements', 'requirements_file', type=click.Path(exists=True, dir_okay=False), default=None, help="Operator requirement contract (JSON kriya.requirements/1, outside the workspace): the complete, closed set of requirements that must close before success, instead of the requirements derived from the goal's sentences. The goal stays the planning context.")
 @click.option('--requirement-disposition', 'requirement_disposition', type=click.Path(exists=True, dir_okay=False), default=None, help="Operator requirement disposition (JSON kriya.requirement_disposition/1, outside the workspace): statements or single claims the operator removes from the obligation set with a sealed reason (REJECTED_FALSE_PREMISE, HISTORICAL_CONTEXT, INFORMATIONAL_CONTEXT, OUT_OF_SCOPE). Bound to the goal, requirement set, exact text and base revision before any model call; reported, never satisfied; its digest joins the verification contract.")
 @click.option('--verification-authority', 'verification_authority', type=click.Path(exists=True, dir_okay=False), default=None, help="Operator verification authority (JSON kriya.verification_authority/1 beside its assets, outside the workspace): a sealed external acceptance command Kriya runs under its containment against a copy of the candidate, covering the requirements it declares (operator sufficiency, never a proof). Bound before any model call; its digest joins the verification contract.")
+@click.option('--mr-mode', 'mr_mode', type=click.Choice(['prepare', 'preflight', 'apply']), default=None,
+              help="MR-2: run this repository's part of a multi-repository change: prepare (verify, persist, never apply), preflight (model-free "
+                   "re-admission; READY_TO_APPLY) or apply (model-free replay, applies only under the global approval). Used by `kriya mr`.")
+@click.option('--mr-set-digest', 'mr_set_digest', default=None, help="MR-2 apply: the approved repository-set digest (`kriya mr approve`).")
 @click.option('--launch-id', 'launch_id', default=None, hidden=True,
               help="GUI M6 (desktop host): run this goal as a recorded launch with this id. The goal is read from stdin; the run is non-interactive "
                    "(knowledge-policy strict, no auto-approval) and the launch is recorded in the workspace (kriya/control/launch.py). Requires --json.")
 @click.pass_context
-def generate(ctx: click.Context, goal: Optional[str], file: Optional[str], yes: bool, knowledge_policy: str, ack_knowledge_gap: tuple, resume: bool, resume_id: Optional[str], json_output: bool, from_milestones: Optional[str], acceptance: Optional[str], acceptance_approval: Optional[str], requirements_file: Optional[str], requirement_disposition: Optional[str], verification_authority: Optional[str], launch_id: Optional[str] = None) -> None:
+def generate(ctx: click.Context, goal: Optional[str], file: Optional[str], yes: bool, knowledge_policy: str, ack_knowledge_gap: tuple, resume: bool, resume_id: Optional[str], json_output: bool, from_milestones: Optional[str], acceptance: Optional[str], acceptance_approval: Optional[str], requirements_file: Optional[str], requirement_disposition: Optional[str], verification_authority: Optional[str], mr_mode: Optional[str] = None, mr_set_digest: Optional[str] = None, launch_id: Optional[str] = None) -> None:
     """Run autonomous multi-agent pipeline to satisfy a goal."""
+    mr = {key: value for key, value in (("mr_mode", mr_mode), ("mr_set_digest", mr_set_digest)) if value is not None}
+    if mr and (launch_id is not None or resume or resume_id or from_milestones):
+        click.secho("Refused: --mr-mode is its own run (no --launch-id, --resume, --resume-id or --from-milestones).", fg="red", err=True)
+        sys.exit(2)
     if launch_id is not None:
         _launched_generate(ctx, launch_id, goal, file, yes, knowledge_policy, ack_knowledge_gap, resume, resume_id, json_output, from_milestones,
                            acceptance, acceptance_approval, requirements_file, requirement_disposition, verification_authority)
@@ -2802,7 +2811,7 @@ def generate(ctx: click.Context, goal: Optional[str], file: Optional[str], yes: 
         _generate_impl(ctx, goal, file, yes, knowledge_policy, ack_knowledge_gap,
                        resume, resume_id, json_output, from_milestones, output, acceptance=acceptance,
                        acceptance_approval=acceptance_approval, requirements_file=requirements_file,
-                       verification_authority=verification_authority, requirement_disposition=requirement_disposition)
+                       verification_authority=verification_authority, requirement_disposition=requirement_disposition, mr=mr)
 
 
 def _launched_generate(ctx, launch_id, goal, file, yes, knowledge_policy, ack_knowledge_gap, resume, resume_id, json_output, from_milestones,
@@ -3227,7 +3236,8 @@ def _verifier_semantic_decision(subject: Any, yes: bool) -> Any:
 def _generate_impl(ctx, goal, file, yes, knowledge_policy, ack_knowledge_gap,
                    resume, resume_id, json_output, from_milestones, output, acceptance=None,
                    acceptance_approval=None, requirements_file=None, verification_authority=None,
-                   requirement_disposition=None):
+                   requirement_disposition=None, mr=None):
+    mr_options = dict(mr or {})     # MR-2: mr_mode / mr_set_digest, handed to the enforce run unchanged (kriya/workflow/mr_prepare.py)
     if from_milestones:
         pass  # goal text lives inside the milestone plan file - nothing to resolve here
     elif file:
@@ -3590,6 +3600,7 @@ def _generate_impl(ctx, goal, file, yes, knowledge_policy, ack_knowledge_gap,
             resume_id=resume_id,
             protected_source_file=file,
             reference_context=reference_context,
+            **mr_options,
         )
 
         if isinstance(res, dict) and res.get("status") == "knowledge_gap":
@@ -3622,6 +3633,7 @@ def _generate_impl(ctx, goal, file, yes, knowledge_policy, ack_knowledge_gap,
                     trace_id_override=res.get("run_id"),
                     protected_source_file=file,
                     reference_context=reference_context,
+                    **mr_options,
                 )
             elif knowledge_policy == 'strict':
                 click.secho("\n[KRIYA BLOCKED] Knowledge gap detected in strict mode:", bold=True, fg="red")
@@ -3672,6 +3684,7 @@ def _generate_impl(ctx, goal, file, yes, knowledge_policy, ack_knowledge_gap,
                         trace_id_override=res.get("run_id"),
                         protected_source_file=file,
                         reference_context=reference_context,
+                        **mr_options,
                     )
                 else:
                     if click.confirm("Would you like Kriya to scaffold skill templates for these libraries?"):
@@ -4404,6 +4417,39 @@ main.add_command(authority_group)
 @main.group(name="mr")
 def mr_group() -> None:
     """MR-2: the ONE human approval of a multi-repository change (kriya/config/mr_approval.py)."""
+
+
+@mr_group.command(name="prepare")
+@click.argument("manifest", type=click.Path(exists=True, dir_okay=False))
+def mr_prepare_cmd(manifest: str) -> None:
+    """Prepare the multi-repository change in MANIFEST: upstream to READY_TO_APPLY, promote its exact candidate artifact, downstream to
+    READY_TO_APPLY against it. Writes no repository source. Ends with the set to approve (`kriya mr approve`)."""
+    from kriya.application.mr_coordinator import MRCoordinatorRefused, run_prepare
+
+    try:
+        state = run_prepare(manifest)
+    except MRCoordinatorRefused as refusal:
+        click.secho(f"Refused: {refusal}", fg="red", err=True)
+        sys.exit(1)
+    click.echo(json.dumps({"global_state": state["global_state"], "set_digest": state.get("set_digest"), "mr_id": state["mr_id"],
+                           "repositories": {name: repo.get("member", {}).get("root") for name, repo in state["repositories"].items()}}, indent=2))
+
+
+@mr_group.command(name="apply")
+@click.argument("manifest", type=click.Path(exists=True, dir_okay=False))
+@click.option("--set-digest", "set_digest", required=True, help="The set digest `kriya mr approve` recorded.")
+def mr_apply_cmd(manifest: str, set_digest: str) -> None:
+    """Apply the approved set in MANIFEST's order through each repository's canonical writer; prints per-repository and global outcomes."""
+    from kriya.application.mr_coordinator import MRCoordinatorRefused, run_apply
+
+    try:
+        state = run_apply(manifest, set_digest)
+    except MRCoordinatorRefused as refusal:
+        click.secho(f"Refused: {refusal}", fg="red", err=True)
+        sys.exit(1)
+    click.echo(json.dumps({"global_state": state["global_state"],
+                           "repositories": {name: repo.get("state") for name, repo in state["repositories"].items()}}, indent=2))
+    sys.exit(0 if state["global_state"] == "APPLIED" else 1)
 
 
 @mr_group.command(name="approve")

@@ -42,7 +42,7 @@ MR_WRITE_SCOPE_EXCEEDED = "MR_WRITE_SCOPE_EXCEEDED"           # a candidate writ
 MR_PROMOTION_FAILED = "MR_PROMOTION_FAILED"
 MR_UPSTREAM_NOT_CONSUMED = "MR_UPSTREAM_NOT_CONSUMED"         # B's prepared record does not bind the promoted artifact
 MR_ARTIFACT_SUBSTITUTED = "MR_ARTIFACT_SUBSTITUTED"           # a bound artifact's stored bytes are not the bound bytes (checked before any apply)
-MR_COORDINATOR_REASON_CODES = frozenset({MR_MANIFEST_INVALID, MR_REPOSITORY_NOT_READY, MR_BASE_NOT_DECLARED, MR_WRITE_SCOPE_EXCEEDED,
+MR_COORDINATOR_REASON_CODES = frozenset({"MR_BUILDER_UNAVAILABLE", "MR_RUNNER_NO_RESULT", MR_MANIFEST_INVALID, MR_REPOSITORY_NOT_READY, MR_BASE_NOT_DECLARED, MR_WRITE_SCOPE_EXCEEDED,
                                          MR_PROMOTION_FAILED, MR_UPSTREAM_NOT_CONSUMED, MR_ARTIFACT_SUBSTITUTED})
 
 # Global states of the change (the journal holds the apply truth; these name where the sequence is).
@@ -74,6 +74,8 @@ class RepositorySpec:
     write_paths: Tuple[str, ...]
     publishes: Optional[Publication] = None
     depends_on: Optional[str] = None
+    config: Optional[str] = None                 # the repository's own kriya config (absolute), for the real runner
+    generate_args: Tuple[str, ...] = ()          # operator-declared extra `kriya generate` arguments (e.g. --requirements)
 
 
 @dataclass(frozen=True)
@@ -126,7 +128,11 @@ def parse_manifest(document: Any) -> Manifest:
             if not isinstance(pub, Mapping) or not all(isinstance(pub.get(k), str) and pub.get(k) for k in ("group_id", "artifact_id", "version")):
                 raise _refuse(MR_MANIFEST_INVALID, f"repository {name!r}: publishes names group_id, artifact_id, version")
             publication = Publication(pub["group_id"], pub["artifact_id"], pub["version"])
-        specs.append(RepositorySpec(name, os.path.realpath(root), base, tuple(paths), publication, entry.get("depends_on")))
+        config, extra = entry.get("config"), entry.get("generate_args", [])
+        if (config is not None and (not isinstance(config, str) or not os.path.isabs(config))) or not isinstance(extra, list) \
+                or any(not isinstance(a, str) for a in extra) or any(a.startswith("--mr-") for a in extra):
+            raise _refuse(MR_MANIFEST_INVALID, f"repository {name!r}: config is an absolute path; generate_args are strings (no --mr-* options)")
+        specs.append(RepositorySpec(name, os.path.realpath(root), base, tuple(paths), publication, entry.get("depends_on"), config, tuple(extra)))
     upstream, downstream = specs
     if upstream.name == downstream.name or upstream.root == downstream.root:
         raise _refuse(MR_MANIFEST_INVALID, "the two repositories must be distinct")
@@ -320,3 +326,91 @@ class MRCoordinator:
         state["global_state"] = global_state
         self._save(state, "apply_ended", global_state=global_state)
         return state
+
+
+# ----------------------------------------------------------------------------- the real runner (the operator's own `kriya generate` per repository)
+
+
+def _last_json_object(text: str) -> Optional[Dict[str, Any]]:
+    """The JSON result `kriya generate --json` prints last (indented); None when there is none."""
+    decoder = json.JSONDecoder()
+    for start in sorted((m.start() for m in re.finditer(r"(?m)^\{", text)), reverse=True):
+        try:
+            value, _end = decoder.raw_decode(text[start:])
+        except ValueError:
+            continue
+        if isinstance(value, dict):
+            return value
+    return None
+
+
+class CliRepositoryRunner:
+    """Each repository's part is exactly `kriya [--config C] generate --mr-mode M [--mr-set-digest D] --json [args] GOAL` run IN that repository:
+    the same composition (configuration, run context, launch preflight) an operator's own run has. Spawned through the fail-closed process
+    owner (kriya/tools/process.py)."""
+
+    def __init__(self, kriya_executable: str, *, configs: Optional[Mapping[str, Optional[str]]] = None,
+                 extra_args: Optional[Mapping[str, Sequence[str]]] = None) -> None:
+        self.kriya_executable = kriya_executable
+        self.configs = dict(configs or {})
+        self.extra_args = {root: tuple(args) for root, args in (extra_args or {}).items()}
+
+    async def run(self, root: str, goal: str, *, mr_mode: str, mr_set_digest: Optional[str] = None) -> Dict[str, Any]:
+        import asyncio
+
+        from kriya.tools.process import spawn_subprocess_exec_fail_closed
+        config = self.configs.get(root)
+        argv = [self.kriya_executable, *(("--config", config) if config else ()), "generate", "--mr-mode", mr_mode,
+                *(("--mr-set-digest", mr_set_digest) if mr_set_digest else ()), "--json", *self.extra_args.get(root, ()), goal]
+        process = await spawn_subprocess_exec_fail_closed(*argv, cwd=root, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+                                                          stderr=asyncio.subprocess.PIPE)
+        stdout, stderr = await process.communicate()
+        result = _last_json_object(stdout.decode("utf-8", "replace"))
+        if result is None:
+            return {"status": "runner_error", "reason_codes": ["MR_RUNNER_NO_RESULT"], "returncode": process.returncode,
+                    "error": stderr.decode("utf-8", "replace")[-2000:]}
+        return result
+
+
+def load_manifest(path: str) -> Manifest:
+    try:
+        with open(path, encoding="utf-8") as handle:
+            document = json.load(handle)
+    except (OSError, ValueError) as error:
+        raise _refuse(MR_MANIFEST_INVALID, f"{path}: {error}") from error
+    return parse_manifest(document)
+
+
+MR_BUILDER_UNAVAILABLE = "MR_BUILDER_UNAVAILABLE"
+
+
+class UnavailableBuilder:
+    """The contained Maven promotion builder is the remaining Step G item: until it exists, a promotion refuses (typed), it never fakes one."""
+
+    def build(self, *, root: str, base_commit: str, overlay: Mapping[str, str], publication: Publication, out_dir: str) -> Tuple[str, str]:
+        raise _refuse(MR_BUILDER_UNAVAILABLE, "the contained Maven promotion builder is not available yet (MR-2 step G)")
+
+
+def _real_coordinator(manifest_path: str, builder: Optional[ArtifactBuilder] = None) -> MRCoordinator:
+    import sys
+
+    manifest = load_manifest(manifest_path)
+    executable = os.path.join(os.path.dirname(sys.executable), "kriya")
+    runner = CliRepositoryRunner(executable, configs={spec.root: spec.config for spec in manifest.ordered},
+                                 extra_args={spec.root: spec.generate_args for spec in manifest.ordered})
+    return MRCoordinator(manifest, runner, builder or UnavailableBuilder())
+
+
+def run_prepare(manifest_path: str, builder: Optional[ArtifactBuilder] = None) -> Dict[str, Any]:
+    import asyncio
+
+    return asyncio.run(_real_coordinator(manifest_path, builder).prepare())
+
+
+def run_apply(manifest_path: str, set_digest: str) -> Dict[str, Any]:
+    import asyncio
+
+    try:
+        return asyncio.run(_real_coordinator(manifest_path).apply(set_digest))
+    except (mr_approval.MRApprovalRefused, mr_prepare.PreparedApplyRefused) as refusal:
+        raise _refuse(refusal.reason_code, refusal.detail) from refusal

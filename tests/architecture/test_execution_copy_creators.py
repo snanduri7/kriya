@@ -25,6 +25,9 @@ SITES: Dict[Tuple[str, str], str] = {
     ("kriya/workflow/deterministic_failure_diagnostic.py", "replay_deterministic_verification_against_baseline"): REPLAY_NO_METADATA,
     ("kriya/workflow/deterministic_failure_diagnostic.py", "_copy_baseline_workspace"): NOT_A_VALIDATOR_TREE,          # R6: fills the directory its two replay callers created (classified above/below)
     ("kriya/workflow/regression_attribution.py", "_replay_test_ids_against_workspace"): REPLAY_NO_METADATA,
+    # MR-2 step E: the promotion builder's OUTPUT directory (the built jar/pom land there before they are hashed into the store); the builder port
+    # owns any tree it builds in. Revisit when the contained Maven builder lands (MR-2 step G).
+    ("kriya/application/mr_coordinator.py", "_promote"): NOT_A_VALIDATOR_TREE,
     # ENFORCE-VERIFIER-REPLAY-TEST-DEFECT-NEVER-REPAIRED-001: the ephemeral O0 verification tree of an authorized verifier repair. The validator is built by
     # development_loop.verify_repaired_verifier_before_apply with the copy as its own original workspace (pinned in tests/test_verifier_repair_authorization_001.py).
     ("kriya/workflow/verifier_repair.py", "verify_against_pre_repair_owner"): REPLAY_NO_METADATA,

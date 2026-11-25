@@ -273,3 +273,8 @@ APPLIED+FAILED is RECOVERY_REQUIRED. An apply whose report was lost (journal APP
 `commit_service.interrupted_commit_outcome` for the run id the apply run recorded in the journal at authorization. Coordinator state lives in
 `<authority home>/mr/coordination/<mr id>.json`. Run ids are never passed to `execute` (EXECUTE-EXPLICIT-RUN-ID-DIVERGES-001).
 Tests: `tests/test_mr2_coordinator.py` (real controller per repository, deterministic builder; B's gate reads A's bytes from its binding).
+- Live path (step E): `kriya generate --mr-mode prepare|preflight|apply [--mr-set-digest D]` (refused with --launch-id/--resume/
+  --from-milestones; MR runs always go through `WorkflowController`, so a disabled controller is refused `MR_MODE_REQUIRES_ENFORCE`);
+  `kriya mr prepare MANIFEST` / `kriya mr apply MANIFEST --set-digest D` drive `CliRepositoryRunner` (one `kriya generate --json` child per
+  repository part, spawned through `kriya/tools/process.py`; manifest entries may declare `config` and `generate_args`). The contained Maven
+  promotion builder is NOT implemented yet: `UnavailableBuilder` refuses `MR_BUILDER_UNAVAILABLE` (MR-2 step G).

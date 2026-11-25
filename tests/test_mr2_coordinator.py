@@ -215,3 +215,37 @@ def test_an_apply_interrupted_before_its_commit_is_reconciled_unchanged_and_noth
     assert final["repositories"]["liba"]["state"] == "FAILED" and final["global_state"] == mc.FAILED
     assert not (a_root / A_FILE).exists() and not (b_root / B_FILE).exists()
     assert ("b", "apply") not in runner.calls, "a failed upstream stops the sequence"
+
+
+# ----------------------------------------------------------------------------------------------------------- the live path's seams
+
+
+def test_an_mr_run_through_the_cli_dispatcher_is_refused_off_the_enforce_path_and_never_reaches_the_direct_pipeline(tmp_path):
+    from _strict_doubles import strict_config, strict_engine
+
+    from kriya.cli import _dispatch_generation
+    cfg = strict_config()
+    assert cfg.workflow_controller.enabled is False
+    engine = strict_engine(cfg)
+    result = asyncio.run(_dispatch_generation(engine, cfg, goal=GOAL, workspace_path=str(tmp_path), mr_mode="prepare"))
+    assert result["status"] == "mr_refused" and result["reason_codes"] == ["MR_MODE_REQUIRES_ENFORCE"]
+    assert not engine.run_generation_workflow.called
+
+
+def test_the_real_runner_runs_exactly_the_operators_generate_in_the_repository_and_reads_its_json_result(tmp_path):
+    fake = tmp_path / "kriya"
+    fake.write_text("#!/usr/bin/env python3\nimport json, os, sys\nprint('log noise {not json')\n"
+                    "print(json.dumps({'status': 'ready_to_apply', 'argv': sys.argv[1:], 'cwd': os.getcwd()}, indent=2))\n")
+    fake.chmod(0o755)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    runner = mc.CliRepositoryRunner(str(fake), configs={str(repo): "/etc/kriya-a.yaml"}, extra_args={str(repo): ["--requirements", "/r.json"]})
+    result = asyncio.run(runner.run(str(repo), GOAL, mr_mode="apply", mr_set_digest="d" * 64))
+    assert result["status"] == "ready_to_apply" and os.path.realpath(result["cwd"]) == os.path.realpath(repo)
+    assert result["argv"] == ["--config", "/etc/kriya-a.yaml", "generate", "--mr-mode", "apply", "--mr-set-digest", "d" * 64, "--json",
+                              "--requirements", "/r.json", GOAL]
+    silent = tmp_path / "silent"
+    silent.write_text("#!/usr/bin/env python3\nimport sys\nsys.stderr.write('boom')\nsys.exit(3)\n")
+    silent.chmod(0o755)
+    failed = asyncio.run(mc.CliRepositoryRunner(str(silent)).run(str(repo), GOAL, mr_mode="prepare"))
+    assert failed["status"] == "runner_error" and failed["reason_codes"] == ["MR_RUNNER_NO_RESULT"] and "boom" in failed["error"]

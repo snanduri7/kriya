@@ -181,6 +181,15 @@ INVENTORY: Dict[Tuple[str, str], Site] = {
     ("kriya/tools/dependency_execution.py", "python_execute_offline"): Site(
         WORKLOAD, "python3 -m pip install --no-index", "yes", "the caller's workspace", "contained, workspace writable", "its own profile builders",
         "UNTRUSTED_EXECUTION", ("S2",), "NO PRODUCTION CALLER (pinned by test_dependency_execution_has_no_production_caller)"),
+    ("kriya/application/mr_coordinator.py", "CliRepositoryRunner.run"): Site(
+        INFRA, "Kriya's own CLI (`kriya [--config C] generate --mr-mode ... --json GOAL`, the venv's console script)", "no",
+        "the declared repository root of the operator's MR manifest",
+        HOST_ALL,
+        "MR-2 step E coordinator: one child per repository part; the child is an ordinary `kriya generate` run with every one of its own "
+        "authorities (config SEC-009, run lock, containment of its gates, the MR approval at apply)", "OPERATOR",
+        ("EXEMPT",),
+        "EXEMPT: Kriya re-entering itself with operator-declared arguments (no model or repository text in the argv beyond the operator's goal); "
+        "pinned by tests/test_mr2_coordinator.py::test_the_real_runner_runs_exactly_the_operators_generate_in_the_repository_and_reads_its_json_result"),
     ("kriya/mcp/lifecycle.py", "spawn_mcp_process"): Site(
         WORKLOAD, "the configured MCP server command (always THROUGH the prepared backend prefix; no host mode)", "yes",
         "the container's workdir (no workspace unless granted)",
