@@ -243,3 +243,10 @@ Two modes of the ordinary enforce run (`mr_mode`, `kriya/workflow/mr_prepare.py`
   refusals (`MR_APPROVAL_REASON_CODES`) never rewrite the journal.
 - Tests: `tests/test_mr2_prepared_apply.py` (real controller via `tests/_enforce_unit_harness.py`, which now records every model transport
   call and the Planner text each parse received).
+- Follow-up (own-bug fixes, same day): `authorize_member_apply` compares the member AS IT STANDS NOW (every field) with the approved member,
+  so a repository re-prepared on a moved base or changed upstream artifact is not covered by its unchanged subject digest; the record and
+  member also bind the ContractRegistry hash; prepare and apply refuse `MR_MODEL_BACKED_GATE_ENABLED` while `autonomy.run_verification_enabled`
+  (default True) or `autonomy.spec_compliance_enabled` is on (those gates ask a model; no verdict is carried); `mr_mode` outside
+  `migration_mode="enforce"` is `MR_MODE_REQUIRES_ENFORCE` before triage; the approval store uses `kriya.platform.private_store`.
+  Skills are not bound: they shape only Planner/Developer prompts, which an apply never sends (any skill-gap model check is refused by
+  `model_calls_forbidden`).

@@ -36,6 +36,8 @@ from kriya.config.mr_approval import (
     record_member_outcome,
 )
 from kriya.context.workspace_identity import workspace_identity
+from kriya.control.checkpoint import compute_registry_hash
+from kriya.control.persistence import load_contract_registry
 from kriya.policy.approval import (
     APPROVAL_GRANTED,
     ApprovalDecision,
@@ -66,11 +68,14 @@ PREPARED_SUBJECT_CHANGED = "PREPARED_SUBJECT_CHANGED"                        # t
 PREPARED_VERIFICATION_FAILED = "PREPARED_VERIFICATION_FAILED"                # the fresh terminal gates did not pass in the apply run
 PREPARE_REQUIRES_ISOLATED_CANDIDATE = "PREPARE_REQUIRES_ISOLATED_CANDIDATE"
 PREPARE_CANDIDATE_NOT_CAPTURED = "PREPARE_CANDIDATE_NOT_CAPTURED"            # some unit's work is not in the durable snapshot
+MR_MODEL_BACKED_GATE_ENABLED = "MR_MODEL_BACKED_GATE_ENABLED"                # a gate that asks a model is on: an apply could not run it model-free
+PREPARED_CONTRACT_REGISTRY_CHANGED = "PREPARED_CONTRACT_REGISTRY_CHANGED"
+MR_MODE_REQUIRES_ENFORCE = "MR_MODE_REQUIRES_ENFORCE"                        # prepare/apply exist only on the structured enforce path
 MR_MODE_INVALID = "MR_MODE_INVALID"
 PREPARED_REASON_CODES = frozenset({
     PREPARED_CANDIDATE_NOT_REPRODUCIBLE, PREPARED_RECORD_MISSING, PREPARED_RECORD_INVALID, PREPARED_WORKSPACE_CHANGED, PREPARED_BASE_CHANGED,
     PREPARED_PLAN_NOT_REPRODUCIBLE, PREPARED_AUTHORITY_CHANGED, PREPARED_UPSTREAM_ARTIFACT_CHANGED, PREPARED_SUBJECT_CHANGED,
-    PREPARED_VERIFICATION_FAILED, PREPARE_REQUIRES_ISOLATED_CANDIDATE, PREPARE_CANDIDATE_NOT_CAPTURED, MR_MODE_INVALID,
+    PREPARED_VERIFICATION_FAILED, MR_MODEL_BACKED_GATE_ENABLED, PREPARED_CONTRACT_REGISTRY_CHANGED, MR_MODE_REQUIRES_ENFORCE, PREPARE_REQUIRES_ISOLATED_CANDIDATE, PREPARE_CANDIDATE_NOT_CAPTURED, MR_MODE_INVALID,
 })
 
 # A resume branch that refused reuse -> the apply refusal it means.
@@ -110,6 +115,33 @@ def goal_digest(goal: str) -> str:
     return hashlib.sha256(goal.encode("utf-8")).hexdigest()
 
 
+def contract_registry_identity(workspace_path: str) -> str:
+    """The PRD-029 ContractRegistry the commit transition is built on (an unreadable registry raises: never read as empty)."""
+    return compute_registry_hash(load_contract_registry(workspace_path).to_dict())
+
+
+def model_backed_gates(autonomy: Any) -> Tuple[str, ...]:
+    """The enabled gates that ask a model for their verdict: run verification (its judge and grader) and the spec-compliance requirement
+    judge, each enabled by its own autonomy flag (the flags the gates themselves read: gate_orchestrator / terminal_gate_service). An apply is
+    model-free and no verdict is carried, so neither a prepare nor an apply runs with one on (MR_MODEL_BACKED_GATE_ENABLED). An absent autonomy
+    section counts as enabled for run verification (its default is True): fail closed."""
+    if autonomy is None:
+        return ("autonomy.run_verification_enabled",)
+    gates = []
+    if getattr(autonomy, "run_verification_enabled", False) is not False:
+        gates.append("autonomy.run_verification_enabled")
+    if getattr(autonomy, "spec_compliance_enabled", False) is not False:
+        gates.append("autonomy.spec_compliance_enabled")
+    return tuple(gates)
+
+
+def refuse_model_backed_gates(autonomy: Any) -> None:
+    gates = model_backed_gates(autonomy)
+    if gates:
+        raise PreparedApplyRefused(MR_MODEL_BACKED_GATE_ENABLED,
+                                   f"a multi-repository change is prepared and applied only without model-judged gates; enabled: {list(gates)}")
+
+
 def upstream_artifact_identity(workspace_path: str) -> Optional[str]:
     """The identity of the protected upstream artifacts this repository's verification consumes (MR-2 step D), None when it consumes none.
     An invalid binding raises (ProtectedArtifactError): it is never read as 'none'."""
@@ -131,6 +163,7 @@ def build_prepared_record(
         "requirement_contract_digest": requirement_contract_digest, "acceptance_approval_digest": acceptance_approval_digest,
         "verification_contract_digest": verification_contract_digest,
         "upstream_artifacts": upstream_artifact_identity(workspace_path),
+        "contract_registry": contract_registry_identity(workspace_path),
         "accepted_units": dict(sorted(accepted_units.items())), "unit_reviews": dict(sorted(unit_reviews.items())), "subject_digest": subject_digest,
         "verification": {"terminal_gates": "COMMIT_ELIGIBLE", "run_id": run_id},   # audit only: an apply runs every gate again
     }
@@ -157,7 +190,8 @@ def load_valid_prepared(workspace_path: str, load: Any) -> Dict[str, Any]:
     if record is None:
         raise PreparedApplyRefused(PREPARED_RECORD_MISSING, "this repository has no prepared candidate")
     required = ("schema", "state", "root", "workspace_id", "planning_artifact", "plan_hash", "effective_plan_hash", "subject_digest",
-                "accepted_units", "goal_digest", "base_commit", "tree_hash", "upstream_artifacts", "verification_contract_digest")
+                "accepted_units", "goal_digest", "base_commit", "tree_hash", "upstream_artifacts", "verification_contract_digest",
+                "contract_registry")
     artifact = record.get("planning_artifact") if isinstance(record, Mapping) else None
     if (not isinstance(record, Mapping) or any(key not in record for key in required) or record["schema"] != PREPARED_SCHEMA
             or record["state"] != READY_TO_APPLY or not isinstance(artifact, Mapping) or not isinstance(artifact.get("plan_text"), str)
@@ -168,8 +202,11 @@ def load_valid_prepared(workspace_path: str, load: Any) -> Dict[str, Any]:
 
 def prepared_member(workspace_path: str, load: Any) -> Dict[str, Any]:
     """This repository's member of a global approval set, from its prepared record (the coordinator and ``kriya mr approve`` build sets from it)."""
-    record = load_valid_prepared(workspace_path, load)
-    return {"root": record["root"], "workspace_id": record["workspace_id"], "base_commit": record["base_commit"],
+    return member_of_record(load_valid_prepared(workspace_path, load))
+
+
+def member_of_record(record: Mapping[str, Any]) -> Dict[str, Any]:
+    return {"contract_registry": record["contract_registry"], "root": record["root"], "workspace_id": record["workspace_id"], "base_commit": record["base_commit"],
             "tree_hash": record["tree_hash"], "plan_hash": record["plan_hash"], "effective_plan_hash": record["effective_plan_hash"],
             "subject_digest": record["subject_digest"], "prepared_digest": prepared_digest(record),
             "upstream_artifacts": record["upstream_artifacts"]}
@@ -191,6 +228,12 @@ def check_apply_preconditions(
         raise PreparedApplyRefused(PREPARED_UPSTREAM_ARTIFACT_CHANGED, f"the upstream artifact binding is invalid: {error}") from error
     if record["upstream_artifacts"] != current_upstream:
         raise PreparedApplyRefused(PREPARED_UPSTREAM_ARTIFACT_CHANGED, "the protected upstream artifacts are not the prepared ones")
+    try:
+        current_registry = contract_registry_identity(workspace_path)
+    except Exception as error:
+        raise PreparedApplyRefused(PREPARED_CONTRACT_REGISTRY_CHANGED, f"the contract registry cannot be read: {error}") from error
+    if record["contract_registry"] != current_registry:
+        raise PreparedApplyRefused(PREPARED_CONTRACT_REGISTRY_CHANGED, "the contract registry is not the prepared one")
 
 
 def check_admitted_plan(record: Mapping[str, Any], *, plan_hash: str, effective_plan_hash: str, repair_attempts: int) -> None:
@@ -230,7 +273,7 @@ def apply_terminal_approval(record: Mapping[str, Any], *, set_digest: str, works
     if subject_digest != record["subject_digest"]:
         raise PreparedApplyRefused(PREPARED_SUBJECT_CHANGED, "the re-verified candidate is not the prepared subject")
     try:
-        authorize_member_apply(set_digest, root=os.path.realpath(workspace_path), subject_digest=subject_digest)
+        authorize_member_apply(set_digest, member=member_of_record(record))
     except MRApprovalRefused as refusal:
         raise PreparedApplyRefused(refusal.reason_code, refusal.detail) from refusal
     return MutationApproval(subject_digest=subject_digest, root=os.path.realpath(workspace_path), run_id=run_id, required=True,

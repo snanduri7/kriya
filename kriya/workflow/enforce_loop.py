@@ -695,6 +695,8 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
         # before anything else happens; a prepare is an ordinary run that stops READY_TO_APPLY before the canonical mutation.
         mr_mode = mr_prepare.mr_mode_of(legacy_kwargs)
         mr_prepared: Optional[Dict[str, Any]] = None
+        if mr_mode is not None:
+            mr_prepare.refuse_model_backed_gates(autonomy)
         if mr_mode == mr_prepare.MR_MODE_APPLY:
             mr_prepared = mr_prepare.load_valid_prepared(workspace_path, deps.load_prepared_candidate)
             mr_prepare.check_apply_preconditions(

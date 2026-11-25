@@ -32,6 +32,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from kriya.config.environment import authority_home
 from kriya.platform.filesystem_semantics import PathRelation, path_relation
+from kriya.platform.private_store import ensure_private_directory, ensure_private_file
 
 APPROVAL_SCHEMA = "kriya.mr.global_approval/1"
 SET_SCHEMA = "kriya.mr.approval_set/1"
@@ -40,7 +41,7 @@ PROVENANCE_INTERACTIVE_CLI = "kriya_mr_approve_interactive"
 
 # The fields of one member; every one is bound by the set digest.
 MEMBER_FIELDS = ("root", "workspace_id", "base_commit", "tree_hash", "plan_hash", "effective_plan_hash", "subject_digest",
-                 "prepared_digest", "upstream_artifacts")
+                 "prepared_digest", "upstream_artifacts", "contract_registry")
 
 MR_APPROVAL_MISSING = "MR_APPROVAL_MISSING"                   # no approval for this set digest in the store
 MR_APPROVAL_INVALID = "MR_APPROVAL_INVALID"                   # not an approval, integrity or set digest does not verify, wrong provenance
@@ -96,7 +97,7 @@ def _journal_path(set_digest: str) -> str:
 
 
 def _write_private(path: str, payload: Dict[str, Any]) -> None:
-    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    ensure_private_directory(os.path.dirname(path))     # the declared private-store owner: this user's own 0700 directory, never a symlink
     tmp = f"{path}.{secrets.token_hex(4)}.tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
@@ -108,11 +109,13 @@ def _write_private(path: str, payload: Dict[str, Any]) -> None:
 
 def _read(path: str) -> Optional[Any]:
     try:
+        if not ensure_private_file(path):      # raises for a symlink, a non-regular file or another owner's file
+            return None
         with open(path, encoding="utf-8") as handle:
             return json.load(handle)
     except FileNotFoundError:
         return None
-    except (OSError, ValueError):
+    except (OSError, ValueError, RuntimeError):     # RuntimeError: PrivateStoreUnsafeError - an unsafe file is never read as an approval
         return "unreadable"
 
 
@@ -220,10 +223,13 @@ def begin_set_application(set_digest: str, current_members: Sequence[Mapping[str
     return journal
 
 
-def authorize_member_apply(set_digest: str, *, root: str, subject_digest: str) -> Dict[str, Any]:
+def authorize_member_apply(set_digest: str, *, member: Mapping[str, Any]) -> Dict[str, Any]:
     """Immediately before the canonical commit of ONE member: the human approval verifies, the complete set was validated (the journal),
-    this exact subject is the member's approved subject, every earlier member is APPLIED and this one is PENDING. Marks it APPLYING
-    durably (an interrupted apply is then in doubt, never silently retried) and returns the approval."""
+    the member AS IT STANDS NOW (every field: base, plans, subject, prepared record, upstream artifacts, contract registry) is exactly the
+    approved member - a re-prepared or drifted member is never covered by its old subject - every earlier member is APPLIED and this one
+    is PENDING. Marks it APPLYING durably (an interrupted apply is then in doubt, never silently retried) and returns the approval."""
+    current = canonical_member(member)
+    root, subject_digest = current["root"], current["subject_digest"]
     approval = load_set_approval(set_digest)
     journal = _load_journal(set_digest)
     if journal is None:
@@ -237,6 +243,9 @@ def authorize_member_apply(set_digest: str, *, root: str, subject_digest: str) -
     position = next((i for i, member in enumerate(approved) if member["root"] == root), None)
     if position is None or approved[position]["subject_digest"] != subject_digest:
         raise MRApprovalRefused(MR_APPROVAL_NOT_A_MEMBER, f"{root} with subject {subject_digest[:12]} is not an approved member")
+    if current != approved[position]:
+        changed = sorted(field for field in MEMBER_FIELDS if current[field] != approved[position][field])
+        raise MRApprovalRefused(MR_APPROVAL_SET_MISMATCH, f"{root} changed since approval: {', '.join(changed)}")
     if any(entry["state"] != APPLIED for entry in entries[:position]):
         raise MRApprovalRefused(MR_APPLY_OUT_OF_ORDER, "an earlier repository of the approved order is not applied")
     if entries[position]["state"] != PENDING:

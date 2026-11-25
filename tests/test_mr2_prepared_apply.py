@@ -244,3 +244,62 @@ def test_only_the_interactive_approve_command_reaches_the_approval_writer():
     # the writer is called only by the APPLICATION approve service, and that service's grant only by `kriya mr approve`
     assert _referencing("grant_set_approval", defined_in="config/mr_approval.py") == ["application/mr_approval_service.py"]
     assert _referencing("approve_confirmed_set", defined_in="application/mr_approval_service.py") == ["cli.py"]
+
+
+# ----------------------------------------------------------------------------------------------------------- follow-up controls (own-bug fixes)
+
+
+def test_a_member_re_prepared_after_validation_is_not_covered_by_its_unchanged_subject(tmp_path):
+    """The same bytes on a moved base keep the same subject digest (it binds only the changed files and their bases); the approval binds the
+    whole member, so the re-prepared repository is NOT what was approved."""
+    prepared = _prepare(tmp_path / "a")
+    approved_member = _member(prepared)
+    digest = _approve_and_begin(prepared)
+    (prepared.workspace / "README.md").write_text("moved after approval\n")
+    subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "drift"], cwd=prepared.workspace, check=True)
+    re_prepared = run_enforce(tmp_path / "a", plan=_plan(), goal=GOAL, mode="guardrails", units={"s1": (A, SOURCES[A]), "s2": (B, SOURCES[B])},
+                              existing_workspace=prepared.workspace, execute_kwargs={"mr_mode": "prepare"})
+    assert _legacy(re_prepared)["status"] == "ready_to_apply", _legacy(re_prepared).get("reason_codes")
+    now = _member(re_prepared)
+    assert now["subject_digest"] == approved_member["subject_digest"] and now["base_commit"] != approved_member["base_commit"]
+    _assert_refused_nothing_applied(_apply(tmp_path / "a", re_prepared, digest), mr_approval.MR_APPROVAL_SET_MISMATCH)
+
+
+def test_a_model_judged_gate_refuses_prepare_before_anything_runs(tmp_path):
+    (tmp_path / "a").mkdir()
+    run = run_enforce(tmp_path / "a", plan=_plan(), goal=GOAL, mode="guardrails", units={"s1": (A, SOURCES[A]), "s2": (B, SOURCES[B])},
+                      run_verification=True, execute_kwargs={"mr_mode": "prepare"})
+    legacy = _legacy(run)
+    assert legacy["status"] == "mr_refused" and legacy["reason_codes"] == [mr_prepare.MR_MODEL_BACKED_GATE_ENABLED], legacy.get("error")
+    assert run.developer_calls == [] and _tracked_changes(run.workspace) == []
+
+
+def test_mr_mode_outside_the_enforce_path_is_refused_before_anything_runs(tmp_path):
+    import asyncio
+
+    from _strict_doubles import strict_config, strict_engine
+
+    from kriya.workflow.workflow_controller import WorkflowController
+    engine = strict_engine(strict_config())
+    result = asyncio.run(WorkflowController(engine).execute("Write a", str(tmp_path), migration_mode="legacy", mr_mode="prepare"))
+    assert result.legacy_result["status"] == "mr_refused"
+    assert result.legacy_result["reason_codes"] == [mr_prepare.MR_MODE_REQUIRES_ENFORCE]
+    assert not engine.engineering_triage.classify.called, "refused before triage"
+
+
+def test_the_approve_service_records_nothing_without_the_exact_typed_confirmation_and_the_cli_is_interactive_only(tmp_path):
+    from click.testing import CliRunner
+
+    from kriya.application.mr_approval_service import SetNotApprovable, approval_request, approve_confirmed_set
+    from kriya.cli import main
+    prepared = _prepare(tmp_path / "a")
+    request = approval_request([str(prepared.workspace)])
+    assert "+def a():" in request.diffs[0][1], "the person sees the prepared change"
+    store = Path(mr_approval.store_directory())
+    with pytest.raises(SetNotApprovable):
+        approve_confirmed_set(request, request.set_digest[:11])
+    assert not (store / f"{request.set_digest}.json").exists(), "a wrong confirmation records nothing"
+    assert approve_confirmed_set(request, request.set_digest[:12]) == request.set_digest
+    assert mr_approval.load_set_approval(request.set_digest)["set_digest"] == request.set_digest
+    result = CliRunner().invoke(main, ["mr", "approve", str(prepared.workspace)])
+    assert result.exit_code == 2 and "interactive only" in result.output, result.output

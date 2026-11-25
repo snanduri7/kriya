@@ -199,7 +199,12 @@ from kriya.workflow.migration import (
     resolve_migration_resolution,
 )
 from kriya.workflow.mr_prepare import FAILED as MR_FAILED
-from kriya.workflow.mr_prepare import MR_MODE_APPLY, PreparedApplyRefused, record_apply_outcome
+from kriya.workflow.mr_prepare import (
+    MR_MODE_APPLY,
+    MR_MODE_REQUIRES_ENFORCE,
+    PreparedApplyRefused,
+    record_apply_outcome,
+)
 from kriya.workflow.obligations import (
     ObligationAuthority,
     ObligationKind,
@@ -1278,6 +1283,11 @@ class WorkflowController:
             raise WorkflowControllerConfigurationError(
                 f"migration_mode must be one of {_VALID_MIGRATION_MODES!r}, got {migration_mode!r}."
             )
+        if legacy_kwargs.get("mr_mode") is not None and migration_mode != "enforce":
+            # MR-2 step C: prepare/apply exist only on the structured enforce path; any other path would ignore the mode (and might commit).
+            return WorkflowResult(run_id=run_id or new_run_id(), control_state=None, route=None, legacy_result={
+                "status": "mr_refused", "quality_gates_passed": False, "files": [], "reason_codes": [MR_MODE_REQUIRES_ENFORCE],
+                "error": f"mr_mode {legacy_kwargs.get('mr_mode')!r} requires migration_mode='enforce', got {migration_mode!r}", "run_id": run_id})
 
         active_run = current_run_context()
         run_id = (
