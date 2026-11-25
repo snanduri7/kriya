@@ -387,6 +387,7 @@ class DeveloperFileRequest(NamedTuple):
     answer: str
     prefer_anchored_edit: bool
     apply_fix_analysis: bool
+    unfitted_prompt: str = ""    # SO4-REPAIR-FIT-001: the request before fitting, whose optional sections a repair turn re-fits
 
 
 EDIT_REPAIR_HEADER = "=== EDIT REPAIR: YOUR ANSWER ABOVE WAS REFUSED BEFORE ANYTHING WAS WRITTEN ==="
@@ -1464,7 +1465,7 @@ class DeveloperAgent(BaseAgent):
 
     async def repair_file_edit(self, filepath: str, feedback: str, request_fit: Any = None) -> Optional[Dict[str, Any]]:
         """AGENTIC-CORE SO-4: one same-session repair turn for a per-file anchored-edit answer this invocation got. The
-        SAME system prompt and the SAME fitted user prompt (a stable prefix), then the model's own answer and the typed
+        SAME system prompt and the same user prompt (re-fitted from its unfitted text, SO4-REPAIR-FIT-001), then the model's own answer and the typed
         refusal with the exact current source (``feedback``), sent with the answer's own completion options (the same
         binding) and fitted into its capacity like every Developer request (so the anchor authority reads back exactly
         what was dispatched). The answer is parsed by the same parser. None - nothing was asked - when this invocation
@@ -1472,7 +1473,12 @@ class DeveloperAgent(BaseAgent):
         record = (getattr(self, "file_requests", None) or {}).get(filepath)
         if record is None or not record.prefer_anchored_edit:
             return None
-        prompt = (f"{record.prompt}\n\n{EDIT_REPAIR_HEADER}\n=== Your previous answer for {filepath} ===\n{record.answer}\n"
+        # SO4-REPAIR-FIT-001 (B1 preflight, 2026-11-25, MEASURED): built on the FITTED prompt, the request's optional sections
+        # (graph context) no longer matched their recorded text, so the fitter kept them as mandatory and the turn - with the
+        # whole current file and the previous answer added - went over the request capacity (58819 > 48864 tokens) with no
+        # room left to trim. Built on the request before fitting, the same fitter trims those sections to make room.
+        base = record.unfitted_prompt if (record.unfitted_prompt and request_fit is not None) else record.prompt
+        prompt = (f"{base}\n\n{EDIT_REPAIR_HEADER}\n=== Your previous answer for {filepath} ===\n{record.answer}\n"
                   f"=== End of your previous answer ===\n{feedback}")
         try:
             if request_fit is not None:
@@ -2178,6 +2184,7 @@ class DeveloperAgent(BaseAgent):
                 f"{semantic_regeneration.prompt_block if semantic_regeneration is not None else ''}"
             )
             file_prompt = prompt_head + sibling_section + prompt_tail
+            unfitted_file_prompt = file_prompt
             if request_fit is not None:
                 file_prompt = self._fit_request(
                     request_fit, file_sys_prompt, file_prompt, filepath, model_override,
@@ -2282,7 +2289,7 @@ class DeveloperAgent(BaseAgent):
                     if isinstance(content, str):
                         self.__dict__.setdefault("file_requests", {})[filepath] = DeveloperFileRequest(
                             file_sys_prompt, file_prompt, dict(completion_options), content, prefer_anchored_edit,
-                            apply_fix_analysis)
+                            apply_fix_analysis, unfitted_file_prompt)
                     break
                 violation = semantic_regeneration.response_violation(file_entry)
                 if violation is None:

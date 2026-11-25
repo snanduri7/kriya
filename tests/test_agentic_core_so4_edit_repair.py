@@ -265,3 +265,39 @@ def test_a_stale_edit_capability_is_never_repaired_against(tmp_path):
     [repair] = [e for e in state.run_events if e.kind == "developer.edit_repair"]
     assert repair.details["outcome"] == "capability_stale" and repair.details["turns_used"] == 0
     assert developer.feedback == [] and result == [first]
+
+
+def test_a_repair_turn_is_fitted_from_the_request_before_fitting_and_stays_within_capacity():
+    """SO4-REPAIR-FIT-001 (B1 preflight 2026-11-25, MEASURED): the merged unit's repair turn for
+    Maven2RepositoryLayoutFactory went over the request capacity (58819 > 48864 tokens, within_capacity false, "optional
+    section(s) ['graph_context'] not found exactly once") because it was built on the already-fitted prompt. Built on the
+    request before fitting, the same fitter trims the graph context to make room for the whole current file."""
+    import asyncio
+
+    from _strict_doubles import strict_config
+    from test_e13_agents_characterization import _developer
+
+    from kriya.agents.agent import DeveloperFileRequest
+    from kriya.workflow.context_budget import DeveloperRequestFit, OptionalSection
+
+    graph = "=== Graph context ===\n" + "".join(f"class Neighbour{i} {{ void m{i}() {{}} }}\n" for i in range(3000))
+    section = OptionalSection("graph_context", graph, lambda budget: graph[: max(budget, 0) * 4])
+    request_fit = DeveloperRequestFit(strict_config(llm={"context_window": 16384, "max_tokens": 2048}), None, [section])
+    system, unfitted = "You are the Kriya Developer Agent. MODE: REPAIR.", f"TASK\n{graph}\nTARGET {TARGET}\n"
+    first, _details = request_fit.fit(system, unfitted)
+    assert graph not in first                                                   # as measured: the first request's graph was trimmed
+    agent, _llm, recorder = _developer([A3_REAL_ANCHOR])
+    agent.file_requests = {TARGET: DeveloperFileRequest(system, first, {}, A3_REAL_ANCHOR, True, False, unfitted)}
+    asyncio.run(agent.repair_file_edit(TARGET, generation_service._edit_repair_feedback(
+        TARGET, type("R", (), {"message": "ANCHOR_OUTSIDE_AUTHORITATIVE_CONTEXT", "current": CURRENT})()), request_fit))
+    [call] = recorder.calls
+    capacity = request_fit.capacity()
+    assert capacity.count(system + call["prompt"]) <= capacity.tokens          # within the canonical capacity
+    assert CURRENT in call["prompt"] and EDIT_REPAIR_HEADER in call["prompt"]  # the repair material is mandatory, kept whole
+    assert graph not in call["prompt"]                                          # the optional graph context made the room
+    # negative control: the same turn built on the fitted prompt (the pre-fix record) cannot be fitted
+    agent2, _llm2, recorder2 = _developer([A3_REAL_ANCHOR])
+    agent2.file_requests = {TARGET: DeveloperFileRequest(system, first, {}, A3_REAL_ANCHOR, True, False)}
+    asyncio.run(agent2.repair_file_edit(TARGET, generation_service._edit_repair_feedback(
+        TARGET, type("R", (), {"message": "ANCHOR_OUTSIDE_AUTHORITATIVE_CONTEXT", "current": CURRENT})()), request_fit))
+    assert all(capacity.count(system + c["prompt"]) > capacity.tokens for c in recorder2.calls)
