@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import functools
 import json
+import logging
 import os
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -1479,7 +1480,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
         unit_selection = select_execution_units(
             plan, deps.topological_subtask_order(plan), workspace_path=workspace_path,
             human_in_the_loop=selection_hitl,
-            context_window_tokens=int(getattr(getattr(kernel_config, "llm", None), "context_window", None) or 0),
+            developer_prompt_tokens=_developer_prompt_room(kernel_config),
             resumed_unit_ids=tuple((getattr(prior_control_state, "subtask_states", None) or {}).keys()),
         )
         if unit_selection.coalesced:   # a kept plan is logged only: the run's records stay those of the plan as planned
@@ -5672,6 +5673,24 @@ def record_committed_effects(control_state: Any, unit_id: str, result: Mapping[s
 # kriya/workflow/workflow_controller.py - the enforce run's per-subtask verification verdict and its commit's
 # ContractRegistry transition builder (EnforceDeps binds the controller's forwarders, which reach these through the
 # controller's call-time accessor _enforce_loop(); a test patch of the controller name keeps intercepting).
+
+def _developer_prompt_room(kernel_config: Any) -> int:
+    """EXECUTION-UNIT-SELECTION-001 (replay10, 2026-11-25): the prompt room of one Developer request, from the ONE source
+    every Developer request is fitted against (context_budget.request_capacity: the requested window - num_ctx or the
+    declared context_window - bounded by the admission ceiling, minus the output reserve). Reading llm.context_window
+    alone took its default (32768) on a configuration that sets the window through num_ctx/context_policy (B1: 65536).
+    Unknown (no configuration, or the capacity cannot be computed) is 0: the units are kept."""
+    if kernel_config is None or getattr(kernel_config, "llm", None) is None:
+        return 0
+    from kriya.workflow.context_budget import request_capacity
+
+    try:
+        return max(int(request_capacity(kernel_config).tokens), 0)
+    except Exception as error:  # an unknown room keeps the Planner's units; never blocks the run
+        logging.getLogger(__name__).warning(
+            "Execution units: the Developer prompt room is unknown (%s); the planned units are kept", error)
+        return 0
+
 
 def _evaluate_subtask_verification(
     subtask: Subtask, call_result: Dict[str, Any],

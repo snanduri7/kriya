@@ -46,7 +46,7 @@ from kriya.workflow.plan_schema import (
 MAX_COALESCED_FILES = 8
 # bytes of existing planned source per context-window token: half the window at ~4 bytes per token, so the merged unit's
 # sources leave the other half to the instructions, the design, the retrieved context and the answer.
-_SOURCE_BYTES_PER_WINDOW_TOKEN = 2
+_SOURCE_BYTES_PER_PROMPT_TOKEN = 2
 
 COALESCED = "COALESCED"
 SINGLE_UNIT = "SINGLE_UNIT"
@@ -153,9 +153,11 @@ def _ordered_union(lists: Sequence[Sequence[str]]) -> List[str]:
 
 
 def select_execution_units(plan: EngineeringPlan, order: Sequence[str], *, workspace_path: str,
-                           human_in_the_loop: bool, context_window_tokens: int,
+                           human_in_the_loop: bool, developer_prompt_tokens: int,
                            resumed_unit_ids: Sequence[str] = ()) -> UnitSelection:
-    """``order``: the plan's validated topological order (the controller's own topological_subtask_order).
+    """``developer_prompt_tokens``: the prompt room of one Developer request (context_budget.request_capacity - the same
+    window, admission ceiling and output reserve every Developer request is fitted against; 0 = unknown, keeps the units).
+    ``order``: the plan's validated topological order (the controller's own topological_subtask_order).
     ``resumed_unit_ids``: the unit ids a resumed ControlState recorded states for - a resume that executed these units
     separately keeps them separate (a recorded state of a merged-away unit is never transferred to the merged unit)."""
     by_id = {unit.id: unit for unit in plan.subtasks}
@@ -174,7 +176,7 @@ def select_execution_units(plan: EngineeringPlan, order: Sequence[str], *, works
         return UnitSelection(plan, CONFLICTING_FILE_ACTIONS, ids, conflict)
     existing_bytes = sum(os.path.getsize(os.path.join(workspace_path, planned.path)) for planned in files
                          if os.path.isfile(os.path.join(workspace_path, planned.path)))
-    budget = max(context_window_tokens, 0) * _SOURCE_BYTES_PER_WINDOW_TOKEN
+    budget = max(developer_prompt_tokens, 0) * _SOURCE_BYTES_PER_PROMPT_TOKEN
     if len(files) > MAX_COALESCED_FILES or existing_bytes > budget:
         return UnitSelection(plan, EXCEEDS_DEVELOPER_CONTEXT, ids,
                              f"{len(files)} planned files, {existing_bytes} existing source bytes (budget {budget})")

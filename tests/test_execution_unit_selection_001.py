@@ -57,7 +57,7 @@ def _run9_plan(**overrides):
 
 
 def _select(plan, tmp_path, **kwargs):
-    options = {"workspace_path": str(tmp_path), "human_in_the_loop": False, "context_window_tokens": 65536, **kwargs}
+    options = {"workspace_path": str(tmp_path), "human_in_the_loop": False, "developer_prompt_tokens": 48864, **kwargs}
     return eu.select_execution_units(plan, [unit.id for unit in plan.subtasks], **options)
 
 
@@ -97,8 +97,8 @@ def test_a_real_boundary_keeps_the_planners_units(tmp_path, plan_kwargs, select_
 def test_existing_sources_beyond_the_developer_window_keep_the_units(tmp_path):
     (tmp_path / "util").mkdir()
     (tmp_path / U).write_text("x" * 5000)
-    assert _select(_run9_plan(), tmp_path, context_window_tokens=2000).reason == eu.EXCEEDS_DEVELOPER_CONTEXT
-    assert _select(_run9_plan(), tmp_path, context_window_tokens=4000).reason == eu.COALESCED
+    assert _select(_run9_plan(), tmp_path, developer_prompt_tokens=2000).reason == eu.EXCEEDS_DEVELOPER_CONTEXT
+    assert _select(_run9_plan(), tmp_path, developer_prompt_tokens=4000).reason == eu.COALESCED
 
 
 @pytest.mark.usefixtures("requirements_closed", "complete_change_approved")
@@ -135,3 +135,29 @@ def test_a_plan_whose_invariant_confines_the_change_to_a_module_its_own_files_le
                       "All changes must be contained within the util and impl modules."):
         assert PLAN_INVARIANT_SCOPE_CONTRADICTION not in asyncio.run(
             validate_plan(plan(unrelated), workspace_path=str(tmp_path))).reason_codes, unrelated
+
+
+# replay10 (2026-11-25, MEASURED): the controller kept Run 9's three units as EXCEEDS_DEVELOPER_CONTEXT - "71022 existing source
+# bytes (budget 65536)" - because it read llm.context_window, whose default (32768) applies when the window is set the way B1
+# sets it (num_ctx 65536 + context_policy.max_context_tokens 65536). The room now comes from request_capacity, the one source
+# every Developer request is fitted against.
+B1_LLM = {"model": "qwen3-coder:30b-kriya-60a16193a400", "base_url": "http://localhost:11434/v1", "api_key": "local-key",
+          "inference_runtime": "ollama_native", "max_tokens": 16384,
+          "extra_body": {"options": {"num_ctx": 65536, "top_p": 0.8, "top_k": 20}},
+          "context_policy": {"max_context_tokens": 65536}}
+RUN9_EXISTING_SOURCE_BYTES = 71022
+
+
+def test_the_developer_room_is_the_window_every_developer_request_is_fitted_against():
+    from _strict_doubles import strict_config
+
+    from kriya.workflow.context_budget import request_capacity
+    from kriya.workflow.enforce_loop import _developer_prompt_room
+
+    b1 = strict_config(llm=B1_LLM)
+    room = _developer_prompt_room(b1)
+    assert room == request_capacity(b1).tokens and room * 2 >= RUN9_EXISTING_SOURCE_BYTES      # Run 9's five files: coalesced
+    # negative control: the same binding WITHOUT the num_ctx / admission-ceiling window falls back to the declared default
+    plain = strict_config(llm={key: value for key, value in B1_LLM.items() if key not in ("extra_body", "context_policy")})
+    assert _developer_prompt_room(plain) * 2 < RUN9_EXISTING_SOURCE_BYTES
+    assert _developer_prompt_room(None) == 0
