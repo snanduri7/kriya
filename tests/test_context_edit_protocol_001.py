@@ -32,6 +32,7 @@ from _edit_protocol_harness import (
     UNLOCALIZED_GOAL,
     run_edit_protocol,
 )
+from _protocol_responses import sentinel
 from test_prd020_milestone_requirements import _probe
 
 from kriya.workflow import context_budget as budget
@@ -243,10 +244,13 @@ def test_full_file_is_never_offered_or_accepted_without_authority(tmp_path, monk
 # --- 7. genuine full-file authority still permits the whole file --------------------
 def test_genuine_full_file_authority_still_offers_and_accepts_the_whole_file(tmp_path, monkeypatch):
     rewritten = SMALL_SOURCE.replace(NAMED_LINE, NAMED_LINE_FIX)
-    # First attempt, no failure: the full-file request asks for raw content.
-    run = _run(tmp_path, monkeypatch, [rewritten], source=SMALL_SOURCE)
+    # First attempt, no failure, both operations authorized: since EDIT-FIRST-ALTERNATIVES-001 the request offers the anchored
+    # edit first and the whole file as its alternative (it offered the whole file only); the whole-file answer is accepted.
+    run = _run(tmp_path, monkeypatch, [sentinel(TARGET, analysis="the named line is wrong.", content=rewritten)],
+               source=SMALL_SOURCE)
     [cap] = _capabilities(run)
-    assert "MODE: REPAIR_WITH_FULL_FILE" in run.developer[0][0]
+    assert "ALTERNATIVE 1 of 3 - change only the lines that are wrong:" in run.developer[0][0]
+    assert "OR ALTERNATIVE 2 of 3 - replace the whole file:" in run.developer[0][0]
     assert set(cap["targets"][0]["operations"]) == {ANCHORED_EDIT, FULL_FILE_REPLACEMENT}
     assert cap["targets"][0]["full_file"] is True
     assert run.result["quality_gates_passed"] is True
@@ -260,7 +264,8 @@ def test_a_target_that_fits_whole_keeps_its_whole_file_authority_in_a_small_wind
     so it lost the whole-file rendering (and authority) it had before. The
     reserve is held back only when a target is not shown whole."""
     rewritten = SMALL_SOURCE.replace(NAMED_LINE, NAMED_LINE_FIX)
-    run = _run(tmp_path, monkeypatch, [rewritten], source=SMALL_SOURCE, window=window)
+    run = _run(tmp_path, monkeypatch, [sentinel(TARGET, analysis="the named line is wrong.", content=rewritten)],
+               source=SMALL_SOURCE, window=window)
     [cap] = _capabilities(run)
     assert cap["targets"][0]["full_file"] is True
     assert [s["unit"] for s in cap["targets"][0]["spans"]] == ["shown_full"]

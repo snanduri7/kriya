@@ -1778,6 +1778,14 @@ class DeveloperAgent(BaseAgent):
                     requested_operation_value = "repair_with_patch"
                 elif "anchored_edit" not in file_operations and requested_operation_value == "repair_with_patch":
                     requested_operation_value = "repair_with_full_file"
+                elif (requested_operation_value == "repair_with_full_file" and "anchored_edit" in file_operations
+                      and not apply_fix_analysis and semantic_regeneration is None):
+                    # EDIT-FIRST-ALTERNATIVES-001 (B1 replay10, MEASURED): a plain modification of an existing file - no
+                    # failure being repaired - whose capability authorizes BOTH an anchored edit and the whole file was
+                    # offered the whole file only, so a correct EDIT answer was refused (and a large file had to be
+                    # rewritten whole). Both stay offered - the anchored edit first, as the existing alternatives contract
+                    # lists them. A repair of a failure (an anchor failure's full-file fallback among them) is unchanged.
+                    requested_operation_value = "repair_with_patch"
 
             # The exact broken source line(s), read fresh from the worktree by
             # extract_error_source_locations()/_build_error_source_context()

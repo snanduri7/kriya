@@ -1,0 +1,39 @@
+The task requires modifying the `ConfigUtils.java` file to deprecate the existing `parseCommaSeparatedNames` and `parseCommaSeparatedUniqueNames` methods and make them delegate to a new utility class `ConfigUtilsParser` that has already been created. The methods should remain with identical signatures and behavior but be marked as `@Deprecated`. 
+
+Looking at the current implementation:
+1. `parseCommaSeparatedNames` (lines 413-420) currently parses comma-separated strings into a list
+2. `parseCommaSeparatedUniqueNames` (lines 428-430) currently calls the first method and removes duplicates
+
+I need to:
+1. Add `@Deprecated` annotation to both methods
+2. Make them delegate to the new `ConfigUtilsParser` class methods
+3. Ensure imports are correct (the file already has necessary imports for `List`, `Collections`, `Arrays`, `Stream`, `toList`)
+
+The changes will be minimal - just adding the `@Deprecated` annotation and changing the implementation to call the new utility class.
+<<<KRIYA:EDIT path="maven-resolver-util/src/main/java/org/eclipse/aether/util/ConfigUtils.java">>>
+<<<KRIYA:SEARCH>>>
+    public static List<String> parseCommaSeparatedNames(String commaSeparatedNames) {
+        if (commaSeparatedNames == null || commaSeparatedNames.trim().isEmpty()) {
+            return Collections.emptyList();
+        }
+        return Arrays.stream(commaSeparatedNames.split(","))
+                .filter(s -> !s.trim().isEmpty())
+                .collect(toList());
+    }
+<<<KRIYA:REPLACE>>>
+    @Deprecated
+    public static List<String> parseCommaSeparatedNames(String commaSeparatedNames) {
+        return ConfigUtilsParser.parseCommaSeparatedNames(commaSeparatedNames);
+    }
+<<<KRIYA:END_EDIT>>>
+<<<KRIYA:EDIT path="maven-resolver-util/src/main/java/org/eclipse/aether/util/ConfigUtils.java">>>
+<<<KRIYA:SEARCH>>>
+    public static List<String> parseCommaSeparatedUniqueNames(String commaSeparatedNames) {
+        return parseCommaSeparatedNames(commaSeparatedNames).stream().distinct().collect(toList());
+    }
+<<<KRIYA:REPLACE>>>
+    @Deprecated
+    public static List<String> parseCommaSeparatedUniqueNames(String commaSeparatedNames) {
+        return ConfigUtilsParser.parseCommaSeparatedUniqueNames(commaSeparatedNames);
+    }
+<<<KRIYA:END_EDIT>>>

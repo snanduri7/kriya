@@ -459,7 +459,7 @@
     {
      "attempt": 1,
      "kind": "model.result",
-     "payload": "sha256:a44c7e139fb40da6",
+     "payload": "sha256:82f182c235fac325",
      "payload_keys": [
       "backend_error",
       "backend_status",
@@ -517,7 +517,7 @@
     {
      "attempt": 1,
      "content": {
-      "event": "sha256:c4978165bfdd8e41"
+      "event": "sha256:3ea725e971bf4e18"
      },
      "event": "developer.prompt_composition",
      "kind": "mirror.event",
@@ -538,7 +538,7 @@
     {
      "attempt": 1,
      "content": {
-      "event": "sha256:0eecdebe4906f31a"
+      "event": "sha256:74d3304edbfa1296"
      },
      "event": "generation.completed",
      "kind": "mirror.event",
@@ -818,7 +818,7 @@
     {
      "attempt": null,
      "content": {
-      "event": "sha256:f953c7ade9c74bad"
+      "event": "sha256:2effd7c7437f6dcb"
      },
      "event": "model.role_metrics",
      "kind": "mirror.event",
@@ -2383,14 +2383,14 @@
     {
      "attempt": 1,
      "authority": "advisory",
-     "details": "sha256:82c624ab5f59f054",
+     "details": "sha256:d9e912b38d8a05d0",
      "kind": "developer.prompt_composition",
      "source": "developer"
     },
     {
      "attempt": 1,
      "authority": "advisory",
-     "details": "sha256:d97b944d8d320124",
+     "details": "sha256:07a42898902c8a95",
      "kind": "generation.completed",
      "source": "developer"
     },
@@ -2432,7 +2432,7 @@
     {
      "attempt": 1,
      "authority": "auxiliary",
-     "details": "sha256:052489194ed70155",
+     "details": "sha256:18fa5a267b39cdf6",
      "kind": "model.role_metrics",
      "source": "workflow"
     }
