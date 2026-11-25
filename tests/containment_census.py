@@ -218,6 +218,7 @@ FILE_RULES: Dict[str, Tuple[str, str]] = {'tests/architecture/test_containment_d
  'tests/test_owner_recovery_implicated_scope_001.py': ('S', 'M'),  # run 9: the real-unit two-file owner recovery (implicated scope), gates scripted
  'tests/test_recovery_learning_lifecycle_001.py': ('S', 'M'),  # run 9: no lesson from a local owner success (real unit, lesson channel recorded)
  'tests/test_verifier_semantic_loop_001.py': ('S', 'M'),  # WS3-C slice 2: the generated-verifier semantic seams (real unit, gates scripted per tree)
+ 'tests/test_mr2_coordinator.py': ('S', 'M'),  # MR-2 steps E/F: the coordinator drives the real enforce controller per repository, gates scripted per tree
  'tests/test_mr2_prepared_apply.py': ('S', 'M'),  # MR-2 step C: the real enforce controller, a prepare run and its model-free apply (accepted-candidate replay), gates scripted per tree
  'tests/test_s8_accepted_work_resume.py': ('S', 'M'),  # S8: the real enforce controller, a stopped three-unit plan and its resume (accepted-candidate replay), gates scripted per tree
  'tests/test_s8_work_ledger.py': ('S', 'M'),  # S8: the work ledger on the real direct and enforce pipelines (grant before work, the unit ceiling, resume continuity), gates scripted

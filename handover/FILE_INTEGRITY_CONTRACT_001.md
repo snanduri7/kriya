@@ -321,3 +321,10 @@ under `<authority home>/mr/` (KRIYA_AUTHORITY_HOME, else ~/.kriya/authority), a 
 and checked to lie OUTSIDE every member repository on every approval write and load. Never a target-repository file, never model/tool
 content; the approval body is written only by `grant_set_approval` (reached only from the interactive `kriya mr approve`). Count: new file, 2.
 The prepared-candidate and apply-outcome documents add no site: they go through `kriya/control/persistence.py::_save_json_document`.
+
+## Direct-write audit addendum (MR-2 step E, 2026-11-25)
+
+`kriya/application/mr_coordinator.py::_promote` gains three counted sites: `shutil.rmtree(store)` (an earlier promotion of the same upstream
+subject is rebuilt, never trusted) and two `shutil.copyfile` (the built jar and pom). Classification: Kriya-owned promotion store ONLY beneath
+`<authority home>/mr/artifacts/<upstream subject digest>/<gav>/`, outside both repositories; never a target-repository or candidate write.
+The downstream's binding goes through `kriya/control/persistence.py::save_protected_artifact_binding` (the control writer, no new site).

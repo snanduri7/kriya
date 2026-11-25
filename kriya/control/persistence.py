@@ -789,3 +789,9 @@ def save_apply_outcome(workspace_path: str, payload: Dict[str, Any]) -> None:
 
 def load_apply_outcome(workspace_path: str) -> Optional[Dict[str, Any]]:
     return _load_json_document(apply_outcome_path(workspace_path), workspace_path)
+
+
+def save_protected_artifact_binding(workspace_path: str, document: Dict[str, Any]) -> None:
+    """MR-2 step E: the coordinator - the binding's only writer - binds a promoted upstream candidate artifact for this downstream workspace
+    (kriya/tools/protected_artifacts.py reads it; the ownership stamp is an extra key that reader ignores)."""
+    _save_json_document(workspace_path, os.path.join(_control_dir(workspace_path), "protected_artifacts.json"), document, durable=True)

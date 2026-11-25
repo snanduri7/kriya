@@ -877,6 +877,9 @@ _AUDITED_WRITE_SITES = {
     # MR-2 step C: the MR global approval + application journal, staged 0600 O_EXCL then replaced, ONLY beneath <authority home>/mr/ (private, outside
     # every member repository); never a workspace or candidate write (handover/FILE_INTEGRITY_CONTRACT_001.md, MR-2 step C addendum).
     "kriya/config/mr_approval.py": 2,
+    # MR-2 step E: the promoted-artifact store ONLY beneath <authority home>/mr/artifacts/<upstream subject digest>/ (rebuilt, never trusted:
+    # rmtree of an earlier promotion of the same subject, then the built jar and pom copied in); never a workspace or candidate write.
+    "kriya/application/mr_coordinator.py": 3,
     "kriya/control/recovery.py": 3, "kriya/control/checkpoint.py": 3, "kriya/control/retention.py": 1, "kriya/core/model_certification.py": 4,
     "kriya/core/model_qualification.py": 3, "kriya/core/model_routing.py": 2, "kriya/core/model_runtime.py": 2,
 

@@ -157,7 +157,8 @@ MODULES: Dict[str, Module] = {
                 # a pure stdlib-only module APPLICATION's run history reads (deterministic_sequence_kind)
                 "kriya.workflow.verification_authority",
                 # MR-2 step C: the prepared-candidate (READY_TO_APPLY) contract the MR approval service and coordinator read
-                "kriya.workflow.mr_prepare"),
+                "kriya.workflow.mr_prepare",
+                "kriya.workflow.mr_reconcile"),  # MR-2 step E/F: an interrupted apply settled from the commit's own authority
         layer=3),
     "QUALIFICATION": Module(
         owner_paths=("kriya/qualification/", "kriya/core/model_qualification.py", "kriya/core/qualification_identity.py",
@@ -168,7 +169,8 @@ MODULES: Dict[str, Module] = {
     "APPLICATION": Module(
         owner_paths=("kriya/application/",),
         public=("kriya.application", "kriya.application.services", "kriya.application.compose",
-                "kriya.application.mr_approval_service"),  # MR-2 step C: what `kriya mr approve` shows and the one grant call  # compose: the B4 composition entry
+                "kriya.application.mr_approval_service",
+                "kriya.application.mr_coordinator"),  # MR-2 step E: the non-writing two-repository coordinator  # MR-2 step C: what `kriya mr approve` shows and the one grant call  # compose: the B4 composition entry
         layer=4),
     "CLIENT": Module(
         owner_paths=("kriya/client/",),

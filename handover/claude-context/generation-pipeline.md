@@ -258,3 +258,18 @@ Two modes of the ordinary enforce run (`mr_mode`, `kriya/workflow/mr_prepare.py`
   shows each unit's prepare-time advisory review beside the diffs. R2 (fixture applicability of run verification) is recorded with the
   Step G task: with `run_verification_enabled: false` a contract that REQUIRES execution still fails closed
   (`REQUIRED_RUNTIME_VERIFICATION_DISABLED`, kriya/workflow/runtime_verification.py).
+
+## MR-2 step E: the non-writing two-repository coordinator (2026-11-25)
+
+`kriya/application/mr_coordinator.py` owns global sequencing and result truth only. Manifest (`kriya.mr.manifest/1`): goal + exactly two
+independent repositories (upstream first; name, root, 40-hex base_commit, write_paths; upstream `publishes` a GAV, downstream `depends_on`).
+`prepare`: each repository's existing enforce workflow via a `RepositoryRunner` port (prepare -> preflight READY_TO_APPLY), base == declared,
+candidate paths inside write_paths, then promotion: an `ArtifactBuilder` port builds A's declared base overlaid with A's exact candidate bytes
+(the S8 snapshot), the jar/pom are copied into `<authority home>/mr/artifacts/<A subject>/<gav>/` and B's binding is written through
+`persistence.save_protected_artifact_binding`; B must then prepare against exactly that binding (`MR_UPSTREAM_NOT_CONSUMED`). The approval
+request is the complete ordered set. `apply`: in-doubt members reconciled; every bound store re-verified (`MR_ARTIFACT_SUBSTITUTED`) and
+`begin_set_application` validates the whole set BEFORE any member applies; A then B through apply runs; an earlier failure stops the sequence;
+APPLIED+FAILED is RECOVERY_REQUIRED. An apply whose report was lost (journal APPLYING) is settled by `kriya/workflow/mr_reconcile.py` from
+`commit_service.interrupted_commit_outcome` for the run id the apply run recorded in the journal at authorization. Coordinator state lives in
+`<authority home>/mr/coordination/<mr id>.json`. Run ids are never passed to `execute` (EXECUTE-EXPLICIT-RUN-ID-DIVERGES-001).
+Tests: `tests/test_mr2_coordinator.py` (real controller per repository, deterministic builder; B's gate reads A's bytes from its binding).

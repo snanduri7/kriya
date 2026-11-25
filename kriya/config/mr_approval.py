@@ -223,7 +223,7 @@ def begin_set_application(set_digest: str, current_members: Sequence[Mapping[str
     return journal
 
 
-def authorize_member_apply(set_digest: str, *, member: Mapping[str, Any]) -> Dict[str, Any]:
+def authorize_member_apply(set_digest: str, *, member: Mapping[str, Any], run_id: str) -> Dict[str, Any]:
     """Immediately before the canonical commit of ONE member: the human approval verifies, the complete set was validated (the journal),
     the member AS IT STANDS NOW (every field: base, plans, subject, prepared record, upstream artifacts, contract registry) is exactly the
     approved member - a re-prepared or drifted member is never covered by its old subject - every earlier member is APPLIED and this one
@@ -251,6 +251,7 @@ def authorize_member_apply(set_digest: str, *, member: Mapping[str, Any]) -> Dic
     if entries[position]["state"] != PENDING:
         raise MRApprovalRefused(MR_APPLY_NOT_PENDING, f"{root} is {entries[position]['state']}, not pending")
     entries[position]["state"] = APPLYING
+    entries[position]["apply_run_id"] = run_id      # the run whose commit transactions settle this member if its own report is lost
     journal["global_state"] = _global_state([e["state"] for e in entries])
     _write_private(_journal_path(set_digest), journal)
     return approval
@@ -275,3 +276,22 @@ def record_member_outcome(set_digest: str, *, root: str, state: str, detail: Opt
 
 def load_journal(set_digest: str) -> Optional[Dict[str, Any]]:
     return _load_journal(set_digest)
+
+
+# ----------------------------------------------------------------------------- MR-2 step E: the coordinator's own global state (coordination, never authority)
+
+
+def _coordination_path(mr_id: str) -> str:
+    if not isinstance(mr_id, str) or len(mr_id) != 64 or any(c not in "0123456789abcdef" for c in mr_id):
+        raise MRApprovalRefused(MR_APPROVAL_INVALID, "an MR id is 64 lowercase hex characters")
+    return os.path.join(store_directory(), "coordination", f"{mr_id}.json")
+
+
+def save_coordination_state(mr_id: str, payload: Dict[str, Any]) -> None:
+    """The coordinator's durable global record of one MR change (sequencing and result truth). It grants nothing."""
+    _write_private(_coordination_path(mr_id), payload)
+
+
+def load_coordination_state(mr_id: str) -> Optional[Dict[str, Any]]:
+    document = _read(_coordination_path(mr_id))
+    return document if isinstance(document, dict) else None

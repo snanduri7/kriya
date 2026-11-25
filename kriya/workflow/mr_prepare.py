@@ -45,7 +45,7 @@ from kriya.policy.approval import (
     MutationApproval,
     mutation_approval_id,
 )
-from kriya.tools.protected_artifacts import binding_identity, load_protected_artifacts
+from kriya.tools.protected_artifacts import binding_identity, load_protected_artifacts, verify_store
 
 MR_MODE_PREPARE = "prepare"
 MR_MODE_PREFLIGHT = "preflight"     # R3: model-free first-pass re-admission + full-replay eligibility; promotes VERIFIED -> READY_TO_APPLY
@@ -239,6 +239,8 @@ def check_apply_preconditions(
         raise PreparedApplyRefused(PREPARED_AUTHORITY_CHANGED, "the goal is not the prepared goal")
     try:
         current_upstream = upstream_artifact_identity(workspace_path)
+        for artifact in load_protected_artifacts(workspace_path):
+            verify_store(artifact)      # the bound bytes are still the stored bytes (a substituted jar keeps the binding's digests)
     except Exception as error:
         raise PreparedApplyRefused(PREPARED_UPSTREAM_ARTIFACT_CHANGED, f"the upstream artifact binding is invalid: {error}") from error
     if record["upstream_artifacts"] != current_upstream:
@@ -288,7 +290,7 @@ def apply_terminal_approval(record: Mapping[str, Any], *, set_digest: str, works
     if subject_digest != record["subject_digest"]:
         raise PreparedApplyRefused(PREPARED_SUBJECT_CHANGED, "the re-verified candidate is not the prepared subject")
     try:
-        authorize_member_apply(set_digest, member=member_of_record(record))
+        authorize_member_apply(set_digest, member=member_of_record(record), run_id=run_id)
     except MRApprovalRefused as refusal:
         raise PreparedApplyRefused(refusal.reason_code, refusal.detail) from refusal
     return MutationApproval(subject_digest=subject_digest, root=os.path.realpath(workspace_path), run_id=run_id, required=True,
@@ -333,3 +335,18 @@ def commit_outcome_state(completed: bool, failure: Optional[Mapping[str, Any]]) 
     if completed:
         return APPLIED
     return FAILED if (failure or {}).get("workspace_state") == "UNCHANGED" else RECOVERY_REQUIRED
+
+
+def candidate_paths(snapshot: Mapping[str, Any]) -> Tuple[str, ...]:
+    """Every repository-relative path the accepted candidate writes (the S8 snapshot's files)."""
+    units = snapshot.get("units") if isinstance(snapshot, Mapping) else None
+    return tuple(sorted({item["path"] for entry in (units or {}).values() for item in entry.get("files", ())}))
+
+
+def candidate_overlay(snapshot: Mapping[str, Any]) -> Dict[str, str]:
+    """path -> exact candidate text (the bytes the prepared subject binds), for promotion builds."""
+    overlay: Dict[str, str] = {}
+    for entry in (snapshot.get("units") or {}).values():
+        for item in entry.get("files", ()):
+            overlay[item["path"]] = item["content"]
+    return overlay
