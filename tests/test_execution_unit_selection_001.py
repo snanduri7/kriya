@@ -299,3 +299,22 @@ def test_run10_without_goal_authorization_the_contradiction_still_refuses_the_fi
     for authorized in ([], RUN10_CALLERS[:1]):
         _plan, dispositions, result = _run10_admission(tmp_path / str(len(authorized)), 3, authorized)
         assert dispositions == [] and PLAN_INVARIANT_SCOPE_CONTRADICTION in result.reason_codes
+
+
+def test_run10_reconciliation_never_widens_planned_files_and_an_index_only_file_authorizes_nothing(tmp_path):
+    """Task A (owner mandate 2026-11-25): the structural caller list is evidence for REQ-3, never write authority. On the
+    exact final Run 10 plan, an index-identified file the Planner did not plan (EXTRA) never enters any unit's planned files
+    (the enforce write scope is built from planned files only), and the reconciled plan's planned files equal the unreconciled
+    ones; with a real planned caller missing from the list, an index-only file in its place authorizes nothing."""
+    extra = "maven-resolver-supplier/src/main/java/org/eclipse/aether/supplier/Extra.java"
+
+    def planned(plan):
+        return {unit.id: sorted(p.path for p in unit.planned_files) for unit in plan.subtasks}
+
+    unreconciled, none, _refused = _run10_admission(tmp_path / "a", 3, [])
+    reconciled, [disposition], admitted = _run10_admission(tmp_path / "b", 3, [*RUN10_CALLERS, extra])
+    assert none == [] and admitted.valid is True
+    assert planned(reconciled) == planned(unreconciled)
+    assert extra not in sum(planned(reconciled).values(), []) and extra not in disposition["goal_authorized_files"]
+    _plan, dispositions, result = _run10_admission(tmp_path / "c", 3, [*RUN10_CALLERS[1:], extra])
+    assert dispositions == [] and PLAN_INVARIANT_SCOPE_CONTRADICTION in result.reason_codes
