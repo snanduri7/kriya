@@ -915,7 +915,9 @@ DEVELOPER_REQUEST_DIGESTS: Dict[str, List[str]] = {
     'repair_full_no_failure_legacy': ['e56adf18557e36c4:73237869722b251b'],
     'repair_full_no_failure_structured': ['f1ea42ad48a97231:f30a2e3f0e399e01'],
     'retry_anchored_legacy': ['2fbf142e38f98e8c:5e8a2c253ad9ecf9'],
-    'retry_anchored_structured': ['55cb45b80be86984:e0a4e171a56d6dda'],
+    # REPAIR-OUTCOME-ALTERNATIVES-001 (f4a1295): the only shape that offers EDIT and FILE together now numbers them as alternatives;
+    # the system prompt diff 55cb45b80be86984 -> a64d8d8d65f3fd89 is exactly those 3 lines (measured at f4a1295^ vs 7681820).
+    'retry_anchored_structured': ['a64d8d8d65f3fd89:e0a4e171a56d6dda'],
     'retry_current_content_legacy': ['2fbf142e38f98e8c:d25a0ebb468a7a27'],
     'retry_full_legacy': ['e83ed54ca16a44f5:b2f79ad7e3d4950c'],
     'siblings_legacy': ['0e60a4b795768fb4:04c7fc9da870ddb2', '0e60a4b795768fb4:e8af1374aaa762cd', '0e60a4b795768fb4:a6c6294f6b795010'],

@@ -388,9 +388,11 @@ def test_at_8k_a_long_gate_error_leaves_the_review_files_out_and_the_review_stil
     (final_review_refused at a828a67, the same scenario)."""
     run = _run(tmp_path, monkeypatch, 8192, report_methods=65, compile_error=COMPILE_ERROR)
     assert run.refused(*REVIEWER) == []  # before the fix: refused, final_review_refused
-    # The scripted Developer never answers a repair validly, and since NON-CANDIDATE-FAILURE-SCOPED-RESET-001 (3722d9d) a refused request no longer
-    # opens a new failure family, so the retry-progress invariant ends this run (it used to end quality_gates_exhausted). The review still ran.
-    assert run.result.get("failure_category") == "no_progress"
+    # The Developer's repair request (the long gate error) cannot fit the 8k window: it is refused before any provider request, and since
+    # MODEL-CANDIDATE-UNAVAILABLE-001 (67e7764) such a candidate is marked unavailable - charged to no retry family - so the unit ends
+    # model_candidate_unavailable (it ended no_progress while those refusals were charged as failed attempts). The review still ran.
+    assert run.refused("Developer Agent"), "the Developer's repair request must be refused at dispatch - the cause of this terminal"
+    assert run.result.get("failure_category") == "model_candidate_unavailable"
     [fit] = run.fits("reviewer.final")
     assert fit["truncated_files"] == [REPORT]
     assert run.transport.by(*REVIEWER)
@@ -439,10 +441,12 @@ def test_a_final_review_whose_fixed_text_alone_cannot_fit_ends_typed(tmp_path, m
     [fit] = run.fits("reviewer.final")
     assert fit["omitted"] and fit["room_tokens"] == 0
     assert run.refused(*REVIEWER), "the dispatch check must refuse the review whose fixed text is over the window"
-    # The run's own typed cause outranks the refused advisory review (kriya/workflow/outcome.py, run 9: "no_progress stays no_progress"); since
-    # NON-CANDIDATE-FAILURE-SCOPED-RESET-001 (3722d9d) this script ends on the retry-progress invariant. The final_review_refused terminal of a run
-    # with no typed cause of its own is proven in tests/test_prompt_budget_fit_001c.py and tests/test_outcome.py.
-    assert run.result.get("failure_category") == "no_progress"
+    # The run's own typed cause outranks the refused advisory review (kriya/workflow/outcome.py). That cause is the Developer's repair request
+    # refused before any provider request: since MODEL-CANDIDATE-UNAVAILABLE-001 (67e7764) model_candidate_unavailable (no_progress before it).
+    # The final_review_refused terminal of a run with no typed cause of its own is proven in tests/test_prompt_budget_fit_001c.py and
+    # tests/test_outcome.py.
+    assert run.refused("Developer Agent")
+    assert run.result.get("failure_category") == "model_candidate_unavailable"
     assert run.result["final_review_refusal"]["reason_code"] == tb.CONTEXT_BUDGET_UNSATISFIABLE
 
 
