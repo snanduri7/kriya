@@ -138,6 +138,7 @@ class ContainedMavenBuilder:
         from kriya.core.state_paths import ambient_state_directory
         from kriya.repository.git import GIT_READ_FAILURES, RepositoryContentFilterRefused
         from kriya.tools.containment import declare_execution_copy
+        from kriya.tools.validate import execution_evidence
         from kriya.workflow.named_test_oracle import BaseTree, export_base
         from kriya.workflow.worktree import git_read_lines
 
@@ -212,8 +213,11 @@ class ContainedMavenBuilder:
                 "base_commit": base_commit, "base_tree_paths": len(base.paths),
                 "overlay_digest": hashlib.sha256(json.dumps(dict(overlay), sort_keys=True).encode("utf-8")).hexdigest(),
                 "input_digests": inputs, "argv": ["mvn", *PACKAGE_GOALS],
-                "toolchain": dataclasses.asdict(identity) if dataclasses.is_dataclass(identity) else None,
-                "returncode": result.get("returncode"), "acquisition": result.get("acquisition") is not None,
+                # what the contained run itself attested (image digest, egress, resources) and its acquisition phase's record - never the
+                # validator's declaration standing in for them; the declaration is kept beside them
+                "execution_evidence": execution_evidence(result), "acquisition_evidence": result.get("acquisition_evidence"),
+                "toolchain_declared": dataclasses.asdict(identity) if dataclasses.is_dataclass(identity) else None,
+                "returncode": result.get("returncode"),
             }
             return jar_out, pom_out
         finally:

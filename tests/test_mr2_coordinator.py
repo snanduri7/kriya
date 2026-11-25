@@ -286,7 +286,8 @@ class ScriptedMavenValidator:
             jar.writestr("META-INF/maven/org.example/liba/pom.properties", f"artifactId=liba\ngroupId=org.example\nversion={version}\n")
             jar.writestr("META-INF/maven/org.example/liba/pom.xml", pom + (b"<!-- other -->" if self.forge == "pom" else b""))
             jar.writestr("A.java", Path(cwd, JAVA).read_text())
-        return {"returncode": 0, "target_started": True}
+        return {"returncode": 0, "target_started": True, "toolchain_identity": {"containment_image": "maven:x", "image_digest": "sha256:attested"},
+                "acquisition_evidence": {"argv": ["mvn", "package", "-DskipTests"], "returncode": 0}}
 
 
 @pytest.fixture
@@ -339,6 +340,9 @@ def test_the_builder_returns_exactly_the_candidate_build_and_refuses_a_substitut
         assert archive.read("A.java").decode() == JAVA_CANDIDATE, "the jar was built from base + the candidate overlay"
     assert Path(pom).read_text() == POM and os.path.dirname(jar) == str(tmp_path / "out")
     assert builder.build_inputs["base_commit"] == base and "never verification evidence" in builder.build_inputs["purpose"]
+    # the promotion records what the contained run attested and its acquisition phase - not the validator's declaration in their place
+    assert builder.build_inputs["execution_evidence"]["toolchain_identity"]["image_digest"] == "sha256:attested"
+    assert builder.build_inputs["acquisition_evidence"] == {"argv": ["mvn", "package", "-DskipTests"], "returncode": 0}
     assert not os.path.exists(made[0].root), "the export is removed after the build"
     assert (Path(root) / JAVA).read_text() == "class A {}\n", "the upstream checkout is never written"
 
