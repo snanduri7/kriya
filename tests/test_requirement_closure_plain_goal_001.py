@@ -354,7 +354,11 @@ def test_16_an_admitted_goal_whose_closers_cannot_close_still_blocks_at_the_term
     and the run stops REQUIREMENTS_UNRESOLVED with nothing applied and no retry."""
     import _edit_protocol_harness as harness
     monkeypatch.setattr(harness, "make_config", _blocking_config)
-    run = run_edit_protocol(tmp_path, monkeypatch, [TEST_MODULE.replace("True", "1 == 1")], probe=_probe,
+    # EDIT-FIRST-ALTERNATIVES-001 (2bae24f): this first modification of an existing file is the structured alternatives request; the
+    # same whole-file answer is given as its FILE alternative (a raw answer satisfied only the former raw-content request).
+    from _protocol_responses import sentinel
+    answer = sentinel("tests/test_a.py", analysis="Make the assertion explicit.", content=TEST_MODULE.replace("True", "1 == 1"))
+    run = run_edit_protocol(tmp_path, monkeypatch, [answer], probe=_probe,
                             goal=ADMITTED_GOAL, source=TEST_MODULE, target="tests/test_a.py")
     assert not run.kinds("requirement.admission_refused")
     assert len(run.developer) == 1

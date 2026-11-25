@@ -12,6 +12,7 @@ import sqlite3
 import subprocess
 from unittest.mock import patch
 
+from _protocol_responses import whole_file_answer
 from _provider_usage import plausible_prompt_tokens
 from click.testing import CliRunner
 
@@ -58,7 +59,9 @@ class Transport:
         elif "Planner Agent" in first:
             content = f"Step 1: create {target}"
         elif model == "dev-model":
-            content = f"VALUE = '{target}'\n"
+            # EDIT-FIRST-ALTERNATIVES-001 (2bae24f): a first modification of an existing file is the structured alternatives
+            # request; the same whole file is given as its FILE alternative (unchanged for any other request).
+            content = whole_file_answer(f"VALUE = '{target}'\n", system_prompt)
         else:
             content = "Review: Approved"
         return {"content": content, "reasoning_chars": 0, "prompt_tokens": plausible_prompt_tokens(system_prompt, user_prompt), "completion_tokens": 5,
