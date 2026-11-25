@@ -56,6 +56,8 @@ class Run:
     builds: List[Any] = field(default_factory=list)                                       # ("compile"|"tests", on_build() result) for every build/test gate execution, in order
     developer_calls: List[Optional[str]] = field(default_factory=list)                    # the unit of EVERY Developer request, in order (a replayed verifier makes none)
     planner_calls: int = 0                                                                # how many times the Planner was asked for the plan
+    planner_texts: List[str] = field(default_factory=list)                                # the Planner text each structured-plan parse was handed
+    model_calls: List[str] = field(default_factory=list)                                  # the system prompt's first line of EVERY model transport call
     developer_requests: List[Tuple[Optional[str], str, str]] = field(default_factory=list)  # (unit, the file the request was answered for, the system prompt's first line)
     unfaithful_answers: List[str] = field(default_factory=list)                           # protocol_faithful: scripted answers in an outcome the request did not offer
 
@@ -67,7 +69,8 @@ def run_enforce(tmp_path, *, plan: EngineeringPlan, units: Dict[str, Tuple[str, 
                 run_id: Optional[str] = None, on_workspace: Optional[Callable[[Any], None]] = None, init_git: bool = True,
                 on_tests: Optional[Callable[[Any], Dict[str, Any]]] = None, existing_workspace: Any = None,
                 execute_kwargs: Optional[Dict[str, Any]] = None, configure: Optional[Callable[[Any], None]] = None,
-                protocol_faithful: bool = False, on_run: Optional[Callable[[Any, Any], Optional[Dict[str, Any]]]] = None) -> Run:
+                protocol_faithful: bool = False, on_run: Optional[Callable[[Any, Any], Optional[Dict[str, Any]]]] = None,
+                parse_result: Any = None) -> Run:
     """``units``: a source may be a callable (called once per Developer request of that unit). ``on_tests(validator)``: the tests gate's answer for that
     validator's tree (default: PASSING). ``existing_workspace``: run again in the workspace an earlier call created (a later run of the same work: nothing is
     created or committed), with ``execute_kwargs`` passed to the controller (``resume=True``). ``configure(cfg)``: adjust the run's configuration.
@@ -108,6 +111,7 @@ def run_enforce(tmp_path, *, plan: EngineeringPlan, units: Dict[str, Tuple[str, 
     async def transport(llm, client, model, system_prompt, user_prompt, *args, **kwargs):
         del llm, client, model, args, kwargs
         first = (system_prompt or "").splitlines()[0] if system_prompt else ""
+        run.model_calls.append(first)
         scripted = units.get(active.get("id") or "", ("", ""))
         if isinstance(scripted, dict):      # a unit that owns several files: {path: source}; the request's own text names the one file it is for
             text = (system_prompt or "") + "\n" + (user_prompt or "")
@@ -193,6 +197,10 @@ def run_enforce(tmp_path, *, plan: EngineeringPlan, units: Dict[str, Tuple[str, 
         run.events.append(event)
         return real_record(state, event)
 
+    def parse_planner(text):
+        run.planner_texts.append(text)
+        return parse_result if parse_result is not None else (object(), None)
+
     engine = WorkflowEngine(Kernel(config=cfg), LLMClient(cfg))
     engine.planner.run = AsyncMock(return_value="structured plan")
     with patch.object(LLMClient, "_request_once", new=transport), \
@@ -203,7 +211,7 @@ def run_enforce(tmp_path, *, plan: EngineeringPlan, units: Dict[str, Tuple[str, 
          patch("kriya.tools.validate.PolymorphicValidator.run_tests", new=test_gate), \
          patch("kriya.tools.validate.PolymorphicValidator.run_pom_validate", new=lambda *a, **k: {"success": True, "output": "ok"}), \
          patch("kriya.tools.validate.PolymorphicValidator.run_app_sequence", new=run_app), \
-         patch("kriya.workflow.workflow_controller.parse_planner_structured_output", return_value=(object(), None)), \
+         patch("kriya.workflow.workflow_controller.parse_planner_structured_output", side_effect=parse_planner), \
          patch("kriya.workflow.workflow_controller.build_engineering_plan_from_planner_output", return_value=plan):
         run.result = asyncio.run(WorkflowController(engine).execute(goal, str(workspace), migration_mode="enforce", approval_callback=callback or default_callback, **({"run_id": run_id} if run_id else {}), **(execute_kwargs or {})))
     run.planner_calls = engine.planner.run.await_count

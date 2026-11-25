@@ -210,3 +210,36 @@ MEASURED in Stage B run `20261118T161538-f3d8b246`: s5 repaired a missing bean, 
 - **One producer of attempt-1 target source (repair_orchestrator._prepare_retry_context).** run_attempt calls the retry preparation on a clean first attempt too. Its planned-file grounding fallback (a173191: a failure without a locator keeps the grounded T0) applies only when `state.last_failure` is set; before, it rendered a member view of every planned target ahead of the attempt-1 package, which then rendered the same target again (6f617d8: two owner blocks; run 6 s1 attempt 1 carried ConfigUtils.java twice). Retries keep the grounding (tests/test_repair_orchestrator.py run-6 guard test; tests/test_code_intel_developer_t0.py attempt-1 vs first-retry split).
 
 **A planned unit's NO CHANGE for a file its own dependency established completes (ENFORCE-NO-CHANGE-ESTABLISHED-UPSTREAM-001, B1 run 8, 2026-11-24).** MEASURED: the Planner put ConfigUtils.java in s1 (with the new class) and in s2 (depends on s1), one judgment criterion on every unit; s1 made the whole change and passed on its gates; s2's correct NO CHANGE was refused by `verified_no_change.no_change_refusal_certain` on every attempt (nine `VERIFIED_NO_CHANGE_REFUSED`) until the generation budget ran out. The owner is `verified_no_change.verify_no_change_unit(established_upstream=)`: when the criteria alone would refuse, a proposal whose EVERY path `upstream_established_paths` finds established in this run by a unit of the proposing unit's transitive `depends_on` closure (`dependency_closure`), with a recorded raw digest the candidate's current bytes still equal, completes as `NO_CHANGE_ESTABLISHED_UPSTREAM` after the unit's own gates and the terminal regression passed. The facts travel as `project_view.EstablishedSource(writer, content, digest)` (`enforce_loop` passes `EstablishedProvenance.digest`) -> `StageContext.established_sources` -> `workflow._settle_no_change_proposal(established_sources=)`, which also skips the plan-only early refusal for such a proposal. Nothing is marked proven (criteria statuses recorded as they are; event `unit.no_change_established_upstream` with `established_by`); the terminal requirement closers still judge the goal on the final candidate. No writer, a writer outside the closure (sibling, later unit, the unit itself), no recorded digest or changed bytes: decided by the criteria exactly as before. The enforce loop reports `NO_CHANGE_COMPLETION_KINDS` as the unit's reason code. Limit (stated): a unit that planned MORE change in a shared file than its dependency made and wrongly answers NO CHANGE completes on its gates, exactly as a mutating unit with a judgment criterion does; the original requirement closers are the safeguard. Tests: `tests/test_enforce_no_change_established_upstream_001.py` (Run 8-shaped real-unit run + negative control; owner-rule controls).
+
+## MR-2 step C: durable prepare-without-apply and model-free, exact-set-approved apply (2026-11-25)
+
+Two modes of the ordinary enforce run (`mr_mode`, `kriya/workflow/mr_prepare.py`); no new kernel, writer, Planner authority or gate-result store.
+
+- **prepare**: the plan runs normally. At the terminal boundary, after `TerminalGateService` reports `commit_eligible`, the run binds the
+  cumulative batch (`bind_candidate(plan_terminal_writes(...))`), writes `.kriya/control/prepared_candidate.json` (READY_TO_APPLY) and stops
+  BEFORE `approve_terminal_mutation`/`commit_verified_candidate`, whatever the triggers or autonomy say. Refused (typed) unless the candidate
+  is isolated (plan sandbox), every unit's work AND its advisory review are in the S8 accepted-candidate snapshot, and the plan was not
+  revised mid-run. The record binds: root + workspace identity, HEAD commit/tree, goal digest, the frozen planning artifact (the exact
+  Planner response the run ADMITTED, after any repair), raw + effective plan hashes, requirement-contract / acceptance-approval /
+  verification-contract digests, the step-D upstream artifact identity, the per-unit snapshot digests and review digests, the subject.
+  A new prepare first marks an earlier record SUPERSEDED.
+- **apply** (a new process; the existing resume): checked against the record before planning; the frozen artifact enters at the Planner
+  call site (no Planner request) and takes the canonical parse/normalize/reconcile/validate path; needing a repair, or a different raw or
+  effective hash, is `PREPARED_PLAN_NOT_REPRODUCIBLE`. Every unit must replay from the snapshot (`check_full_replay`); the replay carries
+  the unit's recorded review, reused as the final review (`state.pre_approval_review`), so no Reviewer call. `_invoke_bounded_subtask`
+  refuses any non-replay invocation (no regeneration, `PREPARED_CANDIDATE_NOT_REPRODUCIBLE`). The controller wraps the whole apply in
+  `kriya/core/llm.py::model_calls_forbidden()`: any model request is refused at the top of `complete_result`/`complete_with_tools_result`
+  (above the `_request_once` patch point) and recorded. Terminal gates run fresh; the re-derived subject must equal the prepared one
+  (`PREPARED_SUBJECT_CHANGED`); then `kriya/config/mr_approval.py::authorize_member_apply` (authentic exact-set approval + journal) gives
+  the `MutationApproval` handed to the unchanged `commit_verified_candidate`. The outcome goes to `.kriya/control/apply_outcome.json` and
+  the journal; an APPLIED record is rewritten state APPLIED.
+- **Global approval** (`kriya/config/mr_approval.py`, AUTHORITY-owned, SEC-009 P2 provenance): one artifact per ordered repository set in
+  `<authority home>/mr/<set digest>.json`, looked up only by set digest, integrity digest + nonce, store checked outside every member root.
+  Only `kriya/application/mr_approval_service.py::approve_confirmed_set` calls the writer, and only the interactive `kriya mr approve`
+  calls that (pinned by test). Not a cryptographic signature: a same-user process outside containment could write the store.
+  `begin_set_application` validates the COMPLETE set (every member equal to the approved one, except members the journal records APPLIED)
+  before the first apply; `authorize_member_apply` enforces order and PENDING, marks APPLYING (an interrupted apply stays in doubt).
+  Global state: all APPLIED -> APPLIED; any APPLIED + FAILED, or any RECOVERY_REQUIRED -> RECOVERY_REQUIRED; no rollback. Authorization
+  refusals (`MR_APPROVAL_REASON_CODES`) never rewrite the journal.
+- Tests: `tests/test_mr2_prepared_apply.py` (real controller via `tests/_enforce_unit_harness.py`, which now records every model transport
+  call and the Planner text each parse received).

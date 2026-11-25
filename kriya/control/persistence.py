@@ -758,3 +758,34 @@ def save_accepted_candidate(workspace_path: str, payload: Dict[str, Any]) -> Non
 
 def load_accepted_candidate(workspace_path: str) -> Optional[Dict[str, Any]]:
     return _load_json_document(accepted_candidate_path(workspace_path), workspace_path)
+
+
+# ----------------------------------------------------------------------------- MR-2 step C: the prepared candidate (READY_TO_APPLY) and the apply outcome of
+# one repository of a multi-repository change. Same writer, same ownership stamp; kriya/workflow/mr_prepare.py owns their content and checks.
+_PREPARED_CANDIDATE_FILENAME = "prepared_candidate.json"
+_APPLY_OUTCOME_FILENAME = "apply_outcome.json"
+
+
+def prepared_candidate_path(workspace_path: str) -> str:
+    return os.path.join(_control_dir(workspace_path), _PREPARED_CANDIDATE_FILENAME)
+
+
+def apply_outcome_path(workspace_path: str) -> str:
+    return os.path.join(_control_dir(workspace_path), _APPLY_OUTCOME_FILENAME)
+
+
+def save_prepared_candidate(workspace_path: str, payload: Dict[str, Any]) -> None:
+    """Durable: written after the accepted-candidate snapshot it names, before the prepare run returns READY_TO_APPLY."""
+    _save_json_document(workspace_path, prepared_candidate_path(workspace_path), payload, durable=True)
+
+
+def load_prepared_candidate(workspace_path: str) -> Optional[Dict[str, Any]]:
+    return _load_json_document(prepared_candidate_path(workspace_path), workspace_path)
+
+
+def save_apply_outcome(workspace_path: str, payload: Dict[str, Any]) -> None:
+    _save_json_document(workspace_path, apply_outcome_path(workspace_path), payload, durable=True)
+
+
+def load_apply_outcome(workspace_path: str) -> Optional[Dict[str, Any]]:
+    return _load_json_document(apply_outcome_path(workspace_path), workspace_path)

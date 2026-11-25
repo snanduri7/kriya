@@ -70,6 +70,7 @@ MA7.1's scope, left for a later increment.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -98,11 +99,14 @@ from kriya.control.persistence import (
     load_contract_registry,
     load_control_state,
     load_control_state_run_reference,
+    load_prepared_candidate,
     load_run_record,
     save_accepted_candidate,
+    save_apply_outcome,
     save_approved_plan,
     save_artifact_registry,
     save_control_state,
+    save_prepared_candidate,
 )
 from kriya.control.run_coordinator import (
     ResumeLedgerRefused,
@@ -125,7 +129,7 @@ from kriya.control.state import (
     ControlState,
 )
 from kriya.core.attempt_evidence import scope as attempt_evidence_scope
-from kriya.core.llm import InferenceDeadlineError
+from kriya.core.llm import InferenceDeadlineError, model_calls_forbidden
 from kriya.policy.filesystem import WriteScopeMode
 from kriya.repository.bound_tree import BoundTreeError
 from kriya.static_analysis.service import (
@@ -194,6 +198,8 @@ from kriya.workflow.migration import (
     find_migration_incomplete,
     resolve_migration_resolution,
 )
+from kriya.workflow.mr_prepare import FAILED as MR_FAILED
+from kriya.workflow.mr_prepare import MR_MODE_APPLY, PreparedApplyRefused, record_apply_outcome
 from kriya.workflow.obligations import (
     ObligationAuthority,
     ObligationKind,
@@ -565,6 +571,7 @@ def _enforce_deps(controller: WorkflowController) -> Any:
         load_run_record=load_run_record, save_approved_plan=save_approved_plan,
         save_artifact_registry=save_artifact_registry, save_control_state=save_control_state,
         load_accepted_candidate=load_accepted_candidate, save_accepted_candidate=save_accepted_candidate,
+        load_prepared_candidate=load_prepared_candidate, save_prepared_candidate=save_prepared_candidate, save_apply_outcome=save_apply_outcome,
         grant_unit_invocation=grant_unit_invocation, work_unit_scope=work_unit_scope, resume_work_ledger=resume_work_ledger,
         annotate_run=annotate_run, authorize_candidate_workspace=authorize_candidate_workspace,
         mark_run_stage=mark_run_stage, RunLifecycle=RunLifecycle, attempt_evidence_scope=attempt_evidence_scope,
@@ -1414,18 +1421,37 @@ class WorkflowController:
             # surfaced for review below.
             plan: Optional[EngineeringPlan] = None
             enforce_started = time.time()
+            refused_model_calls: Optional[List[str]] = None
             try:
-                legacy_result, plan, subtask_results, decisions, verification_report, control_state = (
-                    await self._run_structured_enforce(
-                        goal, workspace_path, route, run_id, control_context, control_state, legacy_kwargs,
+                # MR-2 step C: an apply run makes no model request at all (kriya/core/llm.py::model_calls_forbidden).
+                with (model_calls_forbidden() if legacy_kwargs.get("mr_mode") == MR_MODE_APPLY else contextlib.nullcontext()) as refused_model_calls:
+                    legacy_result, plan, subtask_results, decisions, verification_report, control_state = (
+                        await self._run_structured_enforce(
+                            goal, workspace_path, route, run_id, control_context, control_state, legacy_kwargs,
+                        )
                     )
-                )
+                if refused_model_calls is not None and isinstance(legacy_result.get("mr_apply"), dict):
+                    legacy_result["mr_apply"]["refused_model_calls"] = list(refused_model_calls)
             except ResumeLedgerRefused as refusal:
                 # S8 (C-08): the requested resume cannot continue the work ledger that owns the earlier consumption - the typed ``resume_refused`` result, before
                 # planning and any model call. Returned here, WITHOUT saving this run's ControlState: the earlier run's state (and the accepted work it names) stays
                 # exactly as it was, and nothing about this run can later be mistaken for the work a resume continues.
                 logger.error(f"WorkflowController enforce run {run_id!r}: {refusal}")
                 legacy_result = resume_ledger_refused_result(refusal.reason_code, run_id=run_id)
+                self._write_enforce_trace(run_id, goal, legacy_result, enforce_started)
+                return WorkflowResult(run_id=run_id, control_state=control_state, route=route, legacy_result=legacy_result)
+            except PreparedApplyRefused as refusal:
+                # MR-2 step C: a prepare or apply that stops with nothing applied - the typed ``mr_refused`` result. An apply records its
+                # per-repository outcome (and the journal entry, when the set was validated and this member was entitled to apply).
+                logger.error(f"WorkflowController enforce run {run_id!r}: {refusal}")
+                legacy_result = {"status": "mr_refused", "quality_gates_passed": False, "files": [], "reason_codes": [refusal.reason_code],
+                                 "error": refusal.detail, "run_id": run_id}
+                if legacy_kwargs.get("mr_mode") == MR_MODE_APPLY:
+                    global_state, record_error = record_apply_outcome(
+                        workspace_path, set_digest=legacy_kwargs.get("mr_set_digest"), run_id=run_id, state=MR_FAILED,
+                        reason_code=refusal.reason_code, detail=refusal.detail, save=save_apply_outcome)
+                    legacy_result["mr_apply"] = {"state": MR_FAILED, "reason_code": refusal.reason_code, "global_state": global_state,
+                                                 "record_error": record_error, "refused_model_calls": list(refused_model_calls or ())}
                 self._write_enforce_trace(run_id, goal, legacy_result, enforce_started)
                 return WorkflowResult(run_id=run_id, control_state=control_state, route=route, legacy_result=legacy_result)
             except _UnsafeStructuredPlan as e:

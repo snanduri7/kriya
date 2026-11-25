@@ -71,7 +71,7 @@ MODULES: Dict[str, Module] = {
                 "kriya.config.request_fields"),  # D-002: the Kriya-owned request fields, shared by config validation and the request boundary
         layer=1),
     "AUTHORITY": Module(
-        owner_paths=("kriya/policy/", "kriya/config/authority.py", "kriya/config/authority_approval.py",
+        owner_paths=("kriya/policy/", "kriya/config/authority.py", "kriya/config/authority_approval.py", "kriya/config/mr_approval.py",
                      "kriya/control/launch_approval.py", "kriya/control/review_channel.py", "kriya/workflow/runtime_command_approval.py",
                      "kriya/workflow/acceptance_approval.py", "kriya/workflow/verification_binding.py",
                      "kriya/workflow/authority_bundle.py", "kriya/workflow/authority_request.py",
@@ -80,7 +80,8 @@ MODULES: Dict[str, Module] = {
         public=("kriya.policy", "kriya.policy.authority", "kriya.policy.execution", "kriya.policy.filesystem",
                 "kriya.policy.egress", "kriya.policy.approval", "kriya.policy.risk", "kriya.config.authority",
                 "kriya.policy.protected_authority_paths", "kriya.policy.authority_namespace",
-                "kriya.policy.security_demonstration"),  # product/demo-72h: the file protections shown by running them (read by ProjectService/RunService preflight)  # D2 S1: the canonical protected set and its host-side creation
+                "kriya.policy.security_demonstration",
+                "kriya.config.mr_approval"),  # MR-2 step C: the one global human approval of a multi-repository change and its journal  # product/demo-72h: the file protections shown by running them (read by ProjectService/RunService preflight)  # D2 S1: the canonical protected set and its host-side creation
         layer=2),
     "STATE": Module(
         owner_paths=("kriya/control/", "kriya/core/state_paths.py", "kriya/core/trace.py"),
@@ -124,7 +125,8 @@ MODULES: Dict[str, Module] = {
     "EXECUTION": Module(
         owner_paths=("kriya/tools/", "kriya/capabilities/", "kriya/static_analysis/"),
         public=("kriya.tools.execution_port", "kriya.tools.process", "kriya.tools.containment",
-                "kriya.tools.validate", "kriya.capabilities.ports"),
+                "kriya.tools.validate", "kriya.capabilities.ports",
+                "kriya.tools.protected_artifacts"),  # MR-2 step D: the protected upstream artifact binding and its identity (read by the prepared record)
         layer=2),
     "TOOLBOX": Module(
         owner_paths=("kriya/toolbox/", "kriya/plugins/", "kriya/mcp/", "kriya/tools/tool.py", "kriya/tools/service.py",
@@ -153,7 +155,9 @@ MODULES: Dict[str, Module] = {
                 "kriya.core.kernel",
                 # E9 (assigned 2026-10-16): the deterministic build/test classification of a recorded command sequence,
                 # a pure stdlib-only module APPLICATION's run history reads (deterministic_sequence_kind)
-                "kriya.workflow.verification_authority"),
+                "kriya.workflow.verification_authority",
+                # MR-2 step C: the prepared-candidate (READY_TO_APPLY) contract the MR approval service and coordinator read
+                "kriya.workflow.mr_prepare"),
         layer=3),
     "QUALIFICATION": Module(
         owner_paths=("kriya/qualification/", "kriya/core/model_qualification.py", "kriya/core/qualification_identity.py",
@@ -163,7 +167,8 @@ MODULES: Dict[str, Module] = {
         layer=4),
     "APPLICATION": Module(
         owner_paths=("kriya/application/",),
-        public=("kriya.application", "kriya.application.services", "kriya.application.compose"),  # compose: the B4 composition entry
+        public=("kriya.application", "kriya.application.services", "kriya.application.compose",
+                "kriya.application.mr_approval_service"),  # MR-2 step C: what `kriya mr approve` shows and the one grant call  # compose: the B4 composition entry
         layer=4),
     "CLIENT": Module(
         owner_paths=("kriya/client/",),

@@ -114,7 +114,7 @@ def _entry_writes(entry: Any, workspace_path: str) -> List[StagedFileWrite]:
 
 def replayable_units(
     document: Any, *, referenced: Mapping[str, str], plan_hash: Optional[str], workspace_path: str,
-    current_revision: Callable[[str], str], planned_paths: Mapping[str, Iterable[str]],
+    current_revision: Callable[[str], str], planned_paths: Mapping[str, Iterable[str]], carry_review: bool = False,
 ) -> Tuple[Dict[str, RefusedCandidate], Dict[str, str]]:
     """(unit id -> its accepted work as a carried candidate, unit id -> why it is not replayed) for every unit the ControlState names. Nothing is trusted because it
     exists: each unit passes the four checks of the module docstring or is refused with its reason."""
@@ -156,5 +156,7 @@ def replayable_units(
             files=tuple(CarriedFile(path, write.content, hashlib.sha256(write.content_bytes or b"").hexdigest())
                         for path, write in zip(relpaths, writes, strict=True)),
             binding_digest=recorded_digest, failure_type=None, failure_digest=None,
+            # MR-2 step C (``carry_review``, apply only): the unit's advisory review of exactly these bytes, bound by the prepared record's digest of it.
+            carried_review=entry.get("review") if carry_review and isinstance(entry.get("review"), str) else None,
         )
     return replayable, refused

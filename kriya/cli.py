@@ -4401,6 +4401,41 @@ def review(ctx: click.Context, file_path: str, propose_finding_id: Optional[str]
 main.add_command(authority_group)
 
 
+@main.group(name="mr")
+def mr_group() -> None:
+    """MR-2: the ONE human approval of a multi-repository change (kriya/config/mr_approval.py)."""
+
+
+@mr_group.command(name="approve")
+@click.argument("repositories", nargs=-1, required=True, type=click.Path(exists=True, file_okay=False))
+def mr_approve(repositories: Tuple[str, ...]) -> None:
+    """Approve the COMPLETE ordered set of prepared repositories (application order = argument order). Interactive only: every change is
+    shown, and the set is approved only after you type its digest prefix. Nothing is applied here."""
+    from kriya.application.mr_approval_service import SetNotApprovable, approval_request, approve_confirmed_set
+
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        click.secho("Refused: `kriya mr approve` is interactive only (a person must see and confirm the complete set).", fg="red", err=True)
+        sys.exit(2)
+    try:
+        request = approval_request(repositories)
+    except SetNotApprovable as refusal:
+        click.secho(f"Refused: {refusal}", fg="red", err=True)
+        sys.exit(2)
+    for position, (member, (root, diff)) in enumerate(zip(request.members, request.diffs, strict=True), 1):
+        click.secho(f"\n[{position}/{len(request.members)}] {root}", bold=True)
+        click.echo(f"  base {member['base_commit']}  subject {member['subject_digest']}  upstream artifacts {member['upstream_artifacts']}")
+        click.echo(diff)
+    click.secho(f"\nSet digest: {request.set_digest}", bold=True)
+    typed = click.prompt("Type the first 12 characters of the set digest to approve this complete set (anything else declines)",
+                         default="", show_default=False)
+    try:
+        granted = approve_confirmed_set(request, typed)
+    except SetNotApprovable as refusal:
+        click.secho(f"Declined: {refusal}", fg="yellow")
+        sys.exit(1)
+    click.secho(f"Approved set {granted}. Nothing has been applied; the coordinator applies it in order.", fg="green")
+
+
 main.add_command(runs_group)
 
 

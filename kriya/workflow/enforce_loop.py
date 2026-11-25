@@ -56,6 +56,7 @@ from kriya.repository.bound_tree import BoundTreeError, admit_workspace_for_muta
 from kriya.repository.git import RepositoryContentFilterRefused
 from kriya.repository.project_view import EstablishedSource
 from kriya.tools.tool import ToolEffectBoundary
+from kriya.workflow import mr_prepare
 from kriya.workflow.accepted_candidate import capture_unit, replayable_units, snapshot_document
 from kriya.workflow.control_context import WorkflowControlContext
 from kriya.workflow.execution_units import select_execution_units
@@ -75,6 +76,7 @@ from kriya.workflow.resume_support import (
     TOOL_STARTED_NOT_DURABLE,
 )
 from kriya.workflow.subtask_executor import plannable_tool_names
+from kriya.workflow.terminal_commit import CandidateMaterializationError, bind_candidate
 from kriya.workflow.verification_contract import (
     RUNTIME_FAILURE_IDENTITY_KEY,
     ContractVerdictState,
@@ -199,6 +201,9 @@ class EnforceDeps:
     save_control_state: Callable[..., Any]
     load_accepted_candidate: Callable[..., Any]      # S8: the accepted-candidate snapshot document
     save_accepted_candidate: Callable[..., Any]
+    load_prepared_candidate: Callable[..., Any]      # MR-2 step C: the READY_TO_APPLY record (kriya/workflow/mr_prepare.py)
+    save_prepared_candidate: Callable[..., Any]
+    save_apply_outcome: Callable[..., Any]
     # kriya.control.run_coordinator
     annotate_run: Callable[..., Any]
     authorize_candidate_workspace: Callable[..., Any]
@@ -503,6 +508,10 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
         workspace by that point. Only a genuine bug in this method's own
         code propagates as a real (uncaught) exception."""
 
+        # unit id -> the advisory final review of its passed work (see _record_advisory_review). Defined before the snapshot writer below,
+        # which also keeps each accepted unit's review with its work (MR-2 step C: an apply replays it instead of asking the Reviewer again).
+        advisory_review_records: Dict[str, Dict[str, Any]] = {}
+
         def _with_accepted_snapshot(cs: Any) -> Any:
             """S8 (C-07, ruling 9): ``cs`` with ``accepted_units`` naming exactly the accepted work the durable snapshot holds. Called by the one ControlState
             writer of this loop, so the order can never be reversed: a unit that just completed in the plan sandbox is captured (its exact files and candidate
@@ -534,7 +543,8 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                         base_revisions=original_plan_revisions,
                     )
                     if entry is not None:
-                        entries[unit_id] = entry
+                        review = (advisory_review_records.get(unit_id) or {}).get("review")
+                        entries[unit_id] = {**entry, "review": review} if isinstance(review, str) else entry
             if entries != accepted_snapshot_units:
                 try:
                     deps.save_accepted_candidate(workspace_path, snapshot_document(cs.current_plan_hash, entries))
@@ -681,7 +691,20 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
         # and the plan runs fresh from subtask 1, same as if resume had
         # never been requested.
         prior_control_state: Optional[Any] = None
-        if legacy_kwargs.get("resume") or legacy_kwargs.get("resume_id"):
+        # MR-2 step C (kriya/workflow/mr_prepare.py): an apply is the existing resume of the prepared run, checked against its prepared record
+        # before anything else happens; a prepare is an ordinary run that stops READY_TO_APPLY before the canonical mutation.
+        mr_mode = mr_prepare.mr_mode_of(legacy_kwargs)
+        mr_prepared: Optional[Dict[str, Any]] = None
+        if mr_mode == mr_prepare.MR_MODE_APPLY:
+            mr_prepared = mr_prepare.load_valid_prepared(workspace_path, deps.load_prepared_candidate)
+            mr_prepare.check_apply_preconditions(
+                mr_prepared, workspace_path=workspace_path, goal=goal,
+                base_commit=deps.compute_base_commit(workspace_path), tree_hash=deps.compute_tree_hash(workspace_path),
+            )
+        elif mr_mode == mr_prepare.MR_MODE_PREPARE and deps.load_prepared_candidate(workspace_path) is not None:
+            # A new prepare supersedes an earlier record before anything runs: a failed re-prepare can never leave an older READY_TO_APPLY behind.
+            deps.save_prepared_candidate(workspace_path, mr_prepare.superseded_record(run_id))
+        if legacy_kwargs.get("resume") or legacy_kwargs.get("resume_id") or mr_mode == mr_prepare.MR_MODE_APPLY:
             prior_control_state = deps.load_control_state(workspace_path)
             # S8 (C-08): a requested resume continues the SAME work ledger - consumed generation time, Developer attempts, unit invocations and retry-family history -
             # or it is REFUSED, here, before planning and before any model call (the controller returns the typed ``resume_refused`` result). It is never continued
@@ -930,14 +953,19 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
             workspace_path, planning_repository_candidates,
         )
         deps.mark_run_stage(workspace_path, deps.RunLifecycle.PLANNING)
-        plan_text = await deps.workflow_engine.planner.run(
-            authoritative_planner_request,
-            max_tokens_override=planner_token_cap,
-            system_prompt_override=deps.AUTHORITATIVE_PLANNER_SYSTEM_PROMPT,
-            json_mode=True,
-            candidate_prompt=authoritative_planner_prompts,
-            response_schema=planner_output_json_schema(),   # PLANNER-SCHEMA-CONSTRAINED-OUTPUT-001: enforced at decode time where the candidate's runtime can
-        )
+        if mr_prepared is not None:
+            # MR-2 step C: the apply run never calls the Planner. The frozen artifact - the exact response the prepare run admitted - enters
+            # here and takes the canonical parse/normalize/reconcile/validate path below; a plan that needs repair is refused there.
+            plan_text = mr_prepared["planning_artifact"]["plan_text"]
+        else:
+            plan_text = await deps.workflow_engine.planner.run(
+                authoritative_planner_request,
+                max_tokens_override=planner_token_cap,
+                system_prompt_override=deps.AUTHORITATIVE_PLANNER_SYSTEM_PROMPT,
+                json_mode=True,
+                candidate_prompt=authoritative_planner_prompts,
+                response_schema=planner_output_json_schema(),   # PLANNER-SCHEMA-CONSTRAINED-OUTPUT-001: enforced at decode time where the candidate's runtime can
+            )
         # MODEL-EVIDENCE-HARDENING-001: the model that answered (escalation
         # may have used a chain model); each response's typed outcome is
         # charged to it below.
@@ -1453,6 +1481,10 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                     repair_attempts=repair_attempts,
                 )
 
+            if mr_prepared is not None:
+                # MR-2 step C: the frozen artifact was admitted without repair by the prepare run; needing one now is another plan.
+                raise mr_prepare.PreparedApplyRefused(
+                    mr_prepare.PREPARED_PLAN_NOT_REPRODUCIBLE, f"the frozen planning artifact needs repair: {reason_codes}")
             repair_attempts += 1
             assert repair_prompt is not None
             ledger.record_and_persist(
@@ -1510,6 +1542,10 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
         deps.record_plan_created(ledger, plan)
         assert raw_plan is not None
         current_plan_hash = raw_plan.content_hash()
+        admitted_plan_hash, admitted_effective_plan_hash = current_plan_hash, plan.content_hash()
+        if mr_prepared is not None:
+            mr_prepare.check_admitted_plan(mr_prepared, plan_hash=admitted_plan_hash, effective_plan_hash=admitted_effective_plan_hash,
+                                           repair_attempts=repair_attempts)
 
         execution_context = await deps._build_context(
             goal, plan, workspace_path, route, control_context, control_state,
@@ -1593,6 +1629,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                         accepted_document, referenced=prior_control_state.accepted_units, plan_hash=current_plan_hash,
                         workspace_path=workspace_path, current_revision=deps.read_file_revision,
                         planned_paths={st.id: [pf.path for pf in st.planned_files] for st in plan.subtasks},
+                        carry_review=mr_prepared is not None,
                     )
                     accepted_snapshot_units = {
                         unit_id: dict(accepted_document["units"][unit_id]) for unit_id in resume_replay_candidates
@@ -2015,8 +2052,6 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
         # and its review was performed - TRACED: state.pre_approval_review is reset every attempt, so that review is of
         # the applied bytes), together with the unit's file revisions at that moment. A later invocation that is
         # refused, unreviewed or unchanged leaves the record alone; freshness is decided at use, by revision.
-        advisory_review_records: Dict[str, Dict[str, Any]] = {}
-
         def _record_advisory_review(target: Subtask, unit_result: Mapping[str, Any]) -> None:
             review = unit_result.get("review")
             if (
@@ -2039,10 +2074,27 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                 return "", ADVISORY_REVIEW_STALE
             return record["review"], ADVISORY_REVIEW_INCLUDED
 
+        if mr_prepared is not None:
+            # MR-2 step C: every authority the prepared run ran under is the current one, and every unit of the plan replays from the prepared
+            # snapshot - before the first invocation. Nothing is generated in an apply.
+            mr_prepare.check_authorities(
+                mr_prepared, requirement_contract_digest=getattr(deps.bound_requirement_contract(deps.workflow_engine), "digest", None),
+                acceptance_approval_digest=getattr(deps.bound_approval(deps.workflow_engine), "digest", None),
+                verification_contract_digest=verification_contract.digest,
+            )
+            mr_prepare.check_full_replay(mr_prepared, resume_decision=enforce_resume_decision, replayable=resume_replay_candidates,
+                                         plan_unit_ids=[st.id for st in plan.subtasks])
+
         async def _invoke_bounded_subtask(target: Subtask, target_position: int, **options: Any) -> Dict[str, Any]:
             """S8 (C-08): the ONE way a unit of this plan is invoked (planned run, owner recovery, consumer retry, replay, verifier repair). The invocation is durably
             granted on the run's work ledger BEFORE it starts; a unit that has used its ceiling - in this run or in the runs this one resumes - is not invoked again
             and ends on the typed stop. Everything the invocation does (its Developer attempts, its retry-family state) is attributed to the unit."""
+            if mr_prepared is not None and options.get("execution_role") != "accepted_candidate_replay":
+                # MR-2 step C: the ONE invocation choke point. An apply replays; any generation (a failed replay's regeneration, a recovery,
+                # a repair) would produce bytes nobody approved, so it is refused before the Developer is reached.
+                raise mr_prepare.PreparedApplyRefused(
+                    mr_prepare.PREPARED_CANDIDATE_NOT_REPRODUCIBLE,
+                    f"an apply never generates: unit {target.id!r} was to be invoked as {options.get('execution_role', 'planned')!r}")
             work_refusal = deps.grant_unit_invocation(target.id)
             if work_refusal is not None:
                 deps.logger.error("WorkflowController enforce run %r: subtask %r is not invoked: %s", run_id, target.id, work_refusal)
@@ -2208,7 +2260,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                 # row names the enforce run it belongs to (<run_id>.enforce,
                 # the terminal row _write_enforce_trace writes).
                 enforce_run_id=f"{run_id}.enforce",
-                **{k: v for k, v in legacy_kwargs.items() if k != "trace_id_override"},
+                **{k: v for k, v in legacy_kwargs.items() if k != "trace_id_override" and k not in mr_prepare.MR_KWARGS},
             )
             _record_advisory_review(target, unit_result)
             _keep_replay_handle(target, unit_result)
@@ -4928,6 +4980,8 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
         committed_contract_registry: Optional[Dict[str, Any]] = None
         terminal_commit_started = False
         commit_journal_before: Any = None
+        mr_ready: Optional[Dict[str, Any]] = None          # MR-2 step C: the READY_TO_APPLY record this prepare wrote
+        mr_apply_result: Optional[Dict[str, Any]] = None   # MR-2 step C: this apply's per-repository outcome
 
         async def _emit_terminal_event(event_name: str, **data: Any) -> None:
             """Terminal lifecycle events are telemetry, never correctness gates."""
@@ -5059,7 +5113,45 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                 all_completed = gate_report.commit_eligible
 
                 terminal_approval = None
-                if all_completed and plan_workspace_path != workspace_path:
+                if mr_mode is not None and all_completed:
+                    # MR-2 step C: the complete candidate passed every terminal gate in THIS run. Its subject is the batch the commit would write.
+                    if plan_workspace_path == workspace_path:
+                        raise mr_prepare.PreparedApplyRefused(mr_prepare.PREPARE_REQUIRES_ISOLATED_CANDIDATE,
+                                                              "a multi-repository change is prepared and applied only from a plan sandbox")
+                    try:
+                        mr_subject = bind_candidate(deps.plan_terminal_writes(
+                            plan, plan_workspace_path, workspace_path, original_plan_revisions), workspace_path).digest
+                    except CandidateMaterializationError as error:
+                        raise mr_prepare.PreparedApplyRefused(mr_prepare.PREPARED_CANDIDATE_NOT_REPRODUCIBLE, str(error)) from error
+                    if mr_mode == mr_prepare.MR_MODE_PREPARE:
+                        # Prepare NEVER applies, whatever the approval triggers or autonomy say: the record is written and the run stops here.
+                        accepted = {unit: entry["digest"] for unit, entry in accepted_snapshot_units.items()}
+                        reviews = {unit: mr_prepare.review_digest(entry.get("review")) for unit, entry in accepted_snapshot_units.items()}
+                        if current_plan_hash != admitted_plan_hash:
+                            raise mr_prepare.PreparedApplyRefused(mr_prepare.PREPARED_PLAN_NOT_REPRODUCIBLE,
+                                                                  "the plan was revised during the run; the frozen artifact cannot reproduce it")
+                        if (set(accepted) != {st.id for st in plan.subtasks} or dict(control_state.accepted_units or {}) != accepted
+                                or None in reviews.values()):   # a unit without its recorded review could not be replayed model-free
+                            raise mr_prepare.PreparedApplyRefused(
+                                mr_prepare.PREPARE_CANDIDATE_NOT_CAPTURED,
+                                f"units without durable accepted work: {sorted({st.id for st in plan.subtasks} - set(accepted))}")
+                        mr_ready = mr_prepare.build_prepared_record(
+                            workspace_path=workspace_path, run_id=run_id, goal=goal, plan_text=plan_text, repair_attempts=repair_attempts,
+                            plan_hash=admitted_plan_hash, effective_plan_hash=admitted_effective_plan_hash,
+                            requirement_contract_digest=getattr(deps.bound_requirement_contract(deps.workflow_engine), "digest", None),
+                            acceptance_approval_digest=getattr(deps.bound_approval(deps.workflow_engine), "digest", None),
+                            verification_contract_digest=verification_contract.digest,
+                            base_commit=deps.compute_base_commit(workspace_path), tree_hash=deps.compute_tree_hash(workspace_path),
+                            accepted_units=accepted, unit_reviews=reviews, subject_digest=mr_subject,
+                        )
+                        deps.save_prepared_candidate(workspace_path, mr_ready)
+                        all_completed = False
+                        await _emit_terminal_event("mr_prepared_ready_to_apply", subject_digest=mr_subject)
+                    else:
+                        terminal_approval = mr_prepare.apply_terminal_approval(
+                            mr_prepared, set_digest=legacy_kwargs["mr_set_digest"], workspace_path=workspace_path, run_id=run_id,
+                            subject_digest=mr_subject)
+                if all_completed and plan_workspace_path != workspace_path and mr_mode is None:
                     # S7 (C-03): APPROVAL MUST BIND TO THE EXACT FINAL MUTATION SUBJECT. The one real-workspace mutation of this run is the
                     # cumulative candidate; the decision is made (or an exactly covering one reused) for that batch, and the commit seam
                     # re-derives the subject from the bytes it is about to write. A decline or an unobtainable decision applies nothing.
@@ -5119,6 +5211,25 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                                 "operation": "save_control_state",
                                 "error": f"{type(error).__name__}: {error}",
                             })
+
+                if mr_mode == mr_prepare.MR_MODE_APPLY:
+                    # MR-2 step C: the precise outcome of this repository and the global state it implies (one APPLIED member followed by a
+                    # failed one is RECOVERY_REQUIRED; nothing is rolled back).
+                    if workspace_commit_completed or workspace_commit_failure is not None:
+                        mr_state = mr_prepare.commit_outcome_state(workspace_commit_completed, workspace_commit_failure)
+                        mr_code = None if workspace_commit_completed else workspace_commit_failure.get("reason_code")
+                    else:
+                        mr_state, mr_code = mr_prepare.FAILED, mr_prepare.PREPARED_VERIFICATION_FAILED
+                    mr_global, mr_record_error = mr_prepare.record_apply_outcome(
+                        workspace_path, set_digest=legacy_kwargs["mr_set_digest"], run_id=run_id, state=mr_state, reason_code=mr_code,
+                        detail=None, save=deps.save_apply_outcome)
+                    if mr_state == mr_prepare.APPLIED:
+                        # The workspace's own record now says APPLIED: a prepared state can never be mistaken for an applied one.
+                        try:
+                            deps.save_prepared_candidate(workspace_path, mr_prepare.applied_record(mr_prepared, run_id))
+                        except Exception as error:
+                            mr_record_error = "; ".join(filter(None, (mr_record_error, f"prepared record: {type(error).__name__}: {error}")))
+                    mr_apply_result = {"state": mr_state, "reason_code": mr_code, "global_state": mr_global, "record_error": mr_record_error}
 
             if not all_completed and plan_workspace_path != workspace_path:
                 _discard_sandbox_completions()
@@ -5284,6 +5395,14 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                 run_id, workspace_commit_failure["reason_code"],
                 workspace_commit_failure["workspace_state"], workspace_commit_failure["error"],
             )
+        if mr_ready is not None:
+            aggregated["status"] = "ready_to_apply"
+            aggregated["mr_prepare"] = {"state": mr_prepare.READY_TO_APPLY, "subject_digest": mr_ready["subject_digest"],
+                                        "prepared_digest": mr_prepare.prepared_digest(mr_ready)}
+        if mr_apply_result is not None:
+            aggregated["mr_apply"] = mr_apply_result
+            if mr_apply_result["reason_code"]:
+                aggregated.setdefault("reason_codes", []).append(mr_apply_result["reason_code"])
         if terminal_approval_stop is not None:
             # S7: the person declined the complete change (human_rejected), or approval was required and no decision could be obtained
             # (approval_required): the direct path's own categories for the same stop. Nothing was applied.

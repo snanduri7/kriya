@@ -92,6 +92,36 @@ class InferenceDeadlineError(Exception):
 SDK_MAX_RETRIES = 0
 
 
+# MR-2 step C: inside an apply run NO model request may leave Kriya - the candidate, its plan and its reviews are the prepared ones. Checked at the
+# top of both public completion entry points, before any provider contact (fingerprint probe, egress, dispatch); every attempt is recorded.
+_MODEL_CALLS_FORBIDDEN: ContextVar[Optional[List[str]]] = ContextVar("kriya_model_calls_forbidden", default=None)
+MODEL_CALL_FORBIDDEN = "MODEL_CALL_FORBIDDEN"
+
+
+class ModelCallForbiddenError(Exception):
+    """A model request attempted where none may be made (a policy refusal: nothing was sent)."""
+
+    reason_code = MODEL_CALL_FORBIDDEN
+
+
+@contextmanager
+def model_calls_forbidden() -> Iterator[List[str]]:
+    """Refuse every model request inside the block; yields the list of refused attempts (the system prompt's first line of each)."""
+    attempts: List[str] = []
+    token = _MODEL_CALLS_FORBIDDEN.set(attempts)
+    try:
+        yield attempts
+    finally:
+        _MODEL_CALLS_FORBIDDEN.reset(token)
+
+
+def _refuse_forbidden_model_call(what: str) -> None:
+    attempts = _MODEL_CALLS_FORBIDDEN.get()
+    if attempts is not None:
+        attempts.append(what)
+        raise ModelCallForbiddenError(f"{MODEL_CALL_FORBIDDEN}: a model request ({what!r}) inside a model-free apply; nothing was sent")
+
+
 @contextmanager
 def inference_deadline(deadline: Optional[float]) -> Iterator[None]:
     """Bound every model call inside the block by ``deadline``
@@ -933,6 +963,7 @@ class LLMClient:
         a file being rewritten); under the adaptive budget policy it may
         enlarge the output budget and select a larger qualified context
         window (PRD-016). Without it the output never grows."""
+        _refuse_forbidden_model_call(((system_prompt or "").splitlines() or [""])[0])
 
         from kriya.core.completion import CompletionResult, CompletionStatus, classify, split_reasoning
 
@@ -1264,6 +1295,7 @@ class LLMClient:
         JSON or Qwen XML ``<tool_call>`` blocks its own parser did not
         convert), they are recovered here too, and every call's arguments go
         through the same capability validation."""
+        _refuse_forbidden_model_call("native tool-calling turn")
 
         from kriya.core.completion import (
             CompletionResult,

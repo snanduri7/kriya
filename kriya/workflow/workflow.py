@@ -3259,6 +3259,11 @@ class WorkflowEngine:
             status="in_progress", failure_note="Failed to write intermediate trace checkpoint (pre-Reviewer)",
         )
 
+        # MR-2 step C: an apply's replay carries the advisory review the prepare run recorded for exactly these bytes (the replay refused any other
+        # bytes before this point, and the prepared record binds the review's digest): it is reused like a pre-approval report, never asked again.
+        carried_review = getattr(getattr(carried_candidate, "candidate", None), "carried_review", None)
+        if isinstance(carried_review, str) and state.pre_approval_review is None:
+            state.pre_approval_review = carried_review
         # 5. Reviewer (kriya/workflow/stage_review.py::final_review, full modularization E4)
         review = await final_review(stage_ctx, self._late_stage_deps())
 

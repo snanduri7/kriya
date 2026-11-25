@@ -89,6 +89,8 @@ class RefusedCandidate:
     # OWNER-REPAIR-REGRESSION-001: (path, executed test identities, failed test identities) for those of ``files`` the refusing gate's
     # structured report attributed tests to, for exactly the carried bytes. () = no exact per-test outcome is known (nothing is inferred).
     test_outcomes: Tuple[Tuple[str, Tuple[str, ...], Tuple[str, ...]], ...] = ()
+    # MR-2 step C: the advisory final review the prepare run recorded for exactly these bytes; an apply's replay reuses it (no Reviewer call).
+    carried_review: Optional[str] = None
 
     @property
     def paths(self) -> Tuple[str, ...]:
