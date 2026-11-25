@@ -38,6 +38,7 @@ from kriya.tools.containment import (
     MountSpec,
     NetworkAuthority,
     TrustClass,
+    backend_provides_isolation,
     decide_external_execution,
     infrastructure_diagnostic_line,
 )
@@ -72,6 +73,15 @@ from kriya.tools.gate_view import (
     is_git_work_tree,
 )
 from kriya.tools.process import ProcessController
+from kriya.tools.protected_artifacts import (
+    PROTECTED_ARTIFACT_REQUIRES_ISOLATION,
+    PROTECTED_ARTIFACT_TOOL_UNSUPPORTED,
+    ProtectedArtifactError,
+    binding_identity,
+    load_protected_artifacts,
+    protected_mounts,
+    verify_unchanged,
+)
 from kriya.tools.toolchain_identity import resolve_toolchain_selection
 
 logger = logging.getLogger(__name__)
@@ -611,6 +621,7 @@ class PolymorphicValidator:
         self.autonomy_cfg = autonomy_cfg or AutonomyConfig()
         self.stack = self._detect_stack()
         self.toolchain_identity = None
+        self._protected_in_use: Tuple[Any, ...] = ()   # MR-2: the protected artifacts the profile just built mounts (verified again after the command)
         # FILE-INTEGRITY-CONTRACT-001: when a verification sequence binds its
         # tree (file_integrity.VerificationTreeBinding), every gate method
         # (_verification_gate) is followed by a check that the repository
@@ -1466,6 +1477,7 @@ class PolymorphicValidator:
         # D2 S3: the export is bound to the checkout the gate verifies; a gate view holds no `.git`, so it is keyed by the origin it is a view of.
         git_metadata = self._bound_git_metadata(self._origin_root() if self._is_gate_view_root(resolved_workspace_path) else resolved_workspace_path)
         self._prepare_git_metadata_target(resolved_workspace_path, git_metadata)
+        protected = self._protected_artifact_mounts(dependency_cache_path, backend)
         profile = ContainmentProfile(
             trust_class=TrustClass.UNTRUSTED_EXECUTION,
             # D2B: a tooling-only acquisition mounts an empty Kriya-owned
@@ -1481,9 +1493,26 @@ class PolymorphicValidator:
             dependency_cache_writable=dependency_cache_writable,
             toolchain_identity=self.toolchain_identity,
             git_metadata=git_metadata,
-            additional_mounts=self._venv_mounts(resolved_workspace_path, writable=venv_writable),
+            additional_mounts=self._venv_mounts(resolved_workspace_path, writable=venv_writable) + protected,
         )
         return profile, backend
+
+    def _protected_artifact_mounts(self, dependency_cache_path: Optional[str], backend: Any) -> Tuple[MountSpec, ...]:
+        """MR-2 (kriya/tools/protected_artifacts.py): the READ-ONLY mounts of the upstream candidate artifacts bound to this validator's origin
+        workspace, nested at their GAV directories inside the Maven local repository this command mounts. Nothing when no binding exists. A binding
+        with a non-isolating backend, or with a dependency directory that is not this scope's Maven repository (Gradle has no such layout here),
+        is a typed refusal: the command never runs without the bound bytes."""
+        artifacts = load_protected_artifacts(self._origin_root())
+        if not artifacts or dependency_cache_path is None:
+            return ()
+        if not backend_provides_isolation(backend):
+            raise ProtectedArtifactError(PROTECTED_ARTIFACT_REQUIRES_ISOLATION,
+                                         "protected upstream artifacts can only be bound read-only by an isolating containment backend")
+        if (self._gate_caches or {}).get("maven") != dependency_cache_path:
+            raise ProtectedArtifactError(PROTECTED_ARTIFACT_TOOL_UNSUPPORTED,
+                                         f"protected upstream artifacts are bound to a Maven local repository; {dependency_cache_path!r} is not this scope's")
+        self._protected_in_use = artifacts
+        return protected_mounts(artifacts, cache_host=os.path.abspath(dependency_cache_path), cache_mount=MAVEN_CACHE_MOUNT)
 
     def _is_gate_view_root(self, mounted_workspace: str) -> bool:
         return self._gate_view is not None and os.path.realpath(mounted_workspace) == os.path.realpath(self._gate_view.root)
@@ -1592,6 +1621,7 @@ class PolymorphicValidator:
             raise ContainmentSetupError(
                 f"no containment profile/backend for {cmd[:1]!r}: project-controlled execution has no host mode and is refused, never run uncontained")
         launched = time.monotonic()
+        protected, self._protected_in_use = self._protected_in_use, ()
         result = ProcessController().run(
             cmd, cwd=cwd, timeout=timeout, stdin_payload=stdin_payload,
             containment_profile=profile, containment_backend=backend,
@@ -1624,6 +1654,10 @@ class PolymorphicValidator:
         launched_result = result.to_dict()
         if recovery is not None:
             launched_result["infrastructure_recovery"] = recovery
+        if protected:
+            # MR-2: the bound bytes are what the command (and its one relaunch) consumed; a store that changed meanwhile is a typed stop, never a result.
+            verify_unchanged(protected)
+            launched_result["protected_artifacts"] = binding_identity(protected)
         return launched_result
 
     def _bind_source_relaunch_record(self, result: Any) -> Optional[Dict[str, Any]]:

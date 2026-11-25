@@ -185,6 +185,7 @@ FILE_RULES: Dict[str, Tuple[str, str]] = {'tests/architecture/test_containment_d
  'tests/test_managed_service_hitl_fail_closed.py': ('S', 'M'),
  'tests/test_maven_cache_location.py': ('N', 'C'),
  'tests/test_mcp.py': ('N', 'C'),
+ 'tests/test_mr2_protected_artifacts.py': ('N', 'C'),
  'tests/test_midrun_workspace_mutations.py': ('S', 'M'),
  'tests/test_milestone3_4.py': ('S', 'M'),
  'tests/test_milestones.py': ('S', 'M'),

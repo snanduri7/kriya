@@ -1,0 +1,215 @@
+"""MR-2 (owner rulings 2026-11-25, decision 4): a promoted upstream candidate artifact consumed by a downstream contained build.
+
+What it is. In a coordinated multi-repository change, repository B is verified against repository A's CANDIDATE: the exact JAR/POM built from A's
+verified candidate tree. That artifact is not external dependency material and never enters R3's ephemeral, writable dependency layer as ordinary
+cache content (kriya/tools/dependency_cache.py). It is bound into B's contained Maven execution as a READ-ONLY bind mount nested at its exact GAV
+directory inside the per-scope local repository, for the acquisition and the offline run alike:
+
+* B's build resolves the GAV from that directory (Maven's local-repository layout), so B consumes exactly the promoted bytes;
+* nothing inside the container can replace, delete, or add a file there (read-only mount; MEASURED, MR-2 probe p3, 2026-11-25: write, rm, touch
+  and mv of the mount all refused), so in-gate substitution is impossible;
+* a GAV that is not bound resolves nowhere: a ``-SNAPSHOT`` of an upstream candidate is in no registry Kriya's acquisition may reach, so a missing
+  binding fails the build (MEASURED, probes p5/p8), never falls back to a public copy.
+
+The binding. One control document, ``<origin>/.kriya/control/protected_artifacts.json``, under the downstream workspace's trusted control path (a
+candidate cannot write it: PLAT-039). Absent = no protected artifact (every single-repository run, unchanged). Each entry names the GAV, the
+Kriya-owned store directory that holds the artifact's files, and each file's SHA-256. The store is checked BEFORE every contained command (it must
+hold exactly the listed regular files with exactly those digests) and AFTER it (nothing changed while the command ran). Any malformed binding,
+unsafe coordinate, missing or extra file, digest mismatch, unsupported tool, or a backend that does not isolate is a typed refusal
+(``ProtectedArtifactError``, a ``ContainmentSetupError``): the command is not run, never run without the artifact or with other bytes.
+
+This module never writes the binding and never builds the artifact; the MR coordinator's promotion does (it is the binding's only writer). It imports
+only the containment primitives (a leaf), so the validator can use it without an import cycle.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import stat
+from dataclasses import dataclass
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+
+from kriya.config.environment import KRIYA_DIRECTORY_NAME
+from kriya.tools.containment import ContainmentSetupError, MountSpec
+
+PROTECTED_ARTIFACTS_SCHEMA = "kriya.mr.protected_artifacts/1"
+PROTECTED_ARTIFACTS_RELPATH = os.path.join(KRIYA_DIRECTORY_NAME, "control", "protected_artifacts.json")
+
+PROTECTED_ARTIFACT_BINDING_INVALID = "PROTECTED_ARTIFACT_BINDING_INVALID"
+PROTECTED_ARTIFACT_STORE_INVALID = "PROTECTED_ARTIFACT_STORE_INVALID"
+PROTECTED_ARTIFACT_DIGEST_MISMATCH = "PROTECTED_ARTIFACT_DIGEST_MISMATCH"
+PROTECTED_ARTIFACT_TOOL_UNSUPPORTED = "PROTECTED_ARTIFACT_TOOL_UNSUPPORTED"
+PROTECTED_ARTIFACT_REQUIRES_ISOLATION = "PROTECTED_ARTIFACT_REQUIRES_ISOLATION"
+PROTECTED_ARTIFACT_REASON_CODES = frozenset({
+    PROTECTED_ARTIFACT_BINDING_INVALID, PROTECTED_ARTIFACT_STORE_INVALID, PROTECTED_ARTIFACT_DIGEST_MISMATCH,
+    PROTECTED_ARTIFACT_TOOL_UNSUPPORTED, PROTECTED_ARTIFACT_REQUIRES_ISOLATION,
+})
+
+_SEGMENT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
+_FILE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+class ProtectedArtifactError(ContainmentSetupError):
+    """A protected upstream artifact could not be given to contained execution on MR-2's terms. ``reason_code`` is one of
+    PROTECTED_ARTIFACT_REASON_CODES. The command is not run."""
+
+    def __init__(self, reason_code: str, detail: str) -> None:
+        super().__init__(f"{reason_code}: {detail}")
+        self.reason_code = reason_code
+
+
+def _safe_segment(value: Any, label: str) -> str:
+    if not isinstance(value, str) or not _SEGMENT.fullmatch(value):
+        raise ProtectedArtifactError(PROTECTED_ARTIFACT_BINDING_INVALID, f"{label} {value!r} is not a safe Maven coordinate segment")
+    return value
+
+
+@dataclass(frozen=True)
+class ProtectedArtifact:
+    group_id: str
+    artifact_id: str
+    version: str
+    store: str
+    files: Tuple[Tuple[str, str], ...]   # (file name, sha256), sorted by name
+
+    @property
+    def gav(self) -> str:
+        return f"{self.group_id}:{self.artifact_id}:{self.version}"
+
+    @property
+    def repository_relpath(self) -> str:
+        """The GAV directory in Maven's local-repository layout (``group/as/path/artifact/version``)."""
+        return "/".join([*self.group_id.split("."), self.artifact_id, self.version])
+
+
+def _parse_entry(entry: Any) -> ProtectedArtifact:
+    if not isinstance(entry, Mapping):
+        raise ProtectedArtifactError(PROTECTED_ARTIFACT_BINDING_INVALID, "an artifact entry is not an object")
+    group_id = entry.get("group_id")
+    if not isinstance(group_id, str) or not group_id:
+        raise ProtectedArtifactError(PROTECTED_ARTIFACT_BINDING_INVALID, f"group_id {group_id!r} is not a string")
+    for part in group_id.split("."):
+        _safe_segment(part, "group_id segment")
+    artifact_id = _safe_segment(entry.get("artifact_id"), "artifact_id")
+    version = _safe_segment(entry.get("version"), "version")
+    store = entry.get("store")
+    if not isinstance(store, str) or not os.path.isabs(store):
+        raise ProtectedArtifactError(PROTECTED_ARTIFACT_BINDING_INVALID, f"store {store!r} is not an absolute path")
+    files = entry.get("files")
+    if not isinstance(files, Mapping) or not files:
+        raise ProtectedArtifactError(PROTECTED_ARTIFACT_BINDING_INVALID, f"{group_id}:{artifact_id}:{version} names no files")
+    pairs: List[Tuple[str, str]] = []
+    for name, digest in files.items():
+        if not isinstance(name, str) or not _FILE_NAME.fullmatch(name) or not isinstance(digest, str) or not _SHA256.fullmatch(digest):
+            raise ProtectedArtifactError(PROTECTED_ARTIFACT_BINDING_INVALID, f"file entry {name!r}: {digest!r} is not a safe name with a sha256")
+        pairs.append((name, digest))
+    names = {name for name, _ in pairs}
+    for required in (f"{artifact_id}-{version}.jar", f"{artifact_id}-{version}.pom"):
+        if required not in names:
+            raise ProtectedArtifactError(PROTECTED_ARTIFACT_BINDING_INVALID, f"{group_id}:{artifact_id}:{version} does not bind {required}")
+    return ProtectedArtifact(group_id, artifact_id, version, os.path.normpath(store), tuple(sorted(pairs)))
+
+
+def parse_binding(document: Any) -> Tuple[ProtectedArtifact, ...]:
+    if not isinstance(document, Mapping) or document.get("schema") != PROTECTED_ARTIFACTS_SCHEMA:
+        raise ProtectedArtifactError(PROTECTED_ARTIFACT_BINDING_INVALID, f"the binding is not a {PROTECTED_ARTIFACTS_SCHEMA} document")
+    entries = document.get("artifacts")
+    if not isinstance(entries, list) or not entries:
+        raise ProtectedArtifactError(PROTECTED_ARTIFACT_BINDING_INVALID, "the binding names no artifacts")
+    artifacts = tuple(_parse_entry(entry) for entry in entries)
+    if len({artifact.gav for artifact in artifacts}) != len(artifacts):
+        raise ProtectedArtifactError(PROTECTED_ARTIFACT_BINDING_INVALID, "the binding names one GAV twice")
+    return artifacts
+
+
+def binding_path(origin_root: str) -> str:
+    return os.path.join(origin_root, PROTECTED_ARTIFACTS_RELPATH)
+
+
+def load_protected_artifacts(origin_root: str) -> Tuple[ProtectedArtifact, ...]:
+    """The protected artifacts bound to the workspace ``origin_root``; () when it has no binding document."""
+    path = binding_path(origin_root)
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return ()
+    except OSError as error:
+        raise ProtectedArtifactError(PROTECTED_ARTIFACT_BINDING_INVALID, f"{path}: {error}") from error
+    if not stat.S_ISREG(info.st_mode):
+        raise ProtectedArtifactError(PROTECTED_ARTIFACT_BINDING_INVALID, f"{path} is not a regular file")
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            document = json.load(handle)
+    except (OSError, ValueError) as error:
+        raise ProtectedArtifactError(PROTECTED_ARTIFACT_BINDING_INVALID, f"{path}: {error}") from error
+    return parse_binding(document)
+
+
+def _sha256(path: str) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def verify_store(artifact: ProtectedArtifact) -> None:
+    """The store holds exactly the bound regular files, each with its bound digest; else a typed refusal."""
+    try:
+        info = os.lstat(artifact.store)
+    except OSError as error:
+        raise ProtectedArtifactError(PROTECTED_ARTIFACT_STORE_INVALID, f"{artifact.gav}: store {artifact.store}: {error}") from error
+    if not stat.S_ISDIR(info.st_mode):
+        raise ProtectedArtifactError(PROTECTED_ARTIFACT_STORE_INVALID, f"{artifact.gav}: store {artifact.store} is not a directory")
+    bound = dict(artifact.files)
+    present = set(os.listdir(artifact.store))
+    if present != set(bound):
+        raise ProtectedArtifactError(
+            PROTECTED_ARTIFACT_STORE_INVALID,
+            f"{artifact.gav}: store holds {sorted(present)} but the binding names {sorted(bound)}")
+    for name, expected in sorted(bound.items()):
+        path = os.path.join(artifact.store, name)
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            raise ProtectedArtifactError(PROTECTED_ARTIFACT_STORE_INVALID, f"{artifact.gav}: {name} is not a regular file")
+        actual = _sha256(path)
+        if actual != expected:
+            raise ProtectedArtifactError(PROTECTED_ARTIFACT_DIGEST_MISMATCH, f"{artifact.gav}: {name} is {actual}, the binding names {expected}")
+
+
+def protected_mounts(
+    artifacts: Sequence[ProtectedArtifact], *, cache_host: str, cache_mount: str,
+) -> Tuple[MountSpec, ...]:
+    """READ-ONLY mounts of each verified store at its GAV directory inside the per-scope local repository ``cache_host`` (mounted at
+    ``cache_mount``). The mount targets are created by Kriya inside that Kriya-owned ephemeral directory before the container starts."""
+    mounts: List[MountSpec] = []
+    for artifact in artifacts:
+        verify_store(artifact)
+        target = os.path.join(cache_host, *artifact.repository_relpath.split("/"))
+        os.makedirs(target, mode=0o700, exist_ok=True)
+        mounts.append(MountSpec(host_path=artifact.store, container_path=f"{cache_mount}/{artifact.repository_relpath}", writable=False))
+    return tuple(mounts)
+
+
+def verify_unchanged(artifacts: Iterable[ProtectedArtifact]) -> None:
+    for artifact in artifacts:
+        verify_store(artifact)
+
+
+def binding_identity(artifacts: Sequence[ProtectedArtifact]) -> Optional[str]:
+    """A digest over every bound GAV and file digest (evidence identity); None when nothing is bound."""
+    if not artifacts:
+        return None
+    canonical = json.dumps(
+        [{"gav": artifact.gav, "files": dict(artifact.files)} for artifact in sorted(artifacts, key=lambda a: a.gav)],
+        sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def binding_document(entries: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """The binding document for ``entries`` (validated by parsing it back); used by the coordinator, the binding's only writer."""
+    document = {"schema": PROTECTED_ARTIFACTS_SCHEMA, "artifacts": list(entries)}
+    parse_binding(document)
+    return document
