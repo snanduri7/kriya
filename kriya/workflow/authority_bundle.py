@@ -77,6 +77,7 @@ from kriya.workflow.requirements import (
     RequirementOutcome,
     RequirementSet,
     goal_identity,
+    judge_gave_no_verdict,
     record_requirement_claim,
     requirement_obligation_id,
     requirement_outcomes,
@@ -625,14 +626,20 @@ def close_requirements_with_authority_bundle(
     PASS -> the covered claim SATISFIED (operator sufficiency, HUMAN_ACCEPTED
     class, bound to the exact requirement text like a B3 approval); FAIL ->
     VIOLATED counter-evidence; anything else -> INDETERMINATE (nothing closes).
+    Open means UNVERIFIED, PENDING, or UNKNOWN from a typed advisory-judge
+    no-verdict (``requirements.judge_gave_no_verdict``).
     The record carries the contract's required claims."""
     from kriya.workflow.contract_compilation import CLOSER_EXTERNAL_ACCEPTANCE
 
     bound = [(rid, binding) for rid, binding in contract.binding_closers(CLOSER_EXTERNAL_ACCEPTANCE)
              if binding.authority_digest == bundle.digest]
     outcomes = requirement_outcomes(ledger, requirements)
+    # TERMINAL-UNKNOWN-ORACLE-DISPATCH-001 (owner mandate 2026-11-25; B1 replay11 stopped REQUIREMENTS_UNRESOLVED with the
+    # oracle never run): an advisory judge that gave no verdict for a typed reason never suppresses the stronger sealed oracle
+    # the contract bound to the requirement. Any other UNKNOWN (and VIOLATED, and every closed outcome) is not dispatched.
     pending = [(rid, binding) for rid, binding in bound
-               if outcomes.get(rid) in (RequirementOutcome.UNVERIFIED, RequirementOutcome.PENDING)]
+               if outcomes.get(rid) in (RequirementOutcome.UNVERIFIED, RequirementOutcome.PENDING)
+               or (outcomes.get(rid) is RequirementOutcome.UNKNOWN and judge_gave_no_verdict(ledger, rid))]
     if not pending:
         return []
     if bundle.is_greenfield:

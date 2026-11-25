@@ -562,3 +562,118 @@ def test_15_generate_binds_the_approved_configuration_authority_and_refuses_befo
     code, out = _generate(["--verification-authority", str(manifest)])
     assert code == 1 and "VERIFICATION_AUTHORITY_SOURCE_CONFLICT" in out, out
     assert len(bound) == 1, bound  # the conflict is refused before anything binds
+
+
+# ---------------------------------------------------------------- TERMINAL-UNKNOWN-ORACLE-DISPATCH-001 (owner mandate 2026-11-25)
+# B1 replay11 (2026-11-25, MEASURED): the terminal judge's answer carried no requirement_verdicts, every requirement was recorded
+# UNKNOWN / MODEL_RETURNED_NO_VERDICT, the sealed-oracle closer dispatched only UNVERIFIED/PENDING, and the run stopped
+# REQUIREMENTS_UNRESOLVED without running the oracle. REPLAY11_TERMINAL_ANSWER is that answer's shape (call 12, likely_files cut).
+REPLAY11_TERMINAL_ANSWER = {"compliant": True, "reasoning": "SYNTHETIC replay judge (judgment not tested).",
+                            "missing_requirements": [], "likely_files": ["cache.py"]}
+
+
+def _terminal_ledger(reqs, answer=REPLAY11_TERMINAL_ANSWER, candidate="cand"):
+    from kriya.workflow.requirements import verifier_result_verdicts
+
+    ledger = ObligationLedger()
+    seed_requirement_obligations(ledger, reqs)
+    verdicts, _findings, missing_reason, missing_detail = verifier_result_verdicts(answer, reqs)
+    record_requirement_verdicts(ledger, reqs, verdicts, revision="terminal", evidence_fingerprint=candidate,
+                                source="workflow_controller.terminal_requirements",
+                                missing_reason=missing_reason, missing_detail=missing_detail)
+    return ledger
+
+
+def _counting(verdict):
+    calls = []
+
+    def execute():
+        calls.append(1)
+        return ab.AuthorityRun(verdict=verdict, reason_code="x", reason="scripted")
+    return calls, execute
+
+
+@pytest.mark.parametrize("verdict, outcome, blocks", [
+    (ab.VERDICT_PASS, RequirementOutcome.HUMAN_ACCEPTED, False),
+    (ab.VERDICT_FAIL, RequirementOutcome.VIOLATED, True),
+    (ab.VERDICT_INDETERMINATE, RequirementOutcome.UNKNOWN, True),     # the oracle gave no verdict either: still blocking
+])
+def test_replay11_a_judge_no_verdict_never_suppresses_the_bound_oracle(tmp_path, verdict, outcome, blocks):
+    from kriya.workflow.requirements import blocking_requirements
+
+    _ws, reqs, bundle = _loaded(tmp_path)
+    contract = _contract(reqs, bundle)
+    ledger = _terminal_ledger(reqs)
+    assert requirement_outcomes(ledger, reqs) == {"REQ-1": RequirementOutcome.UNKNOWN, "REQ-2": RequirementOutcome.UNKNOWN}
+    calls, execute = _counting(verdict)
+    [entry] = ab.close_requirements_with_authority_bundle(ledger, reqs, bundle, contract, execute=execute, source="t", revision=1)
+    assert calls == [1] and entry["requirement"] == "REQ-1"
+    after = requirement_outcomes(ledger, reqs)
+    assert after["REQ-1"] is outcome and entry["closed"] is (outcome is RequirementOutcome.HUMAN_ACCEPTED)
+    assert after["REQ-2"] is RequirementOutcome.UNKNOWN                # not bound to the oracle: untouched, still blocking
+    blocking = {r.id for r, _ in blocking_requirements(ledger, reqs, unknown_policy="block", contract=contract)}
+    assert ("REQ-1" in blocking) is blocks and "REQ-2" in blocking
+
+
+@pytest.mark.parametrize("answer", [
+    {"status": "unknown", "failure_reason_code": "VERIFIER_CALL_FAILED", "reasoning": "timeout"},
+    {"status": "unknown", "failure_reason_code": "VERIFIER_REQUEST_REFUSED", "reasoning": "over budget"},
+    {"status": "unknown", "failure_reason_code": "MALFORMED_VERIFIER_RESULT", "reasoning": "unreadable"},
+    {"compliant": True, "requirement_verdicts": {"REQ-1": "satisfied"}},                      # not a list: malformed
+    {"compliant": True, "requirement_verdicts": [{"id": "REQ-2", "verdict": "unverifiable"}]},   # REQ-1 omitted
+], ids=["call_failed", "request_refused", "malformed_status", "malformed_list", "id_omitted"])
+def test_every_typed_judge_no_verdict_dispatches_the_oracle(tmp_path, answer):
+    _ws, reqs, bundle = _loaded(tmp_path)
+    ledger = _terminal_ledger(reqs, answer)
+    calls, execute = _counting(ab.VERDICT_PASS)
+    ab.close_requirements_with_authority_bundle(ledger, reqs, bundle, _contract(reqs, bundle), execute=execute, source="t", revision=1)
+    assert calls == [1] and requirement_outcomes(ledger, reqs)["REQ-1"] is RequirementOutcome.HUMAN_ACCEPTED
+
+
+def test_an_unknown_that_is_not_a_typed_judge_no_verdict_is_never_dispatched(tmp_path):
+    """Negative controls: an UNKNOWN with another reason, an UNKNOWN that is not the judge's model claim, and an UNKNOWN derived
+    from a record naming a derived outcome never run the oracle and stay blocking."""
+    from kriya.workflow.obligations import ObligationAuthority, ObligationKind, ObligationRecord, ObligationStatus
+    from kriya.workflow.requirements import requirement_obligation_id
+
+    _ws, reqs, bundle = _loaded(tmp_path)
+    contract = _contract(reqs, bundle)
+    other_reason = _terminal_ledger(reqs)
+    record_requirement_verdicts(other_reason, reqs, {}, revision="terminal", evidence_fingerprint="cand", source="t",
+                                missing_reason="OPERATOR_HOLD", only=["REQ-1"])
+    ledgers = [other_reason]
+    for evidence in ({"outcome": "unknown", "reason_code": "MODEL_RETURNED_NO_VERDICT", "evidence_class": "DETERMINISTIC"},
+                     {"outcome": "closed_by_evidence", "reason_code": "MODEL_RETURNED_NO_VERDICT", "evidence_class": "MODEL_CLAIMED"}):
+        ledger = _terminal_ledger(reqs)
+        ledger.record(ObligationRecord(
+            id=requirement_obligation_id("REQ-1"), kind=ObligationKind.ORIGINAL_REQUIREMENT, status=ObligationStatus.PENDING,
+            authority=ObligationAuthority.JUDGMENT, description=reqs.get("REQ-1").text, source="t", revision="terminal",
+            evidence={"requirement_set_digest": reqs.digest, "evidence_id": "cand", **evidence}, terminal_required=True))
+        ledgers.append(ledger)
+    for ledger in ledgers:
+        assert requirement_outcomes(ledger, reqs)["REQ-1"] is RequirementOutcome.UNKNOWN
+        calls, execute = _counting(ab.VERDICT_PASS)
+        assert ab.close_requirements_with_authority_bundle(ledger, reqs, bundle, contract, execute=execute,
+                                                           source="t", revision=1) == []
+        assert calls == [] and requirement_outcomes(ledger, reqs)["REQ-1"] is RequirementOutcome.UNKNOWN
+
+
+def test_a_judge_no_verdict_is_closed_only_by_the_oracle_and_only_within_its_coverage_and_holds(tmp_path):
+    """No other closer closes a typed no-verdict UNKNOWN (REQ-2's API claim closed by the API predicate stays UNKNOWN); the run
+    executes once; a contract hold still keeps the oracle-accepted requirement unresolved."""
+    from types import SimpleNamespace
+
+    from kriya.workflow import api_preservation as api
+
+    _ws, reqs, bundle = _loaded(tmp_path)
+    contract = _contract(reqs, bundle)
+    ledger = _terminal_ledger(reqs)
+    api.close_api_preservation_requirements(ledger, reqs, contract_claims={"REQ-2": [API_PRESERVATION]},
+                                            comparison=api.ApiComparison(True, None, (), (), ()), source="t", revision=1)
+    assert requirement_outcomes(ledger, reqs)["REQ-2"] is RequirementOutcome.UNKNOWN
+    calls, execute = _counting(ab.VERDICT_PASS)
+    ab.close_requirements_with_authority_bundle(ledger, reqs, bundle, contract, execute=execute, source="t", revision=1)
+    ab.close_requirements_with_authority_bundle(ledger, reqs, bundle, contract, execute=execute, source="t", revision=1)
+    assert calls == [1] and requirement_outcomes(ledger, reqs)["REQ-1"] is RequirementOutcome.HUMAN_ACCEPTED
+    held = SimpleNamespace(semantic_holds=lambda: {"REQ-1": "AMBIGUOUS"})
+    assert requirement_outcomes(ledger, reqs, contract=held)["REQ-1"] is RequirementOutcome.UNVERIFIED

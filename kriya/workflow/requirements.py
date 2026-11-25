@@ -164,6 +164,12 @@ REQUIREMENT_REASON_CODES = frozenset({
     CLAIM_CONTRADICTS_STRONGER_AUTHORITY, MODEL_RETURNED_NO_VERDICT, MALFORMED_VERIFIER_RESULT,
     VERIFIER_CALL_FAILED, VERIFIER_REQUEST_REFUSED, NOT_YET_VERIFIED,
 })
+# TERMINAL-UNKNOWN-ORACLE-DISPATCH-001 (owner mandate 2026-11-25; B1 replay11): the typed reasons an ADVISORY judge gave no
+# verdict for a requirement. Such an UNKNOWN is an absence of model evidence, not a hold: it never suppresses the operator's
+# sealed oracle bound to that requirement (``judge_gave_no_verdict``). Every other UNKNOWN keeps its meaning.
+JUDGE_NO_VERDICT_REASONS = frozenset({
+    MODEL_RETURNED_NO_VERDICT, MALFORMED_VERIFIER_RESULT, VERIFIER_CALL_FAILED, VERIFIER_REQUEST_REFUSED,
+})
 # The reason a verdict given without one has.
 _DEFAULT_REASON = {
     "satisfied": VERIFIER_CONFIRMED,
@@ -402,6 +408,24 @@ def derive_requirements(goal: str, clarifications: Sequence[str] = ()) -> Requir
         version=REQUIREMENT_DERIVATION_VERSION,
         requirements=tuple(requirements),
     )
+
+
+def judge_gave_no_verdict(ledger: ObligationLedger, requirement_id: str) -> bool:
+    """TERMINAL-UNKNOWN-ORACLE-DISPATCH-001: the requirement's CURRENT recorded verdict is the advisory judge's UNKNOWN for one
+    of the typed no-verdict reasons (``JUDGE_NO_VERDICT_REASONS``), read from the raw record - never from a derived UNKNOWN
+    (a record naming a derived outcome, an unreadable outcome), which stays what it is. The one predicate both the sealed
+    oracle's dispatch (``authority_bundle.close_requirements_with_authority_bundle``) and ``requirement_outcomes`` read."""
+    record = ledger.current(requirement_obligation_id(requirement_id))
+    evidence = (record.evidence or {}) if record is not None else {}
+    return (evidence.get("outcome") == RequirementOutcome.UNKNOWN.value
+            and evidence.get("reason_code") in JUDGE_NO_VERDICT_REASONS
+            and evidence.get("evidence_class") == MODEL_CLAIMED)
+
+
+def _closed_by_external_acceptance(closure: Mapping[str, Any]) -> bool:
+    """The closure includes the sealed oracle's SATISFIED judgment of a claim (``requirement_claim`` returns only those)."""
+    return closure.get("method") == "claims" and any(
+        (record or {}).get("method") == EXTERNAL_ACCEPTANCE_METHOD for record in (closure.get("claims") or {}).values())
 
 
 def requirement_obligation_id(requirement_id: str) -> str:
@@ -1077,7 +1101,9 @@ def requirement_outcomes(ledger: ObligationLedger, requirements: RequirementSet,
     only with closure evidence for that exact candidate; a SATISFIED verdict
     does too when the evidence is a deterministic proof of the requirement
     itself (MUTATION_SCOPE), so the outcome names what actually proved it.
-    VIOLATED, UNKNOWN and PENDING verdicts are never closed."""
+    VIOLATED, UNKNOWN and PENDING verdicts are never closed - except an UNKNOWN that is
+    a typed advisory-judge no-verdict (``judge_gave_no_verdict``), closed only by a
+    closure that includes the sealed oracle's PASS (TERMINAL-UNKNOWN-ORACLE-DISPATCH-001)."""
     outcomes: Dict[str, RequirementOutcome] = {}
     held = contract.semantic_holds() if contract is not None else {}
     for requirement in requirements.requirements:
@@ -1114,7 +1140,12 @@ def requirement_outcomes(ledger: ObligationLedger, requirements: RequirementSet,
         if (requirement_counter_evidence(ledger, requirement.id, evidence_id) is not None
                 or _claim_counter_evidence(ledger, requirement.id, evidence_id) is not None):
             outcome = RequirementOutcome.VIOLATED
-        elif closure is not None and outcome in (RequirementOutcome.UNVERIFIED, RequirementOutcome.SATISFIED):
+        elif closure is not None and (
+                outcome in (RequirementOutcome.UNVERIFIED, RequirementOutcome.SATISFIED)
+                # TERMINAL-UNKNOWN-ORACLE-DISPATCH-001: a typed judge no-verdict is closed only by a closure that includes the
+                # sealed oracle's own PASS on this candidate; no other closer closes an UNKNOWN.
+                or (outcome is RequirementOutcome.UNKNOWN and judge_gave_no_verdict(ledger, requirement.id)
+                    and _closed_by_external_acceptance(closure))):
             # Operator sufficiency on any claim makes the whole outcome HUMAN_ACCEPTED (never "verified").
             human = any((record or {}).get("method") in OPERATOR_SUFFICIENCY_METHODS
                         for record in (closure.get("claims") or {}).values())
