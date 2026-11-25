@@ -276,5 +276,17 @@ Tests: `tests/test_mr2_coordinator.py` (real controller per repository, determin
 - Live path (step E): `kriya generate --mr-mode prepare|preflight|apply [--mr-set-digest D]` (refused with --launch-id/--resume/
   --from-milestones; MR runs always go through `WorkflowController`, so a disabled controller is refused `MR_MODE_REQUIRES_ENFORCE`);
   `kriya mr prepare MANIFEST` / `kriya mr apply MANIFEST --set-digest D` drive `CliRepositoryRunner` (one `kriya generate --json` child per
-  repository part, spawned through `kriya/tools/process.py`; manifest entries may declare `config` and `generate_args`). The contained Maven
-  promotion builder is NOT implemented yet: `UnavailableBuilder` refuses `MR_BUILDER_UNAVAILABLE` (MR-2 step G).
+  repository part, spawned through `kriya/tools/process.py`; manifest entries may declare `config` and `generate_args`).
+- Contained Maven promotion builder (`kriya/workflow/mr_promotion.py::ContainedMavenBuilder`, wired by `mr_coordinator.contained_builder_for`
+  from the upstream's OWN declared config - no config, `MR_MANIFEST_INVALID`): the overlay is `mr_prepare.candidate_overlay(snapshot, record,
+  root)`, every unit re-bound to the validated prepared record's digest (`accepted_candidate.bound_entry_files`; a path two units write with
+  different text is refused). The builder refuses unless the checkout's HEAD is the declared base (the mounted Git metadata must describe the
+  exported revision); exports the base through the acceptance oracle's seam (`BaseTree` + `export_base`, content filters refused) into
+  `<state root>/mr_promotion_builds/<uuid>/workspace`, the file set equal to the base tree; writes the overlay (no absolute/`..`/`.git`/`.kriya`
+  path, never through a base-tree link); declares the copy; checks the POM's GAV (Maven rules: groupId/version from `<parent>`, packaging
+  default jar, no `${..}`) against the manifest BEFORE any launch; runs `_run_maven_cmd(["package", "-DskipTests"])` inside the validator's
+  `dependency_cache_scope` (offline / one registry-scoped acquisition / offline; R3; configured OCI backend; 1200 s per phase); then requires
+  unchanged inputs, exactly `target/<a>-<v>.jar` (regular file), its `META-INF/maven/<g>/<a>/pom.properties` naming the GAV and its embedded
+  `pom.xml` equal to the returned POM byte for byte. Codes `MR_PROMOTION_INPUT_INVALID | GAV_MISMATCH | BUILD_FAILED | OUTPUT_INVALID`
+  (`PromotionBuildRefused`, recorded by `_promote` as the change's failure); `_promote` also refuses an output outside its out_dir and records
+  `build_inputs` (base, overlay digest, input digests, argv, toolchain identity; "artifact production only, never verification evidence").

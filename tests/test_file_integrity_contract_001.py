@@ -880,6 +880,10 @@ _AUDITED_WRITE_SITES = {
     # MR-2 step E: the promoted-artifact store ONLY beneath <authority home>/mr/artifacts/<upstream subject digest>/ (rebuilt, never trusted:
     # rmtree of an earlier promotion of the same subject, then the built jar and pom copied in); never a workspace or candidate write.
     "kriya/application/mr_coordinator.py": 3,
+    # MR-2 promotion builder: ONLY inside its own staging export <state root>/mr_promotion_builds/<uuid>/ (the candidate overlay written into the
+    # base-commit export; rmtree of that stage) and the coordinator's private output directory (the checked jar and pom copied); never a workspace
+    # or candidate write (handover/FILE_INTEGRITY_CONTRACT_001.md, MR-2 promotion builder addendum).
+    "kriya/workflow/mr_promotion.py": 4,
     "kriya/control/recovery.py": 3, "kriya/control/checkpoint.py": 3, "kriya/control/retention.py": 1, "kriya/core/model_certification.py": 4,
     "kriya/core/model_qualification.py": 3, "kriya/core/model_routing.py": 2, "kriya/core/model_runtime.py": 2,
 

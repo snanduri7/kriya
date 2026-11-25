@@ -112,6 +112,15 @@ def _entry_writes(entry: Any, workspace_path: str) -> List[StagedFileWrite]:
     return writes
 
 
+def bound_entry_files(entry: Any, workspace_path: str, recorded_digest: str) -> List[Tuple[str, str]]:
+    """MR-2 promotion: the entry's (path, exact text) pairs, only when its bytes re-bind to ``recorded_digest`` (the same two checks replay makes: the entry's
+    stated digest and the binding recomputed over its writes). Raises ValueError otherwise."""
+    writes = _entry_writes(entry, workspace_path)
+    if entry.get("digest") != recorded_digest or bind_candidate(writes, workspace_path).digest != recorded_digest:
+        raise ValueError("the entry's bytes do not bind to the recorded digest")
+    return [(item["path"], item["content"]) for item in entry["files"]]
+
+
 def replayable_units(
     document: Any, *, referenced: Mapping[str, str], plan_hash: Optional[str], workspace_path: str,
     current_revision: Callable[[str], str], planned_paths: Mapping[str, Iterable[str]], carry_review: bool = False,

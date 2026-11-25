@@ -343,10 +343,23 @@ def candidate_paths(snapshot: Mapping[str, Any]) -> Tuple[str, ...]:
     return tuple(sorted({item["path"] for entry in (units or {}).values() for item in entry.get("files", ())}))
 
 
-def candidate_overlay(snapshot: Mapping[str, Any]) -> Dict[str, str]:
-    """path -> exact candidate text (the bytes the prepared subject binds), for promotion builds."""
+def candidate_overlay(snapshot: Mapping[str, Any], record: Mapping[str, Any], workspace_path: str) -> Dict[str, str]:
+    """path -> exact candidate text, for promotion builds: derived ONLY from the snapshot units the validated prepared ``record`` names, each re-bound
+    to its recorded digest (the bytes the prepared subject binds). The snapshot names exactly those units; a path two units write with different
+    text has no single exact content (the result would depend on replay order) - refused, never resolved by iteration order."""
+    from kriya.workflow.accepted_candidate import bound_entry_files
+
+    units, accepted = (snapshot.get("units") if isinstance(snapshot, Mapping) else None), dict(record["accepted_units"])
+    if not isinstance(units, Mapping) or set(units) != set(accepted):
+        raise PreparedApplyRefused(PREPARED_CANDIDATE_NOT_REPRODUCIBLE, "the accepted snapshot does not hold exactly the prepared units")
     overlay: Dict[str, str] = {}
-    for entry in (snapshot.get("units") or {}).values():
-        for item in entry.get("files", ()):
-            overlay[item["path"]] = item["content"]
+    for unit, digest in sorted(accepted.items()):
+        try:
+            files = bound_entry_files(units[unit], workspace_path, digest)
+        except (KeyError, TypeError, ValueError) as error:
+            raise PreparedApplyRefused(PREPARED_CANDIDATE_NOT_REPRODUCIBLE, f"unit {unit}: {error}") from error
+        for path, content in files:
+            if overlay.get(path, content) != content:
+                raise PreparedApplyRefused(PREPARED_CANDIDATE_NOT_REPRODUCIBLE, f"{path} is written by more than one unit with different text")
+            overlay[path] = content
     return overlay

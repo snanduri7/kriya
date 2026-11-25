@@ -29,7 +29,8 @@ from typing import Any, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple
 from kriya.config import mr_approval
 from kriya.control.persistence import load_accepted_candidate, load_prepared_candidate, save_protected_artifact_binding
 from kriya.tools.protected_artifacts import binding_document, load_protected_artifacts, verify_store
-from kriya.workflow import mr_prepare
+from kriya.workflow import mr_prepare, mr_promotion
+from kriya.workflow.mr_promotion import MR_PROMOTION_OUTPUT_INVALID
 from kriya.workflow.mr_reconcile import commit_outcome_of_run
 
 MANIFEST_SCHEMA = "kriya.mr.manifest/1"
@@ -42,8 +43,9 @@ MR_WRITE_SCOPE_EXCEEDED = "MR_WRITE_SCOPE_EXCEEDED"           # a candidate writ
 MR_PROMOTION_FAILED = "MR_PROMOTION_FAILED"
 MR_UPSTREAM_NOT_CONSUMED = "MR_UPSTREAM_NOT_CONSUMED"         # B's prepared record does not bind the promoted artifact
 MR_ARTIFACT_SUBSTITUTED = "MR_ARTIFACT_SUBSTITUTED"           # a bound artifact's stored bytes are not the bound bytes (checked before any apply)
-MR_COORDINATOR_REASON_CODES = frozenset({"MR_BUILDER_UNAVAILABLE", "MR_RUNNER_NO_RESULT", MR_MANIFEST_INVALID, MR_REPOSITORY_NOT_READY, MR_BASE_NOT_DECLARED, MR_WRITE_SCOPE_EXCEEDED,
-                                         MR_PROMOTION_FAILED, MR_UPSTREAM_NOT_CONSUMED, MR_ARTIFACT_SUBSTITUTED})
+MR_COORDINATOR_REASON_CODES = frozenset({"MR_RUNNER_NO_RESULT", MR_MANIFEST_INVALID, MR_REPOSITORY_NOT_READY, MR_BASE_NOT_DECLARED, MR_WRITE_SCOPE_EXCEEDED,
+                                         MR_PROMOTION_FAILED, MR_UPSTREAM_NOT_CONSUMED, MR_ARTIFACT_SUBSTITUTED,
+                                         *mr_promotion.PROMOTION_REASON_CODES})   # the contained Maven builder's (kriya/workflow/mr_promotion.py)
 
 # Global states of the change (the journal holds the apply truth; these name where the sequence is).
 PREPARING, READY_FOR_APPROVAL, APPLYING, APPLIED, FAILED, RECOVERY_REQUIRED = (
@@ -96,7 +98,8 @@ class RepositoryRunner(Protocol):
 
 class ArtifactBuilder(Protocol):
     def build(self, *, root: str, base_commit: str, overlay: Mapping[str, str], publication: Publication, out_dir: str) -> Tuple[str, str]:
-        """Build ``root`` at ``base_commit`` with ``overlay`` (path -> exact text) applied, offline; -> (jar path, pom path) inside ``out_dir``."""
+        """Build ``root`` at ``base_commit`` with ``overlay`` (path -> exact text) applied, contained; -> (jar path, pom path) inside ``out_dir``.
+        A builder MAY expose ``build_inputs`` (a mapping naming what produced the last build); the promotion record carries it."""
         ...
 
 
@@ -213,7 +216,10 @@ class MRCoordinator:
         """A's EXACT candidate as the downstream's protected artifact: built from A's declared base + the candidate bytes, stored by content."""
         spec, publication = self.manifest.upstream, self.manifest.upstream.publishes
         assert publication is not None
-        overlay = mr_prepare.candidate_overlay(load_accepted_candidate(spec.root) or {})
+        try:      # exactly the bytes the validated prepared record binds, re-bound unit by unit (never the snapshot as it merely is)
+            overlay = mr_prepare.candidate_overlay(load_accepted_candidate(spec.root) or {}, upstream_record, spec.root)
+        except mr_prepare.PreparedApplyRefused as refusal:
+            raise self._fail(state, MR_PROMOTION_FAILED, f"{spec.name}: {refusal}") from refusal
         overlay_digest = hashlib.sha256(json.dumps(overlay, sort_keys=True).encode("utf-8")).hexdigest()
         store = os.path.join(mr_approval.store_directory(), "artifacts", upstream_record["subject_digest"],
                              f"{publication.group_id}.{publication.artifact_id}.{publication.version}")
@@ -221,13 +227,17 @@ class MRCoordinator:
         try:
             with tempfile.TemporaryDirectory(prefix="kriya-mr-build-") as out_dir:
                 jar, pom = self.builder.build(root=spec.root, base_commit=spec.base_commit, overlay=overlay, publication=publication, out_dir=out_dir)
+                for produced in (jar, pom):
+                    real = os.path.realpath(produced)
+                    if os.path.commonpath([real, os.path.realpath(out_dir)]) != os.path.realpath(out_dir) or os.path.islink(produced) or not os.path.isfile(real):
+                        raise _refuse(MR_PROMOTION_OUTPUT_INVALID, f"the builder returned {produced!r}, not a regular file inside its output directory")
                 if os.path.isdir(store):
                     shutil.rmtree(store)      # an earlier promotion of the same subject is rebuilt, never trusted
                 os.makedirs(store, mode=0o700)
                 shutil.copyfile(jar, os.path.join(store, jar_name))
                 shutil.copyfile(pom, os.path.join(store, pom_name))
-        except MRCoordinatorRefused:
-            raise
+        except (MRCoordinatorRefused, mr_promotion.PromotionBuildRefused) as refusal:   # a typed builder refusal is the change's recorded failure
+            raise self._fail(state, refusal.reason_code, refusal.detail) from refusal
         except Exception as error:
             raise self._fail(state, MR_PROMOTION_FAILED, f"{type(error).__name__}: {error}") from error
         entry = {"group_id": publication.group_id, "artifact_id": publication.artifact_id, "version": publication.version, "store": store,
@@ -238,7 +248,7 @@ class MRCoordinator:
             verify_store(artifact)
         promotion = {"source": {"repository": spec.name, "root": spec.root, "base_commit": spec.base_commit,
                                 "subject_digest": upstream_record["subject_digest"], "overlay_digest": overlay_digest},
-                     "artifact": entry}
+                     "artifact": entry, "build": dict(getattr(self.builder, "build_inputs", None) or {})}
         state["promotion"] = promotion
         self._save(state, "promoted", gav=f"{publication.group_id}:{publication.artifact_id}:{publication.version}", files=entry["files"])
         return promotion
@@ -381,14 +391,20 @@ def load_manifest(path: str) -> Manifest:
     return parse_manifest(document)
 
 
-MR_BUILDER_UNAVAILABLE = "MR_BUILDER_UNAVAILABLE"
+def contained_builder_for(spec: RepositorySpec) -> ArtifactBuilder:
+    """The real promotion builder for the upstream ``spec``: the contained Maven builder over validators built from the upstream's OWN declared
+    kriya config (its containment/R3 policy), bound to its checkout. No config declared -> refused: the builder never guesses a policy."""
+    if spec.config is None:
+        raise _refuse(MR_MANIFEST_INVALID, f"repository {spec.name!r} publishes an artifact and must declare its kriya config")
+    from kriya.config.config import load_config
+    from kriya.tools.validate import PolymorphicValidator
 
+    autonomy = load_config(spec.config).autonomy
 
-class UnavailableBuilder:
-    """The contained Maven promotion builder is the remaining Step G item: until it exists, a promotion refuses (typed), it never fakes one."""
+    def validator_factory(export: str) -> Any:
+        return PolymorphicValidator(export, original_workspace_path=spec.root, autonomy_cfg=autonomy)
 
-    def build(self, *, root: str, base_commit: str, overlay: Mapping[str, str], publication: Publication, out_dir: str) -> Tuple[str, str]:
-        raise _refuse(MR_BUILDER_UNAVAILABLE, "the contained Maven promotion builder is not available yet (MR-2 step G)")
+    return mr_promotion.ContainedMavenBuilder(validator_factory)
 
 
 def _real_coordinator(manifest_path: str, builder: Optional[ArtifactBuilder] = None) -> MRCoordinator:
@@ -398,7 +414,7 @@ def _real_coordinator(manifest_path: str, builder: Optional[ArtifactBuilder] = N
     executable = os.path.join(os.path.dirname(sys.executable), "kriya")
     runner = CliRepositoryRunner(executable, configs={spec.root: spec.config for spec in manifest.ordered},
                                  extra_args={spec.root: spec.generate_args for spec in manifest.ordered})
-    return MRCoordinator(manifest, runner, builder or UnavailableBuilder())
+    return MRCoordinator(manifest, runner, builder or contained_builder_for(manifest.upstream))
 
 
 def run_prepare(manifest_path: str, builder: Optional[ArtifactBuilder] = None) -> Dict[str, Any]:

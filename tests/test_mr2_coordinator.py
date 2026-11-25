@@ -18,6 +18,7 @@ from _enforce_unit_harness import PASSING, run_enforce
 from kriya.application import mr_coordinator as mc
 from kriya.config import mr_approval
 from kriya.tools.protected_artifacts import load_protected_artifacts
+from kriya.workflow.mr_promotion import MR_PROMOTION_GAV_MISMATCH, MR_PROMOTION_OUTPUT_INVALID, PromotionBuildRefused
 from kriya.workflow.plan_schema import EngineeringPlan
 
 GOAL = "Add helper() to liba and use it from libb"
@@ -249,3 +250,112 @@ def test_the_real_runner_runs_exactly_the_operators_generate_in_the_repository_a
     silent.chmod(0o755)
     failed = asyncio.run(mc.CliRepositoryRunner(str(silent)).run(str(repo), GOAL, mr_mode="prepare"))
     assert failed["status"] == "runner_error" and failed["reason_codes"] == ["MR_RUNNER_NO_RESULT"] and "boom" in failed["error"]
+
+
+# ----------------------------------------------------------------------------- the contained Maven promotion builder (kriya/workflow/mr_promotion.py)
+# Hermetic: the real export / overlay / GAV / output checks around a scripted `_run_maven_cmd` (the contained build itself is the owner's pinned
+# Docker run). The scripted Maven packages what is really in the export, so a jar that carries the candidate proves the overlay was built.
+
+POM = ("<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion>"
+       "<parent><groupId>org.example</groupId><artifactId>parent</artifactId><version>7</version></parent>"
+       "<artifactId>liba</artifactId><version>1.0-SNAPSHOT</version></project>\n")
+JAVA, JAVA_CANDIDATE = "src/main/java/A.java", "class A { int candidate() { return 1; } }\n"
+
+
+class ScriptedMavenValidator:
+    """The validator surface the builder uses; ``package`` writes target/liba-1.0-SNAPSHOT.jar from the export (``forge`` substitutes part of it)."""
+
+    stack, toolchain_identity = "java", None
+
+    def __init__(self, root: str, forge: Optional[str] = None, forbid: bool = False) -> None:
+        self.root, self.forge, self.forbid, self.calls = root, forge, forbid, []
+
+    def dependency_cache_scope(self):
+        import contextlib
+        return contextlib.nullcontext()
+
+    def _run_maven_cmd(self, goals, cwd, timeout, workspace_path):
+        import zipfile
+        assert not self.forbid, "nothing may be launched"
+        self.calls.append((list(goals), cwd, workspace_path))
+        os.makedirs(os.path.join(cwd, "target"))
+        with open(os.path.join(cwd, "pom.xml"), "rb") as handle:
+            pom = handle.read()
+        version = "2.0" if self.forge == "descriptor" else "1.0-SNAPSHOT"
+        with zipfile.ZipFile(os.path.join(cwd, "target", "liba-1.0-SNAPSHOT.jar"), "w") as jar:
+            jar.writestr("META-INF/maven/org.example/liba/pom.properties", f"artifactId=liba\ngroupId=org.example\nversion={version}\n")
+            jar.writestr("META-INF/maven/org.example/liba/pom.xml", pom + (b"<!-- other -->" if self.forge == "pom" else b""))
+            jar.writestr("A.java", Path(cwd, JAVA).read_text())
+        return {"returncode": 0, "target_started": True}
+
+
+@pytest.fixture
+def maven_upstream(tmp_path):
+    root = tmp_path / "liba"
+    (root / "src/main/java").mkdir(parents=True)
+    (root / "pom.xml").write_text(POM)
+    (root / JAVA).write_text("class A {}\n")
+    _git(root, "init", "-q")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "base")
+    return str(root.resolve()), _git(root, "rev-parse", "HEAD")
+
+
+def _maven_build(root: str, base: str, out: Path, publication: mc.Publication, **validator: Any):
+    from kriya.workflow.mr_promotion import ContainedMavenBuilder
+    made = []
+
+    def validator_factory(export: str) -> ScriptedMavenValidator:
+        made.append(ScriptedMavenValidator(export, **validator))
+        return made[-1]
+
+    out.mkdir()
+    builder = ContainedMavenBuilder(validator_factory)
+    return builder, made, lambda: builder.build(root=root, base_commit=base, overlay={JAVA: JAVA_CANDIDATE}, publication=publication, out_dir=str(out))
+
+
+def test_the_builder_refuses_a_gav_the_project_pom_does_not_declare_before_anything_is_launched(maven_upstream, tmp_path):
+    root, base = maven_upstream
+    _builder, made, build = _maven_build(root, base, tmp_path / "out", mc.Publication("org.example", "liba", "9.9"), forbid=True)
+    with pytest.raises(PromotionBuildRefused) as refused:
+        build()
+    assert refused.value.reason_code == MR_PROMOTION_GAV_MISMATCH and "org.example:liba:1.0-SNAPSHOT" in refused.value.detail   # groupId inherited from <parent>
+    assert made and made[0].calls == [] and os.listdir(tmp_path / "out") == []
+
+
+@pytest.mark.parametrize("forge", [None, "descriptor", "pom"])
+def test_the_builder_returns_exactly_the_candidate_build_and_refuses_a_substituted_jar(maven_upstream, tmp_path, forge):
+    import zipfile
+    root, base = maven_upstream
+    builder, made, build = _maven_build(root, base, tmp_path / "out", mc.Publication("org.example", "liba", "1.0-SNAPSHOT"), forge=forge)
+    if forge is not None:
+        with pytest.raises(PromotionBuildRefused) as refused:
+            build()
+        assert refused.value.reason_code == MR_PROMOTION_OUTPUT_INVALID and builder.build_inputs is None
+        return
+    jar, pom = build()
+    assert made[0].calls == [(["package", "-DskipTests"], made[0].root, made[0].root)]
+    with zipfile.ZipFile(jar) as archive:
+        assert archive.read("A.java").decode() == JAVA_CANDIDATE, "the jar was built from base + the candidate overlay"
+    assert Path(pom).read_text() == POM and os.path.dirname(jar) == str(tmp_path / "out")
+    assert builder.build_inputs["base_commit"] == base and "never verification evidence" in builder.build_inputs["purpose"]
+    assert not os.path.exists(made[0].root), "the export is removed after the build"
+    assert (Path(root) / JAVA).read_text() == "class A {}\n", "the upstream checkout is never written"
+
+
+def test_promotion_refuses_candidate_bytes_the_prepared_record_does_not_bind(change, monkeypatch):
+    coordinator, _runner, builder, _a_root, _b_root = change
+    real = mc.load_accepted_candidate
+
+    def tampered(root: str):
+        document = real(root)
+        for entry in (document or {}).get("units", {}).values():
+            for item in entry["files"]:
+                item["content"] += "# not the prepared bytes\n"
+        return document
+
+    monkeypatch.setattr(mc, "load_accepted_candidate", tampered)
+    with pytest.raises(mc.MRCoordinatorRefused) as refused:
+        asyncio.run(coordinator.prepare())
+    assert refused.value.reason_code == mc.MR_PROMOTION_FAILED and "PREPARED_CANDIDATE_NOT_REPRODUCIBLE" in refused.value.detail
+    assert builder.builds == [] and coordinator.state()["global_state"] == mc.FAILED

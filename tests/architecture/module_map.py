@@ -158,7 +158,8 @@ MODULES: Dict[str, Module] = {
                 "kriya.workflow.verification_authority",
                 # MR-2 step C: the prepared-candidate (READY_TO_APPLY) contract the MR approval service and coordinator read
                 "kriya.workflow.mr_prepare",
-                "kriya.workflow.mr_reconcile"),  # MR-2 step E/F: an interrupted apply settled from the commit's own authority
+                "kriya.workflow.mr_reconcile",   # MR-2 step E/F: an interrupted apply settled from the commit's own authority
+                "kriya.workflow.mr_promotion"),  # MR-2: the contained Maven promotion builder the coordinator wires (exact candidate jar/pom)
         layer=3),
     "QUALIFICATION": Module(
         owner_paths=("kriya/qualification/", "kriya/core/model_qualification.py", "kriya/core/qualification_identity.py",

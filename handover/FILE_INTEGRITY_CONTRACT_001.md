@@ -328,3 +328,13 @@ The prepared-candidate and apply-outcome documents add no site: they go through 
 subject is rebuilt, never trusted) and two `shutil.copyfile` (the built jar and pom). Classification: Kriya-owned promotion store ONLY beneath
 `<authority home>/mr/artifacts/<upstream subject digest>/<gav>/`, outside both repositories; never a target-repository or candidate write.
 The downstream's binding goes through `kriya/control/persistence.py::save_protected_artifact_binding` (the control writer, no new site).
+
+## Direct-write audit addendum (MR-2 contained Maven promotion builder, 2026-11-25)
+
+`kriya/workflow/mr_promotion.py::ContainedMavenBuilder.build` adds four counted sites: one `open(path, "w")` per candidate overlay file, two
+`shutil.copyfile` (the checked jar and pom into the coordinator's output directory) and one `shutil.rmtree(stage)`. Classification: the overlay
+is written ONLY into the builder's own staging export `<state root>/mr_promotion_builds/<uuid>/workspace` (a `git archive` of the declared base
+commit, outside every repository); a path that is absolute, has `..`/empty parts, starts in `.git`/`.kriya`, or passes through a symbolic link of
+the base tree is refused before any byte is written. The copies land only in the coordinator's private temporary output directory, from which
+`_promote` hashes them into the promotion store (step E addendum). The text is exactly the candidate the validated prepared record binds
+(`mr_prepare.candidate_overlay` re-binds every unit to its recorded digest). Never a target-repository or candidate write.
