@@ -570,3 +570,59 @@ def new_type_plan_errors(plan_files: List[Tuple[str, str, str, str]], required: 
         else:
             candidates.remove(chosen)
     return unmet
+
+
+# INVARIANT-SCOPE-RECONCILIATION-001 (B1 run 10): a goal requirement that explicitly requires migrating callers ("Migrate every
+# existing caller of the two ConfigUtils methods in this repository") - the verb and "caller(s)" in one sentence.
+_CALLER_MIGRATION_RE = re.compile(
+    r"\b(?:migrate|update|change|switch|port|rewrite|move)\b[^.;]*\bcallers?\b|\bcallers?\b[^.;]*\b(?:migrate|update|change|switch|port|rewrite|move)d?\b",
+    re.IGNORECASE)
+
+
+def goal_authorized_caller_paths(view: Any, goal: str, requirement_texts: List[str]) -> List[str]:
+    """INVARIANT-SCOPE-RECONCILIATION-001: the files the GOAL itself authorizes changing as callers - the production files
+    holding a written call that names the declaring type (CALL_STRUCTURAL_CANDIDATE, not a test, from an enumeration the index
+    calls COMPLETE) of a member the goal names as ``Owner.member``, counted only when a goal requirement explicitly requires
+    migrating callers and names that member's owner type. The goal is the authority; the structural index only says which files
+    those are. Anything less certain (an ambiguous receiver, an incomplete or failed enumeration, no such requirement) adds
+    nothing: this never widens a write scope, it only lets plan validation tell a goal-authorized file from an unauthorized one."""
+    from kriya.code_intel import locate as loc
+    from kriya.code_intel.service import ci
+
+    migrating = [text for text in requirement_texts if _CALLER_MIGRATION_RE.search(text or "")]
+    if not migrating or view is None:
+        return []
+    paths: List[str] = []
+    for name in dict.fromkeys(loc.extract_signals(goal).qualified):
+        if "." not in name:
+            continue
+        owner = name.rsplit(".", 2)[-2]
+        if not any(re.search(rf"\b{re.escape(owner)}\b", text) for text in migrating):
+            continue
+        result = view.callers_of(name)
+        if result.state != ci.CALLERS_COMPLETE or not result.targets:
+            continue
+        declaring = {target.path for target in result.targets}
+        paths.extend(site.path for site in result.of_class(ci.CALL_STRUCTURAL_CANDIDATE)
+                     if not site.in_test and site.path not in declaring)
+    return sorted(set(paths))
+
+
+def goal_authorized_callers(dependency_graph_path: Optional[str], workspace_path: str, goal: str,
+                            requirement_texts: List[str]) -> List[str]:
+    """``goal_authorized_caller_paths`` over the workspace's structural index; [] (nothing authorized) when the index cannot be
+    read - never a guess."""
+    from kriya.workflow.graph_retrieval import open_code_intelligence
+
+    if not any(_CALLER_MIGRATION_RE.search(text or "") for text in requirement_texts):
+        return []
+    service = None
+    try:
+        service = open_code_intelligence(workspace_path, dependency_graph_path)
+        return goal_authorized_caller_paths(service.current_view() if service else None, goal, requirement_texts)
+    except Exception as error:  # nothing authorized: an advisory contradiction then stays a validation error
+        logger.warning("Goal-authorized callers unavailable: %s", error)
+        return []
+    finally:
+        if service is not None:
+            service.close()

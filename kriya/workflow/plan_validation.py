@@ -585,6 +585,67 @@ def invariant_scope_contradictions(plan: EngineeringPlan) -> List[Tuple[str, str
                 break
     return found
 
+# INVARIANT-SCOPE-RECONCILIATION-001: the two confinement shapes whose clause can be cut out of a model-authored invariant
+# exactly - "<subject> must be confined to <scope> and must not ..." (the rest stands on its own) and a statement that is only the
+# confinement. Any other shape is not cut: its contradiction stays a validation error.
+INVARIANT_SCOPE_CLAUSE_EXCLUDED = "INVARIANT_SCOPE_CLAUSE_EXCLUDED"
+INVARIANT_EXCLUDED = "INVARIANT_EXCLUDED"
+_CONFINEMENT_CLAUSE_RE = re.compile(
+    r"\b(?:must|should|shall|will)\s+(?:only\s+)?be\s+(?:confined|contained|limited|restricted)\s+(?:to|with\s*in|in)\s+"
+    r"[^.;]*?\s+and\s+(?=(?:must|should|shall|will|may|do|does)\b)", re.IGNORECASE)
+_CONFINEMENT_ONLY_RE = re.compile(
+    r"^\s*(?:all\s+)?(?:changes|modifications|edits)\s+(?:must|should|shall|will)\s+(?:only\s+)?be\s+"
+    r"(?:confined|contained|limited|restricted)\s+(?:to|with\s*in|in)\s+[^.;]*[.;]?\s*$", re.IGNORECASE)
+
+
+def reconcile_invariant_scope(plan: EngineeringPlan, *, goal: str,
+                              authorized_paths: Iterable[str]) -> Tuple[EngineeringPlan, List[Dict[str, Any]]]:
+    """INVARIANT-SCOPE-RECONCILIATION-001 (B1 run 10, MEASURED: the live Planner repeated gi1 "All changes must be confined to the
+    maven-resolver-util module ..." verbatim through both bounded repairs while the goal required migrating callers in
+    maven-resolver-impl; the plan was refused). A global invariant is Planner-authored, advisory text - never write authority.
+    When its confinement clause is contradicted ONLY by planned files the GOAL independently authorizes (``authorized_paths``:
+    goal_facts.goal_authorized_caller_paths), and the goal itself states no confinement, the clause is cut out of the effective
+    plan - the invariant keeps its id and the rest of its statement, or is excluded when it was only the confinement - and a
+    typed disposition keeps the original text for audit. Called BEFORE validate_plan (the canonicalize_planned_file_actions
+    pattern). Everything else is left exactly as it was, so validate_plan still refuses it: a file outside the clause that the
+    goal does not authorize, an explicit user confinement, a shape this cannot cut exactly."""
+    contradictions = invariant_scope_contradictions(plan)
+    if not contradictions or _SCOPE_RESTRICTION_RE.search(goal or ""):
+        return plan, []
+    authorized = {path.replace("\\", "/") for path in authorized_paths}
+    effective: Dict[str, Optional[str]] = {}
+    dispositions: List[Dict[str, Any]] = []
+    by_id = {invariant.id: invariant for invariant in plan.global_invariants}
+    for invariant_id, scope, outside in contradictions:
+        unauthorized = [path for path in outside if path not in authorized]
+        statement = by_id[invariant_id].statement or ""
+        if unauthorized:
+            continue
+        if _CONFINEMENT_ONLY_RE.match(statement):
+            remaining, disposition = None, INVARIANT_EXCLUDED
+        else:
+            cut = _CONFINEMENT_CLAUSE_RE.search(statement)
+            if cut is None or scope.split(" and ")[0] not in statement[cut.start():cut.end()]:
+                continue
+            remaining = (statement[:cut.start()] + statement[cut.end():]).strip()
+            disposition = INVARIANT_SCOPE_CLAUSE_EXCLUDED
+        effective[invariant_id] = remaining
+        dispositions.append({"invariant_id": invariant_id, "disposition": disposition, "original_statement": statement,
+                             "effective_statement": remaining, "excluded_scope": scope, "goal_authorized_files": outside,
+                             "reason_code": PLAN_INVARIANT_SCOPE_CONTRADICTION})
+    if not effective:
+        return plan, []
+    invariants = [invariant.model_copy(update={"statement": effective[invariant.id]})
+                  if invariant.id in effective and effective[invariant.id] is not None else invariant
+                  for invariant in plan.global_invariants
+                  if not (invariant.id in effective and effective[invariant.id] is None)]
+    excluded = {invariant_id for invariant_id, remaining in effective.items() if remaining is None}
+    subtasks = [subtask.model_copy(update={"relevant_global_invariant_ids": [
+        invariant_id for invariant_id in subtask.relevant_global_invariant_ids if invariant_id not in excluded]})
+        for subtask in plan.subtasks] if excluded else list(plan.subtasks)
+    return plan.model_copy(update={"global_invariants": invariants, "subtasks": subtasks}), dispositions
+
+
 async def validate_plan(
     plan: EngineeringPlan,
     *,

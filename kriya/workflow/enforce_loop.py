@@ -61,6 +61,7 @@ from kriya.workflow.control_context import WorkflowControlContext
 from kriya.workflow.execution_units import select_execution_units
 from kriya.workflow.outcome import workspace_commit_failure_fields
 from kriya.workflow.plan_schema import EngineeringPlan, Subtask, VerificationMethodType, planner_output_json_schema
+from kriya.workflow.plan_validation import reconcile_invariant_scope
 from kriya.workflow.recovery_plan import (
     RECOVERY_MAY_CHANGE_ALL_UNCHANGED,
     RELATIONSHIP_ARTIFACT_OWNER_NOT_COMPLETED,
@@ -817,6 +818,14 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
         # GR-R1A: the operator's explicit, closed requirement contract when one
         # is bound; else the requirements derived from the goal.
         requirement_set = deps.requirement_set_for(goal, deps.bound_requirement_contract(deps.workflow_engine))
+        # INVARIANT-SCOPE-RECONCILIATION-001: the caller files the goal itself requires migrating (goal requirement + structural
+        # index) - what lets plan validation tell a goal-authorized file from an unauthorized one; never a planned file.
+        from kriya.workflow.goal_facts import goal_authorized_callers
+
+        goal_caller_paths = goal_authorized_callers(
+            project_store_path(kernel_config, "dependency_graph.db") if isinstance(memory_dir, str) else None,
+            workspace_path, goal, [requirement.text for requirement in requirement_set.requirements])
+        invariant_dispositions: List[Dict[str, Any]] = []
         authoritative_planner_request += "\n\n" + deps.requirements_prompt_block(requirement_set, instruction=(
             "Set requirement_ids on each subtask to the REQ ids it serves, using only these ids. "
             "Never drop, merge or reword a requirement: one no subtask serves stays open."
@@ -1036,6 +1045,10 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                     plan, immutable_redirects = deps.redirect_immutable_test_edits(
                         plan, immutable_tests or (), lambda rel: os.path.exists(os.path.join(workspace_path, rel)),
                     )
+                    # INVARIANT-SCOPE-RECONCILIATION-001 (B1 run 10): a model-authored confinement clause that only goal-authorized
+                    # caller files contradict is cut from the effective plan (typed disposition, original text kept for audit);
+                    # anything else is left for validate_plan to refuse.
+                    plan, invariant_dispositions = reconcile_invariant_scope(plan, goal=goal, authorized_paths=goal_caller_paths)
                     # A verification unit's contract is what its own
                     # depends_on consumes (deterministic restatement).
                     plan, derived_contracts = deps.derive_verification_contracts(plan)
@@ -1483,6 +1496,11 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
             developer_prompt_tokens=_developer_prompt_room(kernel_config),
             resumed_unit_ids=tuple((getattr(prior_control_state, "subtask_states", None) or {}).keys()),
         )
+        for disposition in invariant_dispositions:   # the admitted plan's reconciled invariants, original text kept for audit
+            ledger.record_and_persist(workspace_path, "invariant_scope_reconciliation", run_id=run_id, **disposition)
+            deps.logger.info("Invariant scope reconciliation: %s %s - effective statement %r (original %r; goal-authorized files %s)",
+                             disposition["invariant_id"], disposition["disposition"], disposition["effective_statement"],
+                             disposition["original_statement"], disposition["goal_authorized_files"])
         if unit_selection.coalesced:   # a kept plan is logged only: the run's records stay those of the plan as planned
             ledger.record_and_persist(workspace_path, "execution_unit_selection", run_id=run_id, **unit_selection.summary())
         deps.logger.info("Execution units: %s (%s) %s -> %s %s", unit_selection.summary()["decision"], unit_selection.reason,

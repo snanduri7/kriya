@@ -7,6 +7,7 @@ maven-resolver-util module" while planning files in maven-resolver-impl - valida
 so a contradictory invariant can never be approved or merged.
 """
 import asyncio
+from pathlib import Path
 
 import pytest
 from test_agentic_core_d3_self_correction_rebinding import GREEN, _run
@@ -161,3 +162,140 @@ def test_the_developer_room_is_the_window_every_developer_request_is_fitted_agai
     plain = strict_config(llm={key: value for key, value in B1_LLM.items() if key not in ("extra_body", "context_policy")})
     assert _developer_prompt_room(plain) * 2 < RUN9_EXISTING_SOURCE_BYTES
     assert _developer_prompt_room(None) == 0
+
+
+# INVARIANT-SCOPE-RECONCILIATION-001 (B1 run 10, MEASURED): the live Planner repeated gi1 verbatim through both bounded repairs;
+# the plan was refused for PLAN_INVARIANT_SCOPE_CONTRADICTION although the files outside gi1 are the callers the goal requires.
+RUN10_GI1 = ("All changes must be confined to the util module and must not affect any pom.xml files, existing tests, or "
+             "unrelated files.")
+RUN10_GOAL = ("In the util module, move the logic of ConfigUtils.parse into a new class. Migrate every existing caller of the "
+              "ConfigUtils method in this repository to call the new class directly.")
+
+
+def _contradicted(tmp_path, statement=RUN10_GI1, files=("util/A.java", "impl/B.java")):
+    for path in files:
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text("class X {}\n")
+    return EngineeringPlan(plan_id="p", kind=ChangeKind.TASK, subtasks=[_unit("s1", list(files), verification=[])],
+                           global_invariants=[GlobalInvariant(id="gi1", statement=statement),
+                                              GlobalInvariant(id="gi2", statement="Behave exactly as before.")])
+
+
+def test_a_confinement_contradicted_only_by_goal_authorized_callers_is_cut_from_the_effective_plan(tmp_path):
+    from kriya.workflow.plan_validation import INVARIANT_SCOPE_CLAUSE_EXCLUDED, reconcile_invariant_scope
+
+    plan = _contradicted(tmp_path)
+    effective, [disposition] = reconcile_invariant_scope(plan, goal=RUN10_GOAL, authorized_paths=["impl/B.java"])
+    assert asyncio.run(validate_plan(effective, workspace_path=str(tmp_path))).valid is True
+    gi1 = {g.id: g.statement for g in effective.global_invariants}
+    assert gi1 == {"gi1": "All changes must not affect any pom.xml files, existing tests, or unrelated files.",
+                   "gi2": "Behave exactly as before."}                               # id kept, the rest of gi1 and gi2 untouched
+    assert (disposition["invariant_id"], disposition["disposition"], disposition["original_statement"],
+            disposition["excluded_scope"], disposition["goal_authorized_files"]) == (
+        "gi1", INVARIANT_SCOPE_CLAUSE_EXCLUDED, RUN10_GI1, "util", ["impl/B.java"])
+    assert {g.id: g.statement for g in plan.global_invariants}["gi1"] == RUN10_GI1  # the input plan is never mutated
+
+
+def test_a_statement_that_is_only_the_confinement_is_excluded_with_its_references(tmp_path):
+    from kriya.workflow.plan_validation import INVARIANT_EXCLUDED, reconcile_invariant_scope
+
+    plan = _contradicted(tmp_path, statement="All changes must be confined to the util module.")
+    effective, [disposition] = reconcile_invariant_scope(plan, goal=RUN10_GOAL, authorized_paths=["impl/B.java"])
+    assert disposition["disposition"] == INVARIANT_EXCLUDED and disposition["effective_statement"] is None
+    assert [g.id for g in effective.global_invariants] == ["gi2"]
+    assert all("gi1" not in unit.relevant_global_invariant_ids for unit in effective.subtasks)
+
+
+@pytest.mark.parametrize("goal, authorized, statement", [
+    (RUN10_GOAL, [], RUN10_GI1),                                                     # the outside file is not goal-authorized
+    (RUN10_GOAL + " All changes must be confined to the util module.", ["impl/B.java"], RUN10_GI1),   # the USER confines it
+    (RUN10_GOAL, ["impl/B.java"], "All changes are confined to the util module; tests must not change."),  # no exact cut
+], ids=["unauthorized_planned_path", "explicit_user_confinement", "shape_not_cut_exactly"])
+def test_anything_else_stays_a_refused_contradiction(tmp_path, goal, authorized, statement):
+    from kriya.workflow.plan_validation import reconcile_invariant_scope
+
+    plan = _contradicted(tmp_path, statement=statement)
+    effective, dispositions = reconcile_invariant_scope(plan, goal=goal, authorized_paths=authorized)
+    assert dispositions == [] and effective is plan
+    refused = asyncio.run(validate_plan(effective, workspace_path=str(tmp_path)))
+    assert PLAN_INVARIANT_SCOPE_CONTRADICTION in refused.reason_codes and "'gi1'" in " ".join(refused.errors)
+
+
+def test_goal_authorized_callers_are_only_structural_production_callers_of_a_member_whose_callers_the_goal_migrates():
+    from types import SimpleNamespace
+
+    from kriya.code_intel.service import ci
+    from kriya.workflow.goal_facts import goal_authorized_caller_paths
+
+    def site(path, classification=ci.CALL_STRUCTURAL_CANDIDATE, in_test=False):
+        return SimpleNamespace(path=path, classification=classification, in_test=in_test)
+
+    sites = [site("impl/B.java"), site("impl/BTest.java", in_test=True), site("impl/Maybe.java", ci.CALL_AMBIGUOUS),
+             site("util/ConfigUtils.java")]
+    result = SimpleNamespace(state=ci.CALLERS_COMPLETE, targets=[SimpleNamespace(path="util/ConfigUtils.java")],
+                             of_class=lambda cls: [s for s in sites if s.classification == cls])
+    view = SimpleNamespace(callers_of=lambda name: result)
+    migrate = ["Migrate every existing caller of the ConfigUtils method in this repository."]
+    assert goal_authorized_caller_paths(view, RUN10_GOAL, migrate) == ["impl/B.java"]
+    assert goal_authorized_caller_paths(view, RUN10_GOAL, ["Keep the ConfigUtils method deprecated."]) == []   # no migration asked
+    assert goal_authorized_caller_paths(view, RUN10_GOAL, ["Migrate every caller of the Other method."]) == []  # another owner
+    incomplete = SimpleNamespace(callers_of=lambda name: SimpleNamespace(state=ci.CALLERS_TOO_MANY_MENTIONS, targets=result.targets,
+                                                                         of_class=result.of_class))
+    assert goal_authorized_caller_paths(incomplete, RUN10_GOAL, migrate) == []                               # never guessed
+
+
+# The exact Run 10 Planner outputs (attempt evidence 20261125T104815-6c06b45c, calls 1-3, bytes unchanged) through admission.
+RUN10 = Path(__file__).parent / "fixtures" / "b1_run10"
+RUN10_CALLERS = [   # goal_facts.goal_authorized_callers over Run 10's own structural index (measured 2026-11-25, model-free)
+    "maven-resolver-impl/src/main/java/org/eclipse/aether/internal/impl/Maven2RepositoryLayoutFactory.java",
+    "maven-resolver-impl/src/main/java/org/eclipse/aether/internal/impl/resolution/TrustedChecksumsArtifactResolverPostProcessor.java",
+    "maven-resolver-util/src/main/java/org/eclipse/aether/util/connector/transport/http/HttpTransporterUtils.java",
+]
+
+
+def _run10_admission(tmp_path, call, authorized):
+    from kriya.agents.contracts import parse_planner_structured_output
+    from kriya.workflow.goal_facts import required_new_java_types
+    from kriya.workflow.plan_schema import build_engineering_plan_from_planner_output
+    from kriya.workflow.plan_validation import canonicalize_planned_file_actions, reconcile_invariant_scope
+    from kriya.workflow.requirement_contract import requirement_set_for
+    from kriya.workflow.static_checks import derive_stack_contract
+
+    goal = (RUN10 / "goal.md").read_text()
+    out, _issue = parse_planner_structured_output((RUN10 / f"planner_call{call}.json").read_text())
+    plan = build_engineering_plan_from_planner_output(out, plan_id="r10", kind=ChangeKind.REFACTOR)
+    workspace = tmp_path / f"ws{call}"
+    for path in ("pom.xml", "maven-resolver-util/pom.xml", "maven-resolver-impl/pom.xml", *RUN10_CALLERS,
+                 "maven-resolver-util/src/main/java/org/eclipse/aether/util/ConfigUtils.java"):
+        (workspace / path).parent.mkdir(parents=True, exist_ok=True)
+        (workspace / path).write_text("<project/>\n" if path.endswith("pom.xml") else "class X {}\n")
+    plan, _ = canonicalize_planned_file_actions(plan, str(workspace))
+    plan, dispositions = reconcile_invariant_scope(plan, goal=goal, authorized_paths=authorized)
+    reqs = requirement_set_for(goal, None)
+    result = asyncio.run(validate_plan(plan, workspace_path=str(workspace), require_model_planned_files=True,
+                                       require_semantic_contracts=True, stack_contract=derive_stack_contract(goal),
+                                       known_requirement_ids=reqs.ids, required_new_types=required_new_java_types(goal, str(workspace))))
+    return plan, dispositions, result
+
+
+def test_run10_real_planner_outputs_structural_errors_still_refused_the_final_plan_admitted(tmp_path):
+    codes = {}
+    for call in (1, 2, 3):
+        plan, dispositions, result = _run10_admission(tmp_path, call, RUN10_CALLERS)
+        codes[call] = sorted(set(result.reason_codes))
+        [disposition] = dispositions
+        assert disposition["invariant_id"] == "gi1" and disposition["original_statement"].startswith(
+            "All changes must be confined to the maven-resolver-util module")
+        assert {g.id: g.statement for g in plan.global_invariants}["gi1"] == (
+            "All changes must not affect any pom.xml files, existing tests, or unrelated files.")
+    assert PLAN_INVARIANT_SCOPE_CONTRADICTION not in sum(codes.values(), [])
+    assert "PLANNED_ARTIFACT_PREREQUISITE_UNDECLARED" in codes[1] and "REFACTOR_BASELINE_MISSING" in codes[1]   # real errors kept
+    assert codes[2] == ["PLANNED_ARTIFACT_PREREQUISITE_UNDECLARED"]
+    assert codes[3] == []                                                               # the plan Run 10 refused: admitted
+
+
+def test_run10_without_goal_authorization_the_contradiction_still_refuses_the_final_plan(tmp_path):
+    """Negative control: the same final plan, with no goal-authorized caller (or one caller missing), stays refused."""
+    for authorized in ([], RUN10_CALLERS[:1]):
+        _plan, dispositions, result = _run10_admission(tmp_path / str(len(authorized)), 3, authorized)
+        assert dispositions == [] and PLAN_INVARIANT_SCOPE_CONTRADICTION in result.reason_codes
