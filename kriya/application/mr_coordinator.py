@@ -396,19 +396,21 @@ def load_manifest(path: str) -> Manifest:
 
 
 def contained_builder_for(spec: RepositorySpec) -> ArtifactBuilder:
-    """The real promotion builder for the upstream ``spec``: the contained Maven builder over validators built from the upstream's OWN declared
-    kriya config (its containment/R3 policy), bound to its checkout. No config declared -> refused: the builder never guesses a policy."""
-    if spec.config is None:
-        raise _refuse(MR_MANIFEST_INVALID, f"repository {spec.name!r} publishes an artifact and must declare its kriya config")
-    import yaml
-
-    from kriya.config.config import load_config
+    """The real promotion builder for the upstream ``spec``: the contained Maven builder over validators built from EXACTLY the configuration the
+    upstream's own run uses (its containment/R3 policy) - resolved by the configuration owner for the upstream ROOT as a run started there
+    resolves it (``ConfigService.resolve``: that folder's approval store, the manifest's ``config`` exactly as the child's ``--config``, else the
+    folder's own kriya.yaml), never against the coordinator's working directory. MEASURED (2026-11-25): an operator approval of a workspace's
+    configuration is honoured only for a resolution standing in that workspace; a plain ``load_config(path)`` from elsewhere refused it.
+    A configuration that cannot be loaded or is refused is the typed MR_BUILDER_CONFIG_REFUSED."""
+    from kriya.config.service import ConfigService
+    from kriya.context.model import RequestContext
     from kriya.tools.validate import PolymorphicValidator
 
-    try:
-        autonomy = load_config(spec.config).autonomy
-    except (ValueError, OSError, yaml.YAMLError) as error:   # ConfigAuthorityError (SEC-009) and validation errors are ValueErrors
-        raise _refuse(MR_BUILDER_CONFIG_REFUSED, f"repository {spec.name!r} config {spec.config}: {type(error).__name__}: {error}") from error
+    resolved = ConfigService().resolve(RequestContext.local(spec.root), config_path=spec.config)
+    if resolved.app is None:
+        failure = resolved.failure or {}
+        raise _refuse(MR_BUILDER_CONFIG_REFUSED, f"repository {spec.name!r} ({spec.config or 'its kriya.yaml'}): {failure.get('code')}: {failure.get('message')}")
+    autonomy = resolved.app.autonomy
 
     def validator_factory(export: str) -> Any:
         return PolymorphicValidator(export, original_workspace_path=spec.root, autonomy_cfg=autonomy)

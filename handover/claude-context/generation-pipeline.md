@@ -278,7 +278,9 @@ Tests: `tests/test_mr2_coordinator.py` (real controller per repository, determin
   `kriya mr prepare MANIFEST` / `kriya mr apply MANIFEST --set-digest D` drive `CliRepositoryRunner` (one `kriya generate --json` child per
   repository part, spawned through `kriya/tools/process.py`; manifest entries may declare `config` and `generate_args`).
 - Contained Maven promotion builder (`kriya/workflow/mr_promotion.py::ContainedMavenBuilder`, wired by `mr_coordinator.contained_builder_for`
-  from the upstream's OWN declared config - no config, `MR_MANIFEST_INVALID`): the overlay is `mr_prepare.candidate_overlay(snapshot, record,
+  with EXACTLY the configuration the upstream's own run resolves: `ConfigService.resolve(RequestContext.local(root), config_path=manifest
+  config)` - that folder's approval store, never the coordinator's cwd (MEASURED: an approval is honoured only for a resolution standing in the
+  approved workspace); unloadable/refused -> `MR_BUILDER_CONFIG_REFUSED`; only `kriya mr prepare` builds it, apply never loads the config): the overlay is `mr_prepare.candidate_overlay(snapshot, record,
   root)`, every unit re-bound to the validated prepared record's digest (`accepted_candidate.bound_entry_files`; a path two units write with
   different text is refused). The builder refuses unless the checkout's HEAD is the declared base (the mounted Git metadata must describe the
   exported revision); exports the base through the acceptance oracle's seam (`BaseTree` + `export_base`, content filters refused) into

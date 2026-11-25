@@ -383,4 +383,20 @@ def test_only_prepare_loads_the_upstream_config_and_a_refused_config_is_a_typed_
     assert mc._real_coordinator(str(manifest), promotes=False).builder is None and built == []
     with pytest.raises(mc.MRCoordinatorRefused) as refusal:
         mc.run_prepare(str(manifest))
-    assert refusal.value.reason_code == mc.MR_BUILDER_CONFIG_REFUSED and "ConfigAuthorityError" in refusal.value.detail and built == ["liba"]
+    assert refusal.value.reason_code == mc.MR_BUILDER_CONFIG_REFUSED and "CONFIG_AUTHORITY_REFUSED" in refusal.value.detail and built == ["liba"]
+
+
+def test_the_builder_uses_the_configuration_the_upstream_run_resolves_in_its_own_root(tmp_path, monkeypatch):
+    """No `config` in the manifest: the builder uses the upstream root's own kriya.yaml, resolved as a run started THERE resolves it - not the
+    coordinator's working directory and not the packaged defaults (the operator's approval of that folder is honoured only that way)."""
+    root, base = _repo(tmp_path / "liba", "liba")
+    (root / "kriya.yaml").write_text("autonomy:\n  run_verification_enabled: false\n")    # a non-default value only that folder declares
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    spec = mc.RepositorySpec("liba", str(root.resolve()), base, ("liba",), mc.Publication("org.example", "liba", "1.0-SNAPSHOT"))
+    builder = mc.contained_builder_for(spec)
+    export = tmp_path / "export"
+    export.mkdir()
+    assert builder.validator_factory(str(export)).autonomy_cfg.run_verification_enabled is False
+    assert os.getcwd() == str(elsewhere.resolve()), "the coordinator's working directory is restored"
