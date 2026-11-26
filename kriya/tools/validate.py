@@ -1505,7 +1505,13 @@ class PolymorphicValidator:
         # The binding belongs to the WORKSPACE this validator acts for, not to the tree it executes in: MR prepare runs every gate in a plan
         # sandbox (gate_orchestrator: PolymorphicValidator(worktree, original_workspace_path=workspace)) and an authority / acceptance oracle in a
         # declared execution copy; keyed by _origin_root() both found no binding and resolved the GAV without the bound bytes (MEASURED 2026-11-25).
-        artifacts = load_protected_artifacts(self.original_workspace_path or self._origin_root())
+        # MR-2 run 6: a unit of an enforce run executes in the run's plan worktree (<root>/.kriya/worktree), so that worktree is its gates'
+        # "original" workspace; the run coordinator's lease names the canonical workspace it is a candidate of (candidate_workspace_root:
+        # authoritative, never inferred from a path), which holds the binding. Anything the active run did not authorize stays itself.
+        from kriya.control.run_coordinator import candidate_workspace_root
+
+        base = self.original_workspace_path or self._origin_root()
+        artifacts = load_protected_artifacts(candidate_workspace_root(base) or base)
         if not artifacts or dependency_cache_path is None:
             return ()
         if not backend_provides_isolation(backend):
