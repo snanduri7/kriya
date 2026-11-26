@@ -527,3 +527,119 @@ def test_the_sealed_authority_runs_on_the_final_candidate_and_closes_its_require
     else:
         assert terminal and terminal[-1]["closed"] is False, terminal
         assert truth.get("status") != "RESOLVED_WITH_OPERATOR_ACCEPTANCE" and result.get("status") != "ready_to_apply", truth
+
+
+# ----------------------------------------------------------------------------- MR-2: the full live path, rehearsed model-free (owner standing rule)
+
+MR_FULL_GOAL = "Add helper() returning 'from-a-candidate' to liba/helper.py. In libb, add use() calling helper() in libb/use.py."
+OWNER = {"REQ-1": "a", "REQ-2": "b"}
+
+
+def _plan_claiming(path: str, requirement_id: str) -> EngineeringPlan:
+    plan = _plan(path).model_dump()
+    plan["subtasks"][0]["requirement_ids"] = [requirement_id]
+    return EngineeringPlan.model_validate(plan)
+
+
+class LivePathRunner(Runner):
+    """Each repository's part exactly as the live run configures it: the production requirement policies, the operator write scope, a plan
+    claiming only that repository's requirement, its own sealed verification authority and the operator's LOCAL OUT_OF_SCOPE disposition of
+    the other repository's requirement - bound through the CLI's own binders, from operator files made once (stable digests across modes)."""
+
+    def __init__(self, tmp: Path, roots: Dict[str, Path], goal: str) -> None:
+        super().__init__(tmp, roots)
+        self.goal, self.operator = goal, {}
+
+    def _operator_files(self, name: str, workspace: Path) -> Tuple[str, str]:
+        from kriya.workflow.authority_bundle import authority_template
+        from kriya.workflow.requirement_contract import requirement_set_for
+        from kriya.workflow.requirement_disposition import OUT_OF_SCOPE, disposition_template
+
+        if name not in self.operator:
+            requirements, base = requirement_set_for(self.goal, None), _git(workspace, "rev-parse", "HEAD")
+            mine = [rid for rid, owner in OWNER.items() if owner == name]
+            others = [rid for rid, owner in OWNER.items() if owner != name]
+            folder = self.tmp / "operator" / name
+            (folder / "bundle" / "oracle").mkdir(parents=True)
+            (folder / "bundle" / "oracle" / "verify.sh").write_text("#!/bin/sh\nexit 0\n")
+            manifest = authority_template(str(folder / "bundle"), requirements, self.goal, base_revision=base, language="python", build_tool="none",
+                                          verify=["sh", "oracle/verify.sh"], prepare=None, authority_id=f"mr-{name}",
+                                          covers=[(rid, "BEHAVIOR", "GENERAL", "operator oracle") for rid in mine])
+            (folder / "bundle" / "manifest.json").write_text(json.dumps(manifest))
+            disposition = disposition_template(requirements, self.goal, [(rid, None) for rid in others], base_revision=base,
+                                               operator_identity="owner", issued_at="t")
+            for entry in disposition["dispositions"]:
+                entry.update({"disposition": OUT_OF_SCOPE, "reason": "the other repository's work", "evidence": ["coverage map"]})
+            (folder / "disposition.json").write_text(json.dumps(disposition))
+            self.operator[name] = (str(folder / "bundle" / "manifest.json"), str(folder / "disposition.json"))
+        return self.operator[name]
+
+    def _bind(self, name: str):
+        from kriya.cli import _bind_requirement_disposition, _bind_verification_authority
+
+        def bind(engine, workspace):
+            manifest, disposition = self._operator_files(name, Path(workspace))
+            cfg = engine.kernel.config
+            bundle = _bind_verification_authority(cfg, manifest, self.goal, str(workspace))
+            engine.verification_authority_bundle, engine.verification_authorities = bundle, (bundle.authority(),)
+            engine.requirement_dispositions = _bind_requirement_disposition(cfg, disposition, self.goal, str(workspace))
+        return bind
+
+    async def run(self, root: str, goal: str, *, mr_mode: str, mr_set_digest: Optional[str] = None) -> Dict[str, Any]:
+        name = "a" if Path(root) == self.roots["a"].resolve() else "b"
+        self.calls.append((name, mr_mode))
+
+        def production(cfg):
+            cfg.autonomy.requirement_unknown_policy = "block"
+            cfg.autonomy.requirement_unverified_policy = "block"
+
+        path, source, rid = (A_FILE, A_SOURCE, "REQ-1") if name == "a" else (B_FILE, B_SOURCE, "REQ-2")
+        kwargs = {"mr_mode": mr_mode, **({"mr_set_digest": mr_set_digest} if mr_set_digest else {}), "mr_write_paths": ["liba" if name == "a" else "libb"]}
+        run = await asyncio.to_thread(
+            run_enforce, self.tmp / name, plan=_plan_claiming(path, rid), goal=goal, mode="guardrails", units={"s1": (path, source)},
+            existing_workspace=self.roots[name], execute_kwargs=kwargs, configure=production, bind_engine=self._bind(name),
+            on_tests=None if name == "a" else self._b_tests)
+        return run.result.legacy_result
+
+
+def test_the_whole_mr_live_path_goes_through_with_authorities_dispositions_scopes_and_production_policies(tmp_path, monkeypatch):
+    """Owner standing rule (2026-11-26): before any live run, every stage the live run reaches is rehearsed with the live configuration shape.
+    A prepare -> A preflight -> promotion -> B prepare (consuming A's promoted artifact) -> B preflight -> one global approval -> A apply ->
+    B apply, each repository verified at its final gate by ITS sealed authority on ITS exact final candidate, the other's statement
+    dispositioned locally. Only the model transport, the build/test gates and the authority EXECUTOR (a recorder that judges the bytes it is
+    given) are scripted."""
+    from kriya.workflow import authority_bundle as ab
+
+    a_root, a_base = _repo(tmp_path / "repos" / "liba", "liba")
+    b_root, b_base = _repo(tmp_path / "repos" / "libb", "libb")
+    manifest = mc.parse_manifest({
+        "schema": mc.MANIFEST_SCHEMA, "goal": MR_FULL_GOAL, "repositories": [
+            {"name": "liba", "root": str(a_root), "base_commit": a_base, "write_paths": ["liba"],
+             "publishes": {"group_id": "org.example", "artifact_id": "liba", "version": "1.0-SNAPSHOT"}},
+            {"name": "libb", "root": str(b_root), "base_commit": b_base, "write_paths": ["libb"], "depends_on": "liba"}]})
+    runner = LivePathRunner(tmp_path, {"a": a_root, "b": b_root}, MR_FULL_GOAL)
+    executions = []
+
+    def recorder(bundle, candidate_root, *, state_root, validator_factory):
+        path, source = (A_FILE, A_SOURCE) if bundle.authority_id == "mr-a" else (B_FILE, B_SOURCE)
+        target = Path(candidate_root) / path
+        ok = target.exists() and target.read_text() == source
+        executions.append((bundle.authority_id, os.path.realpath(candidate_root), ok))
+        return ab.AuthorityRun(verdict=ab.VERDICT_PASS if ok else ab.VERDICT_FAIL,
+                               reason_code=ab.AUTHORITY_PASSED if ok else ab.AUTHORITY_FAILED, reason="recorded")
+
+    monkeypatch.setattr(ab, "run_authority_bundle", recorder)
+    coordinator = mc.MRCoordinator(manifest, runner, Builder())
+    state = asyncio.run(coordinator.prepare())
+    assert state["global_state"] == mc.READY_FOR_APPROVAL, state["events"][-1]
+    assert runner.b_saw_a and all(runner.b_saw_a), "B was verified against A's promoted candidate"
+    for authority, root in (("mr-a", a_root), ("mr-b", b_root)):
+        judged = [ok for aid, where, ok in executions if aid == authority and where != os.path.realpath(root)]
+        assert judged and all(judged), f"{authority} must PASS on its final candidate(s): {executions}"
+    final = asyncio.run(coordinator.apply(_approve(state, coordinator)))
+    assert final["global_state"] == mc.APPLIED, final["events"][-3:]
+    assert (a_root / A_FILE).read_text() == A_SOURCE and (b_root / B_FILE).read_text() == B_SOURCE
+    assert [call for call in runner.calls] == [("a", "prepare"), ("a", "preflight"), ("b", "prepare"), ("b", "preflight"), ("a", "apply"), ("b", "apply")]
+    record = coordinator.state()["repositories"]
+    assert record["liba"]["prepare_result"]["status"] == "ready_to_apply" and record["libb"]["apply_result_full"]["status"] is not None, \
+        "each child's complete structured result is kept with its repository and mode"

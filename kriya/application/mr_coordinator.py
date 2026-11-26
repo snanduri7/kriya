@@ -196,6 +196,7 @@ class MRCoordinator:
             self._save(state, f"{mode}_started", repository=spec.name)
             result = await self.runner.run(spec.root, self.manifest.goal, mr_mode=mode)
             state["repositories"].setdefault(spec.name, {})[f"{mode}_run_id"] = result.get("run_id")
+            state["repositories"][spec.name][f"{mode}_result"] = result      # the child's complete structured result, kept as evidence (never re-derived)
             if result.get("status") != "ready_to_apply":
                 raise self._fail(state, MR_REPOSITORY_NOT_READY,
                                  f"{spec.name} {mode}: {result.get('status')} {result.get('reason_codes')} {result.get('error') or ''}".strip())
@@ -321,6 +322,7 @@ class MRCoordinator:
             self._save(state, "apply_member_started", repository=spec.name)
             result = await self.runner.run(spec.root, self.manifest.goal, mr_mode=mr_prepare.MR_MODE_APPLY, mr_set_digest=set_digest)
             state["repositories"].setdefault(spec.name, {})["apply_run_id"] = result.get("run_id")
+            state["repositories"][spec.name]["apply_result_full"] = result   # the child's complete structured result, kept as evidence
             journal = mr_approval.load_journal(set_digest)
             entry = next(e for e in journal["members"] if e["root"] == spec.root)
             if entry["state"] == mr_approval.APPLYING:      # the run ended without recording its outcome: settle it from the commit evidence
