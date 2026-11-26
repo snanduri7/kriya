@@ -52,7 +52,7 @@ MR_MODE_PREFLIGHT = "preflight"     # R3: model-free first-pass re-admission + f
 MR_MODE_APPLY = "apply"
 MR_MODES = (MR_MODE_PREPARE, MR_MODE_PREFLIGHT, MR_MODE_APPLY)
 MODEL_FREE_MODES = (MR_MODE_PREFLIGHT, MR_MODE_APPLY)
-MR_KWARGS = ("mr_mode", "mr_set_digest")      # run options of the enforce loop only; never forwarded to a unit's run_generation_workflow
+MR_KWARGS = ("mr_mode", "mr_set_digest", "mr_write_paths")   # run options of the enforce loop only; never forwarded to a unit's run_generation_workflow
 
 PREPARED_SCHEMA = "kriya.mr.prepared_candidate/1"
 VERIFIED = "VERIFIED"               # prepare: every gate passed on exactly this candidate; not yet shown to reproduce model-free

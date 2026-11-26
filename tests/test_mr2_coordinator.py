@@ -87,7 +87,8 @@ class Runner:
         if hook is not None and hook.get("before"):
             return hook["before"]()
         path, source = (A_FILE, A_SOURCE) if name == "a" else (B_FILE, B_SOURCE)
-        kwargs = {"mr_mode": mr_mode, **({"mr_set_digest": mr_set_digest} if mr_set_digest else {})}
+        # every mode gets the manifest's operator write scope, exactly as CliRepositoryRunner hands it (--mr-write-path -> mr_write_paths)
+        kwargs = {"mr_mode": mr_mode, **({"mr_set_digest": mr_set_digest} if mr_set_digest else {}), "mr_write_paths": ["liba" if name == "a" else "libb"]}
         run = await asyncio.to_thread(
             run_enforce, self.tmp / name, plan=_plan(path), goal=goal, mode="guardrails", units={"s1": (path, source)},
             existing_workspace=self.roots[name], execute_kwargs=kwargs,
