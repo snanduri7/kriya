@@ -118,7 +118,7 @@ def _cockpit_features(health) -> Dict[str, Any]:
         "evidence": True, "evidence_content": content_authorized, "evidence_content_classes": sorted(set(policy.BLOB_CLASSES.values())) if content_authorized else [],
         "qualification": False, "authority": False,
         "knowledge": False, "tools": False, "experiments": False, "live": False, "actions": False,
-        "workspace_create": True, "skills_view": True, "tools_view": True, "model_probe": True, "skills_catalog": True, "tools_catalog": True,
+        "workspace_create": True, "skills_view": True, "tools_view": True, "model_probe": True, "skills_catalog": True, "tools_catalog": True, "mr_view": True,
         "evidence_capture_modes": list(health.evidence_capture_modes),
         "evidence_verification_states": list(policy.EVIDENCE_VERIFICATION_STATES),
         "evidence_kinds": list(health.evidence_kinds),

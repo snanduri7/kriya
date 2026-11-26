@@ -122,10 +122,15 @@ class MemoryPort(Protocol):
     def record(self, ctx: "RequestContext", workspace: str, run_id: str, request: Dict[str, Any]) -> Dict[str, Any]: ...
 
 
+class MultiRepositoryPort(Protocol):
+    def list(self, ctx: "RequestContext") -> Dict[str, Any]: ...
+    def status(self, ctx: "RequestContext", mr_id: str) -> Dict[str, Any]: ...
+
+
 PORTS: Mapping[str, type] = {
     "projects": ProjectsPort, "runs": RunsPort, "reviews": ReviewsPort, "configuration": ConfigurationPort,
     "models": ModelsPort, "skills": SkillsPort, "tools": ToolsPort, "evidence": EvidencePort, "history": HistoryPort, "health": HealthPort,
-    "memory": MemoryPort,
+    "memory": MemoryPort, "mr": MultiRepositoryPort,
 }
 
 # (port, method, parameter) -> the slice that replaces it with a transportable value. Closed: the contract suite fails on an unlisted
@@ -159,9 +164,10 @@ class KriyaClient(Protocol):
     history: HistoryPort
     health: HealthPort
     memory: MemoryPort
+    mr: MultiRepositoryPort
 
     def context(self, *, workspace_root: Optional[str], request_id: Optional[str] = None) -> "RequestContext": ...
 
 
 __all__ = ["ConfigurationPort", "EvidencePort", "HealthPort", "HistoryPort", "KriyaClient", "LOCAL_ONLY_PARAMETERS",
-           "MemoryPort", "ModelsPort", "PORTS", "ProjectsPort", "ReviewsPort", "RunsPort", "SkillsPort", "ToolsPort"]
+           "MemoryPort", "ModelsPort", "MultiRepositoryPort", "PORTS", "ProjectsPort", "ReviewsPort", "RunsPort", "SkillsPort", "ToolsPort"]

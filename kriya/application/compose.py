@@ -27,11 +27,12 @@ if TYPE_CHECKING:  # annotations only: each service module is imported when the 
     from kriya.application.history import HistoryService
     from kriya.application.memory import ProjectMemoryService
     from kriya.application.model import ModelService
+    from kriya.application.mr_status import MultiRepositoryStatusService
     from kriya.application.project import ProjectService
     from kriya.application.review import ReviewService
     from kriya.application.run import RunService
 
-SERVICE_NAMES = ("projects", "runs", "reviews", "configuration", "models", "skills", "tools", "evidence", "history", "health", "memory")
+SERVICE_NAMES = ("projects", "runs", "reviews", "configuration", "models", "skills", "tools", "evidence", "history", "health", "memory", "mr")
 
 
 class ApplicationServices:
@@ -85,6 +86,11 @@ class ApplicationServices:
     def memory(self) -> "ProjectMemoryService":
         from kriya.application.memory import ProjectMemoryService
         return ProjectMemoryService()
+
+    @cached_property
+    def mr(self) -> "MultiRepositoryStatusService":
+        from kriya.application.mr_status import MultiRepositoryStatusService
+        return MultiRepositoryStatusService()
 
     @cached_property
     def history(self) -> "HistoryService":

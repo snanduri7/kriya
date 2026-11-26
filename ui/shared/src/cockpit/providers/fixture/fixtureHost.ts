@@ -6,6 +6,7 @@
 import type { ExecutionHostPort, HostAdapter, HostInfo, HostSettings, MenuCommand, OpenInIdeRequest, OpenInIdeResult, ProjectCreateResult, ProjectParentChoice, WorkspaceChoice, WorkspaceHost } from '../../../host/HostAdapter';
 import type { KupEnvelope, KupRequest } from '../../../model/kup';
 import { FixtureExecution, LAUNCHED_TRACE_ID, LAUNCH_ID, type FixtureExecutionOptions } from './fixtureExecution';
+import { fixtureMrChanges, fixtureMrList, type FixtureMrMode } from './mrFixture';
 import { SCENARIOS, type Scenario, type SeedRecord } from './scenarios';
 
 // The content classes Kriya's SECURITY_AUTHORITY table knows (kriya/kup/policy.py BLOB_CLASSES); anything else is unclassified and never served.
@@ -109,6 +110,8 @@ export interface FixtureHostOptions {
   extraSnapshotIds?: readonly string[];
   /** Scripted Start Run (fixtureExecution.ts). Omit for the default scripted successful run; false = a host that cannot execute. */
   execution?: FixtureExecutionOptions | false;
+  /** What `mr.list` / `mr.status` report (default 'mixed': a change awaiting approval, run 9's APPLIED change, one needing recovery). */
+  mrMode?: FixtureMrMode;
 }
 
 type Json = Record<string, unknown>;
@@ -140,6 +143,7 @@ export class FixtureHost implements HostAdapter {
   private readonly contextMode: FixtureContextMode;
   private readonly contextModeByWorkspace: Readonly<Record<string, FixtureContextMode>>;
   private readonly probeModeByWorkspace: Readonly<Record<string, FixtureProbeMode>>;
+  private readonly mrMode: FixtureMrMode;
   probeMode: FixtureProbeMode;
   /** Folders created through New Project in this session (empty plain folders, no runs). */
   readonly createdFolders = new Set<string>();
@@ -167,6 +171,7 @@ export class FixtureHost implements HostAdapter {
     this.projectRefusals = [...(options.projectRefusals ?? [])];
     this.contextMode = options.contextMode ?? 'full';
     this.probeMode = options.probeMode ?? 'present';
+    this.mrMode = options.mrMode ?? 'mixed';
     this.contextModeByWorkspace = options.contextModeByWorkspace ?? {};
     this.probeModeByWorkspace = options.probeModeByWorkspace ?? {};
     this.recentList = [...(options.recent ?? [])];
@@ -255,7 +260,7 @@ export class FixtureHost implements HostAdapter {
   private capabilities(): Json {
     return {
       kup_versions: [1],
-      operations: ['capabilities', 'history.list', 'history.detail', 'history.prompt', 'workspace.status', 'snapshot.acquire', 'snapshot.list', 'snapshot.prune', 'snapshot.verify', 'workspace.describe', 'execution.preflight', 'launch.status', 'evidence.manifest', 'evidence.verify', 'evidence.records', 'evidence.change_content', 'evidence.call_content', 'skills.list', 'skills.describe', 'tools.list', 'tools.describe', 'tools.approval_state', 'configuration.approval_status', 'configuration.approve', 'change_approval.review'],
+      operations: ['capabilities', 'history.list', 'history.detail', 'history.prompt', 'workspace.status', 'snapshot.acquire', 'snapshot.list', 'snapshot.prune', 'snapshot.verify', 'workspace.describe', 'execution.preflight', 'launch.status', 'evidence.manifest', 'evidence.verify', 'evidence.records', 'evidence.change_content', 'evidence.call_content', 'skills.list', 'skills.describe', 'tools.list', 'tools.describe', 'tools.approval_state', 'configuration.approval_status', 'configuration.approve', 'change_approval.review', 'mr.list', 'mr.status'],
       identity: { kriya_version: 'fixture', commit: null, build_provenance: 'fixture' },
       limits: { list_default: 50, list_max: 200, max_response_bytes: 8388608, evidence_page_default: 200, evidence_page_max: 1000, evidence_page_max_bytes: 4194304, evidence_content_max_bytes: 1048576 },
       features: {
@@ -475,6 +480,12 @@ export class FixtureHost implements HostAdapter {
         const tool = tools.find((x) => x.id === request.tool_id) ?? null;
         if (request.operation === 'tools.describe') return this.env('tools.describe', { ...head, found: tool !== null, tool }, this.live, null);
         return this.env('tools.approval_state', { ...head, found: tool !== null, tool_id: unavailable ? null : request.tool_id, approval: tool ? tool.approval : unavailable ? null : { state: 'UNKNOWN', reason: 'TOOL_NOT_FOUND', records_on_file: null, recorded_tool_names: [] } }, this.live, null);
+      }
+      case 'mr.list':
+        return this.env('mr.list', fixtureMrList(this.mrMode), this.live, null);
+      case 'mr.status': {
+        const change = fixtureMrChanges(this.mrMode)[request.mr_id] ?? null;
+        return this.env('mr.status', { found: change !== null, mr_id: request.mr_id, change }, this.live, null);
       }
       case 'run.log': {
         // FIXTURE DATA (dev/test only, like everything this host answers): a scripted application log that grows with the scripted run, in the real line shape.

@@ -269,6 +269,8 @@
             "project.initialize",
             "change_approval.review",
             "runtime_command.review",
+            "mr.list",
+            "mr.status",
             "snapshot.acquire",
             "snapshot.list",
             "snapshot.prune",

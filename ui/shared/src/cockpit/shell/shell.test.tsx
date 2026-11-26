@@ -11,40 +11,40 @@ const body = () => document.querySelector('.ck-body') as HTMLElement;
 const ready = async () => { await screen.findByRole('navigation', { name: 'Destinations' }); await screen.findByText(RECENT_RUN, undefined, { timeout: 3000 }).catch(() => undefined); };
 
 describe('AppShell layout and navigation', () => {
-  it('shows the Project / Runs / Skills / Tools / Settings destinations once capabilities load, lands on Project, and switches with the rail and Ctrl+number', async () => {
+  it('shows the Project / Runs / Skills / Tools / Multi-repo / Settings destinations once capabilities load, lands on Project, and switches with the rail and Ctrl+number', async () => {
     renderShell();
     const rail = await screen.findByRole('navigation', { name: 'Destinations' });
-    await waitFor(() => expect(within(rail).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Project', 'Runs', 'Skills', 'Tools', 'Settings']));
+    await waitFor(() => expect(within(rail).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Project', 'Runs', 'Skills', 'Tools', 'Multi-repo', 'Settings']));
     expect(within(rail).getByRole('button', { name: 'Project' })).toHaveAttribute('aria-current', 'page'); // Open Folder lands on Project, never on run history
     expect(await screen.findByText('What do you want Kriya to do?')).toBeInTheDocument();
     expect(screen.queryByText('No run selected')).toBeNull();
     fireEvent.click(within(rail).getByRole('button', { name: 'Runs' }));
     expect(await screen.findByRole('main', { name: 'Run workspace' })).toBeInTheDocument();
-    fireEvent.keyDown(rail, { key: '3', ctrlKey: true }); // destinations are numbered by position: 3 is Skills, 5 is Settings
+    fireEvent.keyDown(rail, { key: '3', ctrlKey: true }); // destinations are numbered by position: 3 is Skills, 6 is Settings
     expect(await screen.findByRole('heading', { name: 'Skills' })).toBeInTheDocument();
-    fireEvent.keyDown(rail, { key: '5', ctrlKey: true });
+    fireEvent.keyDown(rail, { key: '6', ctrlKey: true });
     expect(await screen.findByRole('heading', { name: 'Settings' })).toBeInTheDocument();
     fireEvent.keyDown(rail, { key: '1', metaKey: true });
     expect(await screen.findByText('What do you want Kriya to do?')).toBeInTheDocument();
   });
 
-  it('numbers destinations by their position in the rail: 1 Project, 2 Runs, 3 Skills, 4 Tools, 5 Settings; a number past the last does nothing', async () => {
+  it('numbers destinations by their position in the rail: 1 Project, 2 Runs, 3 Skills, 4 Tools, 5 Multi-repo, 6 Settings; a number past the last does nothing', async () => {
     renderShell();
     const rail = await screen.findByRole('navigation', { name: 'Destinations' });
-    await waitFor(() => expect(within(rail).getAllByRole('button')).toHaveLength(5));
-    for (const [key, name] of [['2', 'Runs'], ['3', 'Skills'], ['4', 'Tools'], ['5', 'Settings'], ['1', 'Project']] as const) {
+    await waitFor(() => expect(within(rail).getAllByRole('button')).toHaveLength(6));
+    for (const [key, name] of [['2', 'Runs'], ['3', 'Skills'], ['4', 'Tools'], ['5', 'Multi-repo'], ['6', 'Settings'], ['1', 'Project']] as const) {
       fireEvent.keyDown(rail, { key, ctrlKey: true });
       await waitFor(() => expect(within(rail).getByRole('button', { name })).toHaveAttribute('aria-current', 'page'));
       expect(document.querySelector('.ck-shell')?.getAttribute('data-page')).toBe(name.toLowerCase());
     }
-    fireEvent.keyDown(rail, { key: '6', ctrlKey: true });
+    fireEvent.keyDown(rail, { key: '7', ctrlKey: true });
     expect(within(rail).getByRole('button', { name: 'Project' })).toHaveAttribute('aria-current', 'page');
   });
 
   it('hides destinations whose capabilities are absent: no rail slot, no "coming soon"', async () => {
     renderShell({ registry: createCockpitRegistry({ disabled: ['workspace'] }) });
     const rail = await screen.findByRole('navigation', { name: 'Destinations' });
-    await waitFor(() => expect(within(rail).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Runs', 'Skills', 'Tools', 'Settings']));
+    await waitFor(() => expect(within(rail).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Runs', 'Skills', 'Tools', 'Multi-repo', 'Settings']));
   });
 
   it('the technical timeline is closed by default at every width (the product default) and the person can open it', async () => {

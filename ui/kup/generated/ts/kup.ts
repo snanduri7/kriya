@@ -72,6 +72,8 @@ export interface Envelope {
     | 'project.initialize'
     | 'change_approval.review'
     | 'runtime_command.review'
+    | 'mr.list'
+    | 'mr.status'
     | 'snapshot.acquire'
     | 'snapshot.list'
     | 'snapshot.prune'
@@ -1723,6 +1725,101 @@ export interface ToolsApprovalState {
   approval: null | ApprovalState;
   [k: string]: unknown;
 }
+// ---- MrList (mr.schema.json#/$defs/MrList) ----
+export interface MrList {
+  available: boolean;
+  unavailable_reason: string | null;
+  items: MrSummary[];
+  total: number;
+  truncated: boolean;
+  [k: string]: unknown;
+}
+export interface MrSummary {
+  mr_id: string | null;
+  global_state: string | null;
+  repositories: string[];
+  updated_at: string | null;
+  set_digest: string | null;
+  [k: string]: unknown;
+}
+
+// ---- MrStatus (mr.schema.json#/$defs/MrStatus) ----
+export type MrPhase = {
+  run_id: string | null;
+  status: string | null;
+  failure_category: string | null;
+  reason_codes: string[];
+  quality_gates_passed: boolean | null;
+  [k: string]: unknown;
+} | null;
+
+export interface MrStatus {
+  found: boolean;
+  mr_id: string;
+  change: null | MrChange;
+  [k: string]: unknown;
+}
+export interface MrChange {
+  mr_id: string | null;
+  schema: string | null;
+  global_state: string;
+  known_state: boolean;
+  terminal: boolean;
+  repositories: MrRepository[];
+  promotion: {
+    gav: string;
+    files: {
+      name: string;
+      sha256: string;
+    }[];
+    [k: string]: unknown;
+  } | null;
+  events: MrEvent[];
+  events_total: number;
+  actions: MrAction[];
+  set_approval: MrSetApproval;
+  [k: string]: unknown;
+}
+export interface MrRepository {
+  name: string;
+  order: number;
+  state: string | null;
+  root: string | null;
+  base_commit: string | null;
+  tree_hash: string | null;
+  subject_digest: string | null;
+  prepared_digest: string | null;
+  prepare: MrPhase;
+  preflight: MrPhase;
+  apply: MrPhase;
+  changed_files: string[];
+  latest_event: null | MrEvent;
+  [k: string]: unknown;
+}
+export interface MrEvent {
+  at: string | null;
+  event: string | null;
+  repository: string | null;
+  detail: {
+    [k: string]: string | null;
+  };
+  [k: string]: unknown;
+}
+export interface MrAction {
+  id: string;
+  label: string;
+  requires_approval: boolean;
+  command: string | null;
+  why: string;
+  [k: string]: unknown;
+}
+export interface MrSetApproval {
+  status: 'APPROVED' | 'MISSING' | 'INVALID' | 'NOT_REQUESTED';
+  set_digest: string | null;
+  reason_code: string | null;
+  [k: string]: unknown;
+}
+
 // ---- Consistency (common.schema.json#/$defs/Consistency) ----
 /**
  * gate C-3. snapshot_copy: ONE consistent committed database image captured by SQLite's online backup inside one read transaction, read from a published snapshot; live_observation: a point-in-time observation (workspace status, snapshot directory listing); not_applicable: capabilities. sealed_store (capability set 1.1): a sealed attempt-evidence store whose chain, every referenced blob and seal were verified in the same invocation, for the head_digest reported; never returned for an unsealed or failing store.
@@ -2098,6 +2195,13 @@ export type KupRequest =
        * The review identity Kriya gave in launch.status (pending_approval.review_id).
        */
       review_id: string;
+    }
+  | {
+      operation: 'mr.list';
+    }
+  | {
+      operation: 'mr.status';
+      mr_id: string;
     }
   | {
       operation: 'configuration.approve';

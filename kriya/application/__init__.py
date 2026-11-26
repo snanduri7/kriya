@@ -32,6 +32,7 @@ _EXPORTS = {
     "ModelService": "kriya.application.model",
     "HealthService": "kriya.application.health",
     "ProjectMemoryService": "kriya.application.memory",
+    "MultiRepositoryStatusService": "kriya.application.mr_status",
     "Capabilities": "kriya.application.health",
     "ConfigurationService": "kriya.application.configuration",
     "ReviewService": "kriya.application.review",

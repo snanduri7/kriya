@@ -24,6 +24,7 @@ public class KupRequest {
     private String parent;
     private String launchid;
     private String reviewid;
+    private String mrid;
     private String fingerprint;
     private String skillid;
     private String toolid;
@@ -118,6 +119,11 @@ public class KupRequest {
     public String getReviewid() { return reviewid; }
     @JsonProperty("review_id")
     public void setReviewid(String value) { this.reviewid = value; }
+
+    @JsonProperty("mr_id")
+    public String getMrid() { return mrid; }
+    @JsonProperty("mr_id")
+    public void setMrid(String value) { this.mrid = value; }
 
     /**
      * The review fingerprint Kriya gave with the status this person reviewed; Kriya approves

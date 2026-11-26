@@ -119,6 +119,8 @@ export type KupRequest =
   | { operation: 'tools.list'; workspace: string }
   | { operation: 'tools.describe'; workspace: string; tool_id: string }
   | { operation: 'tools.approval_state'; workspace: string; tool_id: string }
+  | { operation: 'mr.list' }
+  | { operation: 'mr.status'; mr_id: string }
   | { operation: 'evidence.manifest'; run_id: string; snapshot_id?: string; from_trace?: boolean }
   | { operation: 'evidence.verify'; run_id: string }
   | { operation: 'evidence.change_content'; run_id: string; seq: number; part: string }
@@ -255,6 +257,16 @@ export function validateKupRequest(v: unknown): ValidationResult<KupRequest> {
       const w = validateWorkspacePath(v.workspace); if (!w.ok) return w;
       const id = validateCatalogId(v[idKey], idKey); if (!id.ok) return id;
       return { ok: true, value: (v.operation === 'skills.describe' ? { operation: v.operation, workspace: w.value, skill_id: id.value } : { operation: v.operation, workspace: w.value, tool_id: id.value }) as KupRequest };
+    }
+    case 'mr.list':
+      // A READ of the recorded multi-repository changes (the coordinator's durable records); no folder, no configuration, nothing started.
+      if (keys.join() !== 'operation') return { ok: false, message: 'mr.list takes no arguments' };
+      return { ok: true, value: { operation: 'mr.list' } };
+    case 'mr.status': {
+      // A READ of one recorded multi-repository change by the identity Kriya gave it (64 lowercase hex); it approves and applies nothing.
+      if (keys.join() !== 'mr_id,operation') return { ok: false, message: 'mr.status takes exactly mr_id' };
+      if (typeof v.mr_id !== 'string' || !/^[0-9a-f]{64}$/.test(v.mr_id)) return { ok: false, message: 'mr_id must be 64 lowercase hexadecimal characters' };
+      return { ok: true, value: { operation: 'mr.status', mr_id: v.mr_id } };
     }
     case 'change_approval.review': {
       // A READ of the exact proposed change of one review Kriya gave for the open folder (Kriya re-proves it against the review's digests); it approves nothing.

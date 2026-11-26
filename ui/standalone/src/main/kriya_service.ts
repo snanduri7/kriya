@@ -61,6 +61,8 @@ export const SERVICE_ARGUMENTS: Readonly<Record<KupRequest['operation'], readonl
   'tools.list': ['workspace'],
   'tools.describe': ['workspace', 'tool_id'],
   'tools.approval_state': ['workspace', 'tool_id'],
+  'mr.list': [],
+  'mr.status': ['mr_id'],
   'evidence.manifest': ['run_id', 'snapshot_id', 'from_trace'],
   'evidence.verify': ['run_id'],
   'evidence.records': ['run_id', 'unit', 'phase', 'role', 'attempt', 'from_seq', 'kind', 'limit', 'cursor'],

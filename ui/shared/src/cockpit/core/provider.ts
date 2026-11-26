@@ -4,7 +4,7 @@
  * which one it holds, and never contains separate "real" and "fake" logic.
  */
 import type {
-  Capabilities, EvidenceCallContent, EvidenceChangeContent, EvidenceManifest, EvidenceRecords, EvidenceVerify, HistoryList, RunDetail, SnapshotAcquireResult, SnapshotList, SnapshotVerify, WorkspaceDescribe, WorkspaceStatus, ExecutionPreflight, LaunchStatus, RunLog, ExecutionContext, ExecutionModelProbe, ConfigurationApprovalStatus, ChangeApprovalReview, RuntimeCommandReview, SkillsList, SkillsDescribe, ToolsList, ToolsDescribe, ToolsApprovalState,
+  Capabilities, EvidenceCallContent, EvidenceChangeContent, EvidenceManifest, EvidenceRecords, EvidenceVerify, HistoryList, RunDetail, SnapshotAcquireResult, SnapshotList, SnapshotVerify, WorkspaceDescribe, WorkspaceStatus, ExecutionPreflight, LaunchStatus, RunLog, ExecutionContext, ExecutionModelProbe, ConfigurationApprovalStatus, ChangeApprovalReview, RuntimeCommandReview, SkillsList, SkillsDescribe, ToolsList, ToolsDescribe, ToolsApprovalState, MrList, MrStatus,
 } from '../../model/kup';
 import type { ExecutionHostPort, HostSettings, OpenInIdeResult, WorkspaceHost } from '../../host/HostAdapter';
 import type { Provenance } from './evidence';
@@ -64,6 +64,10 @@ export interface UIProvider {
   toolsDescribe(workspace: string, toolId: string, signal?: AbortSignal): Promise<ProviderResult<ToolsDescribe>>;
   /** What the durable approval store can say about one tool without starting it: NOT_APPROVED or UNKNOWN, never approved. */
   toolsApprovalState(workspace: string, toolId: string, signal?: AbortSignal): Promise<ProviderResult<ToolsApprovalState>>;
+  /** The recorded multi-repository changes (the MR coordinator's durable records), most recent first. Read-only; no folder needed. */
+  mrList(signal?: AbortSignal): Promise<ProviderResult<MrList>>;
+  /** One change: per-repository states, digests and results, the approval store's verdict, events, and the next actions the backend allows. */
+  mrStatus(mrId: string, signal?: AbortSignal): Promise<ProviderResult<MrStatus>>;
   /** One desktop launch read back from Kriya's durable records (launch record, RunRecord, evidence store, workspace lock). */
   launchStatus(workspace: string, launchId: string, signal?: AbortSignal): Promise<ProviderResult<LaunchStatus>>;
   /** One bounded page of a run's REAL application log (KUP `run.log`), already redacted by the backend; `cursor` is the previous page's `next_cursor`. */

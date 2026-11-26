@@ -25,7 +25,7 @@ from kriya.kup import policy
 
 IMPLEMENTATIONS: Dict[str, Callable[[], KriyaClient]] = {"local": local_client}
 # Parameter names whose values are plain data a transport can carry (identities, paths, bounded scalars, typed request values).
-DATA_PARAMETERS = frozenset({"ctx", "workspace", "requested", "parent", "name", "launch_id", "review_id", "run_id", "goal", "asked", "skill_id",
+DATA_PARAMETERS = frozenset({"ctx", "workspace", "requested", "parent", "name", "launch_id", "review_id", "run_id", "goal", "asked", "skill_id", "mr_id",
                              "tool_id", "skills", "reviewed", "request", "cockpit_state_directory", "from_trace", "filters", "limit", "cursor",
                              "cursor_head", "after_seq", "max_page_bytes", "seq", "part", "record_kind", "content_class", "max_bytes",
                              "deadline_seconds", "max_endpoints",

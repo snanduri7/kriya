@@ -273,6 +273,18 @@
         },
         {
           "type": "object",
+          "required": ["operation"],
+          "properties": { "operation": { "const": "mr.list" } },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["operation", "mr_id"],
+          "properties": { "operation": { "const": "mr.status" }, "mr_id": { "type": "string", "pattern": "^[0-9a-f]{64}$" } },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
           "required": ["operation", "workspace", "fingerprint"],
           "properties": { "operation": { "const": "configuration.approve" }, "workspace": { "type": "string", "minLength": 1, "maxLength": 4096, "pattern": "^/[^\\u0000-\\u001F]*$", "description": "Absolute path without control characters." }, "fingerprint": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$", "description": "The review fingerprint Kriya gave with the status this person reviewed; Kriya approves only if the configuration it now resolves has the same fingerprint." } },
           "additionalProperties": false

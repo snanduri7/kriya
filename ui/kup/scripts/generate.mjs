@@ -64,6 +64,8 @@ const TYPES = [
   ['ToolsList', 'catalog.schema.json', '#/$defs/ToolsList'],
   ['ToolsDescribe', 'catalog.schema.json', '#/$defs/ToolsDescribe'],
   ['ToolsApprovalState', 'catalog.schema.json', '#/$defs/ToolsApprovalState'],
+  ['MrList', 'mr.schema.json', '#/$defs/MrList'],
+  ['MrStatus', 'mr.schema.json', '#/$defs/MrStatus'],
   ['Consistency', 'common.schema.json', '#/$defs/Consistency'],
   ['SnapshotSummary', 'snapshot.schema.json', '#/$defs/SnapshotSummary'],
   ['SnapshotAcquireResult', 'snapshot.schema.json', '#/$defs/SnapshotAcquireResult'],

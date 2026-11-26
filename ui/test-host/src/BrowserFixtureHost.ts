@@ -87,7 +87,9 @@ export class BrowserFixtureHost implements HostAdapter {
       case 'skills.describe':
       case 'tools.list':
       case 'tools.describe':
-      case 'tools.approval_state': return this.load('errors/INVALID_REQUEST.json') as Promise<KupEnvelope>;
+      case 'tools.approval_state':
+      case 'mr.list':
+      case 'mr.status': return this.load('errors/INVALID_REQUEST.json') as Promise<KupEnvelope>;
       // The legacy M1 test host serves one canned evidence envelope per operation; the cockpit uses FixtureProvider instead.
       case 'evidence.manifest': return this.load('evidence.manifest.present.json') as Promise<KupEnvelope>;
       case 'evidence.verify': return this.load('evidence.verify.verified.json') as Promise<KupEnvelope>;

@@ -58,6 +58,8 @@ OPERATIONS = (
     "project.initialize",  # Project Setup: create the recommended kriya.yaml in a folder that has none (a typed {workspace}; approves nothing, never overwrites)
     "change_approval.review",  # the EXACT proposed change a pending (or decided) review asks the person to approve, verified against the review's digests; approval-scoped
     "runtime_command.review",  # the EXACT commands a pending (or decided) runtime-command review asks the person to allow, re-proved against the command fingerprint; approval-scoped
+    "mr.list",  # MR cockpit: the recorded multi-repository changes (the coordinator's durable records), read-only, no configuration
+    "mr.status",  # MR cockpit: one change - per-repository state, digests, results, events, approval status and the backend's allowed next actions
     "snapshot.acquire",
     "snapshot.list",
     "snapshot.prune",

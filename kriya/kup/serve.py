@@ -58,6 +58,8 @@ ARGUMENTS: Dict[str, frozenset] = {
     "configuration.approve": frozenset({"workspace", "fingerprint"}),
     "change_approval.review": frozenset({"workspace", "launch_id", "review_id"}),
     "runtime_command.review": frozenset({"workspace", "launch_id", "review_id"}),
+    "mr.list": frozenset(),
+    "mr.status": frozenset({"mr_id"}),
     "project.initialize": frozenset({"workspace"}),
     "execution.context": frozenset({"workspace"}),
     "execution.model_probe": frozenset({"workspace"}),
@@ -74,7 +76,7 @@ ARGUMENTS: Dict[str, frozenset] = {
 }
 # Operations that load no configuration of the service itself, like `kriya runs status`: creating a folder must work when a configuration is broken, and
 # reviewing / approving a folder's configuration is how a denied one is made usable (`kriya authority` is likewise reachable while a configuration is denied).
-NO_CONFIGURATION_OPERATIONS = ("workspace.status", "workspace.create", "configuration.approval_status", "configuration.approve")
+NO_CONFIGURATION_OPERATIONS = ("workspace.status", "workspace.create", "configuration.approval_status", "configuration.approve", "mr.list", "mr.status")
 assert set(ARGUMENTS) == set(policy.OPERATIONS), "every KUP operation has an argument table, and nothing else is dispatchable"
 
 

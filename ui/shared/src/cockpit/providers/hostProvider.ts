@@ -6,7 +6,7 @@
  */
 import { validate, validateData } from '@kriya-ui/kup';
 import type { HostAdapter, HostSettings } from '../../host/HostAdapter';
-import type { Capabilities, EvidenceCallContent, EvidenceChangeContent, EvidenceManifest, EvidenceRecords, EvidenceVerify, HistoryList, KupRequest, RunDetail, SnapshotAcquireResult, SnapshotList, SnapshotVerify, WorkspaceDescribe, WorkspaceStatus, ExecutionPreflight, LaunchStatus, RunLog, ExecutionContext, ExecutionModelProbe, ConfigurationApprovalStatus, ChangeApprovalReview, RuntimeCommandReview, SkillsList, SkillsDescribe, ToolsList, ToolsDescribe, ToolsApprovalState } from '../../model/kup';
+import type { Capabilities, EvidenceCallContent, EvidenceChangeContent, EvidenceManifest, EvidenceRecords, EvidenceVerify, HistoryList, KupRequest, RunDetail, SnapshotAcquireResult, SnapshotList, SnapshotVerify, WorkspaceDescribe, WorkspaceStatus, ExecutionPreflight, LaunchStatus, RunLog, ExecutionContext, ExecutionModelProbe, ConfigurationApprovalStatus, ChangeApprovalReview, RuntimeCommandReview, SkillsList, SkillsDescribe, ToolsList, ToolsDescribe, ToolsApprovalState, MrList, MrStatus } from '../../model/kup';
 import type { ChangeContentQuery, ProviderKind, ProviderResult, RecordsQuery, UIProvider } from '../core/provider';
 
 export class HostProvider implements UIProvider {
@@ -62,6 +62,8 @@ export class HostProvider implements UIProvider {
   toolsList(workspace: string, signal?: AbortSignal) { return this.call<ToolsList>({ operation: 'tools.list', workspace }, signal); }
   toolsDescribe(workspace: string, toolId: string, signal?: AbortSignal) { return this.call<ToolsDescribe>({ operation: 'tools.describe', workspace, tool_id: toolId }, signal); }
   toolsApprovalState(workspace: string, toolId: string, signal?: AbortSignal) { return this.call<ToolsApprovalState>({ operation: 'tools.approval_state', workspace, tool_id: toolId }, signal); }
+  mrList(signal?: AbortSignal) { return this.call<MrList>({ operation: 'mr.list' }, signal); }
+  mrStatus(mrId: string, signal?: AbortSignal) { return this.call<MrStatus>({ operation: 'mr.status', mr_id: mrId }, signal); }
   runLog(runId: string, page: { cursor?: string; limit?: number } = {}, signal?: AbortSignal) {
     return this.call<RunLog>({ operation: 'run.log', run_id: runId, ...(page.cursor !== undefined ? { cursor: page.cursor } : {}), ...(page.limit !== undefined ? { limit: page.limit } : {}) }, signal);
   }

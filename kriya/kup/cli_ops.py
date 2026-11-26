@@ -97,6 +97,10 @@ def run_kup_operation(cfg, request: Dict[str, Any], request_id: str = "cli", cli
             from kriya.kup import catalog_ops
 
             return catalog_ops.HANDLERS[operation](cfg, request, request_id, client)
+        if operation in ("mr.list", "mr.status"):
+            from kriya.kup import mr_ops
+
+            return mr_ops.HANDLERS[operation](cfg, request, request_id, client)
         if operation in ("evidence.manifest", "evidence.verify", "evidence.records", "evidence.change_content", "evidence.call_content"):
             return _evidence(cfg, operation, request, request_id, client)
         return error_envelope(operation or "unknown", request_id, policy.INVALID_REQUEST, f"unknown operation {operation!r}")

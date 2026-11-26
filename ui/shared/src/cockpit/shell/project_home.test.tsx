@@ -380,10 +380,10 @@ describe('L/O. Runs is history; the existing diagnostics are one level deeper, n
 });
 
 describe('M/N and accessible names', () => {
-  it('no navigation control carries a play or stop glyph; the five destinations have visible text in the order Project, Runs, Skills, Tools, Settings', async () => {
+  it('no navigation control carries a play or stop glyph; the six destinations have visible text in the order Project, Runs, Skills, Tools, Multi-repo, Settings', async () => {
     await openProject();
     const buttons = within(rail()).getAllByRole('button');
-    expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual(['Project', 'Runs', 'Skills', 'Tools', 'Settings']);
+    expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual(['Project', 'Runs', 'Skills', 'Tools', 'Multi-repo', 'Settings']);
     for (const b of buttons) {
       expect(b.textContent).not.toMatch(/[▶■▣►◼]/);
       expect(b.textContent).toContain(b.getAttribute('aria-label')!);
@@ -393,7 +393,7 @@ describe('M/N and accessible names', () => {
 
   it('every primary control has a text accessible name', async () => {
     await openProject();
-    for (const name of ['Project', 'Runs', 'Skills', 'Tools', 'Settings']) expect(within(rail()).getByRole('button', { name })).toBeInTheDocument();
+    for (const name of ['Project', 'Runs', 'Skills', 'Tools', 'Multi-repo', 'Settings']) expect(within(rail()).getByRole('button', { name })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Start Run' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Engineering goal' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Switch workspace' })).toBeInTheDocument();

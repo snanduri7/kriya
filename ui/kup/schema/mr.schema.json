@@ -1,0 +1,447 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://kriya.local/kup/v1/mr.schema.json",
+  "title": "KUP v1 multi-repository change view",
+  "description": "Data of `mr.list` and `mr.status`: the coordinator's durable record of a multi-repository change and the approval store's own verdict, projected read-only (kriya/application/mr_status.py). The UI renders it; it never decides readiness, approval, recovery or success. `actions` is the backend's closed table for the recorded global state (an unknown state has none).",
+  "type": "object",
+  "$defs": {
+    "MrPhase": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "run_id",
+        "status",
+        "failure_category",
+        "reason_codes",
+        "quality_gates_passed"
+      ],
+      "properties": {
+        "run_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "failure_category": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason_codes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "quality_gates_passed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "MrEvent": {
+      "type": "object",
+      "required": [
+        "at",
+        "event",
+        "repository",
+        "detail"
+      ],
+      "properties": {
+        "at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "event": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repository": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "detail": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "MrAction": {
+      "type": "object",
+      "required": [
+        "id",
+        "label",
+        "requires_approval",
+        "command",
+        "why"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "requires_approval": {
+          "type": "boolean"
+        },
+        "command": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "MrRepository": {
+      "type": "object",
+      "required": [
+        "name",
+        "order",
+        "state",
+        "root",
+        "base_commit",
+        "tree_hash",
+        "subject_digest",
+        "prepared_digest",
+        "prepare",
+        "preflight",
+        "apply",
+        "changed_files",
+        "latest_event"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "order": {
+          "type": "integer"
+        },
+        "state": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "root": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "base_commit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tree_hash": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "subject_digest": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "prepared_digest": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "prepare": {
+          "$ref": "#/$defs/MrPhase"
+        },
+        "preflight": {
+          "$ref": "#/$defs/MrPhase"
+        },
+        "apply": {
+          "$ref": "#/$defs/MrPhase"
+        },
+        "changed_files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "latest_event": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/MrEvent"
+            }
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "MrChange": {
+      "type": "object",
+      "required": [
+        "mr_id",
+        "schema",
+        "global_state",
+        "known_state",
+        "terminal",
+        "set_approval",
+        "repositories",
+        "promotion",
+        "events",
+        "events_total",
+        "actions"
+      ],
+      "properties": {
+        "mr_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "schema": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "global_state": {
+          "type": "string"
+        },
+        "known_state": {
+          "type": "boolean"
+        },
+        "terminal": {
+          "type": "boolean"
+        },
+        "repositories": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MrRepository"
+          }
+        },
+        "promotion": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "gav",
+            "files"
+          ],
+          "properties": {
+            "gav": {
+              "type": "string"
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "sha256"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "sha256": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": true
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MrEvent"
+          }
+        },
+        "events_total": {
+          "type": "integer"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MrAction"
+          }
+        },
+        "set_approval": {
+          "$ref": "#/$defs/MrSetApproval"
+        }
+      },
+      "additionalProperties": true
+    },
+    "MrSummary": {
+      "type": "object",
+      "required": [
+        "mr_id",
+        "global_state",
+        "repositories",
+        "updated_at",
+        "set_digest"
+      ],
+      "properties": {
+        "mr_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "global_state": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repositories": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "updated_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "set_digest": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "MrList": {
+      "type": "object",
+      "required": [
+        "available",
+        "unavailable_reason",
+        "items",
+        "total",
+        "truncated"
+      ],
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "unavailable_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MrSummary"
+          }
+        },
+        "total": {
+          "type": "integer"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "MrStatus": {
+      "type": "object",
+      "required": [
+        "found",
+        "mr_id",
+        "change"
+      ],
+      "properties": {
+        "found": {
+          "type": "boolean"
+        },
+        "mr_id": {
+          "type": "string"
+        },
+        "change": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/MrChange"
+            }
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "MrSetApproval": {
+      "type": "object",
+      "required": [
+        "status",
+        "set_digest",
+        "reason_code"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "APPROVED",
+            "MISSING",
+            "INVALID",
+            "NOT_REQUESTED"
+          ]
+        },
+        "set_digest": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason_code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    }
+  }
+}

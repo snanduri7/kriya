@@ -48,6 +48,8 @@
 //     ToolsList data = Converter.ToolsListFromJsonString(jsonString);
 //     ToolsDescribe data = Converter.ToolsDescribeFromJsonString(jsonString);
 //     ToolsApprovalState data = Converter.ToolsApprovalStateFromJsonString(jsonString);
+//     MrList data = Converter.MrListFromJsonString(jsonString);
+//     MrStatus data = Converter.MrStatusFromJsonString(jsonString);
 //     Consistency data = Converter.ConsistencyFromJsonString(jsonString);
 //     SnapshotSummary data = Converter.SnapshotSummaryFromJsonString(jsonString);
 //     SnapshotAcquireResult data = Converter.SnapshotAcquireResultFromJsonString(jsonString);
@@ -420,6 +422,22 @@ public class Converter {
 
     public static String ToolsApprovalStateToJsonString(ToolsApprovalState obj) throws JsonProcessingException {
         return getToolsApprovalStateObjectWriter().writeValueAsString(obj);
+    }
+
+    public static MrList MrListFromJsonString(String json) throws IOException {
+        return getMrListObjectReader().readValue(json);
+    }
+
+    public static String MrListToJsonString(MrList obj) throws JsonProcessingException {
+        return getMrListObjectWriter().writeValueAsString(obj);
+    }
+
+    public static MrStatus MrStatusFromJsonString(String json) throws IOException {
+        return getMrStatusObjectReader().readValue(json);
+    }
+
+    public static String MrStatusToJsonString(MrStatus obj) throws JsonProcessingException {
+        return getMrStatusObjectWriter().writeValueAsString(obj);
     }
 
     public static Consistency ConsistencyFromJsonString(String json) throws IOException {
@@ -1760,6 +1778,68 @@ public class Converter {
     private static ObjectWriter getToolsApprovalStateObjectWriter() {
         if (ToolsApprovalStateWriter == null) instantiateToolsApprovalStateMapper();
         return ToolsApprovalStateWriter;
+    }
+
+    private static ObjectReader MrListReader;
+    private static ObjectWriter MrListWriter;
+
+    private static void instantiateMrListMapper() {
+        ObjectMapper mapper = new ObjectMapper();
+        mapper.findAndRegisterModules();
+        mapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+        mapper.configure(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS, false);
+        SimpleModule module = new SimpleModule();
+        module.addDeserializer(OffsetDateTime.class, new JsonDeserializer<OffsetDateTime>() {
+            @Override
+            public OffsetDateTime deserialize(JsonParser jsonParser, DeserializationContext deserializationContext) throws IOException, JsonProcessingException {
+                String value = jsonParser.getText();
+                return Converter.parseDateTimeString(value);
+            }
+        });
+        mapper.registerModule(module);
+        MrListReader = mapper.readerFor(MrList.class);
+        MrListWriter = mapper.writerFor(MrList.class);
+    }
+
+    private static ObjectReader getMrListObjectReader() {
+        if (MrListReader == null) instantiateMrListMapper();
+        return MrListReader;
+    }
+
+    private static ObjectWriter getMrListObjectWriter() {
+        if (MrListWriter == null) instantiateMrListMapper();
+        return MrListWriter;
+    }
+
+    private static ObjectReader MrStatusReader;
+    private static ObjectWriter MrStatusWriter;
+
+    private static void instantiateMrStatusMapper() {
+        ObjectMapper mapper = new ObjectMapper();
+        mapper.findAndRegisterModules();
+        mapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+        mapper.configure(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS, false);
+        SimpleModule module = new SimpleModule();
+        module.addDeserializer(OffsetDateTime.class, new JsonDeserializer<OffsetDateTime>() {
+            @Override
+            public OffsetDateTime deserialize(JsonParser jsonParser, DeserializationContext deserializationContext) throws IOException, JsonProcessingException {
+                String value = jsonParser.getText();
+                return Converter.parseDateTimeString(value);
+            }
+        });
+        mapper.registerModule(module);
+        MrStatusReader = mapper.readerFor(MrStatus.class);
+        MrStatusWriter = mapper.writerFor(MrStatus.class);
+    }
+
+    private static ObjectReader getMrStatusObjectReader() {
+        if (MrStatusReader == null) instantiateMrStatusMapper();
+        return MrStatusReader;
+    }
+
+    private static ObjectWriter getMrStatusObjectWriter() {
+        if (MrStatusWriter == null) instantiateMrStatusMapper();
+        return MrStatusWriter;
     }
 
     private static ObjectReader ConsistencyReader;

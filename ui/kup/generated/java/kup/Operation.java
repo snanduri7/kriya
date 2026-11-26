@@ -6,7 +6,7 @@ import java.io.IOException;
 import com.fasterxml.jackson.annotation.*;
 
 public enum Operation {
-    CAPABILITIES, CHANGE_APPROVAL_REVIEW, CONFIGURATION_APPROVAL_STATUS, CONFIGURATION_APPROVE, EVIDENCE_CALL_CONTENT, EVIDENCE_CHANGE_CONTENT, EVIDENCE_MANIFEST, EVIDENCE_RECORDS, EVIDENCE_VERIFY, EXECUTION_CONTEXT, EXECUTION_MODEL_PROBE, EXECUTION_PREFLIGHT, HISTORY_DETAIL, HISTORY_LIST, HISTORY_PROMPT, LAUNCH_STATUS, PROJECT_INITIALIZE, RUNTIME_COMMAND_REVIEW, RUN_LOG, SKILLS_DESCRIBE, SKILLS_LIST, SNAPSHOT_ACQUIRE, SNAPSHOT_LIST, SNAPSHOT_PRUNE, SNAPSHOT_VERIFY, TOOLS_APPROVAL_STATE, TOOLS_DESCRIBE, TOOLS_LIST, WORKSPACE_CREATE, WORKSPACE_DESCRIBE, WORKSPACE_STATUS;
+    CAPABILITIES, CHANGE_APPROVAL_REVIEW, CONFIGURATION_APPROVAL_STATUS, CONFIGURATION_APPROVE, EVIDENCE_CALL_CONTENT, EVIDENCE_CHANGE_CONTENT, EVIDENCE_MANIFEST, EVIDENCE_RECORDS, EVIDENCE_VERIFY, EXECUTION_CONTEXT, EXECUTION_MODEL_PROBE, EXECUTION_PREFLIGHT, HISTORY_DETAIL, HISTORY_LIST, HISTORY_PROMPT, LAUNCH_STATUS, MR_LIST, MR_STATUS, PROJECT_INITIALIZE, RUNTIME_COMMAND_REVIEW, RUN_LOG, SKILLS_DESCRIBE, SKILLS_LIST, SNAPSHOT_ACQUIRE, SNAPSHOT_LIST, SNAPSHOT_PRUNE, SNAPSHOT_VERIFY, TOOLS_APPROVAL_STATE, TOOLS_DESCRIBE, TOOLS_LIST, WORKSPACE_CREATE, WORKSPACE_DESCRIBE, WORKSPACE_STATUS;
 
     @JsonValue
     public String toValue() {
@@ -27,6 +27,8 @@ public enum Operation {
             case HISTORY_LIST: return "history.list";
             case HISTORY_PROMPT: return "history.prompt";
             case LAUNCH_STATUS: return "launch.status";
+            case MR_LIST: return "mr.list";
+            case MR_STATUS: return "mr.status";
             case PROJECT_INITIALIZE: return "project.initialize";
             case RUNTIME_COMMAND_REVIEW: return "runtime_command.review";
             case RUN_LOG: return "run.log";
@@ -64,6 +66,8 @@ public enum Operation {
         if (value.equals("history.list")) return HISTORY_LIST;
         if (value.equals("history.prompt")) return HISTORY_PROMPT;
         if (value.equals("launch.status")) return LAUNCH_STATUS;
+        if (value.equals("mr.list")) return MR_LIST;
+        if (value.equals("mr.status")) return MR_STATUS;
         if (value.equals("project.initialize")) return PROJECT_INITIALIZE;
         if (value.equals("runtime_command.review")) return RUNTIME_COMMAND_REVIEW;
         if (value.equals("run.log")) return RUN_LOG;
