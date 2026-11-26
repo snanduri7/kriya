@@ -1554,7 +1554,7 @@ class PolymorphicValidator:
         if os.path.isfile(os.path.join(seed, SEED_FAILED)):
             return None
         started = time.monotonic()
-        reason = None
+        reason, exit_code = None, None
         try:
             seeder = PolymorphicValidator(canonical, autonomy_cfg=self.autonomy_cfg)
             seeder.toolchain_identity = identity
@@ -1564,13 +1564,19 @@ class PolymorphicValidator:
                 result = seeder._run_cmd_with_timeout(
                     ["mvn", "-B", f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}"] + goals, cwd=seeder.workspace_path, timeout=self._SEED_ACQUISITION_SECONDS,
                     network=NetworkAuthority.DEPENDENCY_REGISTRY_ONLY, acquisition=True, dependency_cache_path=cache, dependency_cache_writable=True)
-                if result.get("returncode") == 0:
+                # The seed is the dependency material the base's own acquisition fetched, whatever its exit: Surefire's zero-test selector can
+                # fail AFTER every provider and dependency resolved (MEASURED, commons-lang 1880038c: JUnit Platform class-selector resolution of
+                # reflection testbeds), and a partial seed is still base-derived - what it lacks, a gate acquires into its private head as before.
+                # Only an acquisition that never started, or left nothing, is no seed.
+                exit_code = result.get("returncode")
+                if result.get("target_started") is not False and os.path.isdir(cache) and os.listdir(cache):
                     shutil.copytree(cache, repository, symlinks=True)
                 else:
-                    reason = f"the seed acquisition exited {result.get('returncode')}{' (timeout)' if result.get('timeout') else ''}"
+                    reason = f"the seed acquisition did not run or fetched nothing (exit {exit_code}{', timeout' if result.get('timeout') else ''})"
         except Exception as error:  # an optimization: any failure leaves every gate exactly as it was (its own acquisition) and is recorded once
             reason = f"{type(error).__name__}: {error}"
-        record = {"canonical_workspace": canonical, "head": head, "seconds": round(time.monotonic() - started, 1), "error": reason}
+        record = {"canonical_workspace": canonical, "head": head, "seconds": round(time.monotonic() - started, 1), "error": reason,
+                  "acquisition_exit": exit_code}
         with open(os.path.join(seed, SEED_FAILED if reason else SEED_COMPLETE), "w", encoding="utf-8") as handle:
             json.dump(record, handle)
         if reason:

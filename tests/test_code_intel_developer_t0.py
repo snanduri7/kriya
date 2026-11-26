@@ -96,9 +96,11 @@ def _workspace(tmp_path, cfg, source=None):
     return workspace, embedder
 
 
-def _run(tmp_path, goal, source=None):
+def _run(tmp_path, goal, source=None, configure=None):
     model_runtime.clear_model_runtime_cache()
     cfg = _config(tmp_path)
+    if configure is not None:
+        configure(cfg)
     workspace, embedder = _workspace(tmp_path, cfg, source)
     developer = []
 
@@ -308,4 +310,24 @@ def test_the_analysis_stage_adds_the_members_calling_a_dependency_callee_the_goa
                                         'Validate.notNull(x, "message").', source=source)
     [floor] = [e.details for e in events if e.kind == "localization.external_callee_floor"]
     assert floor["members"] == {TARGET: ["OrderService.loyaltyCredit"]}, floor
+
+
+def test_a_target_too_large_to_show_whole_skips_the_investigation_when_its_hinted_members_are_shown_exactly(tmp_path):
+    """SO-INVESTIGATION-SKIP-001 through the real composition (real index, analysis stage, attempt-1 known-target package): the target is far
+    larger than the request can show whole, the goal names OrderService.total, the package shows that member exactly - so the investigation
+    pre-pass is skipped, typed, and no investigation request is made (run 7: 168 s on s1/s2)."""
+    from kriya.config.config import ModelCapabilities
+
+    filler = "".join(f"    int filler{i}(int v) {{\n        return v + {i};\n    }}\n\n" for i in range(1500))
+    source = _source(CURRENT_BODY).replace("    int loyaltyCredit(int subtotal) {", filler + "    int loyaltyCredit(int subtotal) {")
+
+    def investigating(cfg):
+        cfg.autonomy.developer_investigation_enabled = True
+        cfg.llm.capabilities = ModelCapabilities(native_tool_calls=True)
+
+    _developer, events = _run(tmp_path, "OrderService.total must also subtract the loyalty credit exactly once", source=source,
+                              configure=investigating)
+    first = [e for e in events if e.kind.startswith("investigation.") and e.attempt == 1]   # later retries of the scripted no-op edit may investigate
+    assert [e.kind for e in first] == ["investigation.skipped"], [e.kind for e in first]
+    assert first[0].details["reason_code"] == "TARGET_MEMBERS_SHOWN_EXACT" and "OrderService.total" in first[0].details["members"][TARGET]
 
