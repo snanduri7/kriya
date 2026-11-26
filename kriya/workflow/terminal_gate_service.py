@@ -117,21 +117,32 @@ def _candidate_evidence(goal: str, candidate_root: str, paths: List[str],
 
 def _anchor_requirements_without_verifier(requirements: RequirementSet, goal: str, candidate_root: str, paths: List[str],
                                           ledger: ObligationLedger) -> None:
-    """MR-2 run 4: with the model-backed verifier off, every still-PENDING requirement is anchored to the final candidate exactly as the
-    verifier path anchors it - UNVERIFIED with the candidate's evidence id (a verifier's own verdict is recorded UNVERIFIED too, never
-    proof) - but with no model claim (MODEL_VERIFIER_DISABLED). Only deterministic evidence for this candidate then closes it; with none it
-    stays UNVERIFIED and the requirement policy refuses it. Dispositioned and non-claim statements are untouched."""
+    """MR-2 run 4: with the model-backed verifier off, every requirement is anchored to the final candidate exactly as the verifier path
+    anchors it - UNVERIFIED with the candidate's evidence id (a verifier's own verdict is recorded UNVERIFIED too, never proof) - but with
+    no model claim (MODEL_VERIFIER_DISABLED). Only deterministic evidence for this candidate then closes it; with none it stays UNVERIFIED
+    and the requirement policy refuses it. Dispositioned and non-claim statements are untouched.
+
+    MR-2 run 7 (final-authority repair): a requirement already anchored to an EARLIER candidate (closed, violated or unverified there) is
+    anchored again to this one, as the verifier path re-records every requirement on every pass - evidence about candidate 1 never
+    closes, and never blocks, candidate 2. A requirement already anchored to this exact candidate keeps its record."""
     from kriya.workflow.requirements import (
         MODEL_VERIFIER_DISABLED,
         RequirementOutcome,
         record_requirement_verdicts,
+        requirement_obligation_id,
         requirement_outcomes,
     )
 
-    pending = [rid for rid, outcome in requirement_outcomes(ledger, requirements).items() if outcome is RequirementOutcome.PENDING]
+    _contents, _baselines, fingerprint = _candidate_evidence(goal, candidate_root, paths)
+
+    def anchored_here(rid: str) -> bool:
+        record = ledger.current(requirement_obligation_id(rid))
+        return record is not None and (record.evidence or {}).get("evidence_id") == fingerprint
+
+    pending = [rid for rid, outcome in requirement_outcomes(ledger, requirements).items()
+               if outcome not in (RequirementOutcome.NOT_A_CLAIM, RequirementOutcome.DISPOSITIONED) and not anchored_here(rid)]
     if not pending:
         return
-    _contents, _baselines, fingerprint = _candidate_evidence(goal, candidate_root, paths)
     record_requirement_verdicts(
         ledger, requirements,
         {rid: (RequirementOutcome.UNVERIFIED, "no model verifier ran (spec compliance disabled)", MODEL_VERIFIER_DISABLED) for rid in pending},

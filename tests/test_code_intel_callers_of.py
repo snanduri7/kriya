@@ -336,3 +336,114 @@ def test_the_current_view_answers_from_the_current_bytes(workspace):
     assert "added-after-indexing" in markers and "test-caller" not in markers
     assert current.state == "COMPLETE"
     assert "app/src/main/java/org/acme/app/Added.java" not in service.store.file_states()  # nothing was published
+
+
+# ----------------------------------------------------------------------------- MR-2 run 7: the external-callee localization floor
+
+RUN7_SUBSTITUTOR = "src/main/java/org/apache/commons/text/StringSubstitutor.java"
+RUN7_FILES = {
+    RUN7_SUBSTITUTOR: '''\
+        package org.apache.commons.text;
+
+        import org.apache.commons.lang3.Validate;
+
+        public class StringSubstitutor {
+            private Object prefixMatcher;
+            private Object suffixMatcher;
+
+            public StringSubstitutor setVariablePrefix(final char prefix) {
+                return setVariablePrefixMatcher(new Object());
+            }
+
+            public StringSubstitutor setVariablePrefix(final String prefix) {
+                Validate.isTrue(prefix != null, "Variable prefix must not be null!");
+                return setVariablePrefixMatcher(prefix);
+            }
+
+            public StringSubstitutor setVariablePrefixMatcher(final Object prefixMatcher) {
+                Validate.isTrue(prefixMatcher != null, "Variable prefix matcher must not be null!");
+                this.prefixMatcher = prefixMatcher;
+                return this;
+            }
+
+            public StringSubstitutor setVariableSuffix(final char suffix) {
+                return setVariableSuffixMatcher(new Object());
+            }
+
+            public StringSubstitutor setVariableSuffix(final String suffix) {
+                Validate.isTrue(suffix != null, "Variable suffix must not be null!");
+                return setVariableSuffixMatcher(suffix);
+            }
+
+            public StringSubstitutor setVariableSuffixMatcher(final Object suffixMatcher) {
+                Validate.isTrue(suffixMatcher != null, "Variable suffix matcher must not be null!");
+                this.suffixMatcher = suffixMatcher;
+                return this;
+            }
+
+            public boolean unrelated(final Flag flag) {
+                return flag.isTrue();
+            }
+        }
+        ''',
+    "src/main/java/org/apache/commons/text/Flag.java": '''\
+        package org.apache.commons.text;
+
+        public interface Flag {
+            boolean isTrue();
+        }
+        ''',
+}
+RUN7_GOAL = ('In the commons-text repository, replace each of the 11 calls of the form Validate.isTrue(x != null, "message") under '
+             'src/main/java with Validate.notNullArgument(x, "message"): in org.apache.commons.text.StringSubstitutor the four setters for '
+             'the variable prefix, prefix matcher, suffix and suffix matcher. notNullArgument must not delegate to notNull or to '
+             'Objects.requireNonNull.')
+RUN7_SETTERS = ["StringSubstitutor.setVariablePrefix", "StringSubstitutor.setVariablePrefixMatcher",
+                "StringSubstitutor.setVariableSuffix", "StringSubstitutor.setVariableSuffixMatcher"]
+
+
+def test_a_dependency_callee_the_goal_names_puts_every_calling_member_of_a_target_into_the_developer_package(tmp_path):
+    """LOCALIZATION-EXTERNAL-CALLEE-FLOOR-001 (MR-2 run 7, MEASURED: the model-consulted localization kept two of the four setters and the
+    two String overloads stayed unmigrated). Validate is commons-lang3's: ``callers_of`` finds nothing (no declaration here) and the floor
+    must still name every member holding a written ``Validate.isTrue`` call - the overloaded String setters included - and those members
+    must reach the known-target package of a target too large to be shown whole. An unrelated ``isTrue`` on another receiver is not a site.
+    Negative control: when the repository declares ``Validate`` itself, it is not external and the floor adds nothing (callers_of's)."""
+    from kriya.workflow.context_budget import build_known_target_context
+    from kriya.workflow.goal_facts import external_callee_member_hints
+
+    root = tmp_path / "ws"
+    for rel, text in RUN7_FILES.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(textwrap.dedent(text), encoding="utf-8")
+    service = CodeIntelligenceService(str(root), str(tmp_path / "index.db"))
+    try:
+        assert not service.refresh().states
+        view = service.current_view()
+        assert view.callers_of("Validate.isTrue").state == "TARGET_NOT_FOUND"
+        hints = external_callee_member_hints(view, RUN7_GOAL)
+    finally:
+        service.close()
+    assert hints == {RUN7_SUBSTITUTOR: RUN7_SETTERS}, hints
+    rendered, package = build_known_target_context([RUN7_SUBSTITUTOR], str(root), None, 900, member_hints=hints)
+    assert not [item for item in package.relevant_files if item.tier == "full"], "the fixture must exercise the member-level package"
+    for message in ("Variable prefix must not be null!", "Variable prefix matcher must not be null!",
+                    "Variable suffix must not be null!", "Variable suffix matcher must not be null!"):
+        assert message in rendered, f"{message!r} missing from the Developer's package"
+
+    declared = tmp_path / "declared"
+    for rel, text in {**RUN7_FILES, "src/main/java/org/apache/commons/lang3/Validate.java": '''\
+            package org.apache.commons.lang3;
+
+            public final class Validate {
+                public static void isTrue(final boolean expression, final String message) {
+                }
+            }
+            '''}.items():
+        (declared / rel).parent.mkdir(parents=True, exist_ok=True)
+        (declared / rel).write_text(textwrap.dedent(text), encoding="utf-8")
+    service = CodeIntelligenceService(str(declared), str(tmp_path / "declared.db"))
+    try:
+        assert not service.refresh().states
+        assert external_callee_member_hints(service.current_view(), RUN7_GOAL) == {}
+    finally:
+        service.close()

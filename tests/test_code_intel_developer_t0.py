@@ -78,11 +78,11 @@ def _config(tmp_path):
     return cfg
 
 
-def _workspace(tmp_path, cfg):
+def _workspace(tmp_path, cfg, source=None):
     workspace = tmp_path / "ws"
     (workspace / "src/main/java/shop").mkdir(parents=True)
     (workspace / "src/main/resources").mkdir(parents=True)
-    (workspace / TARGET).write_text(_source(INDEXED_BODY))
+    (workspace / TARGET).write_text(source or _source(INDEXED_BODY))
     (workspace / "src/main/resources/application.properties").write_text("orders.discount=5\n")
     _git(workspace, "init", "-q")
     _git(workspace, "add", "-A")
@@ -91,15 +91,15 @@ def _workspace(tmp_path, cfg):
     asyncio.run(RepositoryAnalyzer(str(workspace)).index_repository(
         cfg, generate_conventions_skill=False, embedding_client=embedder))
     # The member changes after indexing: the index now holds an older body.
-    (workspace / TARGET).write_text(_source(CURRENT_BODY))
-    _git(workspace, "commit", "-qam", "change total")
+    (workspace / TARGET).write_text(source or _source(CURRENT_BODY))
+    _git(workspace, "commit", "-qam", "change total", "--allow-empty")
     return workspace, embedder
 
 
-def _run(tmp_path, goal):
+def _run(tmp_path, goal, source=None):
     model_runtime.clear_model_runtime_cache()
     cfg = _config(tmp_path)
-    workspace, embedder = _workspace(tmp_path, cfg)
+    workspace, embedder = _workspace(tmp_path, cfg, source)
     developer = []
 
     async def transport(llm, client, model, system_prompt, user_prompt, *args, **kwargs):
@@ -296,3 +296,16 @@ def test_each_request_reports_the_prefix_it_shares_with_the_previous_one_to_its_
         assert asyncio.run(run()) == [(0, "first_request"), (26, "none"), (25, "user"), (0, "system")]
     finally:
         server.close()
+
+
+def test_the_analysis_stage_adds_the_members_calling_a_dependency_callee_the_goal_names(tmp_path):
+    """LOCALIZATION-EXTERNAL-CALLEE-FLOOR-001 through the real direct run (real analyzer index, real analysis stage): the goal names the
+    JDK's Objects.requireNonNull, which this repository does not declare; the floor finds the member holding its written call and the
+    stage records it beside the localization's member hints (the Developer's known-target package reads those hints)."""
+    source = _source(CURRENT_BODY).replace("import java.util.List;", "import java.util.List;\nimport java.util.Objects;").replace(
+        "        return subtotal / 100;", "        Objects.requireNonNull(this, \"self\");\n        return subtotal / 100;")
+    _developer, events = _run(tmp_path, 'In OrderService, replace each call of the form Objects.requireNonNull(x, "message") with '
+                                        'Validate.notNull(x, "message").', source=source)
+    [floor] = [e.details for e in events if e.kind == "localization.external_callee_floor"]
+    assert floor["members"] == {TARGET: ["OrderService.loyaltyCredit"]}, floor
+

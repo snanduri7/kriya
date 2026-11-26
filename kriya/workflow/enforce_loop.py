@@ -56,6 +56,7 @@ from kriya.repository.bound_tree import BoundTreeError, admit_workspace_for_muta
 from kriya.repository.git import RepositoryContentFilterRefused
 from kriya.repository.project_view import EstablishedSource
 from kriya.tools.tool import ToolEffectBoundary
+from kriya.workflow import final_authority_repair as far
 from kriya.workflow import mr_prepare
 from kriya.workflow.accepted_candidate import capture_unit, replayable_units, snapshot_document
 from kriya.workflow.control_context import WorkflowControlContext
@@ -309,6 +310,8 @@ class EnforceDeps:
     reconcile_invariant_scope: Callable[..., Any]
     # kriya.workflow.goal_facts (all-import cycle): INVARIANT-SCOPE-RECONCILIATION-001's goal-authorized callers
     goal_authorized_callers: Callable[..., Any]
+    # kriya.workflow.authority_bundle (non-public AUTHORITY): FINAL-AUTHORITY-REPAIR-001's split of the final gate's authority attempts
+    actionable_authority_failures: Callable[..., Any]
     # kriya.workflow.planner_repair (all-import cycle)
     STRUCTURED_PLAN_REPAIR_MAX_ATTEMPTS: Any
     build_structured_plan_repair_prompt: Callable[..., Any]
@@ -2255,7 +2258,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                 # R4: a dependent reverification of a unit that owns files is the third such reopen (its identical
                 # regeneration is "reverified, unchanged"); a verification-only unit has nothing to regenerate.
                 reopened_owner=(
-                    execution_role in ("verification_owner_recovery", "may_change_owner_recovery")
+                    execution_role in ("verification_owner_recovery", "may_change_owner_recovery", far.FINAL_AUTHORITY_RECOVERY_ROLE)
                     or (execution_role == "dependent_reverification" and bool(target.planned_files))
                 ),
                 # The owner's local success is not a verified success while the unit that reopened it has not been verified again:
@@ -2676,6 +2679,107 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                 **control_state.subtask_states, **{invalidated_id: "pending" for invalidated_id in invalidated},
             })
             return snapshot
+
+        async def _repair_final_authority_failures(report: Any, rerun: Callable[[], Any]) -> Any:
+            """FINAL-AUTHORITY-REPAIR-001 (MR-2 run 7): a prepare run's complete candidate the operator's sealed authority refused for its
+            code. The owner(s) of the refused code (kriya/workflow/final_authority_repair.py: the planned files the authority's output
+            names, else the one unit claiming the requirement) are reopened through the ONE invocation choke point with the authority's
+            output, ON THE CURRENT CANDIDATE (their files hold the run's accepted work; the other units' work is untouched). A reopened
+            owner is accepted exactly as a verification-owner reopen is: its deterministic gates passed, its declared verification
+            COMPLETED, its files changed and nothing outside its planned files was written. The accepted bytes are folded (committed
+            effects, a fresh accepted-snapshot capture of the unit with its new review, so the prepared record and a model-free preflight
+            replay the repaired bytes) and the final gate runs again on the changed candidate - the authority among its closers, every
+            requirement anchored again to the new candidate. Bounded by the existing policy: each owner is reopened at most once per run
+            (and by the unit invocation ceiling); an identical regeneration is the unit's canonical one-attempt typed stop. Never in a
+            preflight or an apply (the caller's condition; the choke point refuses any generation there too). Returns the last report."""
+            nonlocal control_state, accepted_snapshot_units
+            from kriya.workflow.requirements import RequirementOutcome, requirement_outcomes
+
+            closed = (RequirementOutcome.CLOSED_BY_EVIDENCE.value, RequirementOutcome.HUMAN_ACCEPTED.value,
+                      RequirementOutcome.NOT_A_CLAIM.value, RequirementOutcome.DISPOSITIONED.value)
+            reopened: set = set()
+
+            def record(stop: str, owners: Sequence[str], basis: str, accepted: Sequence[str], detail: str,
+                       actionable: Mapping[str, str], digests: Mapping[str, Any]) -> None:
+                from kriya.workflow.run_events import EventAuthority, RunEvent
+
+                entry = far.repair_event(stop=stop, owners=owners, basis=basis, accepted=accepted, detail=detail,
+                                         refused=sorted(actionable), candidate_digests=digests)
+                plan_recovery_events.append(entry)
+                deps.logger.warning("FINAL_AUTHORITY_RECOVERY %s owners=%s basis=%s accepted=%s refused=%s - %s",
+                                    stop, list(owners), basis, list(accepted), sorted(actionable), detail)
+                deps.attempt_evidence_scope.mirror_event(RunEvent(
+                    kind="final_authority.recovery", attempt=0, source="workflow_controller.enforce",
+                    authority=EventAuthority.AUTHORITATIVE, message=f"final-authority recovery: {stop}", details=entry,
+                ))
+
+            while not report.commit_eligible:
+                attempts = list(report.requirement_closure_attempts)
+                actionable, blocking = deps.actionable_authority_failures(attempts)
+                digests = {a.get("requirement"): a.get("candidate_digest") for a in attempts if a.get("requirement") in actionable}
+                why = far.ineligibility(report, actionable, blocking,
+                                        far.unresolved_requirements(requirement_outcomes(obligation_ledger, requirement_set), closed))
+                if why is not None:
+                    if actionable or blocking:   # an authority took part in the failure: the decision not to repair is reported, typed
+                        record(far.FINAL_AUTHORITY_REPAIR_INELIGIBLE, [], "", [], why, actionable, digests)
+                    return report
+                attributed, basis = far.attribute_owners(plan, actionable)
+                if not attributed:
+                    record(far.FINAL_AUTHORITY_OWNER_UNKNOWN, [], "", [],
+                           "the authority's output names no planned file and no single unit claims the refused requirement(s)",
+                           actionable, digests)
+                    return report
+                owners = [plan.subtask_by_id(unit_id) for unit_id in attributed
+                          if unit_id not in reopened and not _completed_tool_dependents(unit_id)
+                          and approved_stage_states.get(unit_id) == deps.SubtaskStatus.COMPLETED.value]
+                if not owners:
+                    record(far.FINAL_AUTHORITY_OWNERS_EXHAUSTED, attributed, basis, [],
+                           "every attributed owner was already reopened once in this run (or is not reopenable)", actionable, digests)
+                    return report
+                statements = {rid: requirement_set.get(rid).text for rid in actionable if requirement_set.get(rid) is not None}
+                accepted: List[str] = []
+                stop_detail = "no reopened owner produced an accepted change"
+                for owner in owners:
+                    reopened.add(owner.id)
+                    owner_files = sorted(pf.path for pf in owner.planned_files if pf.action != deps.FileAction.DELETE)
+                    before = tuple(deps.read_file_revision(os.path.join(plan_workspace_path, path)) for path in owner_files)
+                    owner_result = await _invoke_bounded_subtask(
+                        owner, order.index(owner.id) + 1 if owner.id in order else 1,
+                        execution_role=far.FINAL_AUTHORITY_RECOVERY_ROLE,
+                        recovery_context=far.recovery_context(owner_id=owner.id, owner_files=owner_files, requirements=statements,
+                                                              diagnostics=actionable),
+                    )
+                    after = tuple(deps.read_file_revision(os.path.join(plan_workspace_path, path)) for path in owner_files)
+                    undeclared = sorted(set(owner_result.get("files") or []) - {pf.path for pf in owner.planned_files})
+                    owner_status, _owner_error, _owner_codes = deps._evaluate_subtask_verification(owner, owner_result)
+                    owner_accepted = (
+                        _unit_gates_accepted(owner.id, far.FINAL_AUTHORITY_RECOVERY_ROLE, owner_result)
+                        and owner_status == deps.SubtaskStatus.COMPLETED
+                        and after != before
+                        and not undeclared
+                    )
+                    deps.logger.warning("FINAL_AUTHORITY_RECOVERY_%s owner=%s changed=%s gates=%s undeclared=%s",
+                                        "ACCEPTED" if owner_accepted else "REJECTED", owner.id, after != before,
+                                        bool(owner_result.get("quality_gates_passed")), undeclared)
+                    if owner_accepted:
+                        control_state = record_committed_effects(control_state, owner.id, owner_result)
+                        # The unit's accepted work changed: its snapshot entry is captured again from the repaired bytes (and the review
+                        # recorded for them) by the one ControlState writer, before the state naming it is saved.
+                        accepted_snapshot_units = {unit_id: entry for unit_id, entry in accepted_snapshot_units.items() if unit_id != owner.id}
+                        control_state = _persist_control_state(control_state)
+                        accepted.append(owner.id)
+                        continue
+                    if after != before:
+                        # Changed bytes that were refused are not progress and are never folded: the episode ends with the failure standing.
+                        stop_detail = f"owner {owner.id} changed its files but the change was refused (gates, verification or scope)"
+                        break
+                if not accepted:
+                    record(far.FINAL_AUTHORITY_REPAIR_NO_PROGRESS, [o.id for o in owners], basis, [], stop_detail, actionable, digests)
+                    return report
+                record(far.FINAL_AUTHORITY_REPAIR_ACCEPTED, [o.id for o in owners], basis, accepted,
+                       "the final gate runs again on the repaired candidate", actionable, digests)
+                report = await rerun()
+            return report
 
         def _restore_invalidation(snapshot: Dict[str, Any]) -> None:
             """Undo one ``_invalidate_dependents`` exactly (a MAY_CHANGE owner that retained no byte: the dependents'
@@ -5119,27 +5223,33 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                     evaluate_static_analysis=deps.StaticAnalysisService(engine_config).evaluate_candidate
                     if engine_config is not None else None,
                 ))
-                gate_report = await gate_service.run(deps.TerminalGateRequest(
-                    plan=plan, goal=goal, candidate_root=plan_workspace_path, workspace_path=workspace_path,
-                    migration_resolution=migration_resolution, obligation_ledger=obligation_ledger,
-                    requirement_set=requirement_set, autonomy=getattr(engine_config, "autonomy", None),
-                    spec_compliance=getattr(deps.workflow_engine, "spec_compliance", None),
-                    milestone_id=control_state.current_milestone_id or run_id,
-                    commit_batch=lambda: deps.plan_terminal_writes(
-                        plan, plan_workspace_path, workspace_path, original_plan_revisions,
-                    ),
-                    static_analysis_candidate=deps.StaticAnalysisCandidate(
-                        materialize=lambda: deps.plan_terminal_writes(
+                async def _run_final_gates() -> Any:
+                    return await gate_service.run(deps.TerminalGateRequest(
+                        plan=plan, goal=goal, candidate_root=plan_workspace_path, workspace_path=workspace_path,
+                        migration_resolution=migration_resolution, obligation_ledger=obligation_ledger,
+                        requirement_set=requirement_set, autonomy=getattr(engine_config, "autonomy", None),
+                        spec_compliance=getattr(deps.workflow_engine, "spec_compliance", None),
+                        milestone_id=control_state.current_milestone_id or run_id,
+                        commit_batch=lambda: deps.plan_terminal_writes(
                             plan, plan_workspace_path, workspace_path, original_plan_revisions,
                         ),
-                        workspace_path=workspace_path, run_id=run_id,
-                        unit_id=control_state.current_milestone_id or run_id,
-                        in_place=plan_workspace_path == workspace_path,
-                    ),
-                    acceptance=deps.bound_acceptance(deps.workflow_engine),
-                    acceptance_approval=deps.bound_approval(deps.workflow_engine),
-                    verification_contract=verification_contract, engine=deps.workflow_engine,
-                ), _emit_gate_outcome)
+                        static_analysis_candidate=deps.StaticAnalysisCandidate(
+                            materialize=lambda: deps.plan_terminal_writes(
+                                plan, plan_workspace_path, workspace_path, original_plan_revisions,
+                            ),
+                            workspace_path=workspace_path, run_id=run_id,
+                            unit_id=control_state.current_milestone_id or run_id,
+                            in_place=plan_workspace_path == workspace_path,
+                        ),
+                        acceptance=deps.bound_acceptance(deps.workflow_engine),
+                        acceptance_approval=deps.bound_approval(deps.workflow_engine),
+                        verification_contract=verification_contract, engine=deps.workflow_engine,
+                    ), _emit_gate_outcome)
+
+                gate_report = await _run_final_gates()
+                if mr_mode == mr_prepare.MR_MODE_PREPARE and mr_prepared is None:
+                    # FINAL-AUTHORITY-REPAIR-001: only a generating prepare run repairs; a preflight or apply never generates.
+                    gate_report = await _repair_final_authority_failures(gate_report, _run_final_gates)
                 all_completed = gate_report.commit_eligible
 
                 terminal_approval = None
@@ -5559,7 +5669,8 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
 # episode. Each ends, at best, "locally accepted": the unit that reopened the owner still has to be verified against the repair.
 _VERIFIER_REPAIR_OUTCOME_MAX_CHARS = 12_000    # the gate output shown to the operator and to the one repair request
 
-DEPENDENT_VERIFICATION_PENDING_ROLES = frozenset({"owner_recovery", "may_change_owner_recovery", "verification_owner_recovery"})
+DEPENDENT_VERIFICATION_PENDING_ROLES = frozenset({"owner_recovery", "may_change_owner_recovery", "verification_owner_recovery",
+                                                  far.FINAL_AUTHORITY_RECOVERY_ROLE})
 
 # A completed NO CHANGE unit's recorded kinds (kriya.workflow.verified_no_change.NO_CHANGE_COMPLETION_KINDS, the owner).
 # Spelled here, not imported: verified_no_change's own imports reach back into this module (an import cycle the

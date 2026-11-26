@@ -294,3 +294,33 @@ Tests: `tests/test_mr2_coordinator.py` (real controller per repository, determin
   `pom.xml` equal to the returned POM byte for byte. Codes `MR_PROMOTION_INPUT_INVALID | GAV_MISMATCH | BUILD_FAILED | OUTPUT_INVALID`
   (`PromotionBuildRefused`, recorded by `_promote` as the change's failure); `_promote` also refuses an output outside its out_dir and records
   `build_inputs` (base, overlay digest, input digests, argv, toolchain identity; "artifact production only, never verification evidence").
+
+## MR-2 run 7: final-authority repair of the owning unit (FINAL-AUTHORITY-REPAIR-001, 2026-11-26)
+
+Measured (commons-text run 20261126T105638-93e10d8c): every unit passed its gates, the final gate's sealed authority answered FAIL naming
+`StringSubstitutor.java` (9 of 11 sites migrated), and the run ended - only a verification-only UNIT's failure reopened an owner
+(BACKEND-FINAL-CLOSURE-005). Now, in a generating **prepare** run only (`mr_mode == prepare and mr_prepared is None`; a preflight or apply
+never generates - the invocation choke point refuses it too), `enforce_loop._repair_final_authority_failures` answers a failed final gate:
+
+- **Eligibility** (`final_authority_repair.ineligibility`): the requirement gap is the only open gap; every unresolved requirement is one the
+  authority refused for the code; no authority attempt failed for another reason. `authority_bundle.actionable_authority_failures` (bound
+  through `EnforceDeps`) calls a failure actionable only for `verdict FAIL / AUTHORITY_FAILED`, recorded `violated`, with a candidate digest;
+  not bound, unavailable, timeout, mismatch or indeterminate is blocking (typed `FINAL_AUTHORITY_REPAIR_INELIGIBLE`, no reopen).
+- **Attribution** (`attribute_owners`): mutating units whose planned file the authority's output names (exact path; a named path no unit
+  plans authorizes nothing); else the single unit claiming the refused requirement; else `FINAL_AUTHORITY_OWNER_UNKNOWN`.
+- **Reopen**: role `final_authority_recovery` through `_invoke_bounded_subtask` on the CURRENT candidate, with the requirement statements and
+  the authority's stdout/stderr tail fenced as untrusted (`recovery_context`). The role is a `reopened_owner` (an identical answer is the
+  canonical one-attempt typed stop) and dependent-verification-pending (no learning until the final gate passes). Accepted exactly like a
+  verification-owner reopen: gates accepted, verification COMPLETED, bytes changed, no undeclared file. Each owner at most once per run.
+- **Fold**: committed effects, the unit's accepted-snapshot entry dropped so the one ControlState writer recaptures it from the repaired
+  bytes with their review (the prepared record and the model-free preflight/apply replay the repaired bytes), then the final gate runs again.
+  Dependents are not invalidated: the final gate re-verifies the whole candidate and the apply replays every unit's gates.
+- **Re-anchoring**: `terminal_gate_service._anchor_requirements_without_verifier` anchors every requirement not already anchored to THIS
+  candidate's fingerprint (not only PENDING ones), as the verifier path re-records every requirement each pass - evidence about candidate 1
+  never closes or blocks candidate 2.
+- Every decision is a `plan_recovery_events` entry (`classification FINAL_AUTHORITY_RECOVERY`) and a `final_authority.recovery` event; codes
+  `final_authority_repair.FINAL_AUTHORITY_REPAIR_REASON_CODES`.
+
+Tests: `tests/test_mr2_coordinator.py` (`test_a_final_authority_refusal_in_prepare_reopens_the_owner_on_the_current_candidate[repaired|
+no_progress|unauthorized|unavailable|apply_fail]` on the whole live path; `test_run7_authority_attempts_are_actionable_and_attributed_...`).
+

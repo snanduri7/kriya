@@ -143,7 +143,7 @@ from kriya.workflow.acceptance import goal_requires_runtime_behavior
 from kriya.workflow.acceptance_approval import bound_approval
 from kriya.workflow.acceptance_oracle import bound_acceptance
 from kriya.workflow.attribution import DETERMINISTIC_ATTRIBUTION_TIERS
-from kriya.workflow.authority_bundle import membership_authority_unavailable_result
+from kriya.workflow.authority_bundle import actionable_authority_failures, membership_authority_unavailable_result
 from kriya.workflow.checkpoint import (
     ResumeStatus,
     compute_base_commit,
@@ -619,7 +619,7 @@ def _enforce_deps(controller: WorkflowController) -> Any:
         check_plan_targets=check_plan_targets, canonicalize_planned_file_actions=canonicalize_planned_file_actions,
         validate_plan=validate_plan, STRUCTURED_PLAN_REPAIR_MAX_ATTEMPTS=STRUCTURED_PLAN_REPAIR_MAX_ATTEMPTS,
         reconcile_invariant_scope=reconcile_invariant_scope, goal_authorized_callers=_goal_authorized_callers,
-        request_capacity=request_capacity,
+        request_capacity=request_capacity, actionable_authority_failures=actionable_authority_failures,
         build_structured_plan_repair_prompt=build_structured_plan_repair_prompt,
         classify_planner_outcome=classify_planner_outcome,
         classify_structured_plan_parse_issue=classify_structured_plan_parse_issue,

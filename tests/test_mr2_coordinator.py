@@ -6,11 +6,12 @@ bound for its contained build (MR-2 step D's binding) and passes ONLY when that 
 was verified against A's exact candidate (the container-level read-only consumption itself was MEASURED in step D).
 """
 import asyncio
+import hashlib
 import json
 import os
 import subprocess
 from pathlib import Path
-from typing import Any, Dict, Mapping, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 import pytest
 from _enforce_unit_harness import PASSING, run_enforce
@@ -564,6 +565,8 @@ class LivePathRunner(Runner):
     def __init__(self, tmp: Path, roots: Dict[str, Path], goal: str) -> None:
         super().__init__(tmp, roots)
         self.goal, self.operator = goal, {}
+        self.b_source: Any = B_SOURCE          # B's scripted Developer (a callable reads each request)
+        self.developer_calls: list = []        # (repository, mode, Developer requests of that run)
 
     def _operator_files(self, name: str, workspace: Path) -> Tuple[str, str]:
         from kriya.workflow.authority_bundle import authority_template
@@ -608,13 +611,25 @@ class LivePathRunner(Runner):
             cfg.autonomy.requirement_unknown_policy = "block"
             cfg.autonomy.requirement_unverified_policy = "block"
 
-        path, source, rid = (A_FILE, A_SOURCE, "REQ-1") if name == "a" else (B_FILE, B_SOURCE, "REQ-2")
+        path, source, rid = (A_FILE, A_SOURCE, "REQ-1") if name == "a" else (B_FILE, self.b_source, "REQ-2")
         kwargs = {"mr_mode": mr_mode, **({"mr_set_digest": mr_set_digest} if mr_set_digest else {}), "mr_write_paths": ["liba" if name == "a" else "libb"]}
         run = await asyncio.to_thread(
             run_enforce, self.tmp / name, plan=_plan_claiming(path, rid), goal=goal, mode="guardrails", units={"s1": (path, source)},
             existing_workspace=self.roots[name], execute_kwargs=kwargs, configure=production, bind_engine=self._bind(name),
             on_tests=None if name == "a" else self._b_tests, planner_text=_planner_text(path, rid))
+        self.developer_calls.append((name, mr_mode, list(run.developer_calls)))
         return run.result.legacy_result
+
+
+def _full_live_path(tmp_path: Path):
+    a_root, a_base = _repo(tmp_path / "repos" / "liba", "liba")
+    b_root, b_base = _repo(tmp_path / "repos" / "libb", "libb")
+    manifest = mc.parse_manifest({
+        "schema": mc.MANIFEST_SCHEMA, "goal": MR_FULL_GOAL, "repositories": [
+            {"name": "liba", "root": str(a_root), "base_commit": a_base, "write_paths": ["liba"],
+             "publishes": {"group_id": "org.example", "artifact_id": "liba", "version": "1.0-SNAPSHOT"}},
+            {"name": "libb", "root": str(b_root), "base_commit": b_base, "write_paths": ["libb"], "depends_on": "liba"}]})
+    return manifest, LivePathRunner(tmp_path, {"a": a_root, "b": b_root}, MR_FULL_GOAL), a_root, b_root
 
 
 def test_the_whole_mr_live_path_goes_through_with_authorities_dispositions_scopes_and_production_policies(tmp_path, monkeypatch):
@@ -625,14 +640,7 @@ def test_the_whole_mr_live_path_goes_through_with_authorities_dispositions_scope
     given) are scripted."""
     from kriya.workflow import authority_bundle as ab
 
-    a_root, a_base = _repo(tmp_path / "repos" / "liba", "liba")
-    b_root, b_base = _repo(tmp_path / "repos" / "libb", "libb")
-    manifest = mc.parse_manifest({
-        "schema": mc.MANIFEST_SCHEMA, "goal": MR_FULL_GOAL, "repositories": [
-            {"name": "liba", "root": str(a_root), "base_commit": a_base, "write_paths": ["liba"],
-             "publishes": {"group_id": "org.example", "artifact_id": "liba", "version": "1.0-SNAPSHOT"}},
-            {"name": "libb", "root": str(b_root), "base_commit": b_base, "write_paths": ["libb"], "depends_on": "liba"}]})
-    runner = LivePathRunner(tmp_path, {"a": a_root, "b": b_root}, MR_FULL_GOAL)
+    manifest, runner, a_root, b_root = _full_live_path(tmp_path)
     executions = []
 
     def recorder(bundle, candidate_root, *, state_root, validator_factory):
@@ -674,3 +682,141 @@ def test_the_whole_mr_live_path_goes_through_with_authorities_dispositions_scope
     record = coordinator.state()["repositories"]
     assert record["liba"]["prepare_result"]["status"] == "ready_to_apply" and record["libb"]["apply_result_full"]["status"] is not None, \
         "each child's complete structured result is kept with its repository and mode"
+
+
+# ----------------------------------------------------------------------------- MR-2 run 7: final-authority repair, rehearsed on the full live path
+
+B_PARTIAL = "from liba.helper import helper\n\ndef use():\n    return None\n"     # passes B's unit gates; B's sealed authority refuses it
+RECOVERY_HEADER = "--- FINAL ACCEPTANCE FAILURE RECOVERY ---"
+B_ORACLE_OUTPUT = f"ORACLE FAIL [MIGRATION] use() does not call helper() in [{B_FILE}]"
+
+
+@pytest.mark.parametrize("case", ["repaired", "no_progress", "unauthorized", "unavailable", "apply_fail"])
+def test_a_final_authority_refusal_in_prepare_reopens_the_owner_on_the_current_candidate(tmp_path, monkeypatch, case):
+    """MR-2 run 7 (FINAL-AUTHORITY-REPAIR-001), on the whole live path (real controller, coordinator, CLI binders, production policies,
+    operator write scopes; only the model transport, the build/test gates and the authority EXECUTOR scripted - the executor judges the
+    bytes it is given and, like the real one, refuses the base tree at admission). B's first candidate passes its unit gates but its sealed
+    authority refuses it at the final gate, naming B's file:
+      repaired     - the owner is reopened ON THE CURRENT CANDIDATE with the authority's output, repairs, the final gate passes, the prepared
+                     record carries the repaired bytes (the model-free apply replays them and its final gate passes): APPLIED;
+      no_progress  - the reopened owner returns the same bytes: one reopen, the typed stop, nothing applied, A never redone;
+      unauthorized - the reopened owner writes outside its planned file: refused, never folded, nothing applied;
+      unavailable  - the authority could not judge the final candidate (no runtime): no Developer is ever reopened (typed INELIGIBLE);
+      apply_fail   - prepare passed; the authority refuses the replayed candidate in the model-free apply: B stops typed, no model call."""
+    from kriya.workflow import authority_bundle as ab
+    from kriya.workflow import final_authority_repair as far
+
+    manifest, runner, a_root, b_root = _full_live_path(tmp_path)
+    recovery_requests: List[str] = []
+
+    def b_source(request: str):
+        if RECOVERY_HEADER in request:
+            recovery_requests.append(request)
+            return {"repaired": B_SOURCE, "no_progress": B_PARTIAL, "unauthorized": ("libb/other.py", B_SOURCE)}[case]
+        return B_SOURCE if case == "apply_fail" else B_PARTIAL
+
+    runner.b_source = b_source
+    judged: List[Tuple[str, str, str]] = []
+
+    def executor(bundle, candidate_root, *, state_root, validator_factory):
+        del state_root, validator_factory
+        path, expected = (A_FILE, A_SOURCE) if bundle.authority_id == "mr-a" else (B_FILE, B_SOURCE)
+        target = Path(candidate_root) / path
+        content = target.read_text() if target.exists() else ""
+        mode = runner.calls[-1][1]
+        digest = "sha256:" + hashlib.sha256(content.encode()).hexdigest()
+        if bundle.authority_id == "mr-b" and case == "unavailable" and content:
+            judged.append((bundle.authority_id, mode, "unavailable"))
+            return ab.AuthorityRun(verdict=ab.VERDICT_INDETERMINATE, reason_code=ab.AUTHORITY_EXECUTION_UNAVAILABLE, reason="no runtime",
+                                   candidate_digest=digest)
+        ok = content == expected and not (bundle.authority_id == "mr-b" and case == "apply_fail" and mode == "apply")
+        judged.append((bundle.authority_id, mode, "PASS" if ok else "FAIL"))
+        return ab.AuthorityRun(verdict=ab.VERDICT_PASS if ok else ab.VERDICT_FAIL, reason_code=ab.AUTHORITY_PASSED if ok else ab.AUTHORITY_FAILED,
+                               reason="recorded", candidate_digest=digest,
+                               verify_result={"returncode": 0 if ok else 1, "timeout": False,
+                                              "stdout": "ORACLE PASS\n" if ok else B_ORACLE_OUTPUT + "\n", "stderr": ""})
+
+    monkeypatch.setattr(ab, "run_authority_bundle", executor)
+    coordinator = mc.MRCoordinator(manifest, runner, Builder())
+    if case in ("repaired", "apply_fail"):
+        state = asyncio.run(coordinator.prepare())
+        assert state["global_state"] == mc.READY_FOR_APPROVAL, state["events"][-1]
+    else:
+        with pytest.raises(mc.MRCoordinatorRefused):
+            asyncio.run(coordinator.prepare())
+        state = coordinator.state()
+    b_prepare = json.dumps(coordinator.state()["repositories"]["libb"].get("prepare_result"), default=str)
+    if case == "repaired":
+        assert len(recovery_requests) == 1 and B_ORACLE_OUTPUT in recovery_requests[0] and B_FILE in recovery_requests[0], recovery_requests
+        assert far.FINAL_AUTHORITY_REPAIR_ACCEPTED in b_prepare, "the accepted repair is a typed recovery event of B's prepare"
+        b_final = [verdict for authority, mode, verdict in judged if authority == "mr-b" and mode == "prepare"]
+        assert b_final[-2:] == ["FAIL", "PASS"], judged          # the refused candidate, then the repaired one, at B's final gate
+        final = asyncio.run(coordinator.apply(_approve(state, coordinator)))
+        assert final["global_state"] == mc.APPLIED, final["events"][-3:]
+        assert ("mr-b", "apply", "PASS") in judged, judged       # the apply replays the REPAIRED bytes and its final gate passes
+        assert (a_root / A_FILE).read_text() == A_SOURCE and (b_root / B_FILE).read_text() == B_SOURCE
+        assert runner.calls == [("a", "prepare"), ("a", "preflight"), ("b", "prepare"), ("b", "preflight"), ("a", "apply"), ("b", "apply")]
+        b_developer = {mode: calls for name, mode, calls in runner.developer_calls if name == "b"}
+        assert not b_developer["preflight"] and not b_developer["apply"], "a preflight or an apply never calls the model"
+        return
+    if case == "apply_fail":
+        final = asyncio.run(coordinator.apply(_approve(state, coordinator)))
+        assert final["global_state"] not in (mc.APPLIED, mc.READY_FOR_APPROVAL), final["global_state"]
+        assert ("mr-b", "apply", "FAIL") in judged and not recovery_requests, judged
+        b_developer = {mode: calls for name, mode, calls in runner.developer_calls if name == "b"}
+        assert not b_developer["apply"], "a FAIL in the model-free apply never calls the model"
+        assert not (b_root / B_FILE).exists(), "B's refused candidate is not applied"
+        return
+    assert state["global_state"] != mc.READY_FOR_APPROVAL
+    assert not (b_root / B_FILE).exists() and not (b_root / "libb" / "other.py").exists(), "nothing unverified reaches B's workspace"
+    assert runner.calls == [("a", "prepare"), ("a", "preflight"), ("b", "prepare")], "A's verified work is never redone for B's failure"
+    if case == "unavailable":
+        assert not recovery_requests and far.FINAL_AUTHORITY_REPAIR_INELIGIBLE in b_prepare and ab.AUTHORITY_EXECUTION_UNAVAILABLE in b_prepare
+        return
+    if case == "no_progress":   # the reopen is the role's canonical ONE-attempt stop on an identical answer, never the unit's whole retry budget
+        assert len(recovery_requests) == 1, f"one Developer request for the reopen, not {len(recovery_requests)}"
+    assert recovery_requests, "the owner was reopened once"
+    assert far.FINAL_AUTHORITY_REPAIR_NO_PROGRESS in b_prepare and far.FINAL_AUTHORITY_REPAIR_ACCEPTED not in b_prepare, b_prepare[-2000:]
+    b_final = [verdict for authority, mode, verdict in judged if authority == "mr-b" and mode == "prepare" and verdict != "unavailable"]
+    assert b_final == ["FAIL", "FAIL"], f"admission, then ONE final gate - not re-run without an accepted repair: {judged}"
+
+
+def test_run7_authority_attempts_are_actionable_and_attributed_to_the_owner_of_the_named_file():
+    """The classifier and the attribution on run 7's own recorded attempt shape (commons-text, REQ-4/REQ-5, verbatim output), and their
+    refusals: a not-bound, unavailable or indeterminate authority is never repairable; a named path no unit plans authorizes nothing; with no
+    named file only a SINGLE claiming unit is an owner; another open gap makes the whole failure ineligible."""
+    from kriya.workflow import authority_bundle as ab
+    from kriya.workflow import final_authority_repair as far
+    from kriya.workflow.terminal_gate_service import TerminalGateReport
+
+    output = "ORACLE FAIL [MIGRATION] Validate.isTrue(x != null, ...) remains in [src/main/java/org/apache/commons/text/StringSubstitutor.java]\n"
+    run7 = [{"requirement": rid, "claim": "BEHAVIOR", "kind": "external_acceptance_command", "closed": False, "verdict": "FAIL",
+             "reason_code": "AUTHORITY_FAILED", "violated": True, "candidate_digest": "sha256:" + "0" * 64,
+             "verify": {"returncode": 1, "stdout_tail": output, "stderr_tail": "Picked up JAVA_TOOL_OPTIONS: -Duser.home=/kriya/tmp\n"}}
+            for rid in ("REQ-4", "REQ-5")]
+    actionable, blocking = ab.actionable_authority_failures(run7)
+    assert sorted(actionable) == ["REQ-4", "REQ-5"] and not blocking and "StringSubstitutor.java" in actionable["REQ-4"]
+    for refusal in ({"reason_code": ab.AUTHORITY_NOT_BOUND, "verdict": None}, {"reason_code": ab.AUTHORITY_EXECUTION_UNAVAILABLE, "verdict": "INDETERMINATE"},
+                    {"reason_code": ab.AUTHORITY_FAILED, "verdict": "FAIL", "violated": False}, {"candidate_digest": None}):
+        not_repairable = [{**run7[0], **refusal}]
+        assert ab.actionable_authority_failures(not_repairable) == ({}, not_repairable), refusal
+
+    def unit(uid: str, path: str, rids: List[str]) -> Dict[str, Any]:
+        return {"id": uid, "description": uid, "execution_method": "model", "depends_on": [], "requirement_ids": rids,
+                "planned_files": [{"path": path, "action": "modify"}]}
+
+    base = _plan(B_FILE).model_dump(mode="json")
+    plan = EngineeringPlan.model_validate({**base, "subtasks": [
+        unit("s1", "src/main/java/org/apache/commons/text/StringSubstitutor.java", ["REQ-4", "REQ-5"]),
+        unit("s2", "src/main/java/org/apache/commons/text/StrSubstitutor.java", ["REQ-4", "REQ-5"])]})
+    assert far.attribute_owners(plan, actionable) == (["s1"], "planned_file")
+    elsewhere = {rid: "remains in [src/main/java/Unplanned.java]" for rid in actionable}
+    assert far.attribute_owners(plan, elsewhere) == ([], ""), "two claimants and no planned file named: unknown attribution"
+    single = EngineeringPlan.model_validate({**base, "subtasks": [unit("s1", "a/A.java", ["REQ-4"]), unit("s2", "b/B.java", ["REQ-9"])]})
+    assert far.attribute_owners(single, {"REQ-4": "no path here"}) == (["s1"], "requirement")
+    failed = TerminalGateReport(ran=True, requirement_gap="REQ-4 violated")
+    assert far.ineligibility(failed, actionable, [], ["REQ-4", "REQ-5"]) is None
+    assert far.ineligibility(TerminalGateReport(ran=True, requirement_gap="x", static_analysis_gap="finding"), actionable, [], ["REQ-4"])
+    assert far.ineligibility(failed, actionable, [], ["REQ-4", "REQ-5", "REQ-6"]), "a requirement open for another reason is not repairable"
+    assert far.ineligibility(failed, actionable, [{"requirement": "REQ-6", "reason_code": ab.AUTHORITY_TIMEOUT}], ["REQ-4"])
+

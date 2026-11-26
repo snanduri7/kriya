@@ -18,7 +18,7 @@ from __future__ import annotations
 import os
 import subprocess
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Mapping, Optional, Sequence
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
 
 from kriya.code_intel import locate as loc
 from kriya.code_intel import model as ci
@@ -602,6 +602,15 @@ class CodeIntelligenceService:
         if len(ids) > limit:
             return CallersResult(name, ci.CALLERS_TOO_MANY_MENTIONS, java, mention_count=len(ids))
         paths = sorted({s.path for s in self._symbols_by_id(ids) if s.language == "java"})
+        sites, unreadable = self._written_calls(paths, member, lambda invocation, scope, structure: min(
+            (self._classify_call(invocation, owner, member, scope, structure) for owner in owners),
+            key=lambda verdict: _CALL_CLASS_ORDER[verdict[0]]))
+        state = ci.CALLERS_UNREADABLE_FILES if unreadable else ci.CALLERS_COMPLETE
+        return CallersResult(name, state, java, tuple(sites), len(ids), tuple(unreadable))
+
+    def _written_calls(self, paths: List[str], member: str, classify: Any) -> tuple:
+        """(sites, unreadable paths): every written invocation of ``member`` in the CURRENT bytes of ``paths`` (Java), each classified by
+        ``classify(invocation, scope, structure)`` - the one site reader of ``callers_of`` and ``external_callers_of``."""
         sites: List[CallSite] = []
         unreadable: List[str] = []
         for path in paths:
@@ -618,15 +627,55 @@ class CodeIntelligenceService:
                 enclosing = structure.symbol_at_line(invocation.line)
                 scope = "" if enclosing is None else (
                     enclosing.lookup_key if enclosing.is_type else enclosing.lookup_key.rsplit(".", 1)[0])
-                classification, reason = min(
-                    (self._classify_call(invocation, owner, member, scope, structure) for owner in owners),
-                    key=lambda verdict: _CALL_CLASS_ORDER[verdict[0]])
+                classification, reason = classify(invocation, scope, structure)
                 sites.append(CallSite(
                     path, invocation.line, invocation.receiver, classification, reason,
                     enclosing.symbol_id if enclosing else None, enclosing.lookup_key if enclosing else "",
                     enclosing.kind if enclosing else "", in_test))
+        return sites, unreadable
+
+    def external_callers_of(self, owner: str, member: str, limit: int = MAX_CALLER_MENTIONS) -> CallersResult:
+        """MR-2 run 7 (LOCALIZATION-EXTERNAL-CALLEE-FLOOR-001): the written calls of ``owner.member`` where ``owner`` is a type this
+        repository does NOT declare (a dependency's - Validate of commons-lang3 called from commons-text), found exactly like
+        ``callers_of``: the indexed members whose body mentions the member's name (the term index), read in their CURRENT bytes, each
+        invocation from the syntax tree. With no declaration to resolve against, a site is a CANDIDATE, never a proven identity: the
+        receiver names ``owner`` and the file imports a type of that simple name (or statically imports the member) - structural
+        candidate; an unqualified call or an expression receiver - ambiguous; a receiver naming another type - excluded. ``targets`` is
+        empty (nothing is declared here). A declared ``owner`` is not external: CALLERS_TARGET_NOT_FOUND. Bounded and Java only, like
+        ``callers_of``."""
+        simple = owner.rsplit(".", 1)[-1]
+        if any(s.is_type for s in self._by_name(simple)):
+            return CallersResult(f"{owner}.{member}", ci.CALLERS_TARGET_NOT_FOUND)
+        name = f"{simple}.{member}"
+        if not self.store.fts_available:
+            return CallersResult(name, ci.CALLERS_NO_TERM_INDEX)
+        term = member.lower()
+        mention_count = self.store.body_mention_count(term)
+        ids = self.store.body_mentions(term, limit, self._shadowed())
+        if ids is None:
+            return CallersResult(name, ci.CALLERS_TOO_MANY_MENTIONS, mention_count=mention_count)
+        ids = list(dict.fromkeys(ids + [i for i, _ in self._overlay_term_hits([term])]))
+        if len(ids) > limit:
+            return CallersResult(name, ci.CALLERS_TOO_MANY_MENTIONS, mention_count=len(ids))
+        paths = sorted({s.path for s in self._symbols_by_id(ids) if s.language == "java"})
+
+        def classify(invocation: Invocation, _scope: str, structure: FileStructure) -> tuple:
+            receiver = invocation.receiver
+            imported = any(not entry.startswith("static ") and entry.rsplit(".", 1)[-1] == simple for entry in structure.imports)
+            if receiver is None:
+                if any(entry.startswith("static ") and entry.endswith((f".{simple}.{member}", f".{simple}.*"))
+                       for entry in structure.imports):
+                    return ci.CALL_STRUCTURAL_CANDIDATE, f"static import of {simple}.{member} (external type)"
+                return ci.CALL_AMBIGUOUS, "unqualified call; the external type is not resolved"
+            if not invocation.receiver_is_name:
+                return ci.CALL_AMBIGUOUS, f"the receiver '{receiver[:60]}' is an expression; its type is not resolved"
+            if receiver.rsplit(".", 1)[-1] == simple and (imported or "." in receiver):
+                return ci.CALL_STRUCTURAL_CANDIDATE, f"the receiver names {simple} (external type, written or imported by name)"
+            return ci.CALL_EXCLUDED, f"the receiver '{receiver[:60]}' does not name {simple}"
+
+        sites, unreadable = self._written_calls(paths, member, classify)
         state = ci.CALLERS_UNREADABLE_FILES if unreadable else ci.CALLERS_COMPLETE
-        return CallersResult(name, state, java, tuple(sites), len(ids), tuple(unreadable))
+        return CallersResult(name, state, (), tuple(sites), len(ids), tuple(unreadable))
 
     def _classify_call(self, invocation: Invocation, owner: str, member: str, scope: str,
                        structure: FileStructure) -> tuple:

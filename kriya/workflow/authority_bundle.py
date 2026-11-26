@@ -472,6 +472,30 @@ class AuthorityRun:
                 "verdict_file": self.verdict_file, "candidate_digest": self.candidate_digest}
 
 
+
+def actionable_authority_failures(attempts: Iterable[Mapping[str, Any]]) -> Tuple[Dict[str, str], List[Dict[str, Any]]]:
+    """MR-2 run 7 (final-authority repair): split a final gate's closure attempts by what a source repair can answer.
+
+    Returns (requirement id -> the authority's own diagnostic output, the failing attempts no source repair may answer). A failure is
+    ACTIONABLE only when the sealed authority ran to its FAIL verdict (AUTHORITY_FAILED) on an identified candidate (its tree digest) and
+    the claim was recorded VIOLATED for that candidate: the candidate's code is what the authority refused. Everything else that did not
+    close - no authority bound, base or toolchain mismatch, timeout, prepare failure, an indeterminate or inconsistent verdict, a coverage
+    or evidence-id refusal - is about the authority or the run, never the code: it is returned as blocking, never as repairable. The
+    diagnostic is the authority's stdout/stderr tail: untrusted data that may describe a defect and can never widen anything."""
+    actionable: Dict[str, str] = {}
+    blocking: List[Dict[str, Any]] = []
+    for attempt in attempts:
+        if attempt.get("kind") != EXTERNAL_ACCEPTANCE_METHOD or attempt.get("closed"):
+            continue
+        verify = attempt.get("verify") or {}
+        if (attempt.get("verdict") == VERDICT_FAIL and attempt.get("reason_code") == AUTHORITY_FAILED
+                and attempt.get("violated") is True and attempt.get("candidate_digest")):
+            output = "\n".join(part for part in (str(verify.get("stdout_tail") or ""), str(verify.get("stderr_tail") or "")) if part.strip())
+            actionable[str(attempt["requirement"])] = output
+        else:
+            blocking.append(dict(attempt))
+    return actionable, blocking
+
 def _tree_digest(root: str, bound: Iterable[str]) -> str:
     """The digest of exactly the bound tree under ``root`` (R5): the paths ``copy_bound_tree`` returned, never a directory walk - so a legitimate ``build/Util.java``
     is covered, and output the run generates beside the bound set (``target/classes``) is outside by construction."""

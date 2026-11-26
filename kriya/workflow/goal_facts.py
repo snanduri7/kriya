@@ -350,6 +350,59 @@ def caller_facts(view: Any, goal: str) -> List[str]:
     return lines
 
 
+def external_callee_member_hints(view: Any, goal: str) -> Dict[str, List[str]]:
+    """LOCALIZATION-EXTERNAL-CALLEE-FLOOR-001 (MR-2 run 7). MEASURED: the commons-text goal said "replace each of the 11 calls of the form
+    Validate.isTrue(x != null, ...)"; the model-consulted localization (at most 3 targets by its own contract) chose two of the four
+    StringSubstitutor setters, the Developer's package held only those two members, and the two String setters stayed unmigrated -
+    ``caller_facts`` answers nothing for Validate: it is a dependency's type, not an indexed callable of this repository.
+
+    For every ``Type.member`` the goal names whose type this repository does not declare, the written call sites the term index and the
+    syntax tree find (``CodeIntelligenceService.external_callers_of``), keeping only structural candidates (the receiver names that type
+    and the file imports it by name), mapped to the member holding each call: path -> member ids (``Type.member`` relative to the file's
+    package, the member-hint form). Evidence for context only: the known-target package keeps only the unit's own target files and
+    validates every id against the current member boundaries; nothing here authorizes a file or claims complete coverage. A callee the
+    repository declares is ``caller_facts``'s; a bounded or unreadable answer contributes nothing."""
+    from kriya.code_intel import locate as loc
+    from kriya.code_intel.service import ci
+
+    hints: Dict[str, List[str]] = {}
+    for name in dict.fromkeys(loc.extract_signals(goal).qualified):
+        owner, _, member = name.rpartition(".")
+        simple = owner.rpartition(".")[2]
+        if not owner or not simple[:1].isupper() or not member[:1].islower() or view.find_symbol(name):
+            continue
+        result = view.external_callers_of(owner, member)
+        if result.state not in (ci.CALLERS_COMPLETE, ci.CALLERS_UNREADABLE_FILES):
+            continue
+        for site in result.sites:
+            if site.classification != ci.CALL_STRUCTURAL_CANDIDATE or not site.enclosing_key or site.enclosing_kind not in ("method", "constructor"):
+                continue
+            structure = view.current_structure(site.path)
+            namespace = getattr(structure, "namespace", "") or ""
+            prefix = f"{namespace}." if namespace else ""
+            member_id = site.enclosing_key[len(prefix):] if prefix and site.enclosing_key.startswith(prefix) else site.enclosing_key
+            ids = hints.setdefault(site.path, [])
+            if member_id not in ids:
+                ids.append(member_id)
+    return hints
+
+
+def external_callee_hints_for(workspace_path: str, dependency_graph_path: Optional[str], goal: str) -> Dict[str, List[str]]:
+    """``external_callee_member_hints`` over the workspace's structural index (its current view); {} when the index cannot be read."""
+    from kriya.workflow.graph_retrieval import open_code_intelligence
+
+    service = None
+    try:
+        service = open_code_intelligence(workspace_path, dependency_graph_path)
+        return external_callee_member_hints(service.current_view(), goal) if service else {}
+    except Exception as error:  # context evidence only: an unreadable index adds nothing and never stops the run
+        logger.warning("External-callee call sites unavailable: %s", error)
+        return {}
+    finally:
+        if service is not None:
+            service.close()
+
+
 def render_caller_facts(lines: List[str]) -> str:
     """The callers block, or "" without a line. Bounded by MAX_CALLER_BLOCK_CHARS: lines that do not fit are counted in a closing line that calls the list PARTIAL."""
     if not lines:

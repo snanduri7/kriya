@@ -59,7 +59,7 @@ async def analyze_work_unit(ctx: StageContext, deps: StageDeps) -> None:
     _reserve_graph_context_budget, allocation_window = deps._reserve_graph_context_budget, deps.allocation_window
     agent_request_capacity, decide_localization = deps.agent_request_capacity, deps.decide_localization
     CALLABLE_KINDS, InferenceDeadlineError = deps.CALLABLE_KINDS, deps.InferenceDeadlineError
-    developer_goal_facts = deps.developer_goal_facts
+    developer_goal_facts, external_callee_hints_for = deps.developer_goal_facts, deps.external_callee_hints_for
 
     # Initialize trace lists
     active_skills = []
@@ -589,6 +589,22 @@ async def analyze_work_unit(ctx: StageContext, deps: StageDeps) -> None:
             ))
             retrieved_chunks.extend(retrieval.retrieved_chunks)
             retrieval_member_hints = retrieval.retrieval_member_hints
+            # LOCALIZATION-EXTERNAL-CALLEE-FLOOR-001 (MR-2 run 7): the members holding the written calls of a dependency's
+            # Type.member the goal names, beside the model-consulted localization (whose choice is capped); kept per unit to its own
+            # target files and validated against current member boundaries downstream (_resolve_known_target_member_hints).
+            floor = external_callee_hints_for(workspace_path, db_path, goal)
+            added = {path: [m for m in ids if m not in retrieval_member_hints.get(path, [])] for path, ids in floor.items()}
+            added = {path: ids for path, ids in added.items() if ids}
+            for path, ids in added.items():
+                retrieval_member_hints.setdefault(path, []).extend(ids)
+            if floor:
+                state.record_event(RunEvent(
+                    kind="localization.external_callee_floor", attempt=0, source="graph_retrieval",
+                    authority=EventAuthority.ADVISORY,
+                    message=f"external-callee call sites: {sum(len(v) for v in floor.values())} member(s) in {len(floor)} file(s), "
+                            f"{sum(len(v) for v in added.values())} added to the localization's member hints",
+                    details={"members": floor, "added": added},
+                ))
             retrieval_symbol_loci = retrieval.retrieval_symbol_loci
             verified_grounding = retrieval.verified_grounding
             hypothesis_candidates = retrieval.hypothesis_candidates

@@ -73,7 +73,7 @@ def run_enforce(tmp_path, *, plan: EngineeringPlan, units: Dict[str, Tuple[str, 
                 protocol_faithful: bool = False, on_run: Optional[Callable[[Any, Any], Optional[Dict[str, Any]]]] = None,
                 parse_result: Any = None, bind_engine: Optional[Callable[[Any, Any], None]] = None,
                 planner_text: Optional[str] = None) -> Run:
-    """``units``: a source may be a callable (called once per Developer request of that unit). ``on_tests(validator)``: the tests gate's answer for that
+    """``units``: a source may be a callable (called once per Developer request of that unit; given the request text when it takes a parameter). ``on_tests(validator)``: the tests gate's answer for that
     validator's tree (default: PASSING). ``existing_workspace``: run again in the workspace an earlier call created (a later run of the same work: nothing is
     created or committed), with ``execute_kwargs`` passed to the controller (``resume=True``). ``configure(cfg)``: adjust the run's configuration.
     ``on_run(validator, commands)``: the runtime executor's result for that validator's tree (a failing or hung application); None = the default success."""
@@ -127,7 +127,12 @@ def run_enforce(tmp_path, *, plan: EngineeringPlan, units: Dict[str, Tuple[str, 
         elif "Developer Agent" in first:
             run.developer_calls.append(active.get("id"))
             run.developer_requests.append((active.get("id"), path, first))
-            text_or_pair = source() if callable(source) else source
+            if callable(source):                    # a one-parameter source reads the request it answers (system + user prompt)
+                import inspect
+
+                text_or_pair = source((system_prompt or "") + "\n" + (user_prompt or "")) if inspect.signature(source).parameters else source()
+            else:
+                text_or_pair = source
             deliberate = isinstance(text_or_pair, Unoffered)
             if deliberate:
                 text_or_pair = text_or_pair.answer

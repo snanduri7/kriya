@@ -176,6 +176,7 @@ class StageDeps:
     _write_skill_extraction: Any = _injected("_write_skill_extraction")
     decide_localization: Any = _injected("decide_localization")
     developer_goal_facts: Any = _injected("developer_goal_facts")
+    external_callee_hints_for: Any = _injected("external_callee_hints_for")   # LOCALIZATION-EXTERNAL-CALLEE-FLOOR-001
     find_ownership_findings: Any = _injected("find_ownership_findings")
     findings_prompt_block: Any = _injected("findings_prompt_block")
     grounded_owner_candidates: Any = _injected("grounded_owner_candidates")
