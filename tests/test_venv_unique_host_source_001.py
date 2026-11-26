@@ -330,7 +330,7 @@ def test_a_stored_source_that_is_not_the_scopes_own_unit_is_the_typed_authority_
 def test_the_reason_codes_stay_closed_and_the_two_failures_are_distinct():
     assert PROJECT_VENV_SOURCE_NOT_SCOPE_OWNED in DEPENDENCY_CACHE_REASON_CODES
     assert PYTHON_ENVIRONMENT_UNAVAILABLE not in DEPENDENCY_CACHE_REASON_CODES  # the environment's code is not an authority code
-    assert len(DEPENDENCY_CACHE_REASON_CODES) == 4
+    assert len(DEPENDENCY_CACHE_REASON_CODES) == 5   # + DEPENDENCY_SEED_INTEGRITY_FAILED (SO-1R)
 
 
 # --- what does not change ------------------------------------------------------------------------------------------------------------------------

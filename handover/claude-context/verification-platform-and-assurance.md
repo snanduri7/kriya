@@ -119,3 +119,26 @@ JVM-TEST-REPORT-TIMEOUT-KEY-001: `ReportBinding.observe` takes the COMMAND resul
 - **Typed (`kriya/tools/containment.py`).** `ProxyStartError(BackendUnavailableError)` with `reason_code` in `PROXY_START_REASON_CODES`; `recovery_coordinator.classify_attempt_exception` turns it into `containment_setup_failed` with that reason code in the failure's diagnostics. Squid configuration, the allowlist, the capabilities, the network and the readiness probe are unchanged.
 - **Not proven.** Why that one file-share release took 18.5 s (host swap 31.5 of 32 GB used; or Kriya deleting the same gate view at that moment: INFERRED). The fixed path has not run against a real Docker daemon: the controls script the daemon (`tests/_r8a_fake_docker.py`, virtual clock, the held start served later against whatever network exists).
 - Tests: `tests/test_containment_proxy_start_001.py` (15); pre-fix characterization in `~/kriya-evidence/product-72h-confidence/run8-gaps-2026-11-12/r8a/`.
+
+## SO-1R: the sealed base dependency seed (MAVEN-DEPENDENCY-SEED-002, owner ruling A, 2026-11-26; supersedes MAVEN-DEPENDENCY-SEED-001)
+
+R3 above holds for every PRIVATE head (fresh per outermost scope, writable by that scope only, removed with it). What changes is what a Maven head
+STARTS WITH: `_dependency_cache_dir("maven")` fills it with a byte-verified COPY of the committed base's sealed seed (`dependency_cache.populate_from_seed`,
+0.62 s for the 143 MB commons-text seed, MEASURED). No seed is ever mounted; there is no chained tail (`maven.repo.local.tail`) and no
+`dependency_seed_allowed=False` special case any more - every gate, the authority run (MR-2 run 8: its verify phase reads `/kriya/cache/m2`) and
+the candidate promotion get the same private populated head; what the seed lacks is acquired into the head exactly as before.
+- **Derivation** (`PolymorphicValidator._maven_seed/_build_seed`): keyed by the committed TREE (`snapshot.committed_head`), the toolchain/image
+  identity, the goal sets (`clean package -DskipTests`; `test` with Surefire's zero-test selector), the registry authority id and the protected
+  binding identity - never a path or pid. Built over `snapshot.export_committed_tree` (git archive of HEAD; content filters refused), never the
+  work tree; the origin is the canonical workspace of the validator's original workspace or `seed_origin_workspace` (the promotion's export).
+- **Completeness**: an offline probe of every goal set judged by the missing-dependency classification (an expected non-zero test exit is not a
+  missing artifact); one more acquisition and probe; else SEED_INCOMPLETE (no seed, gates acquire for themselves). Fixes the `0394665` acceptance
+  of a degraded seed "whatever its exit".
+- **Seal** (`dependency_cache.seal_seed`): SNAPSHOT versions, `*.lastUpdated`, `resolver-status.properties` and the protected upstream GAVs are
+  stripped; a link or special file refuses; every file bound by size+SHA-256 in `manifest.json` (with the acquisition provenance), its digest the
+  `SEALED` marker; read-only; published by atomic rename (a concurrent builder loses cleanly); idle seeds beyond six evicted after a day.
+- **Consumption** re-verifies every copied byte and the exact file set; any difference is the typed `DEPENDENCY_SEED_INTEGRITY_FAILED` refusal
+  (never a fallback). Every attempt leaves a durable record under `<state>/dependency-seeds-attempts/`.
+Tests: `tests/test_dependency_seed_sealed.py`; Docker tier `tests/test_r3_dependency_cache_poisoning.py` (a hostile candidate test poisons only
+its own head copy; an authority run with NO acquisition phase verifies offline from the seeded head - killed by a no-op-populate mutant);
+`tests/test_maven_cache_location.py::test_a_dependency_seed_is_derived_only_from_the_committed_tree_never_the_work_tree`.

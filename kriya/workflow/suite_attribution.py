@@ -16,12 +16,20 @@ verification call (REG-R1), executed only when a disputed test's stability must 
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
+import time
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, List, Mapping, MutableMapping, Optional, Tuple
 
 from kriya.workflow.checkpoint import compute_workspace_content_hash
+from kriya.workflow.final_regression import (
+    _EVIDENCE_MAX_CHARS,
+    FINAL_REGRESSION_BLOCKING,
+    FINAL_REGRESSION_ENVIRONMENT,
+    FinalRegression,
+)
 from kriya.workflow.pytest_stability import (
     StabilityMeasurement,
     classify_with_baseline_stability,
@@ -165,3 +173,108 @@ def attribute_suite_result(
     if attribution.pre_existing_only:
         logger.info(_PRE_EXISTING_LOG, scope.replace("_", " ").capitalize())
     return attribution
+
+
+# SO-A (owner ruling E, 2026-11-26; kriya/workflow/final_regression.py holds the decisions): the final candidate's full suite, judged by THIS module's
+# attribution against a PRE baseline of the untouched workspace. Bound by the controller and handed to the enforce loop (EnforceDeps.final_regression_runner).
+class FinalRegressionRunner:
+    """Runs the final candidate's full suite against a PRE baseline of the untouched workspace, captured ONCE per run (the workspace does not
+    change until the commit) and reused by every re-run after a repair."""
+
+    def __init__(self, *, workspace_path: str, candidate_path: str, config: Any, goal: str, run_id: str) -> None:
+        self.workspace_path, self.candidate_path, self.config, self.goal, self.run_id = workspace_path, candidate_path, config, goal, run_id
+        self._baseline: Any = None
+        self._baseline_run: Any = None
+        self.stability_cache: Dict[str, Dict[str, Any]] = {}
+
+    def _capture_baseline(self) -> Any:
+        from kriya.workflow.baseline_policy import baseline_environment_identity, baseline_validator
+        from kriya.workflow.checkpoint import compute_workspace_content_hash
+        from kriya.workflow.validation_baseline import capture_brownfield_baselines
+
+        autonomy = self.config.autonomy
+
+        def baseline_run(target_test: Any) -> Dict[str, Any]:
+            validator = baseline_validator(self.workspace_path, autonomy, goal=self.goal)
+            return validator.run_tests(regression_comparison=True) if target_test is None else validator.run_tests(target_test=target_test)
+
+        try:
+            environment = baseline_environment_identity(self.workspace_path, autonomy, goal=self.goal)
+        except Exception:  # noqa: BLE001 - an unavailable identity means nothing is compared on it (the unit path does the same)
+            environment = None
+        capture = capture_brownfield_baselines(
+            run_id=self.run_id, target_test=None, full_regression_policy="required", environment_identity=environment,
+            run_validator=baseline_run, compute_revision=lambda: compute_workspace_content_hash(self.workspace_path),
+        )
+        self._baseline_run = baseline_run
+        return capture.full_regression
+
+    def _candidate_suite(self) -> Dict[str, Any]:
+        from kriya.tools.validate import PolymorphicValidator
+
+        validator = PolymorphicValidator(self.candidate_path, original_workspace_path=self.workspace_path, autonomy_cfg=self.config.autonomy,
+                                         toolchain_declaration_mutable=False)
+        return validator.run_tests(regression_comparison=True)
+
+    async def run(self) -> FinalRegression:
+
+        started = time.monotonic()
+        if getattr(self.config, "autonomy", None) is None:
+            # The units deferred their suites to THIS check: it never silently disappears (fail closed).
+            return FinalRegression(gap=f"{FINAL_REGRESSION_ENVIRONMENT}: no configuration to run the final candidate's suite with",
+                                   reason_code=FINAL_REGRESSION_ENVIRONMENT)
+        if self._baseline is None:
+            # The PRE baseline and the first POST suite are independent executions (two private heads): run together.
+            self._baseline, result = await asyncio.gather(asyncio.to_thread(self._capture_baseline), asyncio.to_thread(self._candidate_suite))
+        else:
+            result = await asyncio.to_thread(self._candidate_suite)
+        output = str(result.get("output") or "")
+        details: Dict[str, Any] = {"suite_success": bool(result.get("success")), "seconds": round(time.monotonic() - started, 1),
+                                   "baseline_status": getattr(self._baseline, "status", None)}
+        if result.get("environment_reason_code") or result.get("target_started") is False:
+            return FinalRegression(gap=f"{FINAL_REGRESSION_ENVIRONMENT}: the final candidate's suite produced no verdict "
+                                       f"({result.get('environment_reason_code') or 'not started'})",
+                                   reason_code=FINAL_REGRESSION_ENVIRONMENT, evidence=output[-_EVIDENCE_MAX_CHARS:], details=details)
+        baseline = captured_baseline(self._baseline)
+        if baseline is None:
+            # No trustworthy PRE evidence excuses nothing: the raw rule (a failing suite blocks), never a guess.
+            details["attribution"] = "raw (no captured baseline)"
+            if result.get("success"):
+                return FinalRegression(details=details)
+            return FinalRegression(gap=f"{FINAL_REGRESSION_BLOCKING}: the final candidate's full suite fails and no PRE baseline of the untouched "
+                                       "workspace was captured to attribute it", reason_code=FINAL_REGRESSION_BLOCKING,
+                                   evidence=output[-_EVIDENCE_MAX_CHARS:], details=details)
+        attribution = attribute_suite_result(
+            scope=SCOPE_FULL_REGRESSION, baseline=baseline, result=result, post_environment=None, stability_cache=self.stability_cache,
+            replay=self._baseline_run, workspace_path=self.workspace_path)
+        details.update(attribution.event_details())
+        if not attribution.blocking:
+            return FinalRegression(details=details)
+        # The unit path's own resolution of ambiguous (NOT_COMPARABLE) entries: each is replayed on an isolated pristine copy of the untouched
+        # workspace before anything is read as candidate-attributable (development_loop.run_terminal_regression, VAL-001 G1-DEVINV2).
+        from kriya.workflow.regression_attribution import confirm_ambiguous_regressions
+
+        level2, replay_evidence = confirm_ambiguous_regressions(
+            attribution.delta.level2, pristine_workspace_path=self.workspace_path, candidate_workspace_path=self.candidate_path,
+            autonomy_cfg=self.config.autonomy)
+        if replay_evidence:
+            details["ambiguous_regression_replay"] = replay_evidence
+        confirmed = tuple(sorted(test for test, cls in level2.items()
+                                 if cls in (DeltaClassification.NEW_FAILURE, DeltaClassification.CHANGED_FAILURE)))
+        compile_files: Tuple[str, ...] = ()
+        if confirmed:
+            evidence = render_blocking_regression_evidence(baseline=baseline, confirmed_test_ids=list(confirmed), raw_output=output)
+        else:
+            # The unit path's P2 rule: no per-test evidence (a test-compilation failure runs no test) under a green, comparable PRE is attributed
+            # by the compiler's own diagnostics - those files are the evidence the owner attribution reads.
+            from kriya.workflow.compile_regression import attribute_compile_regression
+
+            compile_regression = attribute_compile_regression(attribution.delta, output, self.candidate_path)
+            compile_files = tuple(compile_regression.files) if compile_regression is not None else ()
+            evidence = ("COMPILATION FAILURE in: " + ", ".join(compile_files) + "\n" if compile_files else "") + output[-_EVIDENCE_MAX_CHARS:]
+        return FinalRegression(
+            gap=f"{FINAL_REGRESSION_BLOCKING}: the final candidate's full suite regressed against the untouched workspace"
+                + (f" ({len(confirmed)} test(s): {', '.join(confirmed[:5])})" if confirmed
+                   else f" (test compilation: {', '.join(compile_files)})" if compile_files else " (no per-test attribution)"),
+            reason_code=FINAL_REGRESSION_BLOCKING, confirmed_tests=confirmed or tuple(f"compilation:{path}" for path in compile_files),
+            evidence=evidence, actionable=bool(confirmed or compile_files), details=details)

@@ -301,25 +301,27 @@ def test_an_authority_bundle_run_leaves_its_dependency_scope_when_a_phase_raises
     assert raised.traceback and validator.events[-1] == "exit" and validator.open is False  # asserted while the traceback (and its frames) is still held
 
 
-def test_a_dependency_seed_is_derived_only_from_a_clean_committed_work_tree(tmp_path):
-    """MAVEN-DEPENDENCY-SEED-001: the seed may come only from the operator's committed tree. ``clean_head_commit`` answers the HEAD commit for an
-    unmodified work tree (Kriya's own ``.kriya/`` state ignored), and None for a modified tracked file, an untracked file or a non-repository -
-    the cases where candidate content could be what a seed acquisition would run."""
-    from kriya.repository.snapshot import clean_head_commit
+def test_a_dependency_seed_is_derived_only_from_the_committed_tree_never_the_work_tree(tmp_path):
+    """SO-1R (MAVEN-DEPENDENCY-SEED-002): the seed is keyed by HEAD's TREE and acquired over an EXPORT of the committed tree. Whatever the work tree
+    holds - a candidate's uncommitted edit of a tracked file, an untracked file, Kriya's state - the export is exactly the commit, so candidate content
+    can never be what a seed acquisition runs. A non-repository has no committed base: no seed."""
+    from kriya.repository.snapshot import committed_head, export_committed_tree
 
     repo = tmp_path / "repo"
     repo.mkdir()
     (repo / "pom.xml").write_text("<project/>\n")
     for args in (["init", "-q"], ["add", "-A"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "base"]):
         subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
-    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+    head = subprocess.run(["git", "rev-parse", "HEAD", "HEAD^{tree}"], cwd=repo, check=True, capture_output=True, text=True).stdout.split()
     (repo / ".kriya").mkdir()
     (repo / ".kriya" / "state.json").write_text("{}")
-    assert clean_head_commit(str(repo)) == head
-    (repo / "pom.xml").write_text("<project><build/></project>\n")
-    assert clean_head_commit(str(repo)) is None, "a modified tracked file"
-    subprocess.run(["git", "checkout", "--", "pom.xml"], cwd=repo, check=True, capture_output=True)
+    (repo / "pom.xml").write_text("<project><build><extensions>CANDIDATE</extensions></build></project>\n")
     (repo / "Extra.java").write_text("class Extra {}\n")
-    assert clean_head_commit(str(repo)) is None, "an untracked file"
-    assert clean_head_commit(str(tmp_path)) is None, "not a work tree"
+    assert committed_head(str(repo)) == (head[0], head[1]), "the work tree's state never changes the committed identity"
+    export = tmp_path / "export"
+    export.mkdir()
+    export_committed_tree(str(repo), head[0], str(export))
+    assert sorted(os.listdir(export)) == ["pom.xml"], "only the committed tree is exported"
+    assert (export / "pom.xml").read_text() == "<project/>\n", "the committed bytes, never the candidate's edit"
+    assert committed_head(str(tmp_path)) is None, "not a work tree: no committed base"
 

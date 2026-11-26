@@ -310,6 +310,7 @@ from kriya.workflow.subtask_telemetry import (
     record_subtask_attempt,
     record_undeclared_file_touch,
 )
+from kriya.workflow.suite_attribution import FinalRegressionRunner
 from kriya.workflow.terminal_gate_service import (
     TERMINAL_GATES_NOT_RUN,
     TerminalGateRequest,
@@ -355,10 +356,11 @@ _MAX_PLAN_SCOPE_REVISION_ATTEMPTS = 3
 
 def _enforce_contract_transition(
     terminal_writes: List[Any], *, workspace_path: str, goal: str, plan: Any, transaction_id: str,
-    subtask_call_results: List[Dict[str, Any]],
+    subtask_call_results: List[Dict[str, Any]], final_suite_passed: bool = False,
 ) -> Callable[..., Any]:
     """The body is kriya/workflow/enforce_loop.py (E14), reached through the call-time accessor _enforce_loop()."""
-    return _enforce_loop()._enforce_contract_transition(terminal_writes, workspace_path=workspace_path, goal=goal, plan=plan, transaction_id=transaction_id, subtask_call_results=subtask_call_results)
+    return _enforce_loop()._enforce_contract_transition(terminal_writes, workspace_path=workspace_path, goal=goal, plan=plan, transaction_id=transaction_id,
+                                                        subtask_call_results=subtask_call_results, final_suite_passed=final_suite_passed)
 
 
 class WorkflowControllerConfigurationError(ValueError):
@@ -620,6 +622,7 @@ def _enforce_deps(controller: WorkflowController) -> Any:
         validate_plan=validate_plan, STRUCTURED_PLAN_REPAIR_MAX_ATTEMPTS=STRUCTURED_PLAN_REPAIR_MAX_ATTEMPTS,
         reconcile_invariant_scope=reconcile_invariant_scope, goal_authorized_callers=_goal_authorized_callers,
         request_capacity=request_capacity, actionable_authority_failures=actionable_authority_failures,
+        final_regression_runner=FinalRegressionRunner,
         build_structured_plan_repair_prompt=build_structured_plan_repair_prompt,
         classify_planner_outcome=classify_planner_outcome,
         classify_structured_plan_parse_issue=classify_structured_plan_parse_issue,

@@ -89,6 +89,7 @@ from kriya.workflow.context_budget import (
     developer_reference,
     fenced_reference_section,
     investigation_evidence_char_budget,
+    referenced_related_files,
     request_capacity,
     retry_evidence_char_budget,
 )
@@ -3408,9 +3409,24 @@ async def run_attempt(state: GenerationState, ctx: AttemptContext) -> None:
         # _graph_context_exclusion_set's own docstring.
         _graph_exclude = _graph_context_exclusion_set(state, ctx, known_target_files)
         _new_java = _new_java_files(ctx, known_target_files, attempt_operation)
+        # SO-P (owner GO 2026-11-26): attempt 1 of an enforce plan unit gets its targets' exact current source from the known-target package below
+        # (T0), the goal-named callers and the contract sections; its dependency neighborhood is then the related files the targets' current source
+        # actually REFERENCES (their real dependencies), not every graph neighbor. MEASURED (MR-2 run 9, commons-text s1): the neighborhood was 28
+        # files, 33.6k of a 62k-character Developer request, already at signatures tier; the four StringSubstitutor references are 2.8k.
+        _related = _filtered_candidates(ctx.related_files, _graph_exclude)
+        if state.attempt_number == 1 and known_target_files and ctx.structured_plan is not None and ctx.current_subtask_id:
+            _kept = referenced_related_files(_related, ctx.worktree_path, known_target_files)
+            if _kept is not None and len(_kept) < len(_related):
+                state.record_event(RunEvent(
+                    kind="context.neighborhood_referenced_only", attempt=state.attempt_number, source="attempt.run_attempt",
+                    authority=EventAuthority.AUXILIARY,
+                    message=f"the dependency neighborhood keeps the {len(_kept)} related file(s) the targets reference ({len(_related) - len(_kept)} dropped)",
+                    details={"kept": list(_kept), "dropped": [path for path in _related if path not in _kept]},
+                ))
+                _related = _kept
         current_graph_context = build_code_context(
             _filtered_candidates(ctx.matched_files, _graph_exclude),
-            _filtered_candidates(ctx.related_files, _graph_exclude),
+            _related,
             ctx.worktree_path, current_limit,
             cache=ctx.source_cache, new_java_files=_new_java,
         )

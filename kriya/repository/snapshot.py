@@ -244,22 +244,35 @@ def untracked_repository_paths(root: str) -> frozenset:
                      if path != ".kriya" and not path.startswith(".kriya/"))
 
 
-def clean_head_commit(root: str) -> Optional[str]:
-    """MAVEN-DEPENDENCY-SEED-001: the commit ``root``'s work tree holds EXACTLY - its HEAD when no tracked file differs from it and no untracked,
-    non-ignored file exists (Kriya's ``.kriya/`` state excluded); None otherwise, or when ``root`` is not a Git work tree or Git cannot answer.
-    What a dependency seed may be derived from: the operator's committed tree, never a tree holding candidate edits."""
+def committed_head(root: str) -> Optional[Tuple[str, str]]:
+    """SO-1R (MAVEN-DEPENDENCY-SEED-002): ``(commit, tree)`` of ``root``'s HEAD - the operator's committed base, whatever the work tree holds
+    (Kriya never commits to a target repository, so HEAD is never candidate content). None when ``root`` is not a Git work tree with a HEAD
+    or Git cannot answer. What a dependency seed is derived from and keyed by: the committed tree object, never the work tree."""
     env = git_environment(child_environment())
-    head = subprocess.run(git_argv(["git", "rev-parse", "--verify", "HEAD"]), cwd=root, capture_output=True, text=True, env=env)
-    if head.returncode != 0:
+    done = subprocess.run(git_argv(["git", "rev-parse", "HEAD", "HEAD^{tree}"]), cwd=root, capture_output=True, text=True, env=env)
+    lines = done.stdout.split() if done.returncode == 0 else []
+    if len(lines) != 2 or not all(len(value) in (40, 64) for value in lines):
         return None
-    status = subprocess.run(git_argv(["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"]), cwd=root, capture_output=True, env=env)
-    if status.returncode != 0:
-        return None
-    for entry in (os.fsdecode(item) for item in status.stdout.split(b"\0") if item):
-        path = entry[3:] if len(entry) > 3 else entry
-        if path != ".kriya" and not path.startswith(".kriya/"):
-            return None
-    return head.stdout.strip() or None
+    return lines[0], lines[1]
+
+
+def export_committed_tree(root: str, commit: str, destination: str) -> None:
+    """SO-1R: ``commit``'s tracked tree, written by ``git archive`` | ``tar`` into the Kriya-owned ``destination`` - never a checkout, never the
+    work tree. ``git archive`` can run repository-defined filters: refused (S19 P1d) exactly as the acceptance oracle's base export refuses them.
+    Raises RuntimeError when the export does not complete."""
+    from kriya.repository.git import refuse_repository_content_filters
+
+    refuse_repository_content_filters(root, revisions=(commit,))
+    archive = subprocess.Popen(git_argv(["git", "archive", "--format=tar", commit]), cwd=root, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                               env=git_environment(child_environment()))
+    try:
+        extract = subprocess.run(["tar", "-x", "-f", "-", "-C", destination], stdin=archive.stdout, capture_output=True, check=False)
+    finally:
+        if archive.stdout is not None:
+            archive.stdout.close()
+        archive_code = archive.wait()
+    if archive_code != 0 or extract.returncode != 0:
+        raise RuntimeError(f"committed-tree export failed (git archive {archive_code}, tar {extract.returncode})")
 
 
 def ignored_repository_paths(root: str, relpaths: Sequence[str]) -> frozenset:

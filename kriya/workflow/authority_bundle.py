@@ -576,9 +576,10 @@ def run_authority_bundle(
         try:
             validator = validator_factory(export)
             declare_execution_copy(validator, export)   # D2 S3 (creator provenance): THIS function made the git-less copy, so it, not the factory, declares it
-            # MR-2 run 8 (MAVEN-DEPENDENCY-SEED-001): the independent oracle never chains the run's dependency seed - its verify phase runs the
-            # operator's Maven against the repository its prepare phase filled; with the seed that repository stayed empty (ORACLE INDETERMINATE).
-            validator.dependency_seed_allowed = False
+            # SO-1R (owner ruling A, 2026-11-26): the run's private Maven head (``_cache_for`` below) starts from a byte-verified copy of the sealed
+            # seed of the committed base of the factory's original workspace (every production factory binds it: requirement_closers / workflow
+            # ``validator_for``). The head is this run's alone: its prepare and verify phases share it (MR-2 run 8: the verify phase reads
+            # /kriya/cache/m2) and it dies with the run. The verdict is still produced fresh, offline, on the exact candidate bytes.
         except ContainmentSetupError as error:
             run.reason_code, run.reason = AUTHORITY_EXECUTION_UNAVAILABLE, f"containment refused: {error}"
             return run

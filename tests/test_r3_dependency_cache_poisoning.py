@@ -171,12 +171,12 @@ def _tree_digest(root):
     return digest.hexdigest()
 
 
-def test_a_seeded_maven_gate_cannot_write_its_read_only_seed_and_a_later_gate_stays_honest(tmp_path):
-    """MAVEN-DEPENDENCY-SEED-001: the same three gates with the original workspace a CLEAN committed work tree, so the gates chain the run's
-    dependency seed (acquired once over a view of that base, then mounted read-only as Maven's tail) and their private heads start empty. The
-    hostile test now finds junit in the SEED: its write is refused by the read-only mount, the seed is byte-identical afterwards, and the honest
-    failing candidate still fails in the next gate. Only the seed's one acquisition ran - the gates themselves acquired nothing."""
-    from kriya.tools.dependency_cache import SEED_COMPLETE, SEEDS_DIRECTORY
+def test_a_seeded_maven_gate_poisons_only_its_own_head_and_a_later_gate_stays_honest(tmp_path):
+    """SO-1R (MAVEN-DEPENDENCY-SEED-002): the same three gates with the original workspace a committed work tree, so every gate's private head
+    starts from a byte-verified copy of the committed base's SEALED seed. The hostile test finds junit in its own head (writable, R3) and rewrites
+    it - the attack runs; the seed is byte-identical afterwards, no marker exists anywhere under the state root, and the honest failing candidate
+    still fails in the next gate, whose head is a fresh verified copy."""
+    from kriya.tools.dependency_cache import SEED_REPOSITORY, SEED_SEALED, SEEDS_DIRECTORY
 
     origin = tmp_path / "origin"
     origin.mkdir()
@@ -194,20 +194,18 @@ def test_a_seeded_maven_gate_cannot_write_its_read_only_seed_and_a_later_gate_st
     control = validator(victim).run_tests()
     assert control["success"] is False, ("the honest failing candidate must fail against genuine dependency bytes", control["output"][-800:])
     seeds = os.path.join(os.path.realpath(state_root), SEEDS_DIRECTORY)
-    [seed] = [os.path.join(seeds, name) for name in os.listdir(seeds)]
-    assert os.path.isfile(os.path.join(seed, SEED_COMPLETE)), os.listdir(seed)
-    before = _tree_digest(os.path.join(seed, "m2"))
-    assert any(f == "junit-4.13.2.jar" for _, _, fs in os.walk(os.path.join(seed, "m2")) for f in fs), "the seed holds the base's dependencies"
+    [seed] = [os.path.join(seeds, name) for name in os.listdir(seeds) if os.path.isfile(os.path.join(seeds, name, SEED_SEALED))]
+    before = _tree_digest(os.path.join(seed, SEED_REPOSITORY))
+    assert any(f == "junit-4.13.2.jar" for _, _, fs in os.walk(os.path.join(seed, SEED_REPOSITORY)) for f in fs), "the seed holds the base's dependencies"
 
     attacker = _project(tmp_path / "attacker", "AttackTest", _ATTACK_TEST)
     attack = validator(attacker).run_tests()
-    assert attack["success"] is False, ("the hostile write into the read-only seed must be refused", attack["output"][-800:])
-    assert "Read-only file system" in attack["output"], attack["output"][-1200:]
+    assert attack["success"] is True, ("the hostile test must have run against its own head copy (it passes by construction)", attack["output"][-800:])
 
     # a fresh copy, as production makes one per execution (containment leaves its .git mount target in a copy it ran in)
     consumer = validator(_project(tmp_path / "victim-again", "VictimTest", _VICTIM_TEST)).run_tests()
     assert consumer["success"] is False, ("a later gate consumed rewritten dependency bytes", consumer["output"][-800:])
-    assert _tree_digest(os.path.join(seed, "m2")) == before, "the seed changed"
+    assert _tree_digest(os.path.join(seed, SEED_REPOSITORY)) == before, "the seed changed"
     _assert_nothing_outlives_the_gates(state_root)
 
 
@@ -273,27 +271,26 @@ def test_a_later_authority_bundle_run_never_consumes_dependency_bytes_an_earlier
 
 
 def test_an_authority_run_after_a_seeded_gate_still_fills_the_repository_its_verify_phase_reads(tmp_path):
-    """MR-2 run 8 (MEASURED, commons-lang 20261126T162057-4692ddbd): the gates had built the run's dependency seed; the final gate's authority
-    prepare (``_run_maven_cmd``) then resolved everything from the read-only seed tail, its private head stayed empty, and the operator's verify
-    script - which reads the managed repository the prepare filled, ``/kriya/cache/m2`` - answered ORACLE INDETERMINATE. An authority run is the
-    independent oracle: it never chains the seed, so its prepare fills the head exactly as before SO and its verify finds it."""
-    from kriya.tools.dependency_cache import SEED_COMPLETE, SEEDS_DIRECTORY
+    """MR-2 run 8 (MEASURED, commons-lang 20261126T162057-4692ddbd): with a CHAINED read-only seed the authority's private head stayed empty and the
+    operator's verify script - which reads the managed repository, ``/kriya/cache/m2`` - answered ORACLE INDETERMINATE. SO-1R: the authority run's
+    private head starts from a verified copy of the committed base's sealed seed (the gate below sealed it), so its verify phase finds the managed
+    repository populated and judges the candidate offline."""
+    from kriya.tools.dependency_cache import SEED_SEALED, SEEDS_DIRECTORY
     from kriya.workflow.authority_bundle import AUTHORITY_PASSED, AuthorityBundle, run_authority_bundle
 
-    origin = tmp_path / "origin"
-    origin.mkdir()
-    (origin / "pom.xml").write_text(_POM)
+    ok_test = "import org.junit.Test; import static org.junit.Assert.*;\npublic class OkTest { @Test public void ok() { assertTrue(true); } }\n"
+    # The committed base has a test, as a real base does: its seed then holds the Surefire provider the candidate's tests need offline.
+    origin = _project(tmp_path / "origin", "OkTest", ok_test)
     for args in (["init", "-q"], ["add", "-A"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "base"]):
         subprocess.run(["git", *args], cwd=origin, check=True, capture_output=True)
     state_root = os.environ["KRIYA_STATE_DIR"]
-    ok_test = "import org.junit.Test; import static org.junit.Assert.*;\npublic class OkTest { @Test public void ok() { assertTrue(true); } }\n"
 
     gate = _project(tmp_path / "gate", "OkTest", ok_test)
     seeded = PolymorphicValidator(str(gate), original_workspace_path=str(origin), autonomy_cfg=_cfg())
     seeded.declare_execution_copy(str(gate))
     assert seeded.run_tests()["success"] is True
     seeds = os.path.join(os.path.realpath(state_root), SEEDS_DIRECTORY)
-    assert any(os.path.isfile(os.path.join(seeds, name, SEED_COMPLETE)) for name in os.listdir(seeds)), "the gate built the run's seed"
+    assert any(os.path.isfile(os.path.join(seeds, name, SEED_SEALED)) for name in os.listdir(seeds)), "the gate sealed the base's seed"
 
     candidate = _project(tmp_path / "candidate", "OkTest", ok_test)
     subprocess.run(["git", "init", "-q"], cwd=candidate, check=True, capture_output=True)
@@ -301,7 +298,9 @@ def test_an_authority_run_after_a_seeded_gate_still_fills_the_repository_its_ver
                           "mvn -B -o -Dmaven.repo.local=/kriya/cache/m2 test")
     bundle = AuthorityBundle(
         digest="d" * 64, stored_dir=str(tmp_path / "stored"), source_path="bundle.json", authority_id="a" * 16, goal_sha256="g" * 64,
-        requirement_set_sha256="r" * 64, base_revision="b" * 40, assets={}, prepare=("mvn", "-B", "test"), verify=verify, timeout_seconds=300,
+        # prepare=None: NO acquisition phase - the offline verify can only find junit when the run's private head started from the sealed seed
+        # (the decisive SO-1R check: with a no-op ``populate_from_seed`` this run is ORACLE INDETERMINATE).
+        requirement_set_sha256="r" * 64, base_revision="b" * 40, assets={}, prepare=None, verify=verify, timeout_seconds=300,
         language="java", build_tool="maven", visibility="visible", covers={})
     run = run_authority_bundle(bundle, str(candidate), state_root=state_root, validator_factory=lambda root: PolymorphicValidator(
         root, original_workspace_path=str(origin), autonomy_cfg=_cfg()))

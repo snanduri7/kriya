@@ -115,6 +115,11 @@ def model_calls_forbidden() -> Iterator[List[str]]:
         _MODEL_CALLS_FORBIDDEN.reset(token)
 
 
+def model_calls_are_forbidden() -> bool:
+    """Whether the current context is a model-free block (``model_calls_forbidden``): a stage that would only make a model request may skip itself."""
+    return _MODEL_CALLS_FORBIDDEN.get() is not None
+
+
 def _refuse_forbidden_model_call(what: str) -> None:
     attempts = _MODEL_CALLS_FORBIDDEN.get()
     if attempts is not None:

@@ -1838,6 +1838,27 @@ def build_code_context(
                                       new_java_files=new_java_files)[0]
 
 
+def referenced_related_files(related_files: Sequence[str], workspace_path: str, target_files: Sequence[str]) -> Optional[List[str]]:
+    """SO-P: the related (neighborhood) files the targets' CURRENT source references by name - a related file is kept when its module/type name
+    (the file name without its extension) occurs as a whole word in a target's text: the targets' real dependencies. None (keep the whole
+    neighborhood) when a target has no current source to read (a new file: nothing tells which neighbor it will need)."""
+    texts: List[str] = []
+    for target in target_files:
+        path = os.path.join(workspace_path, target)
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as handle:
+                texts.append(handle.read())
+        except OSError:
+            return None
+    combined = "\n".join(texts)
+    kept: List[str] = []
+    for related in related_files:
+        name = os.path.splitext(os.path.basename(related))[0]
+        if name and re.search(r"(?<![\w$])" + re.escape(name) + r"(?![\w$])", combined):
+            kept.append(related)
+    return kept
+
+
 def _fit_whole_file(content: str, remaining_tokens: int) -> Optional[Tuple[str, str, str, bool]]:
     """Whole-file (no member hint, or member extraction unavailable/
     over-budget) fallback for build_known_target_context() below. Unlike

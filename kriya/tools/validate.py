@@ -27,6 +27,7 @@ from kriya.tools.containment import (
     BACKEND_BIND_SOURCE_MISSING_BUT_PRESENT_ON_HOST,
     BACKEND_TARGET_NOT_STARTED,
     DEPENDENCY_CACHE_SCOPE_REQUIRED,
+    DEPENDENCY_SEED_INTEGRITY_FAILED,
     INFRASTRUCTURE_DIAGNOSTIC_CODES,
     PROJECT_VENV_NOT_DISCARDED,
     PROJECT_VENV_SOURCE_NOT_SCOPE_OWNED,
@@ -44,18 +45,25 @@ from kriya.tools.containment import (
 )
 from kriya.tools.containment_oci import (
     MAVEN_CACHE_MOUNT,
-    MAVEN_SEED_MOUNT,
     VENV_CONTAINER_PATH,
+    compute_authority_id,
     finalize_registry_acquisition_result,
 )
 from kriya.tools.dependency_cache import (
-    SEED_COMPLETE,
-    SEED_FAILED,
+    SEED_REPOSITORY,
+    SEED_SCHEMA,
+    SeedIntegrityError,
     create_ephemeral_cache,
     discard_project_venv,
+    discard_staging,
     is_ephemeral_cache,
+    populate_from_seed,
+    record_seed_attempt,
     remove_ephemeral_cache,
-    seed_directory,
+    seal_seed,
+    sealed_seed,
+    staging_directory,
+    sweep_legacy_seeds,
 )
 from kriya.tools.dependency_execution import (  # re-exported for the gate orchestrator's formatter staging (MAVEN-SPOTLESS-FORMATTER-CORRECTION-001)
     MAVEN_FORMATTER_APPLIED as MAVEN_FORMATTER_APPLIED,
@@ -636,10 +644,12 @@ class PolymorphicValidator:
         self.stack = self._detect_stack()
         self.toolchain_identity = None
         self._protected_in_use: Tuple[Any, ...] = ()   # MR-2: the protected artifacts the profile just built mounts (verified again after the command)
-        self._maven_seed_in_use: Optional[str] = None   # MAVEN-DEPENDENCY-SEED-001: the read-only seed the running Maven command chains as its tail
-        # MAVEN-DEPENDENCY-SEED-001: False for a consumer whose later commands read the private head an earlier Maven command filled (the authority
-        # bundle: its verify phase runs the operator's own Maven against the repository its prepare phase filled - MR-2 run 8).
+        # SO-1R (MAVEN-DEPENDENCY-SEED-002): whether this validator's Maven heads start from the committed base's sealed seed (False only for the
+        # seeder itself), the canonical workspace whose committed base the seed is derived from when the component that made a git-less execution
+        # copy declares it (the authority run, the candidate promotion), and what the last head was populated with (evidence).
         self.dependency_seed_allowed = True
+        self.seed_origin_workspace: Optional[str] = None
+        self.dependency_seed_in_use: Optional[Dict[str, Any]] = None
         # FILE-INTEGRITY-CONTRACT-001: when a verification sequence binds its
         # tree (file_integrity.VerificationTreeBinding), every gate method
         # (_verification_gate) is followed by a check that the repository
@@ -1511,83 +1521,130 @@ class PolymorphicValidator:
             dependency_cache_writable=dependency_cache_writable,
             toolchain_identity=self.toolchain_identity,
             git_metadata=git_metadata,
-            additional_mounts=self._venv_mounts(resolved_workspace_path, writable=venv_writable) + protected + self._maven_seed_mounts(dependency_cache_path),
+            additional_mounts=self._venv_mounts(resolved_workspace_path, writable=venv_writable) + protected,
         )
         return profile, backend
 
-    def _maven_seed_mounts(self, dependency_cache_path: Optional[str]) -> Tuple[MountSpec, ...]:
-        """MAVEN-DEPENDENCY-SEED-001: the seed the running Maven command chains as its tail, mounted READ-ONLY - only beside this scope's own Maven
-        repository (the private writable head), never for another tool's cache."""
-        seed = self._maven_seed_in_use
-        if seed is None or dependency_cache_path is None or (self._gate_caches or {}).get("maven") != dependency_cache_path:
-            return ()
-        return (MountSpec(host_path=seed, container_path=MAVEN_SEED_MOUNT, writable=False),)
-
-    # The goals one seed acquisition runs over the base tree: the clean, compile and test lifecycles every compile/test gate uses (Surefire's
-    # zero-test selector: providers resolved, no test executed - MAVEN-TEST-ACQUISITION-NO-TESTS-001).
-    _SEED_GOALS = ("clean", "test")
+    # SO-1R (MAVEN-DEPENDENCY-SEED-002): the goal sets one seed is acquired for and proven complete against, over the committed base. ``package``
+    # with tests skipped resolves the compile, test-compile and packaging lifecycles (the gates' compile, the candidate promotion's jar); ``test``
+    # runs with Surefire's zero-test selector (providers resolved, no test executed - MAVEN-TEST-ACQUISITION-NO-TESTS-001).
+    _SEED_GOAL_SETS = (("clean", "package", "-DskipTests"), ("test",))
     _SEED_ACQUISITION_SECONDS = 1200
+    _failed_seed_keys: Set[str] = set()   # per process: a key whose seeding failed or was incomplete is not retried by this process
+
+    def _seed_goal_argv(self, goals: Sequence[str]) -> List[str]:
+        return (self._surefire_acquisition_goals(list(goals)) or list(goals)) if "test" in goals and "package" not in goals else list(goals)
 
     def _maven_seed(self) -> Optional[str]:
-        """MAVEN-DEPENDENCY-SEED-001 (kriya/tools/dependency_cache.py): the host path of this repository's read-only dependency seed, made once per
-        process by ONE contained registry-scoped acquisition over a gate VIEW of the canonical workspace - only while that work tree is exactly its
-        committed HEAD (the operator's base, never candidate edits: ``clean_head_commit``). The seed is keyed by the canonical workspace, that commit and
-        the exact toolchain/image. None (the gate then runs exactly as before, its own acquisition included) when the workspace is not clean, the
-        execution is not isolating, or seeding failed - a failed seeding is recorded and never retried by this process. Seeding never decides a verdict."""
+        """SO-1R (MAVEN-DEPENDENCY-SEED-002, kriya/tools/dependency_cache.py): the SEALED dependency seed of the committed base this validator's
+        Maven execution belongs to, building it on first use; None (the private head then starts empty and the gate acquires for itself exactly as
+        before) when the execution is not isolating, there is no committed base to derive it from, or seeding failed or was incomplete. The seed
+        origin is ``seed_origin_workspace`` when the component that made a git-less execution copy declared it (the authority run, the candidate
+        promotion), else the canonical workspace of this validator's origin. Keyed by the committed TREE, the toolchain/image identity, the seed
+        goal sets, the registry authority and the protected upstream binding - never by a path or a process. Seeding never decides a verdict."""
         from kriya.control.run_coordinator import candidate_workspace_root
-        from kriya.repository.snapshot import clean_head_commit
+        from kriya.repository.snapshot import committed_head
 
         identity, decision = self.toolchain_identity, self.external_execution()
         if not self.dependency_seed_allowed or identity is None or not decision.contained or decision.refusal() is not None or not backend_provides_isolation(decision.backend()):
             return None
-        base = self.original_workspace_path or self._origin_root()
-        canonical = os.path.realpath(candidate_workspace_root(base) or base)
+        origin = self.seed_origin_workspace or self.original_workspace_path or self._origin_root()
+        canonical = os.path.realpath(candidate_workspace_root(origin) or origin)
         try:
-            head = clean_head_commit(canonical)
-        except OSError:
-            head = None
-        if head is None:
+            committed = committed_head(canonical)
+            protected = load_protected_artifacts(canonical)
+        except (OSError, ContainmentSetupError):
+            return None   # no committed base to derive a seed from, or an invalid binding the gate itself refuses, typed
+        if committed is None:
             return None
-        key = hashlib.sha256(json.dumps([canonical, head, identity.language, identity.runtime, identity.runtime_version,
-                                         identity.containment_image, identity.image_digest, list(self._SEED_GOALS)]).encode()).hexdigest()
-        seed = seed_directory(self._state_root(), key)
-        repository = os.path.join(seed, "m2")
-        if os.path.isfile(os.path.join(seed, SEED_COMPLETE)) and os.path.isdir(repository):
-            return repository
-        if os.path.isfile(os.path.join(seed, SEED_FAILED)):
+        commit, tree = committed
+        key = hashlib.sha256(json.dumps({
+            "schema": SEED_SCHEMA, "tree": tree, "toolchain": [identity.language, identity.runtime, identity.runtime_version,
+                                                               identity.containment_image, identity.image_digest],
+            "goal_sets": [list(goals) for goals in self._SEED_GOAL_SETS],
+            "registry": compute_authority_id(tuple(self.autonomy_cfg.acquisition_registry_hosts), self.autonomy_cfg.acquisition_registry_mirror),
+            "protected": binding_identity(protected),
+        }, sort_keys=True).encode()).hexdigest()
+        state_root = self._state_root()
+        seed = sealed_seed(state_root, key)
+        if seed is not None:
+            return seed
+        if key in PolymorphicValidator._failed_seed_keys:
             return None
+        sweep_legacy_seeds(state_root)
+        return self._build_seed(state_root, key, canonical=canonical, commit=commit, tree=tree, identity=identity, protected=protected)
+
+    def _build_seed(self, state_root: str, key: str, *, canonical: str, commit: str, tree: str, identity: Any, protected: Sequence[Any]) -> Optional[str]:
+        """One contained registry-scoped acquisition per goal set over an EXPORT of ``commit``'s tracked tree (never the work tree), then an OFFLINE
+        completeness probe of every goal set judged by the missing-dependency classification (an expected non-zero test exit is not a missing
+        artifact: MEASURED, commons-lang 1880038c's zero-test selector exits 1 after everything resolved); a goal set still missing an artifact gets
+        one more acquisition and probe. Sealed only when nothing is missing; otherwise SEED_INCOMPLETE - recorded, never consumed, the gates acquire
+        for themselves. Every attempt leaves a durable record (``record_seed_attempt``)."""
+        from kriya.repository.snapshot import export_committed_tree
+
         started = time.monotonic()
-        reason, exit_code = None, None
+        record: Dict[str, Any] = {"canonical_workspace": canonical, "commit": commit, "tree": tree, "acquisitions": [], "probes": [],
+                                  "outcome": None, "reason": None}
+        staging = staging_directory(state_root)
+        published: Optional[str] = None
         try:
-            seeder = PolymorphicValidator(canonical, autonomy_cfg=self.autonomy_cfg)
+            export = os.path.join(staging, "workspace")
+            os.mkdir(export, 0o700)
+            export_committed_tree(canonical, commit, export)
+            def validator_factory(root: str) -> "PolymorphicValidator":
+                return PolymorphicValidator(root, original_workspace_path=canonical, autonomy_cfg=self.autonomy_cfg)
+
+            seeder = validator_factory(export)
+            seeder.dependency_seed_allowed = False
             seeder.toolchain_identity = identity
+            seeder.declare_execution_copy(export)   # D2 S3 (creator provenance): THIS function made the git-less export, so it declares it
             with seeder.verification_session("dependency_seed"):
                 cache = seeder._maven_cache_dir()
-                goals = [self._SEED_GOALS[0]] + (seeder._surefire_acquisition_goals([self._SEED_GOALS[1]]) or [self._SEED_GOALS[1]])
-                result = seeder._run_cmd_with_timeout(
-                    ["mvn", "-B", f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}"] + goals, cwd=seeder.workspace_path, timeout=self._SEED_ACQUISITION_SECONDS,
-                    network=NetworkAuthority.DEPENDENCY_REGISTRY_ONLY, acquisition=True, dependency_cache_path=cache, dependency_cache_writable=True)
-                # The seed is the dependency material the base's own acquisition fetched, whatever its exit: Surefire's zero-test selector can
-                # fail AFTER every provider and dependency resolved (MEASURED, commons-lang 1880038c: JUnit Platform class-selector resolution of
-                # reflection testbeds), and a partial seed is still base-derived - what it lacks, a gate acquires into its private head as before.
-                # Only an acquisition that never started, or left nothing, is no seed.
-                exit_code = result.get("returncode")
-                if result.get("target_started") is not False and os.path.isdir(cache) and os.listdir(cache):
-                    shutil.copytree(cache, repository, symlinks=True)
-                else:
-                    reason = f"the seed acquisition did not run or fetched nothing (exit {exit_code}{', timeout' if result.get('timeout') else ''})"
-        except Exception as error:  # an optimization: any failure leaves every gate exactly as it was (its own acquisition) and is recorded once
-            reason = f"{type(error).__name__}: {error}"
-        record = {"canonical_workspace": canonical, "head": head, "seconds": round(time.monotonic() - started, 1), "error": reason,
-                  "acquisition_exit": exit_code}
-        with open(os.path.join(seed, SEED_FAILED if reason else SEED_COMPLETE), "w", encoding="utf-8") as handle:
-            json.dump(record, handle)
-        if reason:
-            shutil.rmtree(repository, ignore_errors=True)
-            logger.warning("MAVEN_DEPENDENCY_SEED_UNAVAILABLE %s at %s: %s - every gate acquires for itself as before", canonical, head[:12], reason)
+
+                def run(goals: Sequence[str], acquire: bool) -> Dict[str, Any]:
+                    argv = ["mvn", "-B"] + ([] if acquire else ["-o"]) + [f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}"] + list(goals)
+                    result = seeder._run_cmd_with_timeout(
+                        argv, cwd=export, timeout=self._SEED_ACQUISITION_SECONDS, network=NetworkAuthority.DEPENDENCY_REGISTRY_ONLY if acquire
+                        else NetworkAuthority.DENIED, acquisition=acquire, dependency_cache_path=cache, dependency_cache_writable=True, workspace_path=export)
+                    missing = (not acquire and result.get("returncode") != 0
+                               and classify_maven_offline_failure_text(result.get("stdout", "") + result.get("stderr", "")) == OfflineFailureKind.MISSING_DEPENDENCY)
+                    record["acquisitions" if acquire else "probes"].append({
+                        "goals": list(goals), "exit": result.get("returncode"), "timeout": bool(result.get("timeout")),
+                        "target_started": result.get("target_started"), **({} if acquire else {"missing_dependency": missing})})
+                    if result.get("target_started") is False or result.get("timeout"):
+                        raise SeedIntegrityError(f"mvn {' '.join(goals)} {'timed out' if result.get('timeout') else 'did not start'}")
+                    return {"missing": missing}
+
+                incomplete = []
+                for goals in self._SEED_GOAL_SETS:
+                    run(self._seed_goal_argv(goals), acquire=True)
+                for goals in self._SEED_GOAL_SETS:
+                    if run(self._seed_goal_argv(goals), acquire=False)["missing"]:
+                        run(self._seed_goal_argv(goals), acquire=True)
+                        if run(self._seed_goal_argv(goals), acquire=False)["missing"]:
+                            incomplete.append(" ".join(goals))
+                if incomplete:
+                    raise SeedIntegrityError(f"SEED_INCOMPLETE: still missing an artifact offline after two acquisitions for {incomplete}")
+                shutil.copytree(cache, os.path.join(staging, SEED_REPOSITORY), symlinks=True)
+            shutil.rmtree(export, ignore_errors=True)
+            record["seconds"] = round(time.monotonic() - started, 1)
+            published = seal_seed(staging, state_root=state_root, key=key, protected_relpaths=[a.repository_relpath for a in protected],
+                                  provenance={k: record[k] for k in ("commit", "tree", "acquisitions", "probes", "seconds")})
+            record["outcome"] = "SEALED"
+        except Exception as error:  # an optimization: any failure leaves every gate exactly as it was (its own acquisition), recorded durably
+            record["outcome"], record["reason"] = "UNAVAILABLE", f"{type(error).__name__}: {error}"
+            discard_staging(staging)
+            PolymorphicValidator._failed_seed_keys.add(key)
+        record["seconds"] = round(time.monotonic() - started, 1)
+        evidence = record_seed_attempt(state_root, key, record)
+        if published is None:
+            logger.warning("MAVEN_DEPENDENCY_SEED_UNAVAILABLE %s at %s after %.1fs: %s (evidence %s) - every gate acquires for itself as before",
+                           canonical, commit[:12], record["seconds"], record["reason"], evidence)
             return None
-        logger.info("MAVEN_DEPENDENCY_SEED_READY %s at %s in %.1fs: gates chain it read-only", canonical, head[:12], record["seconds"])
-        return repository
+        logger.info("MAVEN_DEPENDENCY_SEED_SEALED %s at %s (tree %s) in %.1fs: acquisitions %s, offline probes %s; every Maven head starts from a "
+                    "verified copy (evidence %s)", canonical, commit[:12], tree[:12], record["seconds"],
+                    [a["exit"] for a in record["acquisitions"]], [p["exit"] for p in record["probes"]], evidence)
+        return published
 
     def _protected_artifact_mounts(self, dependency_cache_path: Optional[str], backend: Any) -> Tuple[MountSpec, ...]:
         """MR-2 (kriya/tools/protected_artifacts.py): the READ-ONLY mounts of the upstream candidate artifacts bound to this validator's origin
@@ -1806,10 +1863,22 @@ class PolymorphicValidator:
                 DEPENDENCY_CACHE_SCOPE_REQUIRED,
                 f"a {tool} dependency directory was asked for outside a verification scope (a gate, a verification session or an authority run)")
         if tool not in self._gate_caches:
+            # SO-1R: a Maven head starts from a byte-verified copy of the committed base's sealed seed (built here on first use); seeding happens
+            # BEFORE the head exists, so the seeder's own scope never sees a half-made head of this one.
+            seed = self._maven_seed() if tool == "maven" else None
             try:
-                self._gate_caches[tool] = create_ephemeral_cache(self._state_root(), tool)
+                head = create_ephemeral_cache(self._state_root(), tool)
             except OSError as error:
                 raise DependencyCacheError(DEPENDENCY_CACHE_SCOPE_REQUIRED, f"no ephemeral {tool} dependency directory could be created: {error}") from error
+            self._gate_caches[tool] = head
+            if seed is not None:
+                try:
+                    copied = populate_from_seed(seed, head)
+                except (SeedIntegrityError, OSError) as error:
+                    # Fail closed: a seed that is not byte-for-byte what was sealed is never consumed, and this scope does not run on it.
+                    raise DependencyCacheError(DEPENDENCY_SEED_INTEGRITY_FAILED, f"the sealed dependency seed {os.path.basename(seed)[:16]} "
+                                               f"failed verification ({error}); nothing ran") from error
+                self.dependency_seed_in_use = {"seed": os.path.basename(seed), "files": copied}
         return self._gate_caches[tool]
 
     def _maven_cache_dir(self) -> str:
@@ -2043,20 +2112,15 @@ class PolymorphicValidator:
 
         ``offline_only`` (MAVEN-SPOTLESS-FORMATTER-CORRECTION-001): exactly one offline attempt in the CURRENT scope's layer and its result, whatever it
         is - never an acquisition. ``workspace_path``: the tree the container mounts when ``cwd`` is a Kriya-owned copy, not this validator's tree."""
+        # SO-1R: the scope's private head already starts from the committed base's verified seed copy (``_dependency_cache_dir``); what it lacks,
+        # the one bounded acquisition below fetches into the head exactly as before. No chained repository, no extra mount.
         cache_dir = self._maven_cache_dir()
-        seed = self._maven_seed()
-        tail = [f"-Dmaven.repo.local.tail={MAVEN_SEED_MOUNT}"] if seed is not None else []
-        self._maven_seed_in_use = seed
-        try:
-            return self._run_maven_cmd_in_scope(goals, cwd, cache_dir, tail, timeout=timeout, stdin_payload=stdin_payload, deadline=deadline,
-                                                tooling_only=tooling_only, offline_only=offline_only, workspace_path=workspace_path)
-        finally:
-            self._maven_seed_in_use = None
+        return self._run_maven_cmd_in_scope(goals, cwd, cache_dir, timeout=timeout, stdin_payload=stdin_payload, deadline=deadline,
+                                            tooling_only=tooling_only, offline_only=offline_only, workspace_path=workspace_path)
 
-    def _run_maven_cmd_in_scope(self, goals: List[str], cwd: str, cache_dir: str, tail: List[str], *, timeout: int, stdin_payload: Optional[str],
+    def _run_maven_cmd_in_scope(self, goals: List[str], cwd: str, cache_dir: str, *, timeout: int, stdin_payload: Optional[str],
                                 deadline: Optional[float], tooling_only: bool, offline_only: bool, workspace_path: Optional[str]) -> Dict[str, Any]:
-        """``_run_maven_cmd``'s body, with ``tail`` (MAVEN-DEPENDENCY-SEED-001: the read-only seed's chaining flag, or nothing) on every Maven
-        invocation of the private writable head."""
+        """``_run_maven_cmd``'s body over the scope's private writable head ``cache_dir``."""
 
         def _bounded(seconds: int) -> int:
             """``deadline`` (the run's root generation deadline, runtime
@@ -2067,7 +2131,7 @@ class PolymorphicValidator:
 
         def _offline_attempt() -> Dict[str, Any]:
             return self._run_cmd_with_timeout(
-                ["mvn", "-B", "-o", f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}"] + tail + goals,
+                ["mvn", "-B", "-o", f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}"] + goals,
                 cwd=cwd, timeout=_bounded(timeout), network=NetworkAuthority.DENIED,
                 dependency_cache_path=cache_dir, dependency_cache_writable=True,
                 **({"stdin_payload": stdin_payload} if stdin_payload is not None else {}),
@@ -2092,7 +2156,7 @@ class PolymorphicValidator:
                     return tooling
                 resolved = self._acquire_maven_project_dependencies(cwd, cache_dir, _bounded(max(timeout, self._RUNTIME_DEPENDENCY_ACQUISITION_SECONDS)))
                 return {**tooling, "dependency_resolution": resolved}
-            argv = ["mvn", "-B", f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}"] + tail + (surefire_prepared if surefire_prepared is not None else goals)
+            argv = ["mvn", "-B", f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}"] + (surefire_prepared if surefire_prepared is not None else goals)
             # PREPARATION/ACQUISITION ONLY - network=DEPENDENCY_REGISTRY_ONLY
             # (SEC-006: registry-scoped, not unrestricted), same goals as
             # the authoritative offline run, result discarded. Never

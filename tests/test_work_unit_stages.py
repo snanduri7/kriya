@@ -615,7 +615,7 @@ def test_the_engine_injects_every_late_stage_collaborator(tmp_path):
 
     deps = _engine(tmp_path)._late_stage_deps()
     assert not_injected(deps, late_stage_fields()) == []
-    assert len(late_stage_fields()) == 27
+    assert len(late_stage_fields()) == 29   # + enforce_review_contents, model_calls_are_forbidden (SO-P)
     # and the three E3 collaborators the late stages use
     assert not_injected(deps, ("llm", "_log_phase_banner", "InferenceDeadlineError")) == []
 

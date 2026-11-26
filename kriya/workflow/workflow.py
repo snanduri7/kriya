@@ -35,7 +35,7 @@ from kriya.control.run_coordinator import (
     resume_work_ledger,
 )
 from kriya.core.kernel import Kernel
-from kriya.core.llm import InferenceDeadlineError, LLMClient
+from kriya.core.llm import InferenceDeadlineError, LLMClient, model_calls_are_forbidden
 from kriya.core.model_routing import resume_routes_from
 from kriya.core.token_budget import ContextBudgetUnsatisfiableError
 from kriya.foundation.human_wait import human_wait
@@ -322,6 +322,7 @@ from kriya.workflow.retry_strategy import handle_attempt_failure
 from kriya.workflow.review_context import (
     build_candidate_diff_context,
     build_reviewer_verified_evidence,
+    enforce_review_contents,
 )
 from kriya.workflow.run_events import EventAuthority, RunEvent
 from kriya.workflow.run_lifecycle import (
@@ -2007,7 +2008,8 @@ class WorkflowEngine:
             load_lesson_extraction=_load_lesson_extraction, java_main_classes_of=java_main_classes_of,
             REVIEW_SECTION_HEADER=REVIEW_SECTION_HEADER, banner=banner, commit_guard=commit_guard,
             review_requests=review_requests, build_reviewer_verified_evidence=build_reviewer_verified_evidence,
-            build_candidate_diff_context=build_candidate_diff_context,
+            build_candidate_diff_context=build_candidate_diff_context, enforce_review_contents=enforce_review_contents,
+            model_calls_are_forbidden=model_calls_are_forbidden,
             ownership_review_evidence=ownership_review_evidence,
             ContextBudgetUnsatisfiableError=ContextBudgetUnsatisfiableError, agent_request_capacity=agent_request_capacity,
             _final_review_error_code=_final_review_error_code, _record_review_fit=_record_review_fit,
@@ -2348,6 +2350,9 @@ class WorkflowEngine:
         # so an identical regeneration is a typed no-progress stop, never a
         # repairable no-change refusal.
         reopened_owner: bool = False,
+        # SO-A (owner ruling E, 2026-11-26): only the enforce loop sets it - an intermediate unit of a multi-unit MR run whose full regression suite
+        # the loop runs once on the final candidate (compile + focused tests and every other check stay here).
+        defer_full_regression: bool = False,
         # OWNER-RECOVERY-REPEATED-FAILURE-ESCALATION-001: the llm_chain position this invocation's full-set attempts start from
         # (0 = the primary); only the enforce loop passes another value (fallback_decision.escalation_position reads it).
         initial_escalation_position: int = 0,
@@ -3209,7 +3214,7 @@ class WorkflowEngine:
             authorized_semantic_regions=authorized_semantic_regions, required_verification=required_verification,
             runtime_verification_required=runtime_verification_required, strict_spec_compliance=strict_spec_compliance,
             execution_scope=execution_scope, reopened_owner=reopened_owner, migration_resolution=migration_resolution,
-            initial_escalation_position=initial_escalation_position,
+            defer_full_regression=defer_full_regression, initial_escalation_position=initial_escalation_position,
             dependent_verification_pending=dependent_verification_pending,
             carried_candidate=carried_candidate, capture_refused_candidate=capture_refused_candidate,
             verifier_repair=verifier_repair, verifier_semantic=verifier_semantic, mutation_approvals=mutation_approvals,

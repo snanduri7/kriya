@@ -40,7 +40,7 @@ _DIAGNOSTIC_MAX_CHARS = 4000
 # The final gate's gaps a source repair of the refused code can never answer (TerminalGateReport fields; the requirement gap is the one
 # this transition answers).
 _OTHER_GAPS = ("migration_gap", "stack_contract_gap", "preserved_reference_gap", "static_analysis_gap", "semantic_safety_gap",
-               "terminal_obligation_gap", "artifact_error")
+               "terminal_obligation_gap", "artifact_error", "regression_gap")   # SO-A: a final regression has its own repair (final_regression.py)
 
 
 def _mutating_units(plan: EngineeringPlan) -> List[Subtask]:

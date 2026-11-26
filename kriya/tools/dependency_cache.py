@@ -39,11 +39,15 @@ Kriya's but the ``.kriya`` directory-name constant (a leaf), so the OCI backend 
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
 import shutil
+import stat
 import tempfile
+import time
+from typing import Any, Dict, Iterable, List, Optional
 
 from kriya.config.environment import KRIYA_DIRECTORY_NAME
 
@@ -132,34 +136,269 @@ def remove_ephemeral_cache(path: str) -> None:
         logger.warning("Ephemeral dependency cache %s could not be fully removed; it is left for the next sweep (its owner process: %s)", unit, os.getpid())
 
 
-# MAVEN-DEPENDENCY-SEED-001 (owner decision 2026-11-26, "EXECUTE COMPLETE SPEED OPTIMIZATION NOW"): one dependency seed per repository and
-# process, acquired by ONE contained registry-scoped acquisition over a view of the operator's committed base tree (never a candidate), then only
-# ever mounted READ-ONLY - Maven 3.9's chained local repository tail (``maven.repo.local.tail``). Every gate keeps its private, empty, ephemeral
-# writable head (R3 above): nothing a gate writes reaches another gate, and the seed's content was never written by candidate code. MEASURED
-# (MR-2 run 7): 16 per-gate acquisitions, 982 s of 2762 s across the two repositories' prepares. A seed directory carries the creating process
-# id; a dead process's seeds are swept like dead units. ``SEED_COMPLETE`` marks a usable seed, ``SEED_FAILED`` one this process must not retry.
+# MAVEN-DEPENDENCY-SEED-002 (SO-1R; owner ruling A, 2026-11-26). R3 stays exactly as above for every PRIVATE head: a fresh directory per
+# outermost verification scope, writable by that scope only, removed with it. What changes is what a Maven head STARTS WITH: a byte-verified COPY
+# of the one SEALED base seed of the repository's committed base (``populate_from_seed``) instead of nothing. The seed itself is never mounted: no
+# container, candidate or gate ever sees its directory; a candidate write lands in its own copy and dies with its scope. MEASURED on the MR-2
+# commons-text seed (2266 files, 143 MB): a copy 0.62 s, hashing every file 0.18 s.
+#
+# What a seed may hold. It is acquired by ONE contained registry-scoped acquisition over an export of the operator's COMMITTED tree (never a work
+# tree, never candidate content) and proven complete offline by its builder (kriya/tools/validate.py), then SEALED here: SNAPSHOT versions (mutable
+# bytes), failed-lookup markers and resolver status files are stripped; the protected upstream GAVs are stripped (their only source is the bound
+# read-only mount); a link or a special file refuses the seal; every file is bound by size and SHA-256 in a manifest that also carries the
+# acquisition provenance, and the manifest's own digest is the ``SEALED`` marker. A seed is published by an atomic rename (a concurrent builder of
+# the same key loses the race and discards its copy) and reused by every later scope and process with the same key; ``populate_from_seed``
+# re-verifies every byte it copies and refuses (``SeedIntegrityError``) on any difference - a tampered or incomplete seed is never consumed. Seeds
+# idle for a day beyond the newest ``_MAX_SEEDS`` are removed. Every attempt leaves a durable record under ``attempts/`` (never swept).
 SEEDS_DIRECTORY = "dependency-seeds"
-SEED_COMPLETE = "SEED_COMPLETE"
-SEED_FAILED = "SEED_FAILED"
-_SEED_PREFIX = "seed-"
+SEED_SEALED = "SEALED"
+SEED_MANIFEST = "manifest.json"
+SEED_REPOSITORY = "m2"
+SEED_ATTEMPTS = "attempts"
+SEED_SCHEMA = "kriya.dependency_seed/2"
+_SEED_LAST_USED = "last_used"
+_MAX_SEEDS = 6
+_SEED_EVICTION_IDLE_SECONDS = 86400
+_STRIPPED_FILES = frozenset({"resolver-status.properties"})
 
 
-def seed_directory(state_root: str, key: str) -> str:
-    """The seed directory of ``key`` (a digest of the seed's identity) for THIS process, created on first use; dead processes' seeds are removed."""
+class SeedIntegrityError(RuntimeError):
+    """A seed whose bytes, file set or manifest differ from what was sealed, or an acquired repository that cannot be sealed: never consumed."""
+
+
+def seeds_directory(state_root: str) -> str:
     base = os.path.join(os.path.realpath(state_root), SEEDS_DIRECTORY)
     os.makedirs(base, mode=0o700, exist_ok=True)
+    return base
+
+
+def sealed_seed(state_root: str, key: str) -> Optional[str]:
+    """The published seed directory of ``key``, or None. (Its bytes are verified by ``populate_from_seed`` at every use, never here.)"""
+    path = os.path.join(seeds_directory(state_root), key)
+    if os.path.islink(path) or not os.path.isfile(os.path.join(path, SEED_SEALED)):
+        return None
+    return path
+
+
+def staging_directory(state_root: str) -> str:
+    """A fresh private directory a seed is acquired into before sealing (``seal_seed`` publishes or removes it; ``discard_staging`` on failure)."""
+    return tempfile.mkdtemp(prefix=f".staging-{os.getpid()}-", dir=seeds_directory(state_root))
+
+
+def discard_staging(staging: str) -> None:
+    _remove_sealed_tree(staging)
+
+
+def _sha256_file(path: str) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _unlink_entry(path: str) -> None:
+    if os.path.isdir(path) and not os.path.islink(path):
+        _remove_tree(path)
+    else:
+        os.unlink(path)
+
+
+def _strip(repository: str, protected_relpaths: Iterable[str]) -> List[str]:
+    """Remove what a seed never carries; returns the removed repository-relative paths (sorted). A link or a special file anywhere refuses."""
+    removed: List[str] = []
+    for relpath in protected_relpaths:
+        target = os.path.join(repository, *relpath.split("/"))
+        if os.path.lexists(target):
+            _unlink_entry(target)
+            removed.append(relpath)
+    for directory, dirnames, filenames in os.walk(repository):
+        for name in list(dirnames):
+            path = os.path.join(directory, name)
+            if os.path.islink(path):
+                raise SeedIntegrityError(f"the acquired repository holds a link: {os.path.relpath(path, repository)}")
+            if name.endswith("-SNAPSHOT"):
+                _remove_tree(path)
+                dirnames.remove(name)
+                removed.append(os.path.relpath(path, repository).replace(os.sep, "/"))
+        for name in filenames:
+            path = os.path.join(directory, name)
+            if os.path.islink(path) or not stat.S_ISREG(os.lstat(path).st_mode):
+                raise SeedIntegrityError(f"the acquired repository holds a non-regular file: {os.path.relpath(path, repository)}")
+            if name.endswith(".lastUpdated") or name in _STRIPPED_FILES:
+                os.unlink(path)
+                removed.append(os.path.relpath(path, repository).replace(os.sep, "/"))
+    return sorted(removed)
+
+
+def _file_table(repository: str) -> Dict[str, List[Any]]:
+    table: Dict[str, List[Any]] = {}
+    for directory, dirnames, filenames in os.walk(repository):
+        dirnames.sort()
+        for name in sorted(filenames):
+            path = os.path.join(directory, name)
+            table[os.path.relpath(path, repository).replace(os.sep, "/")] = [os.lstat(path).st_size, _sha256_file(path)]
+    return table
+
+
+def seal_seed(staging: str, *, state_root: str, key: str, provenance: Dict[str, Any], protected_relpaths: Iterable[str] = ()) -> str:
+    """Seal the repository acquired into ``<staging>/m2`` and publish it as the seed of ``key``; returns the published directory. A concurrent
+    publisher of the same key wins: this copy is discarded and the published seed returned. Raises SeedIntegrityError (staging removed) when the
+    repository holds a link or a special file, or is empty after stripping."""
+    repository = os.path.join(staging, SEED_REPOSITORY)
+    try:
+        if not os.path.isdir(repository) or os.path.islink(repository):
+            raise SeedIntegrityError("nothing was acquired")
+        removed = _strip(repository, protected_relpaths)
+        files = _file_table(repository)
+        if not files:
+            raise SeedIntegrityError("the acquired repository is empty after stripping")
+        manifest = json.dumps({"schema": SEED_SCHEMA, "key": key, "files": files, "stripped": removed, "provenance": provenance},
+                              sort_keys=True).encode("utf-8")
+        with open(os.path.join(staging, SEED_MANIFEST), "wb") as handle:
+            handle.write(manifest)
+        for directory, _dirnames, filenames in os.walk(repository, topdown=False):
+            for name in filenames:
+                os.chmod(os.path.join(directory, name), 0o444)
+            os.chmod(directory, 0o555)
+        with open(os.path.join(staging, SEED_SEALED), "w", encoding="utf-8") as handle:
+            handle.write(hashlib.sha256(manifest).hexdigest())
+    except BaseException:
+        _remove_sealed_tree(staging)
+        raise
+    target = os.path.join(seeds_directory(state_root), key)
+    try:
+        os.rename(staging, target)
+    except OSError:
+        _remove_sealed_tree(staging)          # another process published the same key first: its seed is the seed
+        if sealed_seed(state_root, key) is None:
+            raise
+    _evict_idle_seeds(state_root, keep=key)
+    return target
+
+
+def _remove_sealed_tree(path: str) -> None:
+    for directory, dirnames, _ in os.walk(path):
+        for name in dirnames:
+            try:
+                os.chmod(os.path.join(directory, name), 0o700)
+            except OSError:
+                pass
+    _remove_tree(path)
+
+
+def _evict_idle_seeds(state_root: str, keep: str) -> None:
+    base = seeds_directory(state_root)
+    entries = []
     for name in os.listdir(base):
-        if not name.startswith(_SEED_PREFIX):
+        path = os.path.join(base, name)
+        if name == keep or not os.path.isfile(os.path.join(path, SEED_SEALED)):
+            continue
+        marker = os.path.join(path, _SEED_LAST_USED)
+        entries.append((os.path.getmtime(marker) if os.path.exists(marker) else os.path.getmtime(path), path))
+    entries.sort(reverse=True)
+    for used, path in entries[max(0, _MAX_SEEDS - 1):]:
+        if time.time() - used > _SEED_EVICTION_IDLE_SECONDS:
+            _remove_sealed_tree(path)
+
+
+def _read_manifest(seed: str) -> Dict[str, Any]:
+    try:
+        with open(os.path.join(seed, SEED_MANIFEST), "rb") as handle:
+            raw = handle.read()
+        with open(os.path.join(seed, SEED_SEALED), "r", encoding="utf-8") as handle:
+            sealed = handle.read().strip()
+    except OSError as error:
+        raise SeedIntegrityError(f"the seed's manifest is unreadable: {error}") from error
+    if hashlib.sha256(raw).hexdigest() != sealed:
+        raise SeedIntegrityError("the seed's manifest does not match its seal")
+    try:
+        manifest = json.loads(raw.decode("utf-8"))
+    except ValueError as error:
+        raise SeedIntegrityError("the seed's manifest is not JSON") from error
+    if not isinstance(manifest, dict) or manifest.get("schema") != SEED_SCHEMA or not isinstance(manifest.get("files"), dict):
+        raise SeedIntegrityError("the seed's manifest has an unknown schema")
+    return manifest
+
+
+def _touch_last_used(seed: str) -> None:
+    marker = os.path.join(seed, _SEED_LAST_USED)
+    try:
+        with open(marker, "a", encoding="utf-8"):
+            pass
+        os.utime(marker)
+    except OSError:
+        pass  # only the eviction hint is lost
+
+
+def populate_from_seed(seed: str, head: str) -> int:
+    """Copy the sealed seed's repository into the private, empty ``head``, verifying every byte copied against the sealed manifest and the exact
+    file set (nothing missing, nothing extra, no link). Returns the file count. On any difference the head is emptied again and SeedIntegrityError
+    raised: a tampered or incomplete seed never reaches a gate."""
+    manifest = _read_manifest(seed)
+    expected: Dict[str, List[Any]] = manifest["files"]
+    repository = os.path.join(seed, SEED_REPOSITORY)
+    if os.path.islink(repository) or not os.path.isdir(repository):
+        raise SeedIntegrityError("the seed has no repository directory")
+    _touch_last_used(seed)
+    copied = 0
+    try:
+        for directory, dirnames, filenames in os.walk(repository):
+            relative_dir = os.path.relpath(directory, repository)
+            target_dir = head if relative_dir == "." else os.path.join(head, relative_dir)
+            os.makedirs(target_dir, mode=0o700, exist_ok=True)
+            for name in dirnames:
+                if os.path.islink(os.path.join(directory, name)):
+                    raise SeedIntegrityError(f"the seed holds a link: {os.path.join(relative_dir, name)}")
+            for name in filenames:
+                source = os.path.join(directory, name)
+                relpath = os.path.normpath(os.path.join(relative_dir, name)).replace(os.sep, "/")
+                bound = expected.get(relpath)
+                if bound is None or os.path.islink(source) or not stat.S_ISREG(os.lstat(source).st_mode):
+                    raise SeedIntegrityError(f"the seed holds a file its manifest does not bind: {relpath}")
+                with open(source, "rb") as handle:
+                    data = handle.read()
+                if len(data) != bound[0] or hashlib.sha256(data).hexdigest() != bound[1]:
+                    raise SeedIntegrityError(f"the seed's {relpath} differs from its sealed digest")
+                destination = os.path.join(target_dir, name)
+                with open(destination, "xb") as out:
+                    out.write(data)
+                os.chmod(destination, 0o600)
+                copied += 1
+        if copied != len(expected):
+            raise SeedIntegrityError(f"the seed lacks {len(expected) - copied} file(s) its manifest binds")
+    except BaseException:
+        for entry in os.listdir(head):
+            _unlink_entry(os.path.join(head, entry))
+        raise
+    return copied
+
+
+def record_seed_attempt(state_root: str, key: str, record: Dict[str, Any]) -> str:
+    """Durable evidence of one seed attempt (sealed, incomplete or failed), never swept with its process (the MR-2 run 9 Lang-apply seed's record
+    was lost to the dead-process sweep). Returns the record's path."""
+    directory = os.path.join(os.path.realpath(state_root), SEEDS_DIRECTORY + "-" + SEED_ATTEMPTS)
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    path = os.path.join(directory, f"{time.strftime('%Y%m%dT%H%M%S')}-{os.getpid()}-{key[:16]}.json")
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump({**record, "key": key}, handle, sort_keys=True)
+    return path
+
+
+def sweep_legacy_seeds(state_root: str) -> None:
+    """Remove the per-process seeds of MAVEN-DEPENDENCY-SEED-001 (``seed-<pid>-...``) and the staging directories (``.staging-<pid>-...``) whose
+    process is gone. A published seed (named by its key) is never touched here."""
+    base = seeds_directory(state_root)
+    for name in os.listdir(base):
+        prefix = "seed-" if name.startswith("seed-") else ".staging-" if name.startswith(".staging-") else None
+        if prefix is None:
             continue
         try:
-            pid = int(name[len(_SEED_PREFIX):].split("-", 1)[0])
+            pid = int(name[len(prefix):].split("-", 1)[0])
         except ValueError:
             continue
         if pid != os.getpid() and not _process_alive(pid):
-            _remove_tree(os.path.join(base, name))
-    path = os.path.join(base, f"{_SEED_PREFIX}{os.getpid()}-{key[:32]}")
-    os.makedirs(path, mode=0o700, exist_ok=True)
-    return path
+            _remove_sealed_tree(os.path.join(base, name))
 
 
 def is_ephemeral_cache(path: str) -> bool:

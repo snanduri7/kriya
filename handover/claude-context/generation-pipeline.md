@@ -324,3 +324,34 @@ never generates - the invocation choke point refuses it too), `enforce_loop._rep
 Tests: `tests/test_mr2_coordinator.py` (`test_a_final_authority_refusal_in_prepare_reopens_the_owner_on_the_current_candidate[repaired|
 no_progress|unauthorized|unavailable|apply_fail]` on the whole live path; `test_run7_authority_attempts_are_actionable_and_attributed_...`).
 
+
+## SO-A: one full suite on the final candidate of a multi-unit MR run (owner ruling E, 2026-11-26)
+
+Scope (`final_regression.defers_full_regression`): an MR run (prepare/preflight/apply) with an isolated plan sandbox and two or more mutating
+units. Single-unit plans, in-place runs and non-MR runs keep the per-unit suite unchanged.
+- **Units** (`development_loop`, `StageContext.defer_full_regression`, set by the enforce loop's one invocation choke point): compile, focused
+  tests and every other unit check run; the full suite and the unit's own full-regression PRE baseline do not; no `regression_test` gate
+  outcome is recorded (event `regression.deferred_to_final_candidate`).
+- **Final candidate** (`enforce_loop._run_final_checks`): `suite_attribution.FinalRegressionRunner` (bound as `EnforceDeps.final_regression_runner`)
+  captures the PRE baseline ONCE per run on the untouched workspace (concurrently with the first POST suite on the plan sandbox), judges POST
+  with `attribute_suite_result`, resolves ambiguous entries by isolated pristine replay and a test-compilation failure by compiler diagnostics
+  (the unit path's rules). A regression is a `TerminalGateReport.regression_gap` (`global_regression_gap`); the other final gates do not run on it.
+- **Repair** (`_repair_final_regression`, generating prepare only): owners from evidence only (`attribute_regression_owners`: a compiler path or a
+  stack frame naming a planned production file; else the single mutating unit; else typed `FINAL_REGRESSION_OWNER_UNKNOWN` - a failing test's
+  name never attributes production ownership); reopened once (shared one-reopen budget with the final-authority repair), accepted like it, folded,
+  then the suite and the final gates run again. A preflight/apply never repairs: the gap is the typed stop.
+- **Commit**: `_enforce_contract_transition(final_suite_passed=...)` counts the passing final suite as the PRD-029 downstream verification.
+
+Tests: `tests/test_mr2_coordinator.py::test_a_multi_unit_mr_run_verifies_its_final_candidate_with_one_full_suite_and_repairs_the_named_owner
+[repaired|unattributable|apply_regression]`; `tests/test_so_final_regression_and_prompts.py`.
+
+## SO-P: Reviewer/Developer prompt bounds and replay localization (owner GO 2026-11-26)
+
+- Accepted enforce unit review (`stage_review`, `review_context.enforce_review_contents`): an EXISTING edited file over 12k characters is shown as
+  its changed members (whole), its first 40 lines and the omitted ranges by number; the candidate diff stays the authoritative change evidence.
+  MEASURED on MR-2 run 9 s1: 67,010 -> 3,249 characters.
+- Developer attempt 1 of an enforce unit (`attempt`, `context_budget.referenced_related_files`): the dependency neighborhood keeps only the
+  related files the targets' current source references by name (a new target keeps the whole neighborhood). MEASURED on run 9 s1: 33,607 ->
+  2,810 characters, the four real dependencies kept.
+- A carried-candidate replay inside a model-free run (`stage_analysis`, `StageDeps.model_calls_are_forbidden`) skips retrieval and the
+  model-backed localization (event `localization.skipped`); the forbidden-model-call guard stays the backstop.

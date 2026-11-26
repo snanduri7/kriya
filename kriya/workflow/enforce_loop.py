@@ -32,6 +32,7 @@ cycle). Annotations that would need such an import (``ControlState``, ``Decision
 """
 from __future__ import annotations
 
+import dataclasses
 import functools
 import json
 import logging
@@ -57,6 +58,7 @@ from kriya.repository.git import RepositoryContentFilterRefused
 from kriya.repository.project_view import EstablishedSource
 from kriya.tools.tool import ToolEffectBoundary
 from kriya.workflow import final_authority_repair as far
+from kriya.workflow import final_regression as freg
 from kriya.workflow import mr_prepare
 from kriya.workflow.accepted_candidate import capture_unit, replayable_units, snapshot_document
 from kriya.workflow.control_context import WorkflowControlContext
@@ -312,6 +314,7 @@ class EnforceDeps:
     goal_authorized_callers: Callable[..., Any]
     # kriya.workflow.authority_bundle (non-public AUTHORITY): FINAL-AUTHORITY-REPAIR-001's split of the final gate's authority attempts
     actionable_authority_failures: Callable[..., Any]
+    final_regression_runner: Callable[..., Any]   # SO-A: kriya.workflow.final_regression_runner.FinalRegressionRunner (bound by the controller)
     # kriya.workflow.planner_repair (all-import cycle)
     STRUCTURED_PLAN_REPAIR_MAX_ATTEMPTS: Any
     build_structured_plan_repair_prompt: Callable[..., Any]
@@ -2258,9 +2261,12 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                 # R4: a dependent reverification of a unit that owns files is the third such reopen (its identical
                 # regeneration is "reverified, unchanged"); a verification-only unit has nothing to regenerate.
                 reopened_owner=(
-                    execution_role in ("verification_owner_recovery", "may_change_owner_recovery", far.FINAL_AUTHORITY_RECOVERY_ROLE)
+                    execution_role in ("verification_owner_recovery", "may_change_owner_recovery", far.FINAL_AUTHORITY_RECOVERY_ROLE,
+                                       freg.FINAL_REGRESSION_RECOVERY_ROLE)
                     or (execution_role == "dependent_reverification" and bool(target.planned_files))
                 ),
+                # SO-A: a multi-unit MR run's units defer their full suite to the final candidate (run once by the final checks below).
+                defer_full_regression=freg.defers_full_regression(plan, mr_mode=mr_mode, isolated=plan_workspace_path != workspace_path),
                 # The owner's local success is not a verified success while the unit that reopened it has not been verified again:
                 # stage-7 learning is not performed for these invocations.
                 dependent_verification_pending=execution_role in DEPENDENT_VERIFICATION_PENDING_ROLES,
@@ -2680,6 +2686,10 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
             })
             return snapshot
 
+        # The ONE reopen budget of the final-candidate repairs (an authority refusal and a final regression alike): each owner at most once per run.
+        final_reopened: set = set()
+        final_regression_state: Dict[str, Any] = {}   # SO-A: {"runner": FinalRegressionRunner, "last": FinalRegression} of this run's final checks
+
         async def _repair_final_authority_failures(report: Any, rerun: Callable[[], Any]) -> Any:
             """FINAL-AUTHORITY-REPAIR-001 (MR-2 run 7): a prepare run's complete candidate the operator's sealed authority refused for its
             code. The owner(s) of the refused code (kriya/workflow/final_authority_repair.py: the planned files the authority's output
@@ -2697,7 +2707,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
 
             closed = (RequirementOutcome.CLOSED_BY_EVIDENCE.value, RequirementOutcome.HUMAN_ACCEPTED.value,
                       RequirementOutcome.NOT_A_CLAIM.value, RequirementOutcome.DISPOSITIONED.value)
-            reopened: set = set()
+            reopened = final_reopened
 
             def record(stop: str, owners: Sequence[str], basis: str, accepted: Sequence[str], detail: str,
                        actionable: Mapping[str, str], digests: Mapping[str, Any]) -> None:
@@ -2779,6 +2789,80 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                 record(far.FINAL_AUTHORITY_REPAIR_ACCEPTED, [o.id for o in owners], basis, accepted,
                        "the final gate runs again on the repaired candidate", actionable, digests)
                 report = await rerun()
+            return report
+
+        async def _repair_final_regression(report: Any, rerun: Callable[[], Any], regression: Any) -> Any:
+            """SO-A (kriya/workflow/final_regression.py): a generating prepare run whose FINAL candidate's full suite regressed against the
+            untouched workspace. The owner(s) the failure output itself names (a compiler diagnostic or a stack frame naming a planned file; else the
+            plan's one mutating unit) are reopened once, on the current candidate, through the one invocation choke point - accepted exactly as a
+            final-authority repair is (gates passed, verification COMPLETED, its files changed, nothing undeclared), folded, and the suite plus the
+            final gates run again. Never in a preflight or an apply (the caller's condition). Returns the last report."""
+            nonlocal control_state, accepted_snapshot_units
+            from kriya.workflow.run_events import EventAuthority, RunEvent
+
+            def record(stop: str, owners: Sequence[str], basis: str, accepted: Sequence[str], detail: str, tests: Sequence[str]) -> None:
+                entry = freg.repair_event(stop=stop, owners=owners, basis=basis, accepted=accepted, detail=detail, confirmed_tests=tests)
+                plan_recovery_events.append(entry)
+                deps.logger.warning("FINAL_REGRESSION_RECOVERY %s owners=%s basis=%s accepted=%s tests=%s - %s",
+                                    stop, list(owners), basis, list(accepted), list(tests)[:5], detail)
+                deps.attempt_evidence_scope.mirror_event(RunEvent(
+                    kind="final_regression.recovery", attempt=0, source="workflow_controller.enforce",
+                    authority=EventAuthority.AUTHORITATIVE, message=f"final-regression recovery: {stop}", details=entry,
+                ))
+
+            while getattr(report, "regression_gap", None) and regression is not None:
+                tests = list(regression.confirmed_tests)
+                if not regression.actionable:
+                    record(freg.FINAL_REGRESSION_REPAIR_INELIGIBLE, [], "", [], f"{regression.reason_code}: nothing attributable to a test", tests)
+                    return report
+                attributed, basis = freg.attribute_regression_owners(plan, regression.evidence)
+                if not attributed:
+                    record(freg.FINAL_REGRESSION_OWNER_UNKNOWN, [], "", [],
+                           "the failure output names no planned file and the plan has several mutating units", tests)
+                    return report
+                owners = [plan.subtask_by_id(unit_id) for unit_id in attributed
+                          if unit_id not in final_reopened and not _completed_tool_dependents(unit_id)
+                          and approved_stage_states.get(unit_id) == deps.SubtaskStatus.COMPLETED.value]
+                if not owners:
+                    record(freg.FINAL_REGRESSION_OWNERS_EXHAUSTED, attributed, basis, [],
+                           "every attributed owner was already reopened once in this run (or is not reopenable)", tests)
+                    return report
+                accepted: List[str] = []
+                stop_detail = "no reopened owner produced an accepted change"
+                for owner in owners:
+                    final_reopened.add(owner.id)
+                    owner_files = sorted(pf.path for pf in owner.planned_files if pf.action != deps.FileAction.DELETE)
+                    before = tuple(deps.read_file_revision(os.path.join(plan_workspace_path, path)) for path in owner_files)
+                    owner_result = await _invoke_bounded_subtask(
+                        owner, order.index(owner.id) + 1 if owner.id in order else 1,
+                        execution_role=freg.FINAL_REGRESSION_RECOVERY_ROLE,
+                        recovery_context=freg.recovery_context(owner_id=owner.id, owner_files=owner_files, confirmed_tests=tests,
+                                                               evidence=regression.evidence),
+                    )
+                    after = tuple(deps.read_file_revision(os.path.join(plan_workspace_path, path)) for path in owner_files)
+                    undeclared = sorted(set(owner_result.get("files") or []) - {pf.path for pf in owner.planned_files})
+                    owner_status, _owner_error, _owner_codes = deps._evaluate_subtask_verification(owner, owner_result)
+                    owner_accepted = (_unit_gates_accepted(owner.id, freg.FINAL_REGRESSION_RECOVERY_ROLE, owner_result)
+                                      and owner_status == deps.SubtaskStatus.COMPLETED and after != before and not undeclared)
+                    deps.logger.warning("FINAL_REGRESSION_RECOVERY_%s owner=%s changed=%s gates=%s undeclared=%s",
+                                        "ACCEPTED" if owner_accepted else "REJECTED", owner.id, after != before,
+                                        bool(owner_result.get("quality_gates_passed")), undeclared)
+                    if owner_accepted:
+                        control_state = record_committed_effects(control_state, owner.id, owner_result)
+                        accepted_snapshot_units = {unit_id: entry for unit_id, entry in accepted_snapshot_units.items() if unit_id != owner.id}
+                        control_state = _persist_control_state(control_state)
+                        accepted.append(owner.id)
+                        continue
+                    if after != before:
+                        stop_detail = f"owner {owner.id} changed its files but the change was refused (gates, verification or scope)"
+                        break
+                if not accepted:
+                    record(freg.FINAL_REGRESSION_REPAIR_NO_PROGRESS, [o.id for o in owners], basis, [], stop_detail, tests)
+                    return report
+                record(freg.FINAL_REGRESSION_REPAIR_ACCEPTED, [o.id for o in owners], basis, accepted,
+                       "the final suite and the final gates run again on the repaired candidate", tests)
+                report = await rerun()
+                regression = final_regression_state.get("last")
             return report
 
         def _restore_invalidation(snapshot: Dict[str, Any]) -> None:
@@ -5246,10 +5330,41 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                         verification_contract=verification_contract, engine=deps.workflow_engine,
                     ), _emit_gate_outcome)
 
-                gate_report = await _run_final_gates()
+                async def _run_final_checks() -> Any:
+                    """SO-A: a multi-unit MR run's final candidate first gets the full suite its units deferred (against the untouched workspace,
+                    kriya/workflow/final_regression.py); a regression is a ``regression_gap`` report (the other final gates do not run on a
+                    candidate about to be repaired or refused). Every other run: exactly the final gates."""
+                    if not freg.defers_full_regression(plan, mr_mode=mr_mode, isolated=plan_workspace_path != workspace_path):
+                        return await _run_final_gates()
+                    from kriya.workflow.run_events import EventAuthority, RunEvent
+
+                    runner = final_regression_state.setdefault("runner", deps.final_regression_runner(
+                        workspace_path=workspace_path, candidate_path=plan_workspace_path, config=engine_config, goal=goal, run_id=run_id))
+                    deps.logger.info("Quality Gates: final candidate full regression suite (SO-A: deferred from %d units)...",
+                                     len(freg.mutating_units(plan)))
+                    regression = await runner.run()
+                    final_regression_state["last"] = regression
+                    deps.attempt_evidence_scope.mirror_event(RunEvent(
+                        kind="final_regression.result", attempt=0, source="workflow_controller.enforce", authority=EventAuthority.AUTHORITATIVE,
+                        message=regression.gap or "the final candidate's full suite passed (or failed only pre-existing tests)",
+                        details={**regression.details, "gap": regression.gap, "confirmed_tests": list(regression.confirmed_tests)}))
+                    if regression.gap:
+                        deps.logger.error("FINAL_REGRESSION %s", regression.gap)
+                        return dataclasses.replace(deps.TERMINAL_GATES_NOT_RUN, ran=True, regression_gap=regression.gap)
+                    return await _run_final_gates()
+
+                gate_report = await _run_final_checks()
                 if mr_mode == mr_prepare.MR_MODE_PREPARE and mr_prepared is None:
-                    # FINAL-AUTHORITY-REPAIR-001: only a generating prepare run repairs; a preflight or apply never generates.
-                    gate_report = await _repair_final_authority_failures(gate_report, _run_final_gates)
+                    # FINAL-AUTHORITY-REPAIR-001 / SO-A: only a generating prepare run repairs; a preflight or apply never generates. The two
+                    # transitions share the one reopen budget (each owner at most once), so this alternation terminates.
+                    while not gate_report.commit_eligible:
+                        before = gate_report
+                        if gate_report.regression_gap:
+                            gate_report = await _repair_final_regression(gate_report, _run_final_checks, final_regression_state.get("last"))
+                        else:
+                            gate_report = await _repair_final_authority_failures(gate_report, _run_final_checks)
+                        if gate_report is before:
+                            break
                 all_completed = gate_report.commit_eligible
 
                 terminal_approval = None
@@ -5321,6 +5436,9 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                         contract_transition_for=lambda writes, transaction_id: deps._enforce_contract_transition(
                             writes, workspace_path=workspace_path, goal=goal, plan=plan,
                             transaction_id=transaction_id, subtask_call_results=subtask_call_results,
+                            # SO-A: the final candidate's full suite (units deferred theirs) is the terminal full suite on exactly this candidate
+                            final_suite_passed=bool(final_regression_state.get("last") is not None and final_regression_state["last"].gap is None
+                                                    and "suite_success" in final_regression_state["last"].details),
                         ),
                         static_analysis=deps.commit_guard(engine_config, gate_report.static_analysis),
                         approval=terminal_approval,
@@ -5670,7 +5788,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
 _VERIFIER_REPAIR_OUTCOME_MAX_CHARS = 12_000    # the gate output shown to the operator and to the one repair request
 
 DEPENDENT_VERIFICATION_PENDING_ROLES = frozenset({"owner_recovery", "may_change_owner_recovery", "verification_owner_recovery",
-                                                  far.FINAL_AUTHORITY_RECOVERY_ROLE})
+                                                  far.FINAL_AUTHORITY_RECOVERY_ROLE, freg.FINAL_REGRESSION_RECOVERY_ROLE})
 
 # A completed NO CHANGE unit's recorded kinds (kriya.workflow.verified_no_change.NO_CHANGE_COMPLETION_KINDS, the owner).
 # Spelled here, not imported: verified_no_change's own imports reach back into this module (an import cycle the
@@ -6009,7 +6127,7 @@ def _evaluate_subtask_verification(
 
 def _enforce_contract_transition(
     terminal_writes: List[Any], *, workspace_path: str, goal: str, plan: Any, transaction_id: str,
-    subtask_call_results: List[Dict[str, Any]],
+    subtask_call_results: List[Dict[str, Any]], final_suite_passed: bool = False,
 ) -> Callable[..., Any]:
     """PRD-029: the enforce commit's ContractRegistry transition builder.
     Baseline = the live workspace (the candidate lives in the plan
@@ -6034,7 +6152,9 @@ def _enforce_contract_transition(
             with open(path, "r", encoding="utf-8", errors="replace") as handle:
                 original[relpath] = handle.read()
     last = subtask_call_results[-1] if subtask_call_results else {}
-    downstream_verified = any(
+    # SO-A: in a multi-unit MR run the units deferred their suites; the final candidate's own full suite (``final_suite_passed``) is then the
+    # terminal full suite that ran on exactly this candidate.
+    downstream_verified = final_suite_passed or any(
         item.get("type") == "regression_test" and item.get("status") == "PASS_WITH_TESTS"
         for item in (last.get("deterministic_gate_evidence") or [])
     )

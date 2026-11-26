@@ -118,6 +118,11 @@ INVENTORY: Dict[Tuple[str, str], Site] = {
         INFRA, "tar -x of a git-archive stream", "no", "a Kriya-owned directory outside the workspace", "none (extracts into a Kriya-owned directory)",
         "named_test_oracle", "TRUSTED_KRIYA_INFRASTRUCTURE", ("EXEMPT",),
         "tar only extracts data; git archive is a git_argv launch and content filters are refused first (S19 P1d); no project code runs"),
+    ("kriya/repository/snapshot.py", "export_committed_tree"): Site(
+        INFRA, "tar -x of a git-archive stream", "no", "a Kriya-owned seed staging directory outside the workspace", "none (extracts into a Kriya-owned directory)",
+        "snapshot", "TRUSTED_KRIYA_INFRASTRUCTURE", ("EXEMPT",),
+        "SO-1R: the committed base the dependency seed is acquired over; tar only extracts data; git archive is a git_argv launch and content "
+        "filters are refused first (S19 P1d); no project code runs here (the seed acquisition is contained, elsewhere)"),
     # --- workloads: project / user / model-controlled code ----------------------------------------------------------------------
     ("kriya/tools/validate.py", "PolymorphicValidator._run_cmd_with_timeout"): Site(
         WORKLOAD, "the compile / test / runtime / Maven / pip command of the gate", "yes", "the candidate workspace (or a gate view of it)",

@@ -276,6 +276,10 @@ async def prepare_development(ctx: StageContext, deps: StageDeps) -> Union[Dict[
         except Exception as exc:
             logger.warning(f"Brownfield baseline auto policy could not be evaluated: {exc}")
     full_regression_policy = effective_baseline_policy(configured_baseline_policy, auto_baseline_decision)
+    if getattr(ctx, "defer_full_regression", False):
+        # SO-A: a unit whose full suite is deferred to the final candidate captures no full-regression PRE baseline of its own; the final
+        # suite's baseline is captured once, by the enforce loop, on the untouched workspace.
+        full_regression_policy = "disabled"
     state.validation_baseline_policy = full_regression_policy
     state.record_event(RunEvent(
         kind="validation_baseline.policy", attempt=0, source="workflow.run_generation_workflow",
@@ -1248,7 +1252,20 @@ def run_terminal_regression(ctx: StageContext, deps: StageDeps, run: Development
     # If targeted gates passed, run the full regression suite against
     # the still-isolated candidate. The real application workspace is
     # deliberately untouched until this terminal gate passes.
-    logger.info("Quality Gates: Running full test suite regression check...")
+    # SO-A (owner ruling E, 2026-11-26): an intermediate unit of a multi-unit MR run defers the full suite to the FINAL candidate (the enforce loop
+    # runs it once, attributed against the untouched workspace, before the final gates); the unit keeps its compile + focused tests (the candidate
+    # gates above) and every check below. Nothing is recorded as suite evidence for a deferred unit (no reuse can be built on a suite that never ran).
+    deferred = bool(getattr(ctx, "defer_full_regression", False))
+    if deferred:
+        logger.info("Quality Gates: full regression deferred to the final candidate (SO-A) - the unit's compile and focused tests passed.")
+        state.record_event(RunEvent(
+            kind="regression.deferred_to_final_candidate", attempt=state.attempt_number, source="development_loop.run_terminal_regression",
+            authority=EventAuthority.AUXILIARY,
+            message="the full regression suite runs once on the final candidate (SO-A); this unit passed its compile and focused tests",
+            details={"subtask": current_subtask_id},
+        ))
+    else:
+        logger.info("Quality Gates: Running full test suite regression check...")
     validator = PolymorphicValidator(
         worktree_path, original_workspace_path=workspace_path,
         autonomy_cfg=deps.config.autonomy,
@@ -1270,361 +1287,362 @@ def run_terminal_regression(ctx: StageContext, deps: StageDeps, run: Development
                 )
     validator.java_home_override = state.java_home_override
 
-    # MAVEN-REGRESSION-FAE-001: the POST side of the regression comparison runs the baseline's command; with no captured baseline nothing is
-    # compared and the suite runs exactly as before (the result says which command ran, for the next milestone's prior-full-suite record).
-    _baseline = state.validation_baseline_full_regression
-    if _baseline is not None and getattr(_baseline, "status", None) == "captured" and getattr(_baseline, "outcome", None) is not None:
-        full_test_res = validator.run_tests(regression_comparison=True)
-    else:
-        full_test_res = validator.run_tests()
-    deps._stop_on_environment_gate_result(state, full_test_res, "regression_test")
-    _observe_test_gate(attempt_ctx, full_test_res)
-    state.terminal_full_suite_result = full_test_res
+    if not deferred:
+        # MAVEN-REGRESSION-FAE-001: the POST side of the regression comparison runs the baseline's command; with no captured baseline nothing is
+        # compared and the suite runs exactly as before (the result says which command ran, for the next milestone's prior-full-suite record).
+        _baseline = state.validation_baseline_full_regression
+        if _baseline is not None and getattr(_baseline, "status", None) == "captured" and getattr(_baseline, "outcome", None) is not None:
+            full_test_res = validator.run_tests(regression_comparison=True)
+        else:
+            full_test_res = validator.run_tests()
+        deps._stop_on_environment_gate_result(state, full_test_res, "regression_test")
+        _observe_test_gate(attempt_ctx, full_test_res)
+        state.terminal_full_suite_result = full_test_res
 
-    # VAL-001 brownfield validation baselining - ONLY changes
-    # the blocking decision when a full-regression baseline was
-    # actually captured (autonomy.brownfield_full_regression_
-    # baseline_policy == "required"); otherwise
-    # `_regression_should_block` is byte-identical to the
-    # pre-existing `not full_test_res["success"]` check, so a
-    # run that never opted in behaves exactly as before this
-    # package existed. A captured baseline lets a genuinely
-    # PRE-EXISTING failure (present before Kriya ever touched
-    # this brownfield repository) pass through without
-    # blocking candidate acceptance - invariant 4 - while
-    # NEW_FAILURE/CHANGED_FAILURE/an unexplained disappearance
-    # of previously-executed validation still blocks exactly
-    # as strictly as before (invariants 5/"fail conservatively").
-    _regression_should_block = not full_test_res["success"]
-    _baseline_delta_result = None
-    # CANDIDATE-GATE-BASELINE-POLICY-001: the one attribution
-    # owner (kriya/workflow/suite_attribution.py) - the same
-    # decision the candidate gates now make.
-    _full_baseline = deps.captured_baseline(state.validation_baseline_full_regression)
-    if _full_baseline is not None:
-        _full_attribution = deps.attribute_suite_result(
-            scope=deps.SCOPE_FULL_REGRESSION, baseline=_full_baseline, result=full_test_res,
-            post_environment=deps.post_environment_identity(
-                baseline=_full_baseline, workspace_path=workspace_path, worktree_path=worktree_path,
-                autonomy_cfg=deps.config.autonomy, goal=goal, written_files=state.all_files_written),
-            stability_cache=state.pytest_stability_cache, replay=baseline_suite_run,
-            workspace_path=workspace_path,
-        )
-        _baseline_delta_result = _full_attribution.delta
-        _regression_should_block = _baseline_delta_result.blocking
-        state.record_event(RunEvent(
-            kind="validation_baseline.full_regression_delta",
-            attempt=state.attempt_number,
-            source="workflow.run_generation_workflow",
-            authority=EventAuthority.ADVISORY,
-            message=f"Full-regression {_full_attribution.message()}",
-            details=_full_attribution.event_details(),
-        ))
-
-    # VAL-001 G1-R3 (2026-09-18): the targeted baseline's own
-    # POST comparison - separate from, and additive to, the
-    # full-regression one immediately above. A no-op (zero extra
-    # subprocess calls, _targeted_regression_should_block stays
-    # False) whenever brownfield_baseline_target_test was never
-    # set, matching this package's own established "opt-in,
-    # complete no-op otherwise" precedent exactly.
-    #
-    # POST_REPLAY invariant: the target(s) re-run here are read
-    # from `state.validation_baseline_targeted.invocation.
-    # target_test` - the frozen, structural selection PRE
-    # capture itself used - NEVER re-read from
-    # `self.kernel.config.autonomy.brownfield_baseline_target_
-    # test` fresh. The two are the same value for an ordinary,
-    # non-resumed run, but a resumed run could in principle carry
-    # a checkpointed PRE baseline captured under a DIFFERENT
-    # config than the one active now - replaying the frozen
-    # invocation, not re-deriving from current config/workspace
-    # state, is what makes "PRE and POST validation command/
-    # selection identities are frozen and equivalent" true by
-    # construction rather than by coincidence.
-    _targeted_test_res = None
-    _targeted_regression_should_block = False
-    _targeted_baseline_delta_result = None
-    if (
-        state.validation_baseline_targeted is not None
-        and state.validation_baseline_targeted.status == "captured"
-    ):
-        _frozen_targets = state.validation_baseline_targeted.invocation.target_test
-        _targeted_test_res = validator.run_tests(target_test=_frozen_targets)
-        _observe_test_gate(attempt_ctx, _targeted_test_res)
-        deps._stop_on_environment_gate_result(state, _targeted_test_res, "targeted_test")
-        _post_targeted_outcome = build_validation_outcome(_targeted_test_res)
-        _targeted_baseline_delta_result, _targeted_stability = classify_with_baseline_stability(
-            baseline=state.validation_baseline_targeted, post=_post_targeted_outcome,
-            post_environment=None, cache=state.pytest_stability_cache,
-            replay=baseline_suite_run,
-            current_revision=lambda: deps.compute_workspace_content_hash(workspace_path),
-            working_directory=os.path.realpath(workspace_path),
-        )
-        record_regression_decision("targeted", state.validation_baseline_targeted,
-                                   _post_targeted_outcome, _targeted_baseline_delta_result,
-                                   _targeted_stability)
-        _targeted_regression_should_block = _targeted_baseline_delta_result.blocking
-        state.record_event(RunEvent(
-            kind="validation_baseline.targeted_delta",
-            attempt=state.attempt_number,
-            source="workflow.run_generation_workflow",
-            authority=EventAuthority.ADVISORY,
-            message=(
-                f"Targeted PRE/POST delta ({_frozen_targets}): "
-                f"level1={_targeted_baseline_delta_result.level1.classification.value} "
-                f"blocking={_targeted_regression_should_block}"
-            ),
-            details={
-                "target_test": list(_frozen_targets) if _frozen_targets else None,
-                "level1_classification": _targeted_baseline_delta_result.level1.classification.value,
-                "level2": {k: v.value for k, v in _targeted_baseline_delta_result.level2.items()},
-                "aggregate_drop_detected": _targeted_baseline_delta_result.aggregate_drop_detected,
-                "blocking": _targeted_regression_should_block,
-                "blocking_reasons": list(_targeted_baseline_delta_result.blocking_reasons),
-                **pytest_decision_summary(_targeted_baseline_delta_result, _targeted_stability),
-            },
-        ))
-        if not _targeted_regression_should_block and not _targeted_test_res["success"]:
-            logger.info(
-                "Targeted baseline suite failed, but every failure is classified "
-                "PRE_EXISTING_FAILURE relative to the captured PRE-mutation baseline - "
-                "not attributed to this candidate, not blocking."
+        # VAL-001 brownfield validation baselining - ONLY changes
+        # the blocking decision when a full-regression baseline was
+        # actually captured (autonomy.brownfield_full_regression_
+        # baseline_policy == "required"); otherwise
+        # `_regression_should_block` is byte-identical to the
+        # pre-existing `not full_test_res["success"]` check, so a
+        # run that never opted in behaves exactly as before this
+        # package existed. A captured baseline lets a genuinely
+        # PRE-EXISTING failure (present before Kriya ever touched
+        # this brownfield repository) pass through without
+        # blocking candidate acceptance - invariant 4 - while
+        # NEW_FAILURE/CHANGED_FAILURE/an unexplained disappearance
+        # of previously-executed validation still blocks exactly
+        # as strictly as before (invariants 5/"fail conservatively").
+        _regression_should_block = not full_test_res["success"]
+        _baseline_delta_result = None
+        # CANDIDATE-GATE-BASELINE-POLICY-001: the one attribution
+        # owner (kriya/workflow/suite_attribution.py) - the same
+        # decision the candidate gates now make.
+        _full_baseline = deps.captured_baseline(state.validation_baseline_full_regression)
+        if _full_baseline is not None:
+            _full_attribution = deps.attribute_suite_result(
+                scope=deps.SCOPE_FULL_REGRESSION, baseline=_full_baseline, result=full_test_res,
+                post_environment=deps.post_environment_identity(
+                    baseline=_full_baseline, workspace_path=workspace_path, worktree_path=worktree_path,
+                    autonomy_cfg=deps.config.autonomy, goal=goal, written_files=state.all_files_written),
+                stability_cache=state.pytest_stability_cache, replay=baseline_suite_run,
+                workspace_path=workspace_path,
             )
-
-    _regression_should_block = _regression_should_block or _targeted_regression_should_block
-
-    # Combined failure evidence: the full-regression output is
-    # always included (unchanged from before this package
-    # existed); the targeted suite's own output is appended,
-    # clearly labeled, whenever it was actually run AND is
-    # itself a genuine cause (failed outright, or its own delta
-    # blocked) - never omitted when it's the reason blocking
-    # fired, never included as noise when it isn't.
-    _regression_failure_output = full_test_res.get("output", "")
-    if _targeted_test_res is not None and (
-        not _targeted_test_res["success"] or _targeted_regression_should_block
-    ):
-        _regression_failure_output = (
-            f"{_regression_failure_output}\n\n"
-            f"=== TARGETED BASELINE SUITE ({state.validation_baseline_targeted.invocation.target_test}) ===\n"
-            f"{_targeted_test_res.get('output', '')}"
-        )
-
-    # VAL-001 G1-DEVINV2 (2026-09-20): a captured full-regression
-    # baseline means classify_baseline_delta() already computed,
-    # per test, whether each failure is PRE_EXISTING_FAILURE
-    # (never candidate-caused) or NEW_FAILURE/CHANGED_FAILURE
-    # (blocking, and attributable). Before this fix, the
-    # Developer-facing failure text above ignored that structure
-    # entirely and used the RAW full-suite output - in a real
-    # brownfield repo with substantial pre-existing test debt
-    # (live-confirmed: 140 pre-existing failures alongside 0-1
-    # genuinely new ones), that floods the repair prompt with
-    # noise the classification above already had the information
-    # to exclude, and was the proximate cause of a real G1 run
-    # (qwen3.8:27b, 2026-09-19/20) discarding an independently-
-    # verified CORRECT Attempt-1 candidate after 6 further
-    # attempts of cascading malformed repair responses across
-    # both the primary and fallback model. This ONLY changes
-    # what evidence is shown for an ALREADY-blocking regression -
-    # `_regression_should_block` above (the actual accept/reject
-    # decision) is completely untouched, preserving "full
-    # regression remains the final acceptance gate" exactly.
-    # Byte-identical to before this fix whenever a full-
-    # regression baseline was never captured at all (the
-    # overwhelming majority of runs, which never opted into
-    # `brownfield_full_regression_baseline_policy: "required"`).
-    _confirmed_regression_ids: List[str] = []
-    # True only when NOTHING attributable was found anywhere -
-    # neither the full baseline (after ambiguous-entry replay
-    # resolution) nor the targeted baseline (a small, already-
-    # trustworthy 76-test signal with no flooding concern, whose
-    # own independent block is never second-guessed here). When
-    # the targeted baseline itself blocks, this stays False and
-    # the pre-existing raw-output-plus-targeted-section text
-    # built above is used completely unchanged - this fix only
-    # ever narrows what's shown for the FULL-suite signal, never
-    # touches the targeted one.
-    _full_regression_unattributed = False
-    # P2: files the compiler's errors name, when a test-compilation
-    # failure is attributed to the candidate (compile_regression.py).
-    _regression_known_files: List[str] = list(state.all_files_written)
-    if _regression_should_block and _baseline_delta_result is not None:
-        from kriya.workflow.regression_attribution import confirm_ambiguous_regressions
-        _resolved_level2, _replay_evidence = confirm_ambiguous_regressions(
-            _baseline_delta_result.level2,
-            pristine_workspace_path=workspace_path,
-            candidate_workspace_path=worktree_path,
-            autonomy_cfg=deps.config.autonomy,
-        )
-        if _replay_evidence:
+            _baseline_delta_result = _full_attribution.delta
+            _regression_should_block = _baseline_delta_result.blocking
             state.record_event(RunEvent(
-                kind="validation_baseline.ambiguous_regression_replay",
+                kind="validation_baseline.full_regression_delta",
+                attempt=state.attempt_number,
+                source="workflow.run_generation_workflow",
+                authority=EventAuthority.ADVISORY,
+                message=f"Full-regression {_full_attribution.message()}",
+                details=_full_attribution.event_details(),
+            ))
+
+        # VAL-001 G1-R3 (2026-09-18): the targeted baseline's own
+        # POST comparison - separate from, and additive to, the
+        # full-regression one immediately above. A no-op (zero extra
+        # subprocess calls, _targeted_regression_should_block stays
+        # False) whenever brownfield_baseline_target_test was never
+        # set, matching this package's own established "opt-in,
+        # complete no-op otherwise" precedent exactly.
+        #
+        # POST_REPLAY invariant: the target(s) re-run here are read
+        # from `state.validation_baseline_targeted.invocation.
+        # target_test` - the frozen, structural selection PRE
+        # capture itself used - NEVER re-read from
+        # `self.kernel.config.autonomy.brownfield_baseline_target_
+        # test` fresh. The two are the same value for an ordinary,
+        # non-resumed run, but a resumed run could in principle carry
+        # a checkpointed PRE baseline captured under a DIFFERENT
+        # config than the one active now - replaying the frozen
+        # invocation, not re-deriving from current config/workspace
+        # state, is what makes "PRE and POST validation command/
+        # selection identities are frozen and equivalent" true by
+        # construction rather than by coincidence.
+        _targeted_test_res = None
+        _targeted_regression_should_block = False
+        _targeted_baseline_delta_result = None
+        if (
+            state.validation_baseline_targeted is not None
+            and state.validation_baseline_targeted.status == "captured"
+        ):
+            _frozen_targets = state.validation_baseline_targeted.invocation.target_test
+            _targeted_test_res = validator.run_tests(target_test=_frozen_targets)
+            _observe_test_gate(attempt_ctx, _targeted_test_res)
+            deps._stop_on_environment_gate_result(state, _targeted_test_res, "targeted_test")
+            _post_targeted_outcome = build_validation_outcome(_targeted_test_res)
+            _targeted_baseline_delta_result, _targeted_stability = classify_with_baseline_stability(
+                baseline=state.validation_baseline_targeted, post=_post_targeted_outcome,
+                post_environment=None, cache=state.pytest_stability_cache,
+                replay=baseline_suite_run,
+                current_revision=lambda: deps.compute_workspace_content_hash(workspace_path),
+                working_directory=os.path.realpath(workspace_path),
+            )
+            record_regression_decision("targeted", state.validation_baseline_targeted,
+                                       _post_targeted_outcome, _targeted_baseline_delta_result,
+                                       _targeted_stability)
+            _targeted_regression_should_block = _targeted_baseline_delta_result.blocking
+            state.record_event(RunEvent(
+                kind="validation_baseline.targeted_delta",
                 attempt=state.attempt_number,
                 source="workflow.run_generation_workflow",
                 authority=EventAuthority.ADVISORY,
                 message=(
-                    f"Isolated-pristine replay resolved {len(_replay_evidence)} "
-                    "ambiguous (NOT_COMPARABLE) full-regression test(s)."
+                    f"Targeted PRE/POST delta ({_frozen_targets}): "
+                    f"level1={_targeted_baseline_delta_result.level1.classification.value} "
+                    f"blocking={_targeted_regression_should_block}"
                 ),
-                details={"replay_evidence": _replay_evidence},
+                details={
+                    "target_test": list(_frozen_targets) if _frozen_targets else None,
+                    "level1_classification": _targeted_baseline_delta_result.level1.classification.value,
+                    "level2": {k: v.value for k, v in _targeted_baseline_delta_result.level2.items()},
+                    "aggregate_drop_detected": _targeted_baseline_delta_result.aggregate_drop_detected,
+                    "blocking": _targeted_regression_should_block,
+                    "blocking_reasons": list(_targeted_baseline_delta_result.blocking_reasons),
+                    **pytest_decision_summary(_targeted_baseline_delta_result, _targeted_stability),
+                },
             ))
-        _confirmed_regression_ids = sorted(
-            test_id for test_id, cls in _resolved_level2.items()
-            if cls in (DeltaClassification.NEW_FAILURE, DeltaClassification.CHANGED_FAILURE)
-        )
-        if _confirmed_regression_ids:
-            _regression_failure_output = render_blocking_regression_evidence(
-                baseline=state.validation_baseline_full_regression,
-                confirmed_test_ids=_confirmed_regression_ids,
-                raw_output=full_test_res.get("output", ""),
-                failure_details=deps.test_execution.failure_details(full_test_res),
-            )
-            if _targeted_test_res is not None and (
-                not _targeted_test_res["success"] or _targeted_regression_should_block
-            ):
-                _regression_failure_output = (
-                    f"{_regression_failure_output}\n\n"
-                    f"=== TARGETED BASELINE SUITE ({state.validation_baseline_targeted.invocation.target_test}) ===\n"
-                    f"{_targeted_test_res.get('output', '')}"
+            if not _targeted_regression_should_block and not _targeted_test_res["success"]:
+                logger.info(
+                    "Targeted baseline suite failed, but every failure is classified "
+                    "PRE_EXISTING_FAILURE relative to the captured PRE-mutation baseline - "
+                    "not attributed to this candidate, not blocking."
                 )
-        elif not _targeted_regression_should_block:
-            # P2: no per-test evidence at all (a test-compilation
-            # failure runs no test) is not "every failure is
-            # pre-existing": under a green, comparable PRE the
-            # compiler's own diagnostics attribute it.
-            _compile_regression = attribute_compile_regression(
-                _baseline_delta_result, full_test_res.get("output", ""), worktree_path,
+
+        _regression_should_block = _regression_should_block or _targeted_regression_should_block
+
+        # Combined failure evidence: the full-regression output is
+        # always included (unchanged from before this package
+        # existed); the targeted suite's own output is appended,
+        # clearly labeled, whenever it was actually run AND is
+        # itself a genuine cause (failed outright, or its own delta
+        # blocked) - never omitted when it's the reason blocking
+        # fired, never included as noise when it isn't.
+        _regression_failure_output = full_test_res.get("output", "")
+        if _targeted_test_res is not None and (
+            not _targeted_test_res["success"] or _targeted_regression_should_block
+        ):
+            _regression_failure_output = (
+                f"{_regression_failure_output}\n\n"
+                f"=== TARGETED BASELINE SUITE ({state.validation_baseline_targeted.invocation.target_test}) ===\n"
+                f"{_targeted_test_res.get('output', '')}"
             )
-            if _compile_regression is None:
-                _full_regression_unattributed = True
-            else:
-                _regression_known_files = sorted(
-                    set(state.all_files_written) | set(_compile_regression.files))
+
+        # VAL-001 G1-DEVINV2 (2026-09-20): a captured full-regression
+        # baseline means classify_baseline_delta() already computed,
+        # per test, whether each failure is PRE_EXISTING_FAILURE
+        # (never candidate-caused) or NEW_FAILURE/CHANGED_FAILURE
+        # (blocking, and attributable). Before this fix, the
+        # Developer-facing failure text above ignored that structure
+        # entirely and used the RAW full-suite output - in a real
+        # brownfield repo with substantial pre-existing test debt
+        # (live-confirmed: 140 pre-existing failures alongside 0-1
+        # genuinely new ones), that floods the repair prompt with
+        # noise the classification above already had the information
+        # to exclude, and was the proximate cause of a real G1 run
+        # (qwen3.8:27b, 2026-09-19/20) discarding an independently-
+        # verified CORRECT Attempt-1 candidate after 6 further
+        # attempts of cascading malformed repair responses across
+        # both the primary and fallback model. This ONLY changes
+        # what evidence is shown for an ALREADY-blocking regression -
+        # `_regression_should_block` above (the actual accept/reject
+        # decision) is completely untouched, preserving "full
+        # regression remains the final acceptance gate" exactly.
+        # Byte-identical to before this fix whenever a full-
+        # regression baseline was never captured at all (the
+        # overwhelming majority of runs, which never opted into
+        # `brownfield_full_regression_baseline_policy: "required"`).
+        _confirmed_regression_ids: List[str] = []
+        # True only when NOTHING attributable was found anywhere -
+        # neither the full baseline (after ambiguous-entry replay
+        # resolution) nor the targeted baseline (a small, already-
+        # trustworthy 76-test signal with no flooding concern, whose
+        # own independent block is never second-guessed here). When
+        # the targeted baseline itself blocks, this stays False and
+        # the pre-existing raw-output-plus-targeted-section text
+        # built above is used completely unchanged - this fix only
+        # ever narrows what's shown for the FULL-suite signal, never
+        # touches the targeted one.
+        _full_regression_unattributed = False
+        # P2: files the compiler's errors name, when a test-compilation
+        # failure is attributed to the candidate (compile_regression.py).
+        _regression_known_files: List[str] = list(state.all_files_written)
+        if _regression_should_block and _baseline_delta_result is not None:
+            from kriya.workflow.regression_attribution import confirm_ambiguous_regressions
+            _resolved_level2, _replay_evidence = confirm_ambiguous_regressions(
+                _baseline_delta_result.level2,
+                pristine_workspace_path=workspace_path,
+                candidate_workspace_path=worktree_path,
+                autonomy_cfg=deps.config.autonomy,
+            )
+            if _replay_evidence:
                 state.record_event(RunEvent(
-                    kind="validation_baseline.compile_regression_attributed",
+                    kind="validation_baseline.ambiguous_regression_replay",
                     attempt=state.attempt_number,
                     source="workflow.run_generation_workflow",
-                    authority=EventAuthority.AUTHORITATIVE,
-                    message=("Full-regression compilation failure attributed to the candidate "
-                             "from compiler diagnostics: " + ", ".join(_compile_regression.files)),
-                    details=_compile_regression.as_dict(),
+                    authority=EventAuthority.ADVISORY,
+                    message=(
+                        f"Isolated-pristine replay resolved {len(_replay_evidence)} "
+                        "ambiguous (NOT_COMPARABLE) full-regression test(s)."
+                    ),
+                    details={"replay_evidence": _replay_evidence},
                 ))
-
-    if _regression_should_block:
-        # PRV-11 (2026-08-30): before treating this as an ordinary
-        # regression failure for the CURRENTLY executing subtask,
-        # check whether the approved plan's own provides/requires
-        # graph already proves this exact evidence is covered by
-        # unfinished, approved work - see ObligationKind.FUTURE_
-        # OWNER_VERIFICATION's own docstring (obligations.py) and
-        # resolve_future_owner_verification_deferral's own
-        # docstring (attribution.py) for the full live incident
-        # and fail-closed resolution rules. None whenever plan/
-        # subtask/ledger context is absent (every pre-MA6 caller)
-        # or any link in the chain is ambiguous - falls through
-        # to the unchanged ordinary path below.
-        deferral = (
-            deps.resolve_future_owner_verification_deferral(
-                structured_plan, current_subtask_id,
-                full_test_res.get("output", ""), completed_subtask_ids or frozenset(),
+            _confirmed_regression_ids = sorted(
+                test_id for test_id, cls in _resolved_level2.items()
+                if cls in (DeltaClassification.NEW_FAILURE, DeltaClassification.CHANGED_FAILURE)
             )
-            if structured_plan is not None and current_subtask_id and obligation_ledger is not None
-            else None
-        )
-        if deferral is None:
-            if obligation_ledger is not None and current_subtask_id:
-                # This subtask was itself the future owner some
-                # earlier subtask deferred to, and its own real
-                # regression check still fails - settle VIOLATED
-                # for observability only. Control flow is
-                # unaffected: the raise below already routes
-                # this through the subtask's own ordinary retry/
-                # attribution path, which IS "recover against
-                # the now-responsible owner."
-                deps._settle_future_owner_verification_obligations(
-                    obligation_ledger, current_subtask_id, satisfied=False,
-                )
-            if _full_regression_unattributed:
-                # VAL-001 G1-DEVINV2 (2026-09-20): the full-
-                # regression gate still BLOCKS (safety unchanged
-                # - `_regression_should_block` above is never
-                # weakened by this branch), but nothing could be
-                # confirmed candidate-attributable even after
-                # isolated-pristine replay of every ambiguous
-                # entry - only a LEVEL1-only aggregate delta with
-                # zero attributable per-test evidence. Feeding
-                # this into the ordinary Developer repair retry
-                # loop (either the raw full-suite dump, or an
-                # empty/uninformative filtered context) is
-                # exactly what produced a cascading malformed-
-                # response failure across both the primary and
-                # fallback model in a real live G1 run - not
-                # developer-fixable, so this reuses the SAME
-                # state.environment_failure/STOP_ENVIRONMENT
-                # mechanism containment_setup_failed/internal_
-                # framework_error/time_budget_exhausted already
-                # use for "no amount of Developer regeneration
-                # can fix this" (kriya/workflow/retry_strategy.py),
-                # rather than a bare "regression_test" failure
-                # that would re-enter the ordinary repair loop.
-                # REGRESSION-UNATTRIBUTED-PROSE-001: the stop
-                # reason states what the delta established
-                # (incomplete evidence, an aggregate change, or
-                # unattributable per-test entries) from its own
-                # blocking reasons - never an aggregate change
-                # the fingerprints do not show.
-                _attribution, _unattributed_message = regression_unattributed_diagnosis(
-                    _baseline_delta_result)
-                failure = Failure(
-                    type="regression_unattributed",
-                    message=_unattributed_message,
+            if _confirmed_regression_ids:
+                _regression_failure_output = render_blocking_regression_evidence(
+                    baseline=state.validation_baseline_full_regression,
+                    confirmed_test_ids=_confirmed_regression_ids,
                     raw_output=full_test_res.get("output", ""),
-                    source="orchestrator", attempt=state.attempt_number,
-                    diagnostics={
-                        # the typed code itself is set by its
-                        # producer (retry_strategy, LR-R1-M1 D7)
-                        # from this message's prefix
-                        "reason_code": "REGRESSION_UNATTRIBUTED",
-                        "attribution": _attribution,
-                        "blocking_reasons": list(_baseline_delta_result.blocking_reasons),
-                        "pytest_evidence_status": _baseline_delta_result.pytest_evidence_status,
-                    },
+                    failure_details=deps.test_execution.failure_details(full_test_res),
                 )
-            else:
-                failure = _build_quality_gate_failure(
-                    "regression_test", f"REGRESSION TEST SUITE FAILURE:\n{_regression_failure_output}",
-                    _regression_failure_output, worktree_path,
-                    _regression_known_files, state.attempt_number,
+                if _targeted_test_res is not None and (
+                    not _targeted_test_res["success"] or _targeted_regression_should_block
+                ):
+                    _regression_failure_output = (
+                        f"{_regression_failure_output}\n\n"
+                        f"=== TARGETED BASELINE SUITE ({state.validation_baseline_targeted.invocation.target_test}) ===\n"
+                        f"{_targeted_test_res.get('output', '')}"
+                    )
+            elif not _targeted_regression_should_block:
+                # P2: no per-test evidence at all (a test-compilation
+                # failure runs no test) is not "every failure is
+                # pre-existing": under a green, comparable PRE the
+                # compiler's own diagnostics attribute it.
+                _compile_regression = attribute_compile_regression(
+                    _baseline_delta_result, full_test_res.get("output", ""), worktree_path,
                 )
-            state.record_gate_outcome(failure.to_gate_outcome())
-            raise QualityGateFailure(failure)
-        deps._record_future_owner_verification_deferred(
-            obligation_ledger, deferral,
-            observed_by_subtask_id=current_subtask_id,
-            raw_output=full_test_res.get("output", ""),
-        )
-        logger.info(
-            "FUTURE_OWNER_VERIFICATION: regression evidence in %s (owned by "
-            "verification subtask %s) requires capability %s from not-yet-executed "
-            "subtask %s - deferring rather than retrying %s; continuing plan "
-            "execution.",
-            deferral.evidence_path, deferral.verification_subtask_id,
-            deferral.required_capability, deferral.future_owner_id, current_subtask_id,
-        )
-        state.record_gate_outcome({
-            "attempt": state.attempt_number,
-            "type": "regression_test",
-            "success": True,
-            "output": full_test_res.get("output", ""),
-            "deferred_to_future_owner": deferral.future_owner_id,
-            **execution_evidence(full_test_res),
-        })
-        # Falls through to the same post-regression checks and
-        # success path below, exactly as a genuinely passing
-        # full_test_res would - this IS "allow the current
-        # subtask to complete."
+                if _compile_regression is None:
+                    _full_regression_unattributed = True
+                else:
+                    _regression_known_files = sorted(
+                        set(state.all_files_written) | set(_compile_regression.files))
+                    state.record_event(RunEvent(
+                        kind="validation_baseline.compile_regression_attributed",
+                        attempt=state.attempt_number,
+                        source="workflow.run_generation_workflow",
+                        authority=EventAuthority.AUTHORITATIVE,
+                        message=("Full-regression compilation failure attributed to the candidate "
+                                 "from compiler diagnostics: " + ", ".join(_compile_regression.files)),
+                        details=_compile_regression.as_dict(),
+                    ))
+
+        if _regression_should_block:
+            # PRV-11 (2026-08-30): before treating this as an ordinary
+            # regression failure for the CURRENTLY executing subtask,
+            # check whether the approved plan's own provides/requires
+            # graph already proves this exact evidence is covered by
+            # unfinished, approved work - see ObligationKind.FUTURE_
+            # OWNER_VERIFICATION's own docstring (obligations.py) and
+            # resolve_future_owner_verification_deferral's own
+            # docstring (attribution.py) for the full live incident
+            # and fail-closed resolution rules. None whenever plan/
+            # subtask/ledger context is absent (every pre-MA6 caller)
+            # or any link in the chain is ambiguous - falls through
+            # to the unchanged ordinary path below.
+            deferral = (
+                deps.resolve_future_owner_verification_deferral(
+                    structured_plan, current_subtask_id,
+                    full_test_res.get("output", ""), completed_subtask_ids or frozenset(),
+                )
+                if structured_plan is not None and current_subtask_id and obligation_ledger is not None
+                else None
+            )
+            if deferral is None:
+                if obligation_ledger is not None and current_subtask_id:
+                    # This subtask was itself the future owner some
+                    # earlier subtask deferred to, and its own real
+                    # regression check still fails - settle VIOLATED
+                    # for observability only. Control flow is
+                    # unaffected: the raise below already routes
+                    # this through the subtask's own ordinary retry/
+                    # attribution path, which IS "recover against
+                    # the now-responsible owner."
+                    deps._settle_future_owner_verification_obligations(
+                        obligation_ledger, current_subtask_id, satisfied=False,
+                    )
+                if _full_regression_unattributed:
+                    # VAL-001 G1-DEVINV2 (2026-09-20): the full-
+                    # regression gate still BLOCKS (safety unchanged
+                    # - `_regression_should_block` above is never
+                    # weakened by this branch), but nothing could be
+                    # confirmed candidate-attributable even after
+                    # isolated-pristine replay of every ambiguous
+                    # entry - only a LEVEL1-only aggregate delta with
+                    # zero attributable per-test evidence. Feeding
+                    # this into the ordinary Developer repair retry
+                    # loop (either the raw full-suite dump, or an
+                    # empty/uninformative filtered context) is
+                    # exactly what produced a cascading malformed-
+                    # response failure across both the primary and
+                    # fallback model in a real live G1 run - not
+                    # developer-fixable, so this reuses the SAME
+                    # state.environment_failure/STOP_ENVIRONMENT
+                    # mechanism containment_setup_failed/internal_
+                    # framework_error/time_budget_exhausted already
+                    # use for "no amount of Developer regeneration
+                    # can fix this" (kriya/workflow/retry_strategy.py),
+                    # rather than a bare "regression_test" failure
+                    # that would re-enter the ordinary repair loop.
+                    # REGRESSION-UNATTRIBUTED-PROSE-001: the stop
+                    # reason states what the delta established
+                    # (incomplete evidence, an aggregate change, or
+                    # unattributable per-test entries) from its own
+                    # blocking reasons - never an aggregate change
+                    # the fingerprints do not show.
+                    _attribution, _unattributed_message = regression_unattributed_diagnosis(
+                        _baseline_delta_result)
+                    failure = Failure(
+                        type="regression_unattributed",
+                        message=_unattributed_message,
+                        raw_output=full_test_res.get("output", ""),
+                        source="orchestrator", attempt=state.attempt_number,
+                        diagnostics={
+                            # the typed code itself is set by its
+                            # producer (retry_strategy, LR-R1-M1 D7)
+                            # from this message's prefix
+                            "reason_code": "REGRESSION_UNATTRIBUTED",
+                            "attribution": _attribution,
+                            "blocking_reasons": list(_baseline_delta_result.blocking_reasons),
+                            "pytest_evidence_status": _baseline_delta_result.pytest_evidence_status,
+                        },
+                    )
+                else:
+                    failure = _build_quality_gate_failure(
+                        "regression_test", f"REGRESSION TEST SUITE FAILURE:\n{_regression_failure_output}",
+                        _regression_failure_output, worktree_path,
+                        _regression_known_files, state.attempt_number,
+                    )
+                state.record_gate_outcome(failure.to_gate_outcome())
+                raise QualityGateFailure(failure)
+            deps._record_future_owner_verification_deferred(
+                obligation_ledger, deferral,
+                observed_by_subtask_id=current_subtask_id,
+                raw_output=full_test_res.get("output", ""),
+            )
+            logger.info(
+                "FUTURE_OWNER_VERIFICATION: regression evidence in %s (owned by "
+                "verification subtask %s) requires capability %s from not-yet-executed "
+                "subtask %s - deferring rather than retrying %s; continuing plan "
+                "execution.",
+                deferral.evidence_path, deferral.verification_subtask_id,
+                deferral.required_capability, deferral.future_owner_id, current_subtask_id,
+            )
+            state.record_gate_outcome({
+                "attempt": state.attempt_number,
+                "type": "regression_test",
+                "success": True,
+                "output": full_test_res.get("output", ""),
+                "deferred_to_future_owner": deferral.future_owner_id,
+                **execution_evidence(full_test_res),
+            })
+            # Falls through to the same post-regression checks and
+            # success path below, exactly as a genuinely passing
+            # full_test_res would - this IS "allow the current
+            # subtask to complete."
 
     final_candidate_contents = {}
     for filepath in sorted(state.all_files_written):
@@ -1781,13 +1799,14 @@ def run_terminal_regression(ctx: StageContext, deps: StageDeps, run: Development
         )
         state.record_gate_outcome(failure.to_gate_outcome())
         raise QualityGateFailure(failure)
-    state.record_gate_outcome({
-        "attempt": state.attempt_number,
-        "type": "regression_test",
-        "success": True,
-        "output": full_test_res.get("output", ""),
-        **execution_evidence(full_test_res),
-    })
+    if not deferred:   # SO-A: a deferred unit ran no suite and records no regression outcome (the Reviewer's verified evidence never claims one)
+        state.record_gate_outcome({
+            "attempt": state.attempt_number,
+            "type": "regression_test",
+            "success": True,
+            "output": full_test_res.get("output", ""),
+            **execution_evidence(full_test_res),
+        })
     if state.no_change_proposal:
         deps._settle_no_change_proposal(state, structured_plan, current_subtask_id, worktree_path,
                                    reopened_owner=attempt_ctx.reopened_owner, established_sources=ctx.established_sources)

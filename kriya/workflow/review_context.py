@@ -208,6 +208,82 @@ def build_candidate_diff_context(
     )
 
 
+# SO-P (owner GO 2026-11-26): an accepted enforce unit's review of an EXISTING large file. MEASURED (MR-2 run 9, commons-text s1): the Reviewer was
+# sent the whole 66k-character candidate StringSubstitutor.java in 11 parts for a three-site change - 85 % of a 78k-character request, 58.8 s of
+# prefill - on top of the authoritative diff. The view below keeps what the review needs: every member the candidate changed, WHOLE (after),
+# the file's opening lines (package, imports, type declaration), a bounded window around a change outside any member, and the exact line ranges
+# left out, by number. New files and small files stay whole; a view that would not save materially is not used.
+ENFORCE_REVIEW_WHOLE_FILE_MAX_CHARS = 12000
+_CHANGED_VIEW_HEAD_LINES = 40
+_CHANGED_VIEW_WINDOW_LINES = 20
+
+
+def _changed_final_lines(original_text: str, final_text: str) -> List[int]:
+    """1-indexed lines of ``final_text`` a change touches (an insertion/replacement's lines; a deletion's neighbouring line)."""
+    matcher = difflib.SequenceMatcher(a=original_text.splitlines(), b=final_text.splitlines(), autojunk=False)
+    changed: List[int] = []
+    for tag, _i1, _i2, j1, j2 in matcher.get_opcodes():
+        if tag in ("replace", "insert"):
+            changed.extend(range(j1 + 1, j2 + 1))
+        elif tag == "delete":
+            changed.append(max(1, j1))
+    return changed
+
+
+def changed_member_view(relpath: str, original_text: str, final_text: str) -> Optional[str]:
+    """The bounded review view of an edited existing file, or None when the whole file must be shown (no change, no member extractor for the
+    language, or a view that would not be materially smaller than the file)."""
+    from kriya.workflow.context_source import member_boundaries_for
+
+    if original_text == final_text:
+        return None
+    members = member_boundaries_for(relpath, final_text)
+    if members is None:
+        return None
+    lines = final_text.splitlines()
+    regions: List[Tuple[int, int]] = [(1, min(len(lines), _CHANGED_VIEW_HEAD_LINES))]
+    for line in _changed_final_lines(original_text, final_text):
+        enclosing = [m for m in members if m.start_line <= line <= m.end_line]
+        if enclosing:
+            member = min(enclosing, key=lambda m: m.end_line - m.start_line)   # the innermost member, whole
+            regions.append((member.start_line, member.end_line))
+        else:
+            regions.append((max(1, line - _CHANGED_VIEW_WINDOW_LINES), min(len(lines), line + _CHANGED_VIEW_WINDOW_LINES)))
+    merged: List[List[int]] = []
+    for start, end in sorted(regions):
+        if merged and start <= merged[-1][1] + 1:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    parts: List[str] = []
+    cursor = 1
+    for start, end in merged:
+        if start > cursor:
+            parts.append(f"... [unchanged lines {cursor}-{start - 1} not shown] ...")
+        parts.append("\n".join(lines[start - 1:end]))
+        cursor = end + 1
+    if cursor <= len(lines):
+        parts.append(f"... [unchanged lines {cursor}-{len(lines)} not shown] ...")
+    view = (f"[REVIEW VIEW of {relpath} ({len(lines)} lines): every member this candidate changed is shown WHOLE as it now reads, with the "
+            "file's opening lines; the unchanged regions are named by line number. The candidate diff above is the exact change.]\n" + "\n".join(parts))
+    return view if len(view) < 0.6 * len(final_text) else None
+
+
+def enforce_review_contents(original_contents: Dict[str, str], contents: Sequence[Tuple[str, str]]) -> Tuple[List[Tuple[str, str]], List[str]]:
+    """The file contents an accepted enforce unit's Reviewer is shown: a large edited EXISTING file as its ``changed_member_view``, every other
+    file whole. Returns (contents, the paths shown as a view)."""
+    shown: List[Tuple[str, str]] = []
+    viewed: List[str] = []
+    for relpath, text in contents:
+        original = original_contents.get(relpath)
+        view = (changed_member_view(relpath, original, text)
+                if original is not None and len(text) > ENFORCE_REVIEW_WHOLE_FILE_MAX_CHARS else None)
+        shown.append((relpath, view if view is not None else text))
+        if view is not None:
+            viewed.append(relpath)
+    return shown, viewed
+
+
 # --- A1-P1 (Java Repository-Aware Code Review, 2026-09-09): bounded
 # repository context for a single-Java-file `kriya review` target. ---
 #

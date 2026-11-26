@@ -223,6 +223,17 @@ async def final_review(ctx: StageContext, deps: StageDeps) -> Any:
             if state.final_attempt_contents else reviewer.enforce_unit_system_prompt() if enforce_unit else None
         )
         review_max_tokens = reviewer.ENFORCE_UNIT_MAX_OUTPUT_TOKENS if enforce_unit else None
+        if enforce_unit:
+            # SO-P: a large edited EXISTING file is shown as its changed members (whole) + opening lines + named omitted ranges; the candidate diff
+            # (built above from the full contents) stays the authoritative change evidence in every batch.
+            file_contents_for_review, viewed = deps.enforce_review_contents(state.all_original_contents, file_contents_for_review)
+            if viewed:
+                state.record_event(RunEvent(
+                    kind="review.changed_member_view", attempt=state.attempt_number, source="stage_review.final_review",
+                    authority=EventAuthority.AUXILIARY,
+                    message=f"the Reviewer is shown the changed members of {len(viewed)} large edited file(s), the diff stays authoritative",
+                    details={"paths": sorted(viewed)},
+                ))
         review_batches, _, review_fit = review_requests(
             deps.config, reviewer, file_contents_for_review,
             reviewer_system_prompt_override or reviewer.system_prompt, goal_header,

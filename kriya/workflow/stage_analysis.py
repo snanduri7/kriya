@@ -498,8 +498,18 @@ async def analyze_work_unit(ctx: StageContext, deps: StageDeps) -> None:
 
         vector_index_path = project_store_path(deps.config, "vector_index.db")  # C-05: this project's index only
         db_path = project_store_path(deps.config, "dependency_graph.db")
-            
-        if vector_index_path is not None:
+        replaying = getattr(ctx, "carried_candidate", None) is not None and deps.model_calls_are_forbidden()
+        if replaying:
+            # SO-P (owner GO 2026-11-26): a unit replaying its carried candidate inside a MODEL-FREE run (an MR preflight/apply's accepted-candidate
+            # replay) can never generate, so it never localizes: no retrieval, no model-backed localization decision. MEASURED (MR-2 run 9 apply):
+            # five localization attempts refused as MODEL_CALL_FORBIDDEN, ~23 s. A generating run's carried verifier keeps its retrieval (a refused
+            # replay may still generate). The forbidden-model-call enforcement stays the backstop.
+            state.record_event(RunEvent(
+                kind="localization.skipped", attempt=0, source="stage_analysis.analyze_work_unit", authority=EventAuthority.AUXILIARY,
+                message="the unit replays its carried candidate in a model-free run: no retrieval or localization",
+                details={"reason": "MODEL_FREE_CANDIDATE_REPLAY"},
+            ))
+        if vector_index_path is not None and not replaying:
             embed_client = configured_client(deps.config)
             vector_store = LocalVectorStore(vector_index_path)
                 

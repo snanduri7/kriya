@@ -579,6 +579,7 @@ class LivePathRunner(Runner):
         self.b_source: Any = B_SOURCE          # B's scripted Developer (a callable reads each request)
         self.b_extra: Optional[Tuple[str, Any]] = None   # a second, independent B unit s2: (path, source)
         self.developer_calls: list = []        # (repository, mode, Developer requests of that run)
+        self.gate_outcomes: list = []          # (repository, mode, the gate outcome types the run's units recorded)
 
     def _operator_files(self, name: str, workspace: Path) -> Tuple[str, str]:
         from kriya.workflow.authority_bundle import authority_template
@@ -633,6 +634,7 @@ class LivePathRunner(Runner):
             existing_workspace=self.roots[name], execute_kwargs=kwargs, configure=production, bind_engine=self._bind(name),
             on_tests=None if name == "a" else self._b_tests, planner_text=_planner_text(path, rid, plan))
         self.developer_calls.append((name, mr_mode, list(run.developer_calls)))
+        self.gate_outcomes.append((name, mr_mode, [outcome.get("type") for outcome in run.gate_outcomes]))
         return run.result.legacy_result
 
 
@@ -806,6 +808,112 @@ def test_a_final_authority_refusal_in_prepare_reopens_the_owner_on_the_current_c
     assert far.FINAL_AUTHORITY_REPAIR_NO_PROGRESS in b_prepare and far.FINAL_AUTHORITY_REPAIR_ACCEPTED not in b_prepare, b_prepare[-2000:]
     b_final = [verdict for authority, mode, verdict in judged if authority == "mr-b" and mode == "prepare" and verdict != "unavailable"]
     assert b_final == ["FAIL", "FAIL"], f"admission, then ONE final gate - not re-run without an accepted repair: {judged}"
+
+
+REGRESSION_HEADER = "--- FINAL REGRESSION FAILURE RECOVERY ---"
+B_EXTRA_REPAIRED = "def extra():\n    return 'extra-repaired'\n"
+
+
+@pytest.mark.parametrize("case", ["repaired", "unattributable", "apply_regression"])
+def test_a_multi_unit_mr_run_verifies_its_final_candidate_with_one_full_suite_and_repairs_the_named_owner(tmp_path, monkeypatch, case):
+    """SO-A (owner ruling E, 2026-11-26) on the whole live path (real controller, coordinator, CLI binders, production policies; only the model
+    transport, the build/test gates and the authority executor scripted). B's plan has two independent units: their unit gates run compile and
+    focused tests only; the FULL suite runs once on B's final candidate (the plan sandbox) against a PRE baseline of B's untouched root, before
+    B's final gates.
+      repaired         - the final suite fails a test whose traceback names libb/extra.py: only that file's owner (s2) is reopened, once, with the
+                         fenced suite output; the suite and the final gates run again and pass; the apply replays the repaired bytes and its own
+                         fresh final suite passes: APPLIED;
+      unattributable   - the failure names no planned file and the plan has two owners: no Developer is reopened (typed OWNER_UNKNOWN), nothing
+                         applied;
+      apply_regression - prepare passes; the model-free apply's fresh final suite regresses: B stops typed (global_regression_gap), no model call."""
+    from kriya.workflow import authority_bundle as ab
+    from kriya.workflow import final_regression as freg
+
+    manifest, runner, a_root, b_root = _full_live_path(tmp_path)
+    recovery_requests: List[str] = []
+
+    def extra_source(request: str):
+        if REGRESSION_HEADER in request:
+            recovery_requests.append(request)
+            return ("libb/extra.py", B_EXTRA_REPAIRED)
+        return B_EXTRA_SOURCE
+
+    runner.b_extra = (B_EXTRA_FILE, extra_source)
+    suites: List[Tuple[str, str]] = []
+
+    def b_tests(validator):
+        tree = Path(validator.workspace_path).resolve()
+        mode = runner.calls[-1][1]
+        if tree == b_root.resolve():
+            suites.append((mode, "baseline"))
+            return {"success": True, "output": "libb/test_extra.py ..\n========== 2 passed in 0.01s =========="}
+        if not str(tree).endswith(os.path.join(".kriya", "worktree")):
+            return {"success": True, "output": "libb/test_extra.py .\n========== 1 passed in 0.01s =========="}     # a unit's focused tests
+        extra = (tree / B_EXTRA_FILE).read_text() if (tree / B_EXTRA_FILE).exists() else ""
+        failing = (case == "repaired" and extra == B_EXTRA_SOURCE) or case == "unattributable" or (case == "apply_regression" and mode == "apply")
+        suites.append((mode, "FAIL" if failing else "PASS"))
+        if not failing:
+            return {"success": True, "output": "libb/test_extra.py ..\n========== 2 passed in 0.01s =========="}
+        where = "libb/extra.py:2: in extra" if case != "unattributable" else "conftest.py:9: in fixture"
+        # pytest's real report shape: the FAILURES section (one block per failing test, with its traceback), then the short summary
+        return {"success": False, "output": "libb/test_extra.py F.\n"
+                                            "=================================== FAILURES ===================================\n"
+                                            "__________________________________ test_extra __________________________________\n"
+                                            f"{where}\nE   AssertionError: expected 'extra-repaired'\n"
+                                            "=========================== short test summary info ============================\n"
+                                            "FAILED libb/test_extra.py::test_extra - AssertionError: expected 'extra-repaired'\n"
+                                            "========== 1 failed, 1 passed in 0.02s =========="}
+
+    runner.b_tests = b_tests
+
+    def executor(bundle, candidate_root, *, state_root, validator_factory):
+        del state_root, validator_factory
+        path, expected = (A_FILE, A_SOURCE) if bundle.authority_id == "mr-a" else (B_FILE, B_SOURCE)
+        target = Path(candidate_root) / path
+        ok = target.exists() and target.read_text() == expected
+        return ab.AuthorityRun(verdict=ab.VERDICT_PASS if ok else ab.VERDICT_FAIL, reason_code=ab.AUTHORITY_PASSED if ok else ab.AUTHORITY_FAILED,
+                               reason="recorded", candidate_digest="sha256:" + hashlib.sha256((target.read_text() if target.exists() else "").encode()).hexdigest(),
+                               verify_result={"returncode": 0 if ok else 1, "timeout": False, "stdout": "ORACLE PASS\n" if ok else "ORACLE FAIL\n", "stderr": ""})
+
+    monkeypatch.setattr(ab, "run_authority_bundle", executor)
+    coordinator = mc.MRCoordinator(manifest, runner, Builder())
+    if case == "unattributable":
+        with pytest.raises(mc.MRCoordinatorRefused):
+            asyncio.run(coordinator.prepare())
+        b_prepare = json.dumps(coordinator.state()["repositories"]["libb"].get("prepare_result"), default=str)
+        assert not recovery_requests, "no owner is reopened on unattributable evidence"
+        assert freg.FINAL_REGRESSION_OWNER_UNKNOWN in b_prepare and "global_regression_gap" in b_prepare, b_prepare[-1500:]
+        assert not (b_root / B_EXTRA_FILE).exists() and not (b_root / B_FILE).exists(), "nothing unverified reaches B's workspace"
+        return
+    state = asyncio.run(coordinator.prepare())
+    assert state["global_state"] == mc.READY_FOR_APPROVAL, state["events"][-1]
+    b_prepare = json.dumps(state["repositories"]["libb"].get("prepare_result"), default=str)
+    prepare_suites = [verdict for mode, verdict in suites if mode == "prepare"]
+    assert prepare_suites.count("baseline") == 1, f"the PRE baseline of the untouched root is captured once per run: {suites}"
+    outcomes = {(name, mode): types for name, mode, types in runner.gate_outcomes}
+    assert "regression_test" not in outcomes[("b", "prepare")], f"B's two units deferred their full suites: {outcomes[('b', 'prepare')]}"
+    assert "regression_test" in outcomes[("a", "prepare")], "single-unit A keeps its unit full suite (outside SO-A's scope)"
+    if case == "repaired":
+        assert [v for v in prepare_suites if v != "baseline"] == ["FAIL", "PASS"], suites
+        assert len(recovery_requests) == 1 and "libb/test_extra.py::test_extra" in recovery_requests[0], recovery_requests
+        assert "<<<TEST SUITE OUTPUT" in recovery_requests[0] and B_EXTRA_FILE in recovery_requests[0]
+        assert freg.FINAL_REGRESSION_REPAIR_ACCEPTED in b_prepare, b_prepare[-1500:]
+        b_developer = {mode: calls for name, mode, calls in runner.developer_calls if name == "b"}
+        assert b_developer["prepare"].count("s2") == 2 and b_developer["prepare"].count("s1") == 1, \
+            f"only the owner the traceback names is reopened: {b_developer['prepare']}"
+    else:
+        assert [v for v in prepare_suites if v != "baseline"] == ["PASS"], suites
+    final = asyncio.run(coordinator.apply(_approve(state, coordinator)))
+    b_developer = {mode: calls for name, mode, calls in runner.developer_calls if name == "b"}
+    assert not b_developer["apply"], "an apply never calls the model"
+    assert [v for mode, v in suites if mode == "apply" and v != "baseline"], "the apply verifies its replayed final candidate with a fresh suite"
+    if case == "repaired":
+        assert final["global_state"] == mc.APPLIED, final["events"][-3:]
+        assert (b_root / B_EXTRA_FILE).read_text() == B_EXTRA_REPAIRED and (b_root / B_FILE).read_text() == B_SOURCE
+        return
+    assert final["global_state"] != mc.APPLIED, final["global_state"]
+    assert "global_regression_gap" in json.dumps(final, default=str), "the apply's regression is the typed stop"
+    assert not (b_root / B_EXTRA_FILE).exists(), "B's regressed candidate is not applied"
 
 
 def test_run7_authority_attempts_are_actionable_and_attributed_to_the_owner_of_the_named_file():

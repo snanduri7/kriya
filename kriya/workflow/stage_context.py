@@ -220,6 +220,8 @@ class StageDeps:
     review_requests: Any = _late("review_requests")
     build_reviewer_verified_evidence: Any = _late("build_reviewer_verified_evidence")
     build_candidate_diff_context: Any = _late("build_candidate_diff_context")
+    enforce_review_contents: Any = _late("enforce_review_contents")   # SO-P: an accepted enforce unit's bounded view of a large edited file
+    model_calls_are_forbidden: Any = _late("model_calls_are_forbidden")   # SO-P: kriya.core.llm's model-free predicate (replay skips localization)
     ownership_review_evidence: Any = _late("ownership_review_evidence")
     REVIEW_SECTION_HEADER: Any = _late("REVIEW_SECTION_HEADER")
     banner: Any = _late("banner")
@@ -425,6 +427,7 @@ class StageContext:
     strict_spec_compliance: bool = False
     execution_scope: str = ""
     reopened_owner: bool = False
+    defer_full_regression: bool = False      # SO-A: the unit's full suite runs once on the final candidate (enforce loop), not here
     initial_escalation_position: int = 0     # the enforce loop's repeated-recovery preference (fallback_decision.escalation_position)
     dependent_verification_pending: bool = False   # an owner reopened in an unsettled recovery episode: no stage-7 learning from its local success
     carried_candidate: Any = None            # verifier_replay.ReplayHandle or None (see run_generation_workflow)

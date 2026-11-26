@@ -297,12 +297,16 @@ class TerminalGateReport:
     # be materialized: the commit then refuses, VERIFIED_CANDIDATE_EVIDENCE_MISSING).
     verified_candidate: Optional[CandidateVerificationBinding] = None
 
+    # SO-A (kriya/workflow/final_regression.py): the final candidate's full suite regressed against the untouched workspace (a multi-unit MR run
+    # whose units deferred their suites); the other final gates are not run on a candidate that is about to be repaired or refused.
+    regression_gap: Optional[str] = None
+
     @property
     def commit_eligible(self) -> bool:
         return self.ran and not any((
             self.migration_gap, self.stack_contract_gap, self.preserved_reference_gap,
             self.static_analysis_gap, self.semantic_safety_gap, self.terminal_obligation_gap, self.requirement_gap,
-            self.artifact_error,
+            self.artifact_error, self.regression_gap,
         ))
 
     def global_gaps(self) -> Tuple[Tuple[str, Optional[str]], ...]:
@@ -315,6 +319,7 @@ class TerminalGateReport:
             ("global_semantic_safety_gap", self.semantic_safety_gap),
             ("global_terminal_obligation_gap", self.terminal_obligation_gap),
             ("global_requirement_gap", self.requirement_gap),
+            ("global_regression_gap", self.regression_gap),
         )
 
 
