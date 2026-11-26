@@ -5,24 +5,93 @@ interface Node { key: string; seq: number; label: string; tone: Tone; unitId: st
 interface Attempt { number: number; nodes: Node[] }
 interface Unit { id: string; attempts: Attempt[]; loose: Node[] }
 
+const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v.trim() : null);
+const count = (n: number) => n.toLocaleString('en-US');
+/** A recorded reason, bounded for one line (the full text stays on the Selected record). */
+const bounded = (v: string, max = 140) => (v.length > max ? `${v.slice(0, max - 1).trimEnd()}…` : v);
+
+/**
+ * DESKTOP-LIVE-EXECUTION-VISIBILITY-001: the RECORDED meaning of the investigation and run events the recorder mirrors, in words. A kind not in this
+ * table keeps its recorded name ("event: <kind>") - never a guessed meaning. The details of a mirrored event (the tool's verb and paths) sit in the
+ * record's blob, not its payload: they are on the Selected record, not invented here.
+ */
+const EVENT_WORDS: Readonly<Record<string, { label: string; tone: Tone }>> = {
+  'investigation.turn': { label: 'Developer investigation step', tone: 'neutral' },
+  'investigation.completed': { label: 'investigation finished', tone: 'neutral' },
+  'investigation.no_progress': { label: 'investigation made no progress', tone: 'warn' },
+  'failure.recorded': { label: 'failure recorded', tone: 'bad' },
+  'attempt.failed': { label: 'attempt failed', tone: 'bad' },
+  'model.transition': { label: 'model transition', tone: 'warn' },
+  'generation.completed': { label: 'Developer finished its answer', tone: 'neutral' },
+};
+
+/** One model call: who was asked, how it ended, how long it took and the token counts - each part only when recorded. */
+function modelCall(r: EvidenceRecord, p: Record<string, unknown>): Pick<Node, 'label' | 'tone'> {
+  const parts = [`model call${r.call_seq != null ? ` #${r.call_seq}` : ''} (${r.role ?? 'role not recorded'})`];
+  const status = text(p.status);
+  const failed = status !== null && status !== 'OK';
+  if (failed) parts.push(`failed: ${text(p.backend_status) ?? status}${text(p.backend_error) ? ` (${text(p.backend_error)!.split('\n')[0]!.slice(0, 120)})` : ''}`);
+  else if (text(p.finish_reason)) parts.push(text(p.finish_reason)!);
+  const elapsed = num(p.elapsed_seconds);
+  if (elapsed !== null) parts.push(`${elapsed.toFixed(1)} s`);
+  const sent = num(p.prompt_tokens); const got = num(p.completion_tokens);
+  if (sent !== null && got !== null) parts.push(`${count(sent)} → ${count(got)} tokens`);
+  return { label: parts.join(' · '), tone: failed ? 'bad' : 'neutral' };
+}
+
 function describe(r: EvidenceRecord): Pick<Node, 'label' | 'tone'> | null {
   const p = payloadOf(r);
   switch (r.kind) {
     case 'gate.result': return { label: `${String(p.gate ?? 'gate')} ${p.success === true ? 'passed' : p.success === false ? 'failed' : '(result not recorded)'}`, tone: p.success === true ? 'ok' : p.success === false ? 'bad' : 'neutral' };
-    case 'candidate.change': return { label: `${String(p.decision ?? 'change')}: ${String(p.path ?? 'path not recorded')}`, tone: p.decision === 'REFUSED' ? 'warn' : 'neutral' };
-    case 'model.result': return { label: `model call${r.call_seq != null ? ` #${r.call_seq}` : ''} (${r.role ?? 'role not recorded'})${typeof p.finish_reason === 'string' ? ` · ${p.finish_reason}` : ''}`, tone: 'neutral' };
+    case 'candidate.change': {
+      // Staged, refused and (on the run's close) committed are kept apart: this is the recorded decision for ONE file, never the run's delivery.
+      const added = num(p.lines_added); const removed = num(p.lines_removed);
+      const lines = added !== null && removed !== null ? ` (+${added} −${removed})` : '';
+      return { label: `${String(p.decision ?? 'change')}: ${String(p.path ?? 'path not recorded')}${lines}`, tone: p.decision === 'REFUSED' ? 'warn' : 'neutral' };
+    }
+    case 'model.result': return modelCall(r, p);
     case 'model.request': return { label: `model call${r.call_seq != null ? ` #${r.call_seq}` : ''} (${r.role ?? 'role not recorded'})`, tone: 'neutral' };
     // The recorder mirrors the trace row's gate outcomes and run events into the store; they are recorded facts, shown as such.
     case 'mirror.gate_outcome': return { label: `${String(p.type ?? 'gate')} ${p.success === true ? 'passed' : p.success === false ? 'failed' : '(result not recorded)'} (mirrored outcome)`, tone: p.success === true ? 'ok' : p.success === false ? 'bad' : 'neutral' };
-    case 'mirror.event': return { label: `event: ${String(p.kind ?? 'kind not recorded')}`, tone: 'neutral' };
-    case 'fallback.decision': return { label: `fallback decision (${String(p.phase ?? 'phase not recorded')})`, tone: 'warn' };
-    case 'recovery.decision': return { label: 'recovery decision', tone: 'warn' };
+    case 'mirror.event': {
+      const kind = text(p.kind);
+      const known = kind !== null ? EVENT_WORDS[kind] : undefined;
+      if (!known) return { label: `event: ${kind ?? 'kind not recorded'}`, tone: 'neutral' };
+      const failureType = kind === 'failure.recorded' ? text(p.failure_type) : null;
+      return { label: failureType ? `${known.label} (${failureType})` : known.label, tone: known.tone };
+    }
+    case 'fallback.decision': {
+      const requested = text(p.requested); const selected = text(p.selected);
+      if (p.fallback === true && selected) return { label: `fallback decision (${String(p.phase ?? 'phase not recorded')}): ${requested ?? 'requested model not recorded'} → ${selected}`, tone: 'warn' };
+      if (p.fallback === false && selected) return { label: `model selected (${String(p.phase ?? 'phase not recorded')}): ${selected}`, tone: 'neutral' };
+      return { label: `fallback decision (${String(p.phase ?? 'phase not recorded')})`, tone: 'warn' };
+    }
+    case 'recovery.decision': {
+      // The recovery coordinator's own decision and its own recorded reason; the timeline adds no judgement of its own.
+      const decision = (p.retry_decision && typeof p.retry_decision === 'object' ? p.retry_decision : {}) as Record<string, unknown>;
+      const reason = text(decision.reason);
+      if (p.retry === true) return { label: `recovery decision: retry${text(p.action) ? ` (${text(p.action)})` : ''}${reason ? ` - ${bounded(reason)}` : ''}`, tone: 'warn' };
+      if (p.stop_loop === true || p.retry === false) {
+        const why = text(p.stop_reason_code) ?? text(p.no_progress_reason) ?? reason;
+        return { label: `recovery decision: stop${why ? ` - ${bounded(why)}` : ''}`, tone: 'bad' };
+      }
+      return { label: 'recovery decision', tone: 'warn' };
+    }
     case 'attempt.closed': return { label: `attempt closed: ${String(p.outcome ?? 'outcome not recorded')}`, tone: 'neutral' };
-    case 'diagnosis': return { label: `diagnosis ${String(p.reason_code ?? '')}`.trim(), tone: 'warn' };
+    case 'diagnosis': {
+      const files = Array.isArray(p.likely_files) ? p.likely_files.filter((f): f is string => typeof f === 'string') : [];
+      const where = files.length ? ` - likely ${files[0]!.split('/').pop()}${files.length > 1 ? ` (+${files.length - 1} more)` : ''}` : '';
+      return { label: `diagnosis ${String(p.reason_code ?? '')}`.trim() + where, tone: 'warn' };
+    }
     case 'regression.decision': return { label: `regression ${String(p.classification ?? 'decision')}`, tone: 'bad' };
     case 'retry.delta': return { label: 'retry delta', tone: 'neutral' };
     case 'attempt.concluded': return { label: p.succeeded === true ? 'attempt succeeded' : 'attempt failed', tone: p.succeeded === true ? 'ok' : 'bad' };
-    case 'run.closed': return { label: `run closed: ${String(p.terminal_status ?? 'not recorded')}`, tone: 'neutral' };
+    case 'run.closed': {
+      const commit = text(p.commit_result);
+      const calls = num(p.model_calls);
+      return { label: `run closed: ${String(p.terminal_status ?? 'not recorded')}${commit ? ` · ${commit === 'COMMITTED' ? 'changes committed' : commit === 'NOT_COMMITTED' ? 'nothing committed' : commit}` : ''}${calls !== null ? ` · ${calls} model call${calls === 1 ? '' : 's'}` : ''}`, tone: 'neutral' };
+    }
     default: return null;
   }
 }

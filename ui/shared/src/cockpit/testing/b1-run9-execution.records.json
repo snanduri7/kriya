@@ -1,0 +1,840 @@
+[
+ {
+  "attempt_number": null,
+  "blobs": {},
+  "call_seq": 1,
+  "content_digests": {},
+  "invocation_seq": null,
+  "kind": "model.result",
+  "payload": {
+   "backend_error": null,
+   "backend_status": "ok",
+   "budget": {
+    "approximate": true,
+    "considered_tiers": [
+     {
+      "fits": true,
+      "room": 42432,
+      "source": "preferred",
+      "tokens": 65536
+     }
+    ],
+    "context_expanded": false,
+    "context_state": {
+     "admission_ceiling": 65536,
+     "budget_context_window": 65536,
+     "requested_context_window": 65536,
+     "served_context_provenance": "unverified",
+     "served_context_window": null
+    },
+    "context_window": 65536,
+    "counting_method": "qualified_byte_bound",
+    "exact": false,
+    "expected_output_tokens": null,
+    "hard_context_ceiling": 65536,
+    "hard_output_ceiling": null,
+    "max_tokens": 8192,
+    "min_output_tokens": 1024,
+    "output_expanded": false,
+    "output_grounding": null,
+    "output_reduced": false,
+    "policy_mode": "adaptive",
+    "preferred_context_window": 65536,
+    "preferred_output_tokens": 8192,
+    "prompt_tokens": 22848,
+    "qualification_source": "preferred",
+    "reasoning_allowance": 0,
+    "reasoning_reserve_source": null,
+    "reported_prompt_tokens": 10607,
+    "requested_max_tokens": 8192,
+    "required_tokens": 24128,
+    "safety_margin": 256,
+    "satisfiable": true,
+    "selected_context_window": 65536,
+    "selected_output_tokens": 8192,
+    "selection_reason": "fits_preferred",
+    "tier_note": "",
+    "under_predicted": false,
+    "window_source": "requested_per_request"
+   },
+   "completion_tokens": 1354,
+   "elapsed_seconds": 52.49278116226196,
+   "finish_reason": "stop",
+   "inference_settings_digest": "sha256:1a58b8a4fad43c6d32a88c159568328e26e0a2beb3a8a340df4f5013c58f6178",
+   "max_tokens": 8192,
+   "model": "qwen3-coder:30b-kriya-60a16193a400",
+   "parser_status": "ok",
+   "prefix_reuse": {
+    "prefix_break": "first_request",
+    "prefix_shared_chars": 0
+   },
+   "prompt_tokens": 10607,
+   "prompt_tokens_reported": 10607,
+   "protocol": {
+    "empty_content_floor_retry": false,
+    "json_mode": true,
+    "json_schema": true,
+    "provider_contract": {
+     "adapter": "ollama_native",
+     "context": {
+      "admission_ceiling": 65536,
+      "budget_context_window": 65536,
+      "requested_context_window": 65536,
+      "served_context_provenance": "unverified",
+      "served_context_window": null
+     },
+     "deadline": {
+      "configured_transport_timeout_ms": 900000,
+      "deadline_bound": true,
+      "deadline_source": "run_generation_budget",
+      "effective_request_timeout_ms": 900000,
+      "elapsed_request_ms": 52492,
+      "remaining_budget_at_dispatch_ms": 2399080
+     },
+     "dispatched_bytes": 48126,
+     "inference_deadline_bound": true,
+     "prompt_consumption": "consistent",
+     "prompt_tokens_reported": 10607,
+     "proxy_policy": "direct",
+     "sdk_max_retries": 0,
+     "served_context_observation": {
+      "reason": null,
+      "status": "observed",
+      "window": 65536
+     },
+     "served_context_window_after_call": 65536,
+     "settings": {
+      "context_window": {
+       "effective": 65536,
+       "provenance": "request"
+      },
+      "min_p": {
+       "effective": null,
+       "provenance": "unverified"
+      },
+      "presence_penalty": {
+       "effective": null,
+       "provenance": "unverified"
+      },
+      "reasoning": {
+       "effective": "none",
+       "provenance": "request"
+      },
+      "repeat_penalty": {
+       "effective": 1.05,
+       "provenance": "server_model_config"
+      },
+      "temperature": {
+       "effective": 0.7,
+       "provenance": "request"
+      },
+      "top_k": {
+       "effective": 20,
+       "provenance": "request"
+      },
+      "top_p": {
+       "effective": 0.8,
+       "provenance": "request"
+      }
+     },
+     "timeout_seconds": {
+      "connect": 10.0,
+      "read": 900.0
+     }
+    },
+    "reasoning_model": false,
+    "response_format_dropped": false,
+    "streaming": false,
+    "tools": false
+   },
+   "reasoning_chars": 0,
+   "reasoning_present": false,
+   "reasoning_source": null,
+   "reported_model": "qwen3-coder:30b-kriya-60a16193a400",
+   "requested_model": "qwen3-coder:30b-kriya-60a16193a400",
+   "runtime_fingerprint": "457a57288f923b465f7b80304ecfda596a4d09773a3841261afa56a80df9eb2c",
+   "runtime_fingerprint_exact": true,
+   "status": "OK",
+   "tokens_estimated": false,
+   "tool_calls": 0
+  },
+  "phase": "planning",
+  "prev": "sha256:7d6ed180739168d76de5edd8bcebaf3f1c1c3bff733837e6f851eda93ca78dc0",
+  "provenance": "OBSERVED",
+  "role": "planner",
+  "run_id": "20261124T210342-00aa4fde",
+  "schema": "kriya.attempt_evidence/1",
+  "seq": 5,
+  "t_mono_ms": 2764991767,
+  "t_wall": "2026-11-24T15:37:16.722Z",
+  "unit_id": null,
+  "unit_kind": null,
+  "wire_seq": null
+ },
+ {
+  "attempt_number": 1,
+  "blobs": {},
+  "call_seq": null,
+  "content_digests": {},
+  "invocation_seq": 1,
+  "kind": "fallback.decision",
+  "payload": {
+   "fallback": false,
+   "phase": "call",
+   "profile_digest": "455925e5e24a18ada9406ed014fbf5e5d2edbd69332e378abb2dace26126d594",
+   "requested": "qwen3-coder:30b-kriya-60a16193a400",
+   "requested_profile_digest": "455925e5e24a18ada9406ed014fbf5e5d2edbd69332e378abb2dace26126d594",
+   "requested_rejection": [],
+   "selected": "qwen3-coder:30b-kriya-60a16193a400"
+  },
+  "phase": "attempt",
+  "prev": "sha256:45f2af60afc431c3fbd0506bcbdba471441293b10d9f8d6372cc9f5c95d564a7",
+  "provenance": "OBSERVED",
+  "role": null,
+  "run_id": "20261124T210342-00aa4fde",
+  "schema": "kriya.attempt_evidence/1",
+  "seq": 37,
+  "t_mono_ms": 2765325173,
+  "t_wall": "2026-11-24T15:42:50.130Z",
+  "unit_id": "s1",
+  "unit_kind": "structured",
+  "wire_seq": null
+ },
+ {
+  "attempt_number": 1,
+  "blobs": {},
+  "call_seq": 4,
+  "content_digests": {},
+  "invocation_seq": 1,
+  "kind": "model.result",
+  "payload": {
+   "backend_error": null,
+   "backend_status": "ok",
+   "budget": {
+    "approximate": true,
+    "considered_tiers": [
+     {
+      "fits": true,
+      "room": 29055,
+      "source": "preferred",
+      "tokens": 65536
+     }
+    ],
+    "context_expanded": false,
+    "context_state": {
+     "admission_ceiling": 65536,
+     "budget_context_window": 65536,
+     "requested_context_window": 65536,
+     "served_context_provenance": "server_observed",
+     "served_context_window": 65536
+    },
+    "context_window": 65536,
+    "counting_method": "qualified_byte_bound",
+    "exact": false,
+    "expected_output_tokens": null,
+    "hard_context_ceiling": 65536,
+    "hard_output_ceiling": null,
+    "max_tokens": 16384,
+    "min_output_tokens": 1024,
+    "output_expanded": false,
+    "output_grounding": null,
+    "output_reduced": false,
+    "policy_mode": "adaptive",
+    "preferred_context_window": 65536,
+    "preferred_output_tokens": 16384,
+    "prompt_tokens": 36225,
+    "qualification_source": "preferred",
+    "reasoning_allowance": 0,
+    "reasoning_reserve_source": null,
+    "reported_prompt_tokens": 15683,
+    "requested_max_tokens": 16384,
+    "required_tokens": 37505,
+    "safety_margin": 256,
+    "satisfiable": true,
+    "selected_context_window": 65536,
+    "selected_output_tokens": 16384,
+    "selection_reason": "fits_preferred",
+    "tier_note": "",
+    "under_predicted": false,
+    "window_source": "served_observed"
+   },
+   "completion_tokens": 143,
+   "elapsed_seconds": 39.86715888977051,
+   "finish_reason": "tool_calls",
+   "inference_settings_digest": "sha256:1a58b8a4fad43c6d32a88c159568328e26e0a2beb3a8a340df4f5013c58f6178",
+   "max_tokens": 16384,
+   "model": "qwen3-coder:30b-kriya-60a16193a400",
+   "parser_status": "ok",
+   "prefix_reuse": {},
+   "prompt_tokens": 15683,
+   "prompt_tokens_reported": 15683,
+   "protocol": {
+    "json_mode": false,
+    "provider_contract": {
+     "adapter": "ollama_native",
+     "context": {
+      "admission_ceiling": 65536,
+      "budget_context_window": 65536,
+      "requested_context_window": 65536,
+      "served_context_provenance": "server_observed",
+      "served_context_window": 65536
+     },
+     "deadline": {
+      "configured_transport_timeout_ms": 900000,
+      "deadline_bound": true,
+      "deadline_source": "run_generation_budget",
+      "effective_request_timeout_ms": 900000,
+      "elapsed_request_ms": 39867,
+      "remaining_budget_at_dispatch_ms": 2013161
+     },
+     "dispatched_bytes": 71676,
+     "inference_deadline_bound": true,
+     "prompt_consumption": "consistent",
+     "prompt_tokens_reported": 15683,
+     "proxy_policy": "direct",
+     "sdk_max_retries": 0,
+     "served_context_observation": {
+      "reason": null,
+      "status": "observed",
+      "window": 65536
+     },
+     "served_context_window_after_call": 65536,
+     "settings": {
+      "context_window": {
+       "effective": 65536,
+       "provenance": "request"
+      },
+      "min_p": {
+       "effective": null,
+       "provenance": "unverified"
+      },
+      "presence_penalty": {
+       "effective": null,
+       "provenance": "unverified"
+      },
+      "reasoning": {
+       "effective": "none",
+       "provenance": "request"
+      },
+      "repeat_penalty": {
+       "effective": 1.05,
+       "provenance": "server_model_config"
+      },
+      "temperature": {
+       "effective": 0.7,
+       "provenance": "request"
+      },
+      "top_k": {
+       "effective": 20,
+       "provenance": "request"
+      },
+      "top_p": {
+       "effective": 0.8,
+       "provenance": "request"
+      }
+     },
+     "timeout_seconds": {
+      "connect": 10.0,
+      "read": 900.0
+     }
+    },
+    "streaming": false,
+    "tool_count": 4,
+    "tools": true
+   },
+   "reasoning_chars": 0,
+   "reasoning_present": false,
+   "reasoning_source": null,
+   "reported_model": "qwen3-coder:30b-kriya-60a16193a400",
+   "requested_model": "qwen3-coder:30b-kriya-60a16193a400",
+   "runtime_fingerprint": "457a57288f923b465f7b80304ecfda596a4d09773a3841261afa56a80df9eb2c",
+   "runtime_fingerprint_exact": true,
+   "status": "OK",
+   "tokens_estimated": false,
+   "tool_calls": 1
+  },
+  "phase": "attempt",
+  "prev": "sha256:303668d45c5901443b6cc3513e451cb870dac12ccdff171b53331ee24f8502b5",
+  "provenance": "OBSERVED",
+  "role": "developer",
+  "run_id": "20261124T210342-00aa4fde",
+  "schema": "kriya.attempt_evidence/1",
+  "seq": 42,
+  "t_mono_ms": 2765365061,
+  "t_wall": "2026-11-24T15:43:30.018Z",
+  "unit_id": "s1",
+  "unit_kind": "structured",
+  "wire_seq": null
+ },
+ {
+  "attempt_number": 1,
+  "blobs": {
+   "event": "sha256:bc6f665c9574c6308f6350fd95e6a9aaf359540129d905de763c12c72d005c85"
+  },
+  "call_seq": null,
+  "content_digests": {
+   "event": {
+    "bytes": 329,
+    "digest": "sha256:bc6f665c9574c6308f6350fd95e6a9aaf359540129d905de763c12c72d005c85"
+   }
+  },
+  "invocation_seq": 1,
+  "kind": "mirror.event",
+  "payload": {
+   "attempt": 1,
+   "authority": "advisory",
+   "failure_type": null,
+   "kind": "investigation.turn",
+   "operation": null,
+   "source": "investigation.run_investigation_loop"
+  },
+  "phase": "attempt",
+  "prev": "sha256:6b1c7739ebd7f2eb9762b2b67fb5c8b1ef96c4340bc6abcea1a12262acffe8bb",
+  "provenance": "MIRRORED",
+  "role": null,
+  "run_id": "20261124T210342-00aa4fde",
+  "schema": "kriya.attempt_evidence/1",
+  "seq": 61,
+  "t_mono_ms": 2765379698,
+  "t_wall": "2026-11-24T15:43:44.655Z",
+  "unit_id": "s1",
+  "unit_kind": "structured",
+  "wire_seq": null
+ },
+ {
+  "attempt_number": 1,
+  "blobs": {
+   "event": "sha256:a0901cd2a60ec00599f9a81005142f513c0ddc1b6721c2c77d046146306d7ef6"
+  },
+  "call_seq": null,
+  "content_digests": {
+   "event": {
+    "bytes": 405,
+    "digest": "sha256:a0901cd2a60ec00599f9a81005142f513c0ddc1b6721c2c77d046146306d7ef6"
+   }
+  },
+  "invocation_seq": 1,
+  "kind": "mirror.event",
+  "payload": {
+   "attempt": 1,
+   "authority": "advisory",
+   "failure_type": null,
+   "kind": "investigation.turn",
+   "operation": null,
+   "source": "investigation.run_investigation_loop"
+  },
+  "phase": "attempt",
+  "prev": "sha256:a1c64e0e1da0c4197b6b77fefdcef9a9bda0bbc4d71513f467d47a9ccbd1a617",
+  "provenance": "MIRRORED",
+  "role": null,
+  "run_id": "20261124T210342-00aa4fde",
+  "schema": "kriya.attempt_evidence/1",
+  "seq": 62,
+  "t_mono_ms": 2765379699,
+  "t_wall": "2026-11-24T15:43:44.656Z",
+  "unit_id": "s1",
+  "unit_kind": "structured",
+  "wire_seq": null
+ },
+ {
+  "attempt_number": 1,
+  "blobs": {
+   "event": "sha256:f3719c72541ba840ec5ef9a6dcb7492e560476373c0c9f454ce5882bb8617d3c"
+  },
+  "call_seq": null,
+  "content_digests": {
+   "event": {
+    "bytes": 475,
+    "digest": "sha256:f3719c72541ba840ec5ef9a6dcb7492e560476373c0c9f454ce5882bb8617d3c"
+   }
+  },
+  "invocation_seq": 1,
+  "kind": "mirror.event",
+  "payload": {
+   "attempt": 1,
+   "authority": "advisory",
+   "failure_type": null,
+   "kind": "investigation.no_progress",
+   "operation": null,
+   "source": "investigation.run_investigation_loop"
+  },
+  "phase": "attempt",
+  "prev": "sha256:eb87e0304afaf31ead0816dc568911fd0bf15954de495f41c165f5404663640a",
+  "provenance": "MIRRORED",
+  "role": null,
+  "run_id": "20261124T210342-00aa4fde",
+  "schema": "kriya.attempt_evidence/1",
+  "seq": 68,
+  "t_mono_ms": 2765379704,
+  "t_wall": "2026-11-24T15:43:44.661Z",
+  "unit_id": "s1",
+  "unit_kind": "structured",
+  "wire_seq": null
+ },
+ {
+  "attempt_number": 1,
+  "blobs": {
+   "event": "sha256:7f7dfebaec40fc9d1a7d7a2b76c0223814743ee919df011d08f169b19540d7c5"
+  },
+  "call_seq": null,
+  "content_digests": {
+   "event": {
+    "bytes": 353,
+    "digest": "sha256:7f7dfebaec40fc9d1a7d7a2b76c0223814743ee919df011d08f169b19540d7c5"
+   }
+  },
+  "invocation_seq": 1,
+  "kind": "mirror.event",
+  "payload": {
+   "attempt": 1,
+   "authority": "advisory",
+   "failure_type": null,
+   "kind": "investigation.completed",
+   "operation": null,
+   "source": "investigation.run_investigation_loop"
+  },
+  "phase": "attempt",
+  "prev": "sha256:c451b13717e5bcab026d83fee07a2653806075ee7a5fe4e3ee17b55850b5adac",
+  "provenance": "MIRRORED",
+  "role": null,
+  "run_id": "20261124T210342-00aa4fde",
+  "schema": "kriya.attempt_evidence/1",
+  "seq": 69,
+  "t_mono_ms": 2765379705,
+  "t_wall": "2026-11-24T15:43:44.662Z",
+  "unit_id": "s1",
+  "unit_kind": "structured",
+  "wire_seq": null
+ },
+ {
+  "attempt_number": 1,
+  "blobs": {
+   "after": "sha256:70b26aa523fb43a93c9b6047142df6421dfefee73ecda8f89773904b1b40ad16",
+   "diff": "sha256:afcadfa6831014b8b9ce319ff23bb93c639a9e7ee0a0d38deb265549e372127e"
+  },
+  "call_seq": null,
+  "content_digests": {
+   "after": {
+    "bytes": 2680,
+    "digest": "sha256:70b26aa523fb43a93c9b6047142df6421dfefee73ecda8f89773904b1b40ad16"
+   },
+   "diff": {
+    "bytes": 2864,
+    "digest": "sha256:afcadfa6831014b8b9ce319ff23bb93c639a9e7ee0a0d38deb265549e372127e"
+   }
+  },
+  "invocation_seq": 1,
+  "kind": "candidate.change",
+  "payload": {
+   "after_digest": "70b26aa523fb43a93c9b6047142df6421dfefee73ecda8f89773904b1b40ad16",
+   "before_digest": null,
+   "created": true,
+   "decision": "STAGED",
+   "deleted": false,
+   "lines_added": 66,
+   "lines_removed": 0,
+   "path": "maven-resolver-util/src/main/java/org/eclipse/aether/util/ConfigUtilsParser.java",
+   "text_diff": true,
+   "unchanged": false
+  },
+  "phase": "attempt",
+  "prev": "sha256:129e2ced5b8946e0652dbd2ad7cdf2cbdd18733d558f3e439a7aa037e4ce5867",
+  "provenance": "OBSERVED",
+  "role": null,
+  "run_id": "20261124T210342-00aa4fde",
+  "schema": "kriya.attempt_evidence/1",
+  "seq": 78,
+  "t_mono_ms": 2765431385,
+  "t_wall": "2026-11-24T15:44:36.342Z",
+  "unit_id": "s1",
+  "unit_kind": "structured",
+  "wire_seq": null
+ },
+ {
+  "attempt_number": 1,
+  "blobs": {},
+  "call_seq": null,
+  "content_digests": {},
+  "invocation_seq": 1,
+  "kind": "attempt.closed",
+  "payload": {
+   "candidate_gates_passed": true,
+   "outcome": "RETURNED"
+  },
+  "phase": "attempt",
+  "prev": "sha256:5a04dc41cbdea030d8c57106a4d244866b89291ad8db578d09b9477c5550ad68",
+  "provenance": "OBSERVED",
+  "role": null,
+  "run_id": "20261124T210342-00aa4fde",
+  "schema": "kriya.attempt_evidence/1",
+  "seq": 93,
+  "t_mono_ms": 2765598073,
+  "t_wall": "2026-11-24T15:47:23.031Z",
+  "unit_id": "s1",
+  "unit_kind": "structured",
+  "wire_seq": null
+ },
+ {
+  "attempt_number": 1,
+  "blobs": {
+   "event": "sha256:6c0a71a64214d04d99d4413db40221c557640535ef90424f0180dbb3f65cf6ed"
+  },
+  "call_seq": null,
+  "content_digests": {
+   "event": {
+    "bytes": 830,
+    "digest": "sha256:6c0a71a64214d04d99d4413db40221c557640535ef90424f0180dbb3f65cf6ed"
+   }
+  },
+  "invocation_seq": 1,
+  "kind": "mirror.event",
+  "payload": {
+   "attempt": 1,
+   "authority": "authoritative",
+   "failure_type": "operation_contract",
+   "kind": "failure.recorded",
+   "operation": "full-set",
+   "source": "quality_gate"
+  },
+  "phase": "attempt",
+  "prev": "sha256:8d447c13707ae23b8b7fb87915bcfc53fe25af51fefd74bd16279760ba90256a",
+  "provenance": "MIRRORED",
+  "role": null,
+  "run_id": "20261124T210342-00aa4fde",
+  "schema": "kriya.attempt_evidence/1",
+  "seq": 266,
+  "t_mono_ms": 2766900055,
+  "t_wall": "2026-11-24T16:09:05.019Z",
+  "unit_id": "s3",
+  "unit_kind": "structured",
+  "wire_seq": null
+ },
+ {
+  "attempt_number": 1,
+  "blobs": {
+   "attribution_reasoning": "sha256:46d2d13c0aef233114cf92a1e9ac0a9e4f179e082f6614140b96f01cb80e800c",
+   "message": "sha256:427be521c683311bdc3382412eb14179b42b40c00f43f8816055e15162534281",
+   "raw_output": "sha256:2ead97c77a585f9aa774eba8ffd1552043b8ef4d5ddb47f4db6fc7627f0f2d5d"
+  },
+  "call_seq": null,
+  "content_digests": {
+   "attribution_reasoning": {
+    "bytes": 177,
+    "digest": "sha256:46d2d13c0aef233114cf92a1e9ac0a9e4f179e082f6614140b96f01cb80e800c"
+   },
+   "message": {
+    "bytes": 503,
+    "digest": "sha256:427be521c683311bdc3382412eb14179b42b40c00f43f8816055e15162534281"
+   },
+   "raw_output": {
+    "bytes": 306,
+    "digest": "sha256:2ead97c77a585f9aa774eba8ffd1552043b8ef4d5ddb47f4db6fc7627f0f2d5d"
+   }
+  },
+  "invocation_seq": 1,
+  "kind": "diagnosis",
+  "payload": {
+   "attempt": 1,
+   "attribution_confidence": "medium",
+   "attribution_kind": "SOURCE_DEFECT",
+   "attribution_tier": "judge",
+   "authority": "authoritative",
+   "evidence_class": "DERIVED_DETERMINISTIC",
+   "file_locations": [
+    {
+     "col": null,
+     "filepath": "maven-resolver-impl/src/main/java/org/eclipse/aether/internal/impl/Maven2RepositoryLayoutFactory.java",
+     "line": null
+    }
+   ],
+   "likely_files": [
+    "maven-resolver-impl/src/main/java/org/eclipse/aether/internal/impl/Maven2RepositoryLayoutFactory.java"
+   ],
+   "mode": "full-set",
+   "operation": "full-set",
+   "raw_output": {
+    "output_bytes": 306,
+    "truncated": false
+   },
+   "reason_code": "INVALID_EDIT_PROTOCOL",
+   "source": "quality_gate",
+   "subtask_id": null,
+   "type": "operation_contract"
+  },
+  "phase": "attempt",
+  "prev": "sha256:39261580e4e34966398426434b87ac15e9daf24a81b6bdfd7995f91f4b85e47c",
+  "provenance": "OBSERVED",
+  "role": null,
+  "run_id": "20261124T210342-00aa4fde",
+  "schema": "kriya.attempt_evidence/1",
+  "seq": 270,
+  "t_mono_ms": 2766900062,
+  "t_wall": "2026-11-24T16:09:05.025Z",
+  "unit_id": "s3",
+  "unit_kind": "structured",
+  "wire_seq": null
+ },
+ {
+  "attempt_number": 1,
+  "blobs": {},
+  "call_seq": null,
+  "content_digests": {},
+  "invocation_seq": 1,
+  "kind": "candidate.change",
+  "payload": {
+   "after_digest": "NOT_APPLICABLE",
+   "attempt": 1,
+   "candidate_staged": false,
+   "decision": "REFUSED",
+   "diff": "NOT_APPLICABLE",
+   "parse_reason_code": "INVALID_EDIT_PROTOCOL",
+   "parse_seq": 241,
+   "path": "maven-resolver-impl/src/main/java/org/eclipse/aether/internal/impl/Maven2RepositoryLayoutFactory.java",
+   "proposal_kind": "invalid",
+   "reason_code": "INVALID_EDIT_PROTOCOL"
+  },
+  "phase": "attempt",
+  "prev": "sha256:f87ff018e30ec37c83a2dc457e04ffe3f437937121e21c4c5727e44c8c66eb57",
+  "provenance": "OBSERVED",
+  "role": null,
+  "run_id": "20261124T210342-00aa4fde",
+  "schema": "kriya.attempt_evidence/1",
+  "seq": 271,
+  "t_mono_ms": 2766900062,
+  "t_wall": "2026-11-24T16:09:05.026Z",
+  "unit_id": "s3",
+  "unit_kind": "structured",
+  "wire_seq": null
+ },
+ {
+  "attempt_number": 1,
+  "blobs": {},
+  "call_seq": null,
+  "content_digests": {},
+  "invocation_seq": 1,
+  "kind": "recovery.decision",
+  "payload": {
+   "action": "targeted",
+   "attempt": 1,
+   "attempt_mode": "full-set",
+   "budgets_exhausted": false,
+   "consecutive_no_progress_attempts": 0,
+   "containment_setup_failure": false,
+   "environment_failure": false,
+   "failure_type": "operation_contract",
+   "internal_framework_bug": false,
+   "no_progress_reason": null,
+   "no_progress_terminated": false,
+   "plan_scope_conflict": null,
+   "progress_classification": "PROGRESS",
+   "retry": true,
+   "retry_decision": {
+    "action": "targeted",
+    "reason": "grounded implicated files remain",
+    "reserved_fallback": false,
+    "should_continue": true
+   },
+   "stop_loop": false,
+   "stop_reason_code": null,
+   "unrecoverable_denial_reason": null,
+   "unrecoverable_scope_denial": false
+  },
+  "phase": "attempt",
+  "prev": "sha256:70219d379a76b0c1318572da95b2fd1e9734a9cd2e4824571d74401b77d34c20",
+  "provenance": "OBSERVED",
+  "role": null,
+  "run_id": "20261124T210342-00aa4fde",
+  "schema": "kriya.attempt_evidence/1",
+  "seq": 274,
+  "t_mono_ms": 2766900072,
+  "t_wall": "2026-11-24T16:09:05.036Z",
+  "unit_id": "s3",
+  "unit_kind": "structured",
+  "wire_seq": null
+ },
+ {
+  "attempt_number": 3,
+  "blobs": {
+   "environment_failure": "sha256:bf8f941ab4b3fd91e8755635c2bded31f58ea09315cbdc1fd67543708cbb1380"
+  },
+  "call_seq": null,
+  "content_digests": {
+   "environment_failure": {
+    "bytes": 132,
+    "digest": "sha256:bf8f941ab4b3fd91e8755635c2bded31f58ea09315cbdc1fd67543708cbb1380"
+   }
+  },
+  "invocation_seq": 1,
+  "kind": "recovery.decision",
+  "payload": {
+   "action": "stop_environment",
+   "attempt": 3,
+   "attempt_mode": "missing_files",
+   "budgets_exhausted": true,
+   "consecutive_no_progress_attempts": 0,
+   "containment_setup_failure": false,
+   "environment_failure": true,
+   "failure_type": "time_budget_exhausted",
+   "internal_framework_bug": false,
+   "no_progress_reason": null,
+   "no_progress_terminated": false,
+   "plan_scope_conflict": null,
+   "progress_classification": "NO_PROGRESS",
+   "retry": false,
+   "retry_decision": {
+    "action": "stop_environment",
+    "reason": "GENERATION TIME BUDGET EXHAUSTED: INFERENCE_DEADLINE_EXCEEDED: the run_generation_budget deadline left 104699 ms for this model call",
+    "reserved_fallback": false,
+    "should_continue": false
+   },
+   "stop_loop": true,
+   "stop_reason_code": null,
+   "unrecoverable_denial_reason": null,
+   "unrecoverable_scope_denial": false
+  },
+  "phase": "attempt",
+  "prev": "sha256:7ffc594b0e0d11b49856ee624aa410a126909df0a83b945fe824a2a19b3b9703",
+  "provenance": "OBSERVED",
+  "role": null,
+  "run_id": "20261124T210342-00aa4fde",
+  "schema": "kriya.attempt_evidence/1",
+  "seq": 343,
+  "t_mono_ms": 2767338620,
+  "t_wall": "2026-11-24T16:16:23.586Z",
+  "unit_id": "s3",
+  "unit_kind": "structured",
+  "wire_seq": null
+ },
+ {
+  "attempt_number": null,
+  "blobs": {},
+  "call_seq": null,
+  "content_digests": {},
+  "invocation_seq": null,
+  "kind": "run.closed",
+  "payload": {
+   "commit_result": "NOT_COMMITTED",
+   "lifecycle_state": "FAILURE",
+   "model_calls": 34,
+   "record_revision": 9,
+   "terminal_status": "FAILURE",
+   "unit_invocations": {
+    "s1": 1,
+    "s2": 1,
+    "s3": 1
+   }
+  },
+  "phase": null,
+  "prev": "sha256:cd9c41861ff4892fb7f970c5f903945b7ac47d05b00145a9589a0d87d4bf87bc",
+  "provenance": "OBSERVED",
+  "role": null,
+  "run_id": "20261124T210342-00aa4fde",
+  "schema": "kriya.attempt_evidence/1",
+  "seq": 357,
+  "t_mono_ms": 2767339747,
+  "t_wall": "2026-11-24T16:16:24.713Z",
+  "unit_id": null,
+  "unit_kind": null,
+  "wire_seq": null
+ }
+]
