@@ -111,3 +111,25 @@ def test_real_mr_envelopes_validate_against_the_json_schema_the_ui_is_generated_
         check(_call("mr.status", mr_id=MR_ID), "MrStatus")
     check(_call("mr.list"), "MrList")
     check(_call("mr.status", mr_id="d" * 64), "MrStatus")
+
+
+def test_the_cli_status_command_prints_the_same_projection_and_refuses_a_malformed_id(authority):
+    from click.testing import CliRunner
+
+    from kriya.cli import main
+
+    runner = CliRunner()
+    empty = runner.invoke(main, ["mr", "status"])
+    assert empty.exit_code == 0 and "No multi-repository change is recorded" in empty.output, empty.output
+    mr_approval.save_coordination_state(MR_ID, _record())
+    listed = runner.invoke(main, ["mr", "status"])
+    assert listed.exit_code == 0 and MR_ID in listed.output and "lang -> text" in listed.output, listed.output
+    shown = runner.invoke(main, ["mr", "status", MR_ID])
+    assert shown.exit_code == 0, shown.output
+    assert "READY_FOR_APPROVAL" in shown.output and "Approve the complete repository set [needs a person's approval]" in shown.output
+    assert shown.output.index("1. lang") < shown.output.index("2. text") and "SECRET PROMPT TEXT" not in shown.output
+    as_json = runner.invoke(main, ["mr", "status", MR_ID, "--json"])
+    assert json.loads(as_json.output) == mr_status.status(MR_ID), "the CLI prints exactly the backend projection"
+    assert runner.invoke(main, ["mr", "status", "b" * 64]).exit_code == 1
+    refused = runner.invoke(main, ["mr", "status", "../etc"])
+    assert refused.exit_code == 2 and "MR_APPROVAL_INVALID" in refused.output

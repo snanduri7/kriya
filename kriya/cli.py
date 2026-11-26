@@ -4460,6 +4460,58 @@ def mr_apply_cmd(manifest: str, set_digest: str) -> None:
     sys.exit(0 if state["global_state"] == "APPLIED" else 1)
 
 
+@mr_group.command(name="status")
+@click.argument("mr_id", required=False)
+@click.option("--json", "json_output", is_flag=True, help="Print the backend projection as JSON (the KUP `mr.list` / `mr.status` data).")
+def mr_status_cmd(mr_id: Optional[str], json_output: bool) -> None:
+    """Show recorded multi-repository changes (no MR_ID: the list, most recent first) or one change: its global state, each repository's
+    state and phase results in application order, the set approval as the approval store verifies it, and the next steps the coordinator
+    allows. Read-only: it approves, applies and changes nothing (the same projection the desktop cockpit shows)."""
+    from kriya.application import mr_status
+    from kriya.config.mr_approval import MRApprovalRefused
+
+    try:
+        data = mr_status.status(mr_id) if mr_id else mr_status.list_changes()
+    except MRApprovalRefused as refusal:
+        click.secho(f"Refused: {refusal}", fg="red", err=True)
+        sys.exit(2)
+    if json_output:
+        click.echo(json.dumps(data, indent=2, sort_keys=True))
+        return
+    if not mr_id:
+        if not data["available"]:
+            click.secho(f"The record of multi-repository changes cannot be read: {data['unavailable_reason']}", fg="red", err=True)
+            sys.exit(1)
+        if not data["items"]:
+            click.echo("No multi-repository change is recorded (`kriya mr prepare <manifest>` starts one).")
+            return
+        for item in data["items"]:
+            click.echo(f"{item['mr_id']}  {item['global_state']:<18} {' -> '.join(item['repositories'])}  {item['updated_at'] or ''}")
+        if data["truncated"]:
+            click.echo(f"(latest {len(data['items'])} of {data['total']})")
+        return
+    change = data["change"]
+    if change is None:
+        click.secho(f"No multi-repository change {mr_id} is recorded.", fg="yellow")
+        sys.exit(1)
+    approval = change["set_approval"]
+    click.secho(f"Change {change['mr_id']}: {change['global_state']}", bold=True)
+    click.echo(f"Set approval: {approval['status']}" + (f" ({approval['set_digest']})" if approval["set_digest"] else ""))
+    if change["promotion"]:
+        click.echo(f"Promoted upstream artifact: {change['promotion']['gav']}")
+    for repo in change["repositories"]:
+        phases = "  ".join(f"{name} {repo[name]['status']}" + (f" [{', '.join(repo[name]['reason_codes'])}]" if repo[name]["reason_codes"] else "")
+                           for name in ("prepare", "preflight", "apply") if repo[name])
+        click.echo(f"  {repo['order'] + 1}. {repo['name']:<20} {repo['state'] or 'unknown':<16} {phases}  ({len(repo['changed_files'])} file(s))")
+    if change["actions"]:
+        click.echo("Next steps:")
+        for action in change["actions"]:
+            click.echo(f"  - {action['label']}{' [needs a person' + chr(39) + 's approval]' if action['requires_approval'] else ''}"
+                       + (f": {action['command']}" if action["command"] else ""))
+    elif change["terminal"]:
+        click.echo("Nothing further to do: this change has ended.")
+
+
 @mr_group.command(name="approve")
 @click.argument("repositories", nargs=-1, required=True, type=click.Path(exists=True, file_okay=False))
 def mr_approve(repositories: Tuple[str, ...]) -> None:

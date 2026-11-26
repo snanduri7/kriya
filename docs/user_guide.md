@@ -1985,3 +1985,21 @@ Concretely, this means:
 5. **Expect to be asked, and expect that to be normal, not a failure.** A Skill Gap or Skill Conflict prompt during `generate` is Kriya correctly recognizing the edge of its own verified knowledge, not a bug. The goal isn't zero questions - it's that the same question is never asked twice for the same fact.
 
 The practical takeaway: Kriya is most reliable exactly where you or your team have already paid down the "first encounter" cost into a skill. For a brand-new, uncurated technology pairing, expect something closer to Milestone 1's experience than Milestone 3's - and treat that first hard session as the investment that makes every future run against the same stack look like Milestone 3 instead.
+
+## Multi-repository changes (`kriya mr`)
+
+One change across two repositories, upstream first (for example a library and a project that consumes it), with ONE human approval of the
+complete set. The manifest names the goal and the two repositories (root, base commit, write paths; the upstream publishes one Maven artifact
+and the downstream `depends_on` it).
+
+```bash
+kriya mr prepare manifest.json        # upstream prepared + preflighted, its exact candidate JAR/POM built, downstream verified against it;
+                                      # no repository is written; ends READY_FOR_APPROVAL with the set digest
+kriya mr approve <upstream> <downstream>   # interactive only: every prepared change is shown; type the digest prefix to approve the set
+kriya mr apply manifest.json --set-digest <digest>   # model-free replay through each repository's own writer, in order
+kriya mr status [MR_ID] [--json]      # read-only: the recorded changes, or one change's state, per-repository results, set approval and next steps
+```
+
+States: `PREPARING`, `READY_FOR_APPROVAL`, `APPLYING`, `APPLIED`, `FAILED` (no repository was changed), `RECOVERY_REQUIRED` (some repositories
+may be applied and others not - Kriya never claims the set is atomic and takes no automatic action). The desktop app's **Multi-repo** page shows
+the same read-only view; it never approves or applies.
