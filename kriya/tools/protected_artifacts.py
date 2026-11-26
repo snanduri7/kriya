@@ -11,7 +11,10 @@ and cyclonedx abort `package`):
 * nothing inside the container can write, delete, rename or rename over a bound file (each is a read-only file mount; MEASURED in the real
   container by tests/test_so_real_maven_proofs.py); the directory itself is reset by Kriya before every command and checked after it: only the
   resolver's tracking file may remain beside the bound files, anything else (another JAR, a timestamped snapshot, metadata, a link) is the typed
-  PROTECTED_ARTIFACT_DIRECTORY_TAMPERED stop, so in-gate substitution never yields a result;
+  PROTECTED_ARTIFACT_DIRECTORY_TAMPERED stop, so a substitute LEFT at command end never yields a result. Known limit (MR-PROTECTED-GAV-
+  IN-COMMAND-RENAME-001, pre-existing: MEASURED 2026-11-27 with the old directory mount too): the scope repository is writable, so a command
+  can rename an ancestor directory of the mounts (the mounts move with it), use other bytes at the GAV path and restore everything before it
+  exits; only a layout where no writable ancestor exists closes that window;
 * a GAV that is not bound resolves nowhere: a ``-SNAPSHOT`` of an upstream candidate is in no registry Kriya's acquisition may reach, so a missing
   binding fails the build (MEASURED, probes p5/p8), never falls back to a public copy.
 
