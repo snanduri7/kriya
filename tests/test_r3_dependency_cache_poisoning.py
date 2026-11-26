@@ -270,3 +270,40 @@ def test_a_later_authority_bundle_run_never_consumes_dependency_bytes_an_earlier
     consumer = run(victim, ("mvn", "-B", "test-compile"))
     assert consumer.reason_code == AUTHORITY_FAILED, ("the oracle consumed dependency bytes an earlier candidate wrote", consumer.reason_code, consumer.reason)
     _assert_nothing_outlives_the_gates(state_root)
+
+
+def test_an_authority_run_after_a_seeded_gate_still_fills_the_repository_its_verify_phase_reads(tmp_path):
+    """MR-2 run 8 (MEASURED, commons-lang 20261126T162057-4692ddbd): the gates had built the run's dependency seed; the final gate's authority
+    prepare (``_run_maven_cmd``) then resolved everything from the read-only seed tail, its private head stayed empty, and the operator's verify
+    script - which reads the managed repository the prepare filled, ``/kriya/cache/m2`` - answered ORACLE INDETERMINATE. An authority run is the
+    independent oracle: it never chains the seed, so its prepare fills the head exactly as before SO and its verify finds it."""
+    from kriya.tools.dependency_cache import SEED_COMPLETE, SEEDS_DIRECTORY
+    from kriya.workflow.authority_bundle import AUTHORITY_PASSED, AuthorityBundle, run_authority_bundle
+
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    (origin / "pom.xml").write_text(_POM)
+    for args in (["init", "-q"], ["add", "-A"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "base"]):
+        subprocess.run(["git", *args], cwd=origin, check=True, capture_output=True)
+    state_root = os.environ["KRIYA_STATE_DIR"]
+    ok_test = "import org.junit.Test; import static org.junit.Assert.*;\npublic class OkTest { @Test public void ok() { assertTrue(true); } }\n"
+
+    gate = _project(tmp_path / "gate", "OkTest", ok_test)
+    seeded = PolymorphicValidator(str(gate), original_workspace_path=str(origin), autonomy_cfg=_cfg())
+    seeded.declare_execution_copy(str(gate))
+    assert seeded.run_tests()["success"] is True
+    seeds = os.path.join(os.path.realpath(state_root), SEEDS_DIRECTORY)
+    assert any(os.path.isfile(os.path.join(seeds, name, SEED_COMPLETE)) for name in os.listdir(seeds)), "the gate built the run's seed"
+
+    candidate = _project(tmp_path / "candidate", "OkTest", ok_test)
+    subprocess.run(["git", "init", "-q"], cwd=candidate, check=True, capture_output=True)
+    verify = ("sh", "-c", "[ -d /kriya/cache/m2/junit ] || { echo 'ORACLE INDETERMINATE the managed Maven repository is not mounted'; exit 2; }; "
+                          "mvn -B -o -Dmaven.repo.local=/kriya/cache/m2 test")
+    bundle = AuthorityBundle(
+        digest="d" * 64, stored_dir=str(tmp_path / "stored"), source_path="bundle.json", authority_id="a" * 16, goal_sha256="g" * 64,
+        requirement_set_sha256="r" * 64, base_revision="b" * 40, assets={}, prepare=("mvn", "-B", "test"), verify=verify, timeout_seconds=300,
+        language="java", build_tool="maven", visibility="visible", covers={})
+    run = run_authority_bundle(bundle, str(candidate), state_root=state_root, validator_factory=lambda root: PolymorphicValidator(
+        root, original_workspace_path=str(origin), autonomy_cfg=_cfg()))
+    assert run.reason_code == AUTHORITY_PASSED, (run.reason_code, run.reason, (run.verify_result or {}).get("stdout", "")[-600:])
+    _assert_nothing_outlives_the_gates(state_root)

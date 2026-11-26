@@ -637,6 +637,9 @@ class PolymorphicValidator:
         self.toolchain_identity = None
         self._protected_in_use: Tuple[Any, ...] = ()   # MR-2: the protected artifacts the profile just built mounts (verified again after the command)
         self._maven_seed_in_use: Optional[str] = None   # MAVEN-DEPENDENCY-SEED-001: the read-only seed the running Maven command chains as its tail
+        # MAVEN-DEPENDENCY-SEED-001: False for a consumer whose later commands read the private head an earlier Maven command filled (the authority
+        # bundle: its verify phase runs the operator's own Maven against the repository its prepare phase filled - MR-2 run 8).
+        self.dependency_seed_allowed = True
         # FILE-INTEGRITY-CONTRACT-001: when a verification sequence binds its
         # tree (file_integrity.VerificationTreeBinding), every gate method
         # (_verification_gate) is followed by a check that the repository
@@ -1535,7 +1538,7 @@ class PolymorphicValidator:
         from kriya.repository.snapshot import clean_head_commit
 
         identity, decision = self.toolchain_identity, self.external_execution()
-        if identity is None or not decision.contained or decision.refusal() is not None or not backend_provides_isolation(decision.backend()):
+        if not self.dependency_seed_allowed or identity is None or not decision.contained or decision.refusal() is not None or not backend_provides_isolation(decision.backend()):
             return None
         base = self.original_workspace_path or self._origin_root()
         canonical = os.path.realpath(candidate_workspace_root(base) or base)

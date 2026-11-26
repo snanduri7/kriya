@@ -576,6 +576,9 @@ def run_authority_bundle(
         try:
             validator = validator_factory(export)
             declare_execution_copy(validator, export)   # D2 S3 (creator provenance): THIS function made the git-less copy, so it, not the factory, declares it
+            # MR-2 run 8 (MAVEN-DEPENDENCY-SEED-001): the independent oracle never chains the run's dependency seed - its verify phase runs the
+            # operator's Maven against the repository its prepare phase filled; with the seed that repository stayed empty (ORACLE INDETERMINATE).
+            validator.dependency_seed_allowed = False
         except ContainmentSetupError as error:
             run.reason_code, run.reason = AUTHORITY_EXECUTION_UNAVAILABLE, f"containment refused: {error}"
             return run

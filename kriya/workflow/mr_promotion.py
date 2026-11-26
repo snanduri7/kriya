@@ -173,6 +173,9 @@ class ContainedMavenBuilder:
                               f"missing {sorted(base.paths - exported)[:5]}, extra {sorted(exported - base.paths)[:5]}")
             _write_overlay(export, overlay)
             validator = self.validator_factory(export)
+            # MAVEN-DEPENDENCY-SEED-001: one Maven command in the coordinator's process - a seed would add its own acquisition and save none
+            # (MEASURED on commons-lang 1880038c: 242.3 s seeded vs one acquisition unseeded), so the promotion keeps its single acquisition.
+            validator.dependency_seed_allowed = False
             declare_execution_copy(validator, export)   # D2 S3 (creator provenance): THIS function made the git-less copy, so it, not the factory, declares it
             pom = os.path.join(export, "pom.xml")
             if getattr(validator, "stack", None) != "java" or not os.path.isfile(pom) or os.path.islink(pom):
