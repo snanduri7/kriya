@@ -7902,6 +7902,9 @@ _CODES_WITH_TARGETED_GUIDANCE = {
     "SUBTASK_DEPENDENCY_CYCLE",
     # PRD-020: a subtask mapped to a requirement id Kriya did not derive.
     "PLAN_REQUIREMENT_ID_UNKNOWN",
+    # MR-2 (97bd7fa): requirement ownership and the operator write scope; each has its own targeted correction (planner_repair.py)
+    "PLAN_REQUIREMENT_OUT_OF_SCOPE",
+    "PLAN_WRITE_SCOPE_EXCEEDED",
 }
 
 # Bucket 2: codes structurally incapable of ever reaching build_structured_
