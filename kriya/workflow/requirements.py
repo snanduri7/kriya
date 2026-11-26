@@ -2229,17 +2229,49 @@ def requirement_lineage(requirements: RequirementSet, stage: str, cited: Sequenc
     }
 
 
-def requirements_prompt_block(requirements: RequirementSet, *, instruction: str = "") -> str:
+OUT_OF_SCOPE_DISPOSITION = "OUT_OF_SCOPE"   # kriya/workflow/requirement_disposition.py's kind (named here: that module imports this one)
+
+
+def requirements_prompt_block(requirements: RequirementSet, *, instruction: str = "", dispositions: Any = None) -> str:
     """The original requirements as a prompt section: ids and the user's own
-    text. ``instruction`` says what the reader should do with them."""
+    text. ``instruction`` says what the reader should do with them.
+
+    ``dispositions`` (the run's bound operator RequirementDispositions, kriya/workflow/requirement_disposition.py; None = none bound): a
+    statement the operator dispositioned AS A WHOLE is not this run's work, so it is never listed among the requirements to implement (where
+    ``instruction`` applies). It is rendered after them with its original id, text, kind and the operator's reason: OUT_OF_SCOPE as another
+    repository's work of the coordinated change (MR-2, measured run 2: listed as an ordinary requirement under "never drop ... stays open", the
+    Lang Planner planned Text's files in Lang), every other kind (INFORMATIONAL_CONTEXT, HISTORICAL_CONTEXT, REJECTED_FALSE_PREMISE) as a
+    statement that is not an obligation. A claim-level disposition leaves its statement here unchanged. Nothing bound: exactly the block as before."""
     if not requirements.requirements:
         return ""
-    lines = "\n".join(f"{r.id}: {r.text}" for r in requirements.requirements)
+    whole = {}
+    if dispositions is not None:
+        whole = {r.id: entry for r in requirements.requirements if (entry := dispositions.whole(r.id)) is not None}
+    own = [r for r in requirements.requirements if r.id not in whole]
+    lines = "\n".join(f"{r.id}: {r.text}" for r in own)
     tail = f"\n{instruction}" if instruction else ""
-    return (
+    block = (
         "=== Original Requirements (the user's own words; immutable) ===\n"
         f"{lines}{tail}\n"
-    )
+    ) if own else ""
+    if not whole:
+        return block
+
+    def listed(statements: List[Any], kind_label: bool) -> str:
+        return "".join(f"{r.id}{f' [{whole[r.id].disposition}]' if kind_label else ''}: {r.text}\n  (operator reason: {whole[r.id].reason})\n"
+                       for r in statements)
+
+    out_of_scope = [r for r in requirements.requirements if r.id in whole and whole[r.id].disposition == OUT_OF_SCOPE_DISPOSITION]
+    other = [r for r in requirements.requirements if r.id in whole and whole[r.id].disposition != OUT_OF_SCOPE_DISPOSITION]
+    if out_of_scope:
+        block += ("\n=== Requirements of the coordinated change that are NOT this repository's work (operator disposition OUT_OF_SCOPE; "
+                  "context only) ===\n" + listed(out_of_scope, False)
+                  + "Another repository implements and verifies these. Do not plan, create, modify or delete anything for them here, and never "
+                  "list their ids in requirement_ids.\n")
+    if other:
+        block += ("\n=== Statements the operator dispositioned as not obligations of this run (context only) ===\n" + listed(other, True)
+                  + "They are not requirements to implement or verify here; never list their ids in requirement_ids.\n")
+    return block
 
 
 def parse_requirement_verdicts(

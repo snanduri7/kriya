@@ -44,6 +44,7 @@ from kriya.workflow.requirements import (
     requirement_obligation_id,
     requirement_outcomes,
     requirement_verdict_details,
+    requirements_prompt_block,
     seed_requirement_obligations,
 )
 
@@ -280,6 +281,99 @@ async def test_a_plan_may_not_invent_a_requirement_id_but_may_leave_one_unmapped
     assert any("REQ-42" in error for error in invented.errors)
     partial = await validate_plan(plan(["REQ-1"]), workspace_path=str(tmp_path), known_requirement_ids=known)
     assert "PLAN_REQUIREMENT_ID_UNKNOWN" not in partial.reason_codes
+
+
+# ------------------------------------------------------------ MR-2: requirement ownership and early write scope (run 2 root cause)
+
+MR_IDS = ["REQ-1", "REQ-2", "REQ-3", "REQ-4", "REQ-5"]
+LANG_SCOPE = ["src/main/java/org/apache/commons/lang3/Validate.java", "src/test/java/org/apache/commons/lang3"]
+TEXT_SCOPE = ["src/main/java/org/apache/commons/text/StringSubstitutor.java", "src/test/java/org/apache/commons/text"]
+
+
+def _mr_plan(*subtasks):
+    return EngineeringPlan(plan_id="p", kind=ChangeKind.TASK, subtasks=[
+        Subtask(id=sid, description=description, execution_method=ExecutionMethod.MODEL,
+                planned_files=[PlannedFile(path=path, action=action) for path, action in files], requirement_ids=ids)
+        for sid, description, files, ids in subtasks])
+
+
+def _mr_repo(tmp_path, *existing):
+    for relpath in existing:
+        (tmp_path / relpath).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / relpath).write_text("class X {}\n")
+    return str(tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_mr_lang_run_admits_only_its_own_requirements_within_its_write_scope(tmp_path):
+    """The run 2 plan (S1 Validate.java + S2 Text's files serving REQ-4/5, in Lang) is refused before any Developer call; a Lang-only plan
+    is admitted; naming Text's work in a description (a dependency reference, not an ownership claim) is not refused."""
+    from kriya.workflow.plan_validation import validate_plan
+
+    ws = _mr_repo(tmp_path, "src/main/java/org/apache/commons/lang3/Validate.java", "src/main/java/org/apache/commons/lang3/StringUtils.java")
+    lang = {"known_requirement_ids": MR_IDS, "out_of_scope_requirement_ids": ["REQ-4", "REQ-5"], "write_scope": LANG_SCOPE}
+    valid = _mr_plan(("s1", "add notNullArgument; commons-text (REQ-4) will call it",
+                      [("src/main/java/org/apache/commons/lang3/Validate.java", FileAction.MODIFY),
+                       ("src/test/java/org/apache/commons/lang3/ValidateNotNullArgumentTest.java", FileAction.CREATE)], ["REQ-1", "REQ-2", "REQ-3"]))
+    ok = await validate_plan(valid, workspace_path=ws, **lang)
+    assert not {"PLAN_REQUIREMENT_OUT_OF_SCOPE", "PLAN_WRITE_SCOPE_EXCEEDED"} & set(ok.reason_codes), ok.errors
+    run2 = _mr_plan(("s1", "add notNullArgument", [("src/main/java/org/apache/commons/lang3/Validate.java", FileAction.MODIFY)], ["REQ-1", "REQ-2"]),
+                    ("s2", "migrate the call sites", [("src/main/java/org/apache/commons/text/StringSubstitutor.java", FileAction.CREATE)], ["REQ-4", "REQ-5"]))
+    refused = await validate_plan(run2, workspace_path=ws, **lang)
+    assert refused.reason_codes.count("PLAN_REQUIREMENT_OUT_OF_SCOPE") == 1 and "PLAN_WRITE_SCOPE_EXCEEDED" in refused.reason_codes
+    assert any("'s2'" in e and "['REQ-4', 'REQ-5']" in e for e in refused.errors)
+    assert any("src/main/java/org/apache/commons/text/StringSubstitutor.java" in e for e in refused.errors)
+    # an EXISTING file of the repository outside the operator scope is refused too (a '..' path never gets this far: PlannedFile refuses it)
+    outside = await validate_plan(_mr_plan(("s1", "x", [("src/main/java/org/apache/commons/lang3/StringUtils.java", FileAction.MODIFY)], ["REQ-1"])),
+                                  workspace_path=ws, **lang)
+    assert "PLAN_WRITE_SCOPE_EXCEEDED" in outside.reason_codes and "PLAN_REQUIREMENT_OUT_OF_SCOPE" not in outside.reason_codes
+
+
+@pytest.mark.asyncio
+async def test_mr_text_run_symmetrically_cannot_implement_langs_requirements_and_a_non_mr_plan_is_unchanged(tmp_path):
+    from kriya.workflow.plan_validation import validate_plan
+
+    ws = _mr_repo(tmp_path, "src/main/java/org/apache/commons/text/StringSubstitutor.java")
+    text = {"known_requirement_ids": MR_IDS, "out_of_scope_requirement_ids": ["REQ-1", "REQ-2", "REQ-3"], "write_scope": TEXT_SCOPE}
+    migrate = ("src/main/java/org/apache/commons/text/StringSubstitutor.java", FileAction.MODIFY)
+    ok = await validate_plan(_mr_plan(("s1", "migrate to Validate.notNullArgument (commons-lang REQ-1)", [migrate], ["REQ-4", "REQ-5"])),
+                             workspace_path=ws, **text)
+    assert not {"PLAN_REQUIREMENT_OUT_OF_SCOPE", "PLAN_WRITE_SCOPE_EXCEEDED"} & set(ok.reason_codes), ok.errors
+    for claimed in (["REQ-1"], ["REQ-4", "REQ-2"], ["REQ-3"]):
+        refused = await validate_plan(_mr_plan(("s1", "x", [migrate], claimed)), workspace_path=ws, **text)
+        assert "PLAN_REQUIREMENT_OUT_OF_SCOPE" in refused.reason_codes, claimed
+    lang_file = await validate_plan(_mr_plan(("s1", "x", [("src/main/java/org/apache/commons/lang3/Validate.java", FileAction.CREATE)], ["REQ-4"])),
+                                    workspace_path=ws, **text)
+    assert "PLAN_WRITE_SCOPE_EXCEEDED" in lang_file.reason_codes
+    # outside MR (nothing dispositioned, no operator scope): the same plans are judged exactly as before
+    plain = await validate_plan(_mr_plan(("s1", "x", [("src/main/java/org/apache/commons/lang3/Validate.java", FileAction.CREATE)], ["REQ-1"])),
+                                workspace_path=ws, known_requirement_ids=MR_IDS)
+    assert not {"PLAN_REQUIREMENT_OUT_OF_SCOPE", "PLAN_WRITE_SCOPE_EXCEEDED"} & set(plain.reason_codes)
+
+
+def test_dispositioned_statements_are_rendered_apart_from_the_requirements_to_implement_and_nothing_bound_renders_as_before():
+    from kriya.workflow.requirement_disposition import DispositionEntry, RequirementDispositions, text_sha256
+
+    goal = "Add a greet function to greeting.py. Rename the module to hello.py. The old API was slow."
+    requirements = derive_requirements(goal)
+    ids = requirements.ids
+    assert len(ids) == 3
+    instruction = "Set requirement_ids on each subtask to the REQ ids it serves, using only these ids."
+    plain = requirements_prompt_block(requirements, instruction=instruction)
+    assert plain == ("=== Original Requirements (the user's own words; immutable) ===\n"
+                     + "".join(f"{r.id}: {r.text}\n" for r in requirements.requirements)[:-1] + f"\n{instruction}\n")
+
+    def entry(rid, kind, claim=None):
+        return (rid, (DispositionEntry(rid, text_sha256(requirements.get(rid).text), claim, kind, f"reason for {rid}", ()),))
+    bound = RequirementDispositions(digest="d", stored_path="", source_name="", operator={}, goal_sha256="", requirement_set_sha256="",
+                                    base_revision="", entries=dict([entry(ids[1], "OUT_OF_SCOPE"), entry(ids[2], "INFORMATIONAL_CONTEXT"),
+                                                                    entry(ids[0], "OUT_OF_SCOPE", claim="BEHAVIOR")]))
+    block = requirements_prompt_block(requirements, instruction=instruction, dispositions=bound)
+    own, rest = block.split(instruction, 1)
+    assert f"{ids[0]}: " in own and f"{ids[1]}: " not in own and f"{ids[2]}: " not in own, "a claim-level disposition leaves its statement in place"
+    assert "NOT this repository's work (operator disposition OUT_OF_SCOPE" in rest and f"{ids[1]}: {requirements.get(ids[1]).text}" in rest
+    assert f"(operator reason: reason for {ids[1]})" in rest and f"{ids[2]} [INFORMATIONAL_CONTEXT]: " in rest
+    assert rest.index("NOT this repository's work") < rest.index(f"{ids[1]}: ") < rest.index("not obligations of this run") < rest.index(f"{ids[2]} [")
 
 
 # ------------------------------------------------------------ direct path, end to end

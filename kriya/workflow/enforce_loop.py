@@ -853,10 +853,19 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
             project_store_path(kernel_config, "dependency_graph.db") if isinstance(memory_dir, str) else None,
             workspace_path, goal, [requirement.text for requirement in requirement_set.requirements])
         invariant_dispositions: List[Dict[str, Any]] = []
+        # MR-2 (run 2 root cause): the run's bound operator dispositions shape what the Planner is asked to implement, and the plan admission
+        # below refuses a subtask claiming an OUT_OF_SCOPE statement or planning outside the operator's write scope - one source for both.
+        from kriya.workflow.requirement_disposition import bound_dispositions
+
+        run_dispositions = bound_dispositions(deps.workflow_engine)
+        out_of_scope_requirement_ids = sorted(
+            rid for rid in requirement_set.ids
+            if run_dispositions is not None and (entry := run_dispositions.whole(rid)) is not None and entry.disposition == "OUT_OF_SCOPE")
+        mr_write_scope = mr_prepare.mr_write_scope_of(legacy_kwargs)
         authoritative_planner_request += "\n\n" + deps.requirements_prompt_block(requirement_set, instruction=(
             "Set requirement_ids on each subtask to the REQ ids it serves, using only these ids. "
             "Never drop, merge or reword a requirement: one no subtask serves stays open."
-        ))
+        ), dispositions=run_dispositions)
         # SHARED-DECISION-AUTHORITY-001: the skills applicable to this goal, selected and rendered by the same two functions the
         # Developer-side analysis uses (kriya/workflow/skill_conventions.py; composed in skill_extraction.planning_skill_constraints,
         # which arrives through EnforceDeps - its imports are all-import-cycle members), so the Planner sees the constraint the Developers will
@@ -1121,6 +1130,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                         stack_contract=deps.derive_stack_contract(goal),
                         obligation_ledger=obligation_ledger, revision=repair_attempts,
                         known_requirement_ids=requirement_set.ids,
+                        out_of_scope_requirement_ids=out_of_scope_requirement_ids, write_scope=mr_write_scope,
                         immutable_test_files=immutable_tests, frozen_files=frozen_files, documentation_paths=documentation_paths,
                         delegating_shims=shim_targets, required_new_types=new_types,
                     )
@@ -3089,6 +3099,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                         runtime_verification_required=deps.goal_requires_runtime_behavior(goal),
                         stack_contract=deps.derive_stack_contract(goal),
                         known_requirement_ids=requirement_set.ids,
+                        out_of_scope_requirement_ids=out_of_scope_requirement_ids, write_scope=mr_write_scope,
                         immutable_test_files=immutable_tests, frozen_files=frozen_files, documentation_paths=documentation_paths,
                         delegating_shims=shim_targets, required_new_types=new_types,
                     )

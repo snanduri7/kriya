@@ -114,6 +114,19 @@ def mr_mode_of(legacy_kwargs: Mapping[str, Any]) -> Optional[str]:
     return mode
 
 
+def mr_write_scope_of(legacy_kwargs: Mapping[str, Any]) -> Optional[Tuple[str, ...]]:
+    """The operator-authorized write scope of this repository's part of an MR change (the manifest's write_paths, handed to the run by the
+    coordinator as ``mr_write_paths``), or None outside MR / when none was handed. Plan validation refuses planned files outside it
+    (PLAN_WRITE_SCOPE_EXCEEDED); the Planner can never set or widen it. A malformed scope is a typed refusal, never ignored."""
+    scope = legacy_kwargs.get("mr_write_paths")
+    if scope is None:
+        return None
+    if (legacy_kwargs.get("mr_mode") is None or not isinstance(scope, (list, tuple)) or not scope
+            or any(not isinstance(p, str) or not p or os.path.isabs(p) or ".." in p.replace("\\", "/").split("/") for p in scope)):
+        raise PreparedApplyRefused(MR_MODE_INVALID, f"mr_write_paths must be a non-empty list of repository-relative paths of an MR run, got {scope!r}")
+    return tuple(scope)
+
+
 def _digest(value: Any) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")).hexdigest()
 

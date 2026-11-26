@@ -669,6 +669,8 @@ async def validate_plan(
     revision: object = None,
     known_requirement_ids: Optional[Iterable[str]] = None,
     required_integration_decisions: Optional[Sequence[Mapping[str, Any]]] = None,
+    out_of_scope_requirement_ids: Optional[Iterable[str]] = None,
+    write_scope: Optional[Sequence[str]] = None,
 ) -> PlanValidationResult:
     """available_tool_names=None SKIPS the tool-registry check entirely -
     only safe for contexts guaranteed not to contain TOOL-tagged subtasks
@@ -1474,6 +1476,42 @@ async def validate_plan(
             if unknown:
                 errors.append(f"subtask {st.id!r} references unknown requirement id(s) {unknown}")
                 reason_codes.append("PLAN_REQUIREMENT_ID_UNKNOWN")
+
+    # MR-2 requirement ownership: a statement the operator dispositioned OUT_OF_SCOPE for this run is another repository's work. A subtask
+    # CLAIMS implementation ownership by listing it in its requirement_ids (or a mutation target's); naming the other repository's work in a
+    # description or a dependency is context and is not refused here.
+    if out_of_scope_requirement_ids:
+        out_of_scope = set(out_of_scope_requirement_ids)
+        for st in plan.subtasks:
+            claimed = set(st.requirement_ids) | {rid for target in st.mutation_targets for rid in target.requirement_ids}
+            owned_elsewhere = sorted(claimed & out_of_scope)
+            if owned_elsewhere:
+                errors.append(f"subtask {st.id!r} claims implementation of requirement(s) {owned_elsewhere}, which the operator dispositioned "
+                              "OUT_OF_SCOPE for this repository: another repository of the coordinated change implements them")
+                reason_codes.append("PLAN_REQUIREMENT_OUT_OF_SCOPE")
+
+    # MR-2 early write scope: the operator-authorized write scope of this repository's part (the MR manifest's write_paths, handed to the run;
+    # never from the plan). Every file a subtask plans to create, modify or delete - and every mutation target - lies within it, decided BEFORE
+    # any Developer call with the platform's canonical containment (filesystem identity, not string prefixes). The final writer's own
+    # enforcement is unchanged; this only refuses a plan that could never be applied.
+    if write_scope is not None:
+        from kriya.platform.filesystem_semantics import PathRelation, path_relation
+
+        roots = [os.path.join(workspace_path, scope) for scope in write_scope]
+
+        def _within_scope(relpath: str) -> bool:
+            if not relpath or os.path.isabs(relpath) or ".." in relpath.replace("\\", "/").split("/"):
+                return False
+            target = os.path.join(workspace_path, relpath)
+            return any(path_relation(root, target) is PathRelation.WITHIN for root in roots)
+
+        for st in plan.subtasks:
+            outside = sorted({pf.path for pf in st.planned_files if not _within_scope(pf.path)}
+                             | {target.file for target in st.mutation_targets if not _within_scope(target.file)})
+            if outside:
+                errors.append(f"subtask {st.id!r} plans to change {outside}, outside this repository's operator-authorized write scope "
+                              f"{list(write_scope)}")
+                reason_codes.append("PLAN_WRITE_SCOPE_EXCEEDED")
 
     # MA7.8 fix (2026-08-24, real live-validation finding, protocol_encoder_java):
     # a genuinely EMPTY workspace (zero commits, nothing established) has

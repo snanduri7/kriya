@@ -118,6 +118,7 @@ PLANNER_VALIDATION_FAILURE_CODES = frozenset({
     "PLANNED_ARTIFACT_PROVIDER_NOT_UPSTREAM", "MODEL_SUBTASK_MISSING_PLANNED_FILES",
     "VERIFICATION_EVIDENCE_PATH_MISSING", "MUTATION_UNIT_ACCEPTANCE_PATH_MISSING",
     "PLAN_VERIFICATION_SCOPE_UNJUSTIFIED", "PLAN_REQUIREMENT_ID_UNKNOWN",
+    "PLAN_REQUIREMENT_OUT_OF_SCOPE", "PLAN_WRITE_SCOPE_EXCEEDED",      # MR-2: requirement ownership / early write scope of one repository
     "SEMANTIC_CONTRACT_REGRESSION_REJECTED", "PRESERVED_REFERENCE_REGRESSION_REJECTED",
     "PLAN_TARGET_INCONSISTENT",
     # Milestone plans (kriya/workflow/milestone_validation.py): decided from
@@ -904,6 +905,18 @@ def build_structured_plan_repair_prompt(
             "this plan (the exact unknown id is given in the error text). Replace it with the real "
             "id of the subtask it was meant to reference, or remove the reference if no such "
             "subtask is actually needed.\n"
+        )
+    if "PLAN_REQUIREMENT_OUT_OF_SCOPE" in reason_codes:
+        # MR-2: the operator dispositioned these statements OUT_OF_SCOPE for this repository (another repository implements them).
+        targeted_correction += (
+            "- The errors name a subtask whose requirement_ids claims a requirement listed under \"NOT this repository's work\" "
+            "(operator disposition OUT_OF_SCOPE). Remove those ids from requirement_ids and remove every subtask and planned file that exists "
+            "only to implement them; plan only this repository's own requirements.\n"
+        )
+    if "PLAN_WRITE_SCOPE_EXCEEDED" in reason_codes:
+        targeted_correction += (
+            "- The errors name files outside this repository's operator-authorized write scope (the exact scope is given in the error "
+            "text). Plan changes only to files inside it; a file outside it belongs to another repository or must not change.\n"
         )
     if "PLAN_REQUIREMENT_ID_UNKNOWN" in reason_codes:
         # PRD-020: requirement ids are Kriya's, derived from the user's goal.

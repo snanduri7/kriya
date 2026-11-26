@@ -2793,13 +2793,21 @@ def _mark_run_in_progress(cfg: AppConfig, run_id: Optional[str], goal: str) -> N
               help="MR-2: run this repository's part of a multi-repository change: prepare (verify, persist, never apply), preflight (model-free "
                    "re-admission; READY_TO_APPLY) or apply (model-free replay, applies only under the global approval). Used by `kriya mr`.")
 @click.option('--mr-set-digest', 'mr_set_digest', default=None, help="MR-2 apply: the approved repository-set digest (`kriya mr approve`).")
+@click.option('--mr-write-path', 'mr_write_paths', multiple=True,
+              help="MR-2: one repository-relative path of this repository's operator-authorized write scope (the MR manifest's write_paths; "
+                   "repeatable). Plan validation refuses a plan that changes anything outside it. Set by `kriya mr`; requires --mr-mode.")
 @click.option('--launch-id', 'launch_id', default=None, hidden=True,
               help="GUI M6 (desktop host): run this goal as a recorded launch with this id. The goal is read from stdin; the run is non-interactive "
                    "(knowledge-policy strict, no auto-approval) and the launch is recorded in the workspace (kriya/control/launch.py). Requires --json.")
 @click.pass_context
-def generate(ctx: click.Context, goal: Optional[str], file: Optional[str], yes: bool, knowledge_policy: str, ack_knowledge_gap: tuple, resume: bool, resume_id: Optional[str], json_output: bool, from_milestones: Optional[str], acceptance: Optional[str], acceptance_approval: Optional[str], requirements_file: Optional[str], requirement_disposition: Optional[str], verification_authority: Optional[str], mr_mode: Optional[str] = None, mr_set_digest: Optional[str] = None, launch_id: Optional[str] = None) -> None:
+def generate(ctx: click.Context, goal: Optional[str], file: Optional[str], yes: bool, knowledge_policy: str, ack_knowledge_gap: tuple, resume: bool, resume_id: Optional[str], json_output: bool, from_milestones: Optional[str], acceptance: Optional[str], acceptance_approval: Optional[str], requirements_file: Optional[str], requirement_disposition: Optional[str], verification_authority: Optional[str], mr_mode: Optional[str] = None, mr_set_digest: Optional[str] = None, launch_id: Optional[str] = None,
+             mr_write_paths: Tuple[str, ...] = ()) -> None:
     """Run autonomous multi-agent pipeline to satisfy a goal."""
-    mr = {key: value for key, value in (("mr_mode", mr_mode), ("mr_set_digest", mr_set_digest)) if value is not None}
+    if mr_write_paths and mr_mode is None:
+        click.secho("Refused: --mr-write-path is the write scope of an MR run and requires --mr-mode.", fg="red", err=True)
+        sys.exit(2)
+    mr = {key: value for key, value in (("mr_mode", mr_mode), ("mr_set_digest", mr_set_digest),
+                                        ("mr_write_paths", list(mr_write_paths) or None)) if value is not None}
     if mr and (launch_id is not None or resume or resume_id or from_milestones):
         click.secho("Refused: --mr-mode is its own run (no --launch-id, --resume, --resume-id or --from-milestones).", fg="red", err=True)
         sys.exit(2)

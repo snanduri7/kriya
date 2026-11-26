@@ -582,6 +582,7 @@ async def prepare_development(ctx: StageContext, deps: StageDeps) -> Union[Dict[
         deterministic_failure_diagnostics=resolved_deterministic_failure_diagnostics,
         resume_plan=resume_plan,
         requirement_set=requirement_set,
+        requirement_dispositions=ctx.requirement_dispositions,
     )
 
     attempt_ctx.verifier_semantic = _unit_verifier_semantics(ctx, deps, attempt_ctx, worktree_path)

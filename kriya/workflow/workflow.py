@@ -3179,6 +3179,10 @@ class WorkflowEngine:
                 })
             return _save_stage_checkpoint
 
+        from kriya.workflow.requirement_disposition import (
+            bound_dispositions,  # MR-2: the dispositions each stage prompt renders
+        )
+
         stage_ctx = StageContext(
             goal=goal, workspace_path=workspace_path, step_callback=step_callback, approval_callback=approval_callback,
             stream_callback=stream_callback, knowledge_risk_confirmed=knowledge_risk_confirmed,
@@ -3192,6 +3196,7 @@ class WorkflowEngine:
             milestone_group_id=milestone_group_id, milestone_index=milestone_index, milestone_total=milestone_total,
             enforce_run_id=enforce_run_id, state=state, trace_id=trace_id, start_time=start_time, run_id=run_id,
             resume_state=resume_state, requirement_set=requirement_set, engineering_route=engineering_route,
+            requirement_dispositions=bound_dispositions(self),
             control=control, record_requirement_lineage=_record_requirement_lineage,
             # read only by the Developer loop (E5) and the E4 stages it calls
             run_trace=run_trace, grounding_goal=grounding_goal, work_unit=work_unit,

@@ -355,6 +355,7 @@ class StageContext:
     run_id: Optional[str] = None
     resume_state: Optional[Dict[str, Any]] = None
     requirement_set: Any = None
+    requirement_dispositions: Any = None   # the run's bound operator RequirementDispositions (MR-2: what each prompt renders as not this run's work)
     engineering_route: Any = None          # re-bound by the architecture stage (post-Architect triage)
     control: Any = None                    # re-bound by the architecture stage (post-Architect triage)
     record_requirement_lineage: Optional[Callable[[str, Any], None]] = None

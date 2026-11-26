@@ -83,7 +83,7 @@ async def design_work_unit(ctx: StageContext, deps: StageDeps) -> Optional[Dict[
         design_prompt += "\n\n" + requirements_prompt_block(requirement_set, instruction=(
             "These are the user's requirements; the plan above does not replace them. Name the "
             "REQ ids each design decision serves, and design for every one of them."
-        ))
+        ), dispositions=ctx.requirement_dispositions)
     if owner_block:
         design_prompt += "\n\n" + owner_block
     # SME review finding (2026-08-15): same gap as Planner's finding 2 -

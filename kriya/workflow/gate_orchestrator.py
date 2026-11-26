@@ -1706,6 +1706,8 @@ async def _run_executing_candidate_gates(
         # is their verifier (never passed otherwise, so existing callers and
         # test doubles see the same call).
         requirement_kwargs = {"requirements": ctx.requirement_set} if ctx.requirement_set is not None else {}
+        if ctx.requirement_set is not None and ctx.requirement_dispositions is not None:   # MR-2: only when bound (test doubles see the same call)
+            requirement_kwargs["dispositions"] = ctx.requirement_dispositions
         # The project BEFORE this candidate rides along (same rule: only passed when there is something to say, so existing test doubles see the same call).
         project_before = ""
         if ctx.project_view is not None:

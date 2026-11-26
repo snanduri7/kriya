@@ -3245,6 +3245,7 @@ class SpecComplianceAgent(BaseAgent):
         requirements: Optional[Any] = None,
         baseline_contents: Optional[Dict[str, Optional[str]]] = None,
         project_context: Optional[str] = None,
+        dispositions: Optional[Any] = None,
     ) -> Dict[str, Any]:
         """project_context (Current Project View, owner ruling 2026-11-07): the project as it was BEFORE this candidate - existing files' current content, new files named as new, the other
         files by name - so the verdict is about the project and not about the candidate's text alone (a candidate that creates a DIFFERENT file than the one the goal refers to looks
@@ -3287,7 +3288,7 @@ class SpecComplianceAgent(BaseAgent):
                 "is absent from the code. unverifiable: behaviour, quality or process that cannot "
                 "be confirmed from source text alone. Never report a requirement missing because "
                 "it is stated in general terms."
-            )) + "\n"
+            ), dispositions=dispositions) + "\n"
         system_prompt = self.system_prompt + (REQUIREMENT_VERDICTS_SCHEMA if requirement_items else "")
         head = f"{context_block}{project_context or ''}=== Goal ===\n{goal}\n\n{requirements_block}=== Files Generated ===\n"
         tail = ("\n\nDoes this code satisfy every concrete, literally-named requirement in the "

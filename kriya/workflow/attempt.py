@@ -1773,6 +1773,8 @@ class AttemptContext:
     # verifier (a direct goal, a milestone plan's integration unit). None
     # for units that verify something narrower (a milestone, a subtask).
     requirement_set: Optional["RequirementSet"] = None
+    # MR-2: the run's bound operator dispositions, rendered with requirement_set (dispositioned statements are not this run's work).
+    requirement_dispositions: Any = None
 
 
 def _process_boundary_obligation_id(subtask_id: str) -> str:

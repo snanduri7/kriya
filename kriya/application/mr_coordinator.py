@@ -359,15 +359,16 @@ def _last_json_object(text: str) -> Optional[Dict[str, Any]]:
 
 
 class CliRepositoryRunner:
-    """Each repository's part is exactly `kriya [--config C] generate --mr-mode M [--mr-set-digest D] --json [args] GOAL` run IN that repository:
+    """Each repository's part is exactly `kriya [--config C] generate --mr-mode M [--mr-set-digest D] [--mr-write-path P ...] --json [args] GOAL` run IN that repository:
     the same composition (configuration, run context, launch preflight) an operator's own run has. Spawned through the fail-closed process
     owner (kriya/tools/process.py)."""
 
     def __init__(self, kriya_executable: str, *, configs: Optional[Mapping[str, Optional[str]]] = None,
-                 extra_args: Optional[Mapping[str, Sequence[str]]] = None) -> None:
+                 extra_args: Optional[Mapping[str, Sequence[str]]] = None, write_paths: Optional[Mapping[str, Sequence[str]]] = None) -> None:
         self.kriya_executable = kriya_executable
         self.configs = dict(configs or {})
         self.extra_args = {root: tuple(args) for root, args in (extra_args or {}).items()}
+        self.write_paths = {root: tuple(paths) for root, paths in (write_paths or {}).items()}   # the manifest's operator write scope, every mode
 
     async def run(self, root: str, goal: str, *, mr_mode: str, mr_set_digest: Optional[str] = None) -> Dict[str, Any]:
         import asyncio
@@ -375,7 +376,9 @@ class CliRepositoryRunner:
         from kriya.tools.process import spawn_subprocess_exec_fail_closed
         config = self.configs.get(root)
         argv = [self.kriya_executable, *(("--config", config) if config else ()), "generate", "--mr-mode", mr_mode,
-                *(("--mr-set-digest", mr_set_digest) if mr_set_digest else ()), "--json", *self.extra_args.get(root, ()), goal]
+                *(("--mr-set-digest", mr_set_digest) if mr_set_digest else ()),
+                *(arg for path in self.write_paths.get(root, ()) for arg in ("--mr-write-path", path)),
+                "--json", *self.extra_args.get(root, ()), goal]
         process = await spawn_subprocess_exec_fail_closed(*argv, cwd=root, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
                                                           stderr=asyncio.subprocess.PIPE)
         stdout, stderr = await process.communicate()
@@ -426,7 +429,8 @@ def _real_coordinator(manifest_path: str, builder: Optional[ArtifactBuilder] = N
     manifest = load_manifest(manifest_path)
     executable = os.path.join(os.path.dirname(sys.executable), "kriya")
     runner = CliRepositoryRunner(executable, configs={spec.root: spec.config for spec in manifest.ordered},
-                                 extra_args={spec.root: spec.generate_args for spec in manifest.ordered})
+                                 extra_args={spec.root: spec.generate_args for spec in manifest.ordered},
+                                 write_paths={spec.root: spec.write_paths for spec in manifest.ordered})
     if builder is None and promotes:
         builder = contained_builder_for(manifest.upstream)
     return MRCoordinator(manifest, runner, builder)

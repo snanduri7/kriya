@@ -89,7 +89,7 @@ async def plan_work_unit(ctx: StageContext, deps: StageDeps) -> Optional[Dict[st
         plan_prompt += "\n\n" + requirements_prompt_block(requirement_set, instruction=(
             "Mark each plan step with the REQ ids it serves, e.g. (REQ-2). Never drop, merge or "
             "reword a requirement; one you cannot plan for stays open, it is not removed."
-        ))
+        ), dispositions=ctx.requirement_dispositions)
     # SME review finding 2 (2026-08-15): Planner receives the identical
     # convention_prompt content Architect/Developer do, but - unlike
     # Developer's own skill_reminder in _fill_missing_content() - nothing

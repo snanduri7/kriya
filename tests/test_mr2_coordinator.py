@@ -400,3 +400,37 @@ def test_the_builder_uses_the_configuration_the_upstream_run_resolves_in_its_own
     export.mkdir()
     assert builder.validator_factory(str(export)).autonomy_cfg.run_verification_enabled is False
     assert os.getcwd() == str(elsewhere.resolve()), "the coordinator's working directory is restored"
+
+
+@pytest.mark.parametrize("mode, digest", [("prepare", None), ("preflight", None), ("apply", "d" * 64)])
+def test_every_repository_part_is_handed_its_operator_write_scope_and_nothing_else_can_set_one(tmp_path, monkeypatch, mode, digest):
+    """MR-2 early write scope: the coordinator hands each child exactly the manifest's write_paths (every mode); the run reads it from its MR
+    options only (mr_prepare.mr_write_scope_of), and a scope outside an MR run or a malformed one is a typed refusal, never ignored."""
+    from kriya.tools import process
+    from kriya.workflow import mr_prepare
+
+    seen = []
+
+    class Done:
+        returncode = 0
+
+        async def communicate(self):
+            return b'{\n "status": "ready_to_apply"\n}\n', b""
+
+    async def spawn(*argv, **_kwargs):
+        seen.append(list(argv))
+        return Done()
+
+    monkeypatch.setattr(process, "spawn_subprocess_exec_fail_closed", spawn)
+    runner = mc.CliRepositoryRunner("kriya", write_paths={"/r": ("src/main/x.java", "src/test/x")}, extra_args={"/r": ("--json-extra",)})
+    asyncio.run(runner.run("/r", "GOAL", mr_mode=mode, mr_set_digest=digest))
+    argv = seen[0]
+    assert [argv[i + 1] for i, a in enumerate(argv) if a == "--mr-write-path"] == ["src/main/x.java", "src/test/x"]
+    assert argv[-1] == "GOAL" and argv.index("--mr-write-path") < argv.index("--json")
+    assert mr_prepare.mr_write_scope_of({"mr_mode": mode, "mr_write_paths": ["src/main/x.java"]}) == ("src/main/x.java",)
+    assert mr_prepare.mr_write_scope_of({"mr_mode": mode}) is None
+    for bad in ({"mr_write_paths": ["a"]}, {"mr_mode": mode, "mr_write_paths": ["/abs"]}, {"mr_mode": mode, "mr_write_paths": ["a/../b"]},
+                {"mr_mode": mode, "mr_write_paths": []}):
+        with pytest.raises(mr_prepare.PreparedApplyRefused) as refused:
+            mr_prepare.mr_write_scope_of(bad)
+        assert refused.value.reason_code == mr_prepare.MR_MODE_INVALID
