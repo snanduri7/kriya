@@ -541,6 +541,14 @@ def _plan_claiming(path: str, requirement_id: str) -> EngineeringPlan:
     return EngineeringPlan.model_validate(plan)
 
 
+def _planner_text(path: str, requirement_id: str) -> str:
+    """The Planner's structured-plan TEXT for that plan (what a live Planner returns): the real parse/build/hash path runs on it."""
+    from kriya.workflow.plan_schema import PlannerStructuredOutput
+
+    dumped = _plan_claiming(path, requirement_id).model_dump(mode="json")
+    return json.dumps({key: dumped[key] for key in PlannerStructuredOutput.model_fields if key in dumped}, indent=2)
+
+
 class LivePathRunner(Runner):
     """Each repository's part exactly as the live run configures it: the production requirement policies, the operator write scope, a plan
     claiming only that repository's requirement, its own sealed verification authority and the operator's LOCAL OUT_OF_SCOPE disposition of
@@ -598,7 +606,7 @@ class LivePathRunner(Runner):
         run = await asyncio.to_thread(
             run_enforce, self.tmp / name, plan=_plan_claiming(path, rid), goal=goal, mode="guardrails", units={"s1": (path, source)},
             existing_workspace=self.roots[name], execute_kwargs=kwargs, configure=production, bind_engine=self._bind(name),
-            on_tests=None if name == "a" else self._b_tests)
+            on_tests=None if name == "a" else self._b_tests, planner_text=_planner_text(path, rid))
         return run.result.legacy_result
 
 

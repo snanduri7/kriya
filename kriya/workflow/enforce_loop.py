@@ -1068,8 +1068,11 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                 # differently between the two.
                 reason_codes.extend(deps.classify_structured_plan_parse_issue(parse_issue))
             else:
+                # MR-2 run 5: the plan's identity is part of its content hash. A model-free replay of a prepared record (preflight / apply)
+                # rebuilds the frozen plan under the PREPARED run's id, so the same planning artifact reproduces the admitted plan (MEASURED:
+                # the run-5 artifact hashed 0a29ef9e under the prepare run's id - the recorded hash - and 94da2d88 under the preflight's).
                 raw_plan = deps.build_engineering_plan_from_planner_output(
-                    structured_output, plan_id=run_id, kind=route.kind,
+                    structured_output, plan_id=mr_prepared["run_id"] if mr_prepared is not None else run_id, kind=route.kind,
                 )
                 if raw_plan is None:
                     errors.append("structured output parsed but produced zero subtasks")
