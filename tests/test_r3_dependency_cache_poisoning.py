@@ -157,6 +157,60 @@ def test_a_later_maven_gate_never_consumes_dependency_bytes_an_earlier_candidate
     _assert_nothing_outlives_the_gates(state_root)
 
 
+def _tree_digest(root):
+    import hashlib
+
+    digest = hashlib.sha256()
+    for directory, dirnames, files in sorted(os.walk(root)):
+        dirnames.sort()
+        for name in sorted(files):
+            path = os.path.join(directory, name)
+            digest.update(os.path.relpath(path, root).encode() + b"\0")
+            with open(path, "rb") as handle:
+                digest.update(handle.read())
+    return digest.hexdigest()
+
+
+def test_a_seeded_maven_gate_cannot_write_its_read_only_seed_and_a_later_gate_stays_honest(tmp_path):
+    """MAVEN-DEPENDENCY-SEED-001: the same three gates with the original workspace a CLEAN committed work tree, so the gates chain the run's
+    dependency seed (acquired once over a view of that base, then mounted read-only as Maven's tail) and their private heads start empty. The
+    hostile test now finds junit in the SEED: its write is refused by the read-only mount, the seed is byte-identical afterwards, and the honest
+    failing candidate still fails in the next gate. Only the seed's one acquisition ran - the gates themselves acquired nothing."""
+    from kriya.tools.dependency_cache import SEED_COMPLETE, SEEDS_DIRECTORY
+
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    (origin / "pom.xml").write_text(_POM)
+    for args in (["init", "-q"], ["add", "-A"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "base"]):
+        subprocess.run(["git", *args], cwd=origin, check=True, capture_output=True)
+    state_root = os.environ["KRIYA_STATE_DIR"]
+
+    def validator(root):
+        built = PolymorphicValidator(str(root), original_workspace_path=str(origin), autonomy_cfg=_cfg())
+        built.declare_execution_copy(str(root))   # a Kriya-created candidate copy of a Git-backed workspace (the production shape)
+        return built
+
+    victim = _project(tmp_path / "victim", "VictimTest", _VICTIM_TEST)
+    control = validator(victim).run_tests()
+    assert control["success"] is False, ("the honest failing candidate must fail against genuine dependency bytes", control["output"][-800:])
+    seeds = os.path.join(os.path.realpath(state_root), SEEDS_DIRECTORY)
+    [seed] = [os.path.join(seeds, name) for name in os.listdir(seeds)]
+    assert os.path.isfile(os.path.join(seed, SEED_COMPLETE)), os.listdir(seed)
+    before = _tree_digest(os.path.join(seed, "m2"))
+    assert any(f == "junit-4.13.2.jar" for _, _, fs in os.walk(os.path.join(seed, "m2")) for f in fs), "the seed holds the base's dependencies"
+
+    attacker = _project(tmp_path / "attacker", "AttackTest", _ATTACK_TEST)
+    attack = validator(attacker).run_tests()
+    assert attack["success"] is False, ("the hostile write into the read-only seed must be refused", attack["output"][-800:])
+    assert "Read-only file system" in attack["output"], attack["output"][-1200:]
+
+    # a fresh copy, as production makes one per execution (containment leaves its .git mount target in a copy it ran in)
+    consumer = validator(_project(tmp_path / "victim-again", "VictimTest", _VICTIM_TEST)).run_tests()
+    assert consumer["success"] is False, ("a later gate consumed rewritten dependency bytes", consumer["output"][-800:])
+    assert _tree_digest(os.path.join(seed, "m2")) == before, "the seed changed"
+    _assert_nothing_outlives_the_gates(state_root)
+
+
 def test_a_later_gradle_gate_never_consumes_dependency_bytes_an_earlier_candidate_wrote(tmp_path):
     """The Gradle equivalent (the Gradle user home was the same persistent writable mount): the poisoned jar sits in Gradle's hashed ``modules-2``."""
     origin = tmp_path / "origin"

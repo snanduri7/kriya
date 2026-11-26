@@ -54,6 +54,9 @@ class GenerationDeps:
     # context_budget / authority_escalation / edit_capability / prompt_composition / core.token_budget
     DeveloperRequestFit: Any
     OptionalSection: Any
+    # context_source (all-import cycle): SO-INVESTIGATION-SKIP-001's current member boundaries
+    member_boundaries_for: Callable[..., Any]
+    boundaries_matching_member_id: Callable[..., Any]
     allocation_window: Callable[..., Any]
     investigation_evidence_char_budget: Callable[..., Any]
     build_code_context: Callable[..., Any]
@@ -248,6 +251,16 @@ async def _maybe_run_developer_investigation(
             for member_id in member_ids:
                 if member_id not in existing:
                     existing.append(member_id)
+    shown_exact = _target_members_already_shown_exact(deps, state, ctx, kwargs, known_target_member_hints)
+    if shown_exact:
+        state.record_event(RunEvent(
+            kind="investigation.skipped", attempt=state.attempt_number, source="generation_service._maybe_run_developer_investigation",
+            authority=EventAuthority.ADVISORY,
+            message="every member believed relevant to every writable target is already in this request, byte for byte, and no "
+                    "failure-implicated file lies outside them: no investigation pre-pass",
+            details={"reason_code": "TARGET_MEMBERS_SHOWN_EXACT", "members": shown_exact},
+        ))
+        return
     result = await run_investigation_loop(
         llm=ctx.developer.llm, capabilities=capability_profile.capabilities, deps=investigation_deps,
         task_description=str(kwargs.get("task_description") or ""),
@@ -439,6 +452,51 @@ def _planned_source_context(
     return f"\n\n{PLANNED_SOURCE_HEADER}\n{body}" if body else ""
 
 
+def _mandatory_request_text(kwargs: Dict[str, Any]) -> str:
+    """The request's code context without its optional sections (the fitter may trim those; the rest is always sent)."""
+    mandatory = str(kwargs.get("existing_code_context") or "")
+    for section in tuple(kwargs.get("optional_sections") or ()):
+        if section.text:
+            mandatory = mandatory.replace(section.text, "", 1)
+    return mandatory
+
+
+def _target_members_already_shown_exact(deps: GenerationDeps, state: RunState, ctx: AttemptCtx, kwargs: Dict[str, Any],
+                                        member_hints: Dict[str, List[str]]) -> Optional[Dict[str, List[str]]]:
+    """SO-INVESTIGATION-SKIP-001 (MR-2 run 7, MEASURED: the investigation pre-pass of s1/s2 cost 168 s - a 16k-token first call and a follow-up
+    - for targets too large to be shown whole while the members the change is about were already in the request): the hinted members per target
+    when EVERY writable target has at least one believed-relevant member (localization, the external-callee floor, failure grounding) and every
+    overload of every such member is in the always-sent request text byte for byte (decided on current bytes, like
+    ``_targets_already_shown_whole``); else None (the pre-pass runs as before). A target with no hint, an unreadable target, a member with no
+    current boundary, or a failure-implicated file outside the targets keeps the investigation."""
+    from kriya.repository.snapshot import read_shown_text
+
+    targets = list(dict.fromkeys(kwargs.get("known_target_files") or ()))
+    if not targets or any(path not in targets for path in (getattr(state, "last_implicated_files", None) or ())):
+        return None
+    mandatory = _mandatory_request_text(kwargs)
+    shown: Dict[str, List[str]] = {}
+    for path in targets:
+        members = list(member_hints.get(path) or ())
+        if not members:
+            return None
+        full = os.path.join(ctx.worktree_path, path)
+        if not os.path.exists(full):
+            full = os.path.join(ctx.workspace_path, path)
+        try:
+            content = read_shown_text(full)[0]
+        except OSError:
+            return None
+        boundaries = deps.member_boundaries_for(path, content) or []
+        lines = content.splitlines(keepends=True)
+        for member in members:
+            matched = deps.boundaries_matching_member_id(boundaries, member)
+            if not matched or any("".join(lines[b.start_line - 1:b.end_line]) not in mandatory for b in matched):
+                return None
+        shown[path] = members
+    return shown
+
+
 def _targets_already_shown_whole(deps: GenerationDeps, state: RunState, ctx: AttemptCtx, kwargs: Dict[str, Any]) -> Optional[List[str]]:
     """DEVELOPER-CONTEXT-AUTHORITY-001 (B1 run 6, MEASURED: 13 investigation calls, 623 s - 42% of the Developer's model time - every one
     inspect_member on the file being edited, five of them while its complete source was already in the request): the writable targets
@@ -451,10 +509,7 @@ def _targets_already_shown_whole(deps: GenerationDeps, state: RunState, ctx: Att
         return None
     sections = tuple(kwargs.get("optional_sections") or ())
     code_context = str(kwargs.get("existing_code_context") or "")
-    mandatory = code_context
-    for section in sections:
-        if section.text:
-            mandatory = mandatory.replace(section.text, "", 1)
+    mandatory = _mandatory_request_text(kwargs)
     shown = [mandatory]
     planned = next((section for section in sections if section.kind == "planned_source" and section.text), None)
     if planned is not None and planned.text in code_context:

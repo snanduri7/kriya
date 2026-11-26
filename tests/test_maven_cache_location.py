@@ -299,3 +299,27 @@ def test_an_authority_bundle_run_leaves_its_dependency_scope_when_a_phase_raises
     with pytest.raises(RuntimeError, match="blew up") as raised:
         run_authority_bundle(bundle, candidate, state_root=str(state), validator_factory=lambda _root: validator)
     assert raised.traceback and validator.events[-1] == "exit" and validator.open is False  # asserted while the traceback (and its frames) is still held
+
+
+def test_a_dependency_seed_is_derived_only_from_a_clean_committed_work_tree(tmp_path):
+    """MAVEN-DEPENDENCY-SEED-001: the seed may come only from the operator's committed tree. ``clean_head_commit`` answers the HEAD commit for an
+    unmodified work tree (Kriya's own ``.kriya/`` state ignored), and None for a modified tracked file, an untracked file or a non-repository -
+    the cases where candidate content could be what a seed acquisition would run."""
+    from kriya.repository.snapshot import clean_head_commit
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pom.xml").write_text("<project/>\n")
+    for args in (["init", "-q"], ["add", "-A"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "base"]):
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+    (repo / ".kriya").mkdir()
+    (repo / ".kriya" / "state.json").write_text("{}")
+    assert clean_head_commit(str(repo)) == head
+    (repo / "pom.xml").write_text("<project><build/></project>\n")
+    assert clean_head_commit(str(repo)) is None, "a modified tracked file"
+    subprocess.run(["git", "checkout", "--", "pom.xml"], cwd=repo, check=True, capture_output=True)
+    (repo / "Extra.java").write_text("class Extra {}\n")
+    assert clean_head_commit(str(repo)) is None, "an untracked file"
+    assert clean_head_commit(str(tmp_path)) is None, "not a work tree"
+

@@ -244,6 +244,24 @@ def untracked_repository_paths(root: str) -> frozenset:
                      if path != ".kriya" and not path.startswith(".kriya/"))
 
 
+def clean_head_commit(root: str) -> Optional[str]:
+    """MAVEN-DEPENDENCY-SEED-001: the commit ``root``'s work tree holds EXACTLY - its HEAD when no tracked file differs from it and no untracked,
+    non-ignored file exists (Kriya's ``.kriya/`` state excluded); None otherwise, or when ``root`` is not a Git work tree or Git cannot answer.
+    What a dependency seed may be derived from: the operator's committed tree, never a tree holding candidate edits."""
+    env = git_environment(child_environment())
+    head = subprocess.run(git_argv(["git", "rev-parse", "--verify", "HEAD"]), cwd=root, capture_output=True, text=True, env=env)
+    if head.returncode != 0:
+        return None
+    status = subprocess.run(git_argv(["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"]), cwd=root, capture_output=True, env=env)
+    if status.returncode != 0:
+        return None
+    for entry in (os.fsdecode(item) for item in status.stdout.split(b"\0") if item):
+        path = entry[3:] if len(entry) > 3 else entry
+        if path != ".kriya" and not path.startswith(".kriya/"):
+            return None
+    return head.stdout.strip() or None
+
+
 def ignored_repository_paths(root: str, relpaths: Sequence[str]) -> frozenset:
     """Which of ``relpaths`` Git's own exclude rules (.gitignore, info/exclude, core.excludesFile) ignore in the work tree at
     ``root``, decided by the path alone (``--no-index``): the answer is the repository's, also for a path that exists only in a

@@ -3669,10 +3669,15 @@ class SkillGapAgent(BaseAgent):
 # loop ran to the 16384-token ceiling the Reviewer inherited from the Developer binding and took 597 s. 4096 is about
 # five times the largest measured report; agent_llms.reviewer.max_output_tokens overrides it.
 REVIEWER_DEFAULT_MAX_OUTPUT_TOKENS = 4096
+# SO-REVIEW-CONCISE-001 (MR-2 run 7, MEASURED: four enforce-unit reviews took 225 s of 1826 s and one ran to the 4096-token cap - not
+# performed, which a prepare cannot capture): an accepted unit of an enforce plan gets the concise contract below. 1024 is about three times
+# the 250-word report it asks for; one bounded recovery follows a truncation (stage_review.final_review).
+ENFORCE_UNIT_REVIEW_MAX_OUTPUT_TOKENS = 1024
 
 
 class ReviewerAgent(BaseAgent):
     DEFAULT_MAX_OUTPUT_TOKENS = REVIEWER_DEFAULT_MAX_OUTPUT_TOKENS
+    ENFORCE_UNIT_MAX_OUTPUT_TOKENS = ENFORCE_UNIT_REVIEW_MAX_OUTPUT_TOKENS
     REQUIRE_COMPLETE_OUTPUT = True
 
     @property
@@ -3708,6 +3713,29 @@ class ReviewerAgent(BaseAgent):
     # independent of what that discarded text says.
     REJECTED_DIAGNOSTIC_START = "=== DIAGNOSTIC FINDINGS ==="
     REJECTED_DIAGNOSTIC_END = "=== END DIAGNOSTIC FINDINGS ==="
+
+    def enforce_unit_system_prompt(self, *, strict: bool = False) -> str:
+        """SO-REVIEW-CONCISE-001: the advisory review of ONE accepted unit of an enforce plan, whose deterministic gates already passed and whose
+        review decides nothing (R2). The same evidence discipline as ``system_prompt`` (guidelines 4, 6, 7 and 8: truncation awareness, the
+        related-artifact boundary, evidence for every statement, the three evidence classes), without the full-report sections (run
+        instructions, a narration of every member) that made the report long. ``strict``: the one recovery after a truncated answer."""
+        limit = "120 words and at most 4 findings" if strict else "250 words and at most 8 findings"
+        return (
+            "You are the Kriya Reviewer Agent. You review ONE accepted work unit of a larger plan: its deterministic gates (compilation and the "
+            "test suite) already passed and your review is advisory.\n"
+            "Answer in this exact shape:\n"
+            "VERDICT: APPROVED or VERDICT: CONCERNS\n"
+            "FINDINGS:\n"
+            "- <PROVEN ISSUE | STRONG STATIC INDICATION | REQUIRES PROFILING OR RUNTIME EVIDENCE> <file>:<member> - <one sentence: the evidence "
+            "and the consequence>\n"
+            "(or the single line 'No findings.')\n"
+            f"Hard limits: at most {limit}. Do not restate or summarize the code, do not describe members that have no finding, and do not "
+            "write run instructions.\n"
+            "Evidence rules: if any file is marked TRUNCATED, say so on the first finding line and review only what you were shown. State only "
+            "what the supplied source and evidence establish; the name or relationship of a related file is not evidence about its contents. "
+            "PROVEN ISSUE needs both the condition and its adverse consequence established by the supplied evidence; otherwise use a lower "
+            "class."
+        )
 
     def rejected_candidate_system_prompt(self, terminal_reason: str) -> str:
         """Demo-01 Run A finding (2026-09-11): guideline 3 of `system_prompt`

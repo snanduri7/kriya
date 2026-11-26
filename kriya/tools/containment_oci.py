@@ -166,6 +166,8 @@ _ATTESTED_TOOLCHAINS: Dict[Tuple[str, str, Optional[str]], str] = {}
 # module's own explicit mount tree, which the setup script chmods
 # world-writable before dropping privileges.
 MAVEN_CACHE_MOUNT = "/kriya/cache/m2"
+# MAVEN-DEPENDENCY-SEED-001: where a Maven command's read-only dependency seed is mounted (chained as maven.repo.local.tail; never writable)
+MAVEN_SEED_MOUNT = "/kriya/cache/m2-seed"
 # D2 S3: where the project venv (an execution-environment input of the ORIGIN tree, hoisted outside every gate view) appears inside the workspace.
 VENV_CONTAINER_PATH = f"{_CONTAINER_WORKSPACE}/{WORKSPACE_ANCHOR_RELPATH}/venv"
 PIP_CACHE_MOUNT = "/kriya/cache/pip"

@@ -37,6 +37,9 @@ SITES: Dict[Tuple[str, str], str] = {
     ("kriya/workflow/worktree.py", "_create_scoped_snapshot_sandbox"): OWN_REPOSITORY,
     ("kriya/repository/bound_tree.py", "copy_bound_tree"): NOT_A_VALIDATOR_TREE,   # W3-3 U3: the listing wrapper over the one copy primitive (copy_bound_paths); every caller that creates a directory is classified itself
     ("kriya/tools/validate.py", "_stage_declared_directory"): VALIDATOR_OWNED,
+    # MAVEN-DEPENDENCY-SEED-001: copies the seed acquisition's Maven repository into the seed directory - dependency material, mounted read-only;
+    # no validator executes a project in it.
+    ("kriya/tools/validate.py", "_maven_seed"): NOT_A_VALIDATOR_TREE,
     ("kriya/tools/validate.py", "check_java_toolchain"): NOT_A_VALIDATOR_TREE,
     ("kriya/core/model_qualification.py", "case_anchored_edit_protocol"): NOT_A_VALIDATOR_TREE,
     ("kriya/policy/security_demonstration.py", "demonstrate"): NOT_A_VALIDATOR_TREE,        # product/demo-72h: a disposable folder of decoys the file protections are ASKED about; no validator runs in it

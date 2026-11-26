@@ -25,6 +25,11 @@ the final candidate (UNVERIFIED, MODEL_VERIFIER_DISABLED, the candidate's eviden
 enforce_success_with_verification_unit (and its pre-reviewer-established snapshot, same patch): REQ-1's record and outcome, the
 requirement.verdicts event digests and the ledger hash/revision follow. No status, terminal path, attempt count or gate outcome changed.
 
+SO-REVIEW-CONCISE-001 (2026-11-26): an accepted enforce unit is reviewed under the concise advisory contract with a 1024-token cap. TWO goldens
+changed (enforce_success_with_verification_unit, enforce_verification_only_failed) in the reviewer's prompt sections, its model result (the cap),
+the review-fit event and the reviewer's system-prompt first line only; their pre-reviewer-established snapshots took the same non-prompt lines and
+REVIEWER_ESTABLISHED_DELTA's new hashes moved to the new contract's. No status, terminal path, attempt count or gate outcome changed.
+
 HX1 (OI-41) made them portable: they pass at any absolute checkout path, under load and without the checkout's untracked
 ``./memory`` (the controls at the end of this file pin each normalization and the isolation).
 """
@@ -705,9 +710,9 @@ def test_the_budget_stop_golden_differs_from_its_pre_run9_form_only_in_the_attri
 # PRE_REVIEWER_ESTABLISHED_DIR; the delta is pinned below - every changed line is a prompt.sections payload digest, nothing added, removed or reordered.
 PRE_REVIEWER_ESTABLISHED_DIR = kg.GOLDEN_DIR.parent / "kernel_pre_reviewer_established_context"
 REVIEWER_ESTABLISHED_DELTA = {
-    "enforce_success_with_verification_unit": [("sha256:e376c0bd95d755f9", "sha256:bfdbfcf97761d423")],
-    "enforce_verification_only_failed": [("sha256:18543a5e59b06e4e", "sha256:e1e70962c33dee0e"),
-                                         ("sha256:d86847e3201ada40", "sha256:a1f6329b948fc82f")],
+    "enforce_success_with_verification_unit": [("sha256:e376c0bd95d755f9", "sha256:ea8f5f7eebec9467")],
+    "enforce_verification_only_failed": [("sha256:18543a5e59b06e4e", "sha256:cbb9b6e2ebab6369"),
+                                         ("sha256:d86847e3201ada40", "sha256:63f6381ccdcaec1f")],
 }
 
 

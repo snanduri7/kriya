@@ -132,6 +132,36 @@ def remove_ephemeral_cache(path: str) -> None:
         logger.warning("Ephemeral dependency cache %s could not be fully removed; it is left for the next sweep (its owner process: %s)", unit, os.getpid())
 
 
+# MAVEN-DEPENDENCY-SEED-001 (owner decision 2026-11-26, "EXECUTE COMPLETE SPEED OPTIMIZATION NOW"): one dependency seed per repository and
+# process, acquired by ONE contained registry-scoped acquisition over a view of the operator's committed base tree (never a candidate), then only
+# ever mounted READ-ONLY - Maven 3.9's chained local repository tail (``maven.repo.local.tail``). Every gate keeps its private, empty, ephemeral
+# writable head (R3 above): nothing a gate writes reaches another gate, and the seed's content was never written by candidate code. MEASURED
+# (MR-2 run 7): 16 per-gate acquisitions, 982 s of 2762 s across the two repositories' prepares. A seed directory carries the creating process
+# id; a dead process's seeds are swept like dead units. ``SEED_COMPLETE`` marks a usable seed, ``SEED_FAILED`` one this process must not retry.
+SEEDS_DIRECTORY = "dependency-seeds"
+SEED_COMPLETE = "SEED_COMPLETE"
+SEED_FAILED = "SEED_FAILED"
+_SEED_PREFIX = "seed-"
+
+
+def seed_directory(state_root: str, key: str) -> str:
+    """The seed directory of ``key`` (a digest of the seed's identity) for THIS process, created on first use; dead processes' seeds are removed."""
+    base = os.path.join(os.path.realpath(state_root), SEEDS_DIRECTORY)
+    os.makedirs(base, mode=0o700, exist_ok=True)
+    for name in os.listdir(base):
+        if not name.startswith(_SEED_PREFIX):
+            continue
+        try:
+            pid = int(name[len(_SEED_PREFIX):].split("-", 1)[0])
+        except ValueError:
+            continue
+        if pid != os.getpid() and not _process_alive(pid):
+            _remove_tree(os.path.join(base, name))
+    path = os.path.join(base, f"{_SEED_PREFIX}{os.getpid()}-{key[:32]}")
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    return path
+
+
 def is_ephemeral_cache(path: str) -> bool:
     """Whether ``path`` is a dependency directory this module created: a real directory (never a link) directly inside a unit that carries the marker
     and sits in ``gate-caches``. The marker is in the unit, which no container mounts."""

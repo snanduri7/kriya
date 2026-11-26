@@ -96,6 +96,7 @@ from kriya.workflow.context_package import ContextItem, make_context_item
 from kriya.workflow.context_source import (
     CurrentSourceResolver,
     SourceDerivationCache,
+    boundaries_matching_member_id,
     evaluate_member_hints_from_search_evidence,
     member_boundaries_for,
     member_ids_matching_name,
@@ -1132,6 +1133,7 @@ def _generation_deps() -> "generation_service.GenerationDeps":
     ...) reaches the moved code exactly as it reached the bodies when they lived here."""
     return generation_service.GenerationDeps(
         logger=logger, time=time, DeveloperRequestFit=DeveloperRequestFit, OptionalSection=OptionalSection,
+        member_boundaries_for=member_boundaries_for, boundaries_matching_member_id=boundaries_matching_member_id,
         allocation_window=allocation_window, investigation_evidence_char_budget=investigation_evidence_char_budget,
         build_code_context=build_code_context, fenced_reference_section=fenced_reference_section,
         REASON_MINIMUM_AUTHORITY_UNFIT=REASON_MINIMUM_AUTHORITY_UNFIT,

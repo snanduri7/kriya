@@ -214,12 +214,15 @@ async def final_review(ctx: StageContext, deps: StageDeps) -> Any:
         # here, rather than relying solely on the plain-text NOTE already
         # in goal_header, is what stops the Reviewer from writing "How to
         # Run" instructions for a candidate that was never applied.
+        # SO-REVIEW-CONCISE-001: an accepted unit of an enforce plan gets the concise advisory contract and its output cap.
+        enforce_unit = bool(ctx.structured_plan is not None and ctx.current_subtask_id and not state.final_attempt_contents)
         reviewer_system_prompt_override = (
             reviewer.rejected_candidate_system_prompt(
                 state.error_context or "Quality gates did not pass within the retry budget."
             )
-            if state.final_attempt_contents else None
+            if state.final_attempt_contents else reviewer.enforce_unit_system_prompt() if enforce_unit else None
         )
+        review_max_tokens = reviewer.ENFORCE_UNIT_MAX_OUTPUT_TOKENS if enforce_unit else None
         review_batches, _, review_fit = review_requests(
             deps.config, reviewer, file_contents_for_review,
             reviewer_system_prompt_override or reviewer.system_prompt, goal_header,
@@ -246,12 +249,30 @@ async def final_review(ctx: StageContext, deps: StageDeps) -> Any:
             label = "" if len(review_batches) == 1 else f"\n=== Batch {i}/{len(review_batches)} ===\n"
             _reviewer_started = time.monotonic()
             try:
-                review_text = await reviewer.run(
-                    batch_prompts.first(), stream_callback=reviewer_stream,
-                    temperature_override=deps.config.llm.reviewer_temperature,
-                    system_prompt_override=reviewer_system_prompt_override,
-                    candidate_prompt=batch_prompts,
-                )
+                try:
+                    review_text = await reviewer.run(
+                        batch_prompts.first(), stream_callback=reviewer_stream,
+                        temperature_override=deps.config.llm.reviewer_temperature,
+                        system_prompt_override=reviewer_system_prompt_override,
+                        candidate_prompt=batch_prompts, max_tokens_override=review_max_tokens,
+                    )
+                except Exception as truncated:  # re-raised unless it is the completion contract's typed truncation (keyed on reason_code)
+                    if not enforce_unit or getattr(truncated, "reason_code", None) != OUTPUT_TRUNCATED_REASON:
+                        raise
+                    # SO-REVIEW-CONCISE-001: ONE bounded recovery - the same request under the strict limits. A second truncation (or any
+                    # other failure) is the ordinary "not performed" below: a missing review is never treated as a performed one.
+                    state.record_event(RunEvent(
+                        kind="review.truncation_recovery", attempt=state.attempt_number, source="workflow",
+                        authority=EventAuthority.ADVISORY,
+                        message="the enforce-unit review hit its output cap; one recovery under the strict limits",
+                        details={"batch": i, "batches": len(review_batches), "max_output_tokens": review_max_tokens},
+                    ))
+                    review_text = await reviewer.run(
+                        batch_prompts.first(), stream_callback=None,
+                        temperature_override=deps.config.llm.reviewer_temperature,
+                        system_prompt_override=reviewer.enforce_unit_system_prompt(strict=True),
+                        candidate_prompt=batch_prompts, max_tokens_override=review_max_tokens,
+                    )
             except (ContextBudgetUnsatisfiableError, InferenceDeadlineError) as refusal:
                 # PROMPT-BUDGET-FIT-001C: PRD-016 refused the request
                 # before inference (or, PROVIDER-CONTRACT-001A, the run's
@@ -322,5 +343,8 @@ async def final_review(ctx: StageContext, deps: StageDeps) -> Any:
 
     return review
 
+
+# kriya.core.completion.CompletionStatus.OUTPUT_TRUNCATED's value (a non-public PROVIDER module; tests/test_work_unit_stages.py pins them equal).
+OUTPUT_TRUNCATED_REASON = "OUTPUT_TRUNCATED"
 
 __all__ = ["final_review", "pre_approval_review"]

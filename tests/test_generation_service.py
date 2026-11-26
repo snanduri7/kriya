@@ -577,7 +577,7 @@ def test_every_generation_collaborator_is_attempts_own_binding_resolved_at_call_
         for name in _injected_names(deps_class):
             source = "_" + name if name.startswith("load_") else name
             assert getattr(deps, name) is getattr(attempt, source), name
-    assert len(_injected_names(generation_service.GenerationDeps)) == 46   # +_candidate_deps (AGENTIC-CORE SO-4)
+    assert len(_injected_names(generation_service.GenerationDeps)) == 48   # +_candidate_deps (AGENTIC-CORE SO-4); +member_boundaries_for, boundaries_matching_member_id (SO-INVESTIGATION-SKIP-001)
     assert len(_injected_names(fallback_decision.FallbackDeps)) == 11
 
 
@@ -625,10 +625,10 @@ def test_oi45_this_listed_file_runs_from_a_fresh_working_directory_with_an_empty
 
 
 # --- DEVELOPER-CONTEXT-AUTHORITY-001 (B1 run 6): no investigation pre-pass for targets whose complete source is already in the request --
-def _gate_run(tmp_path, monkeypatch, existing_code_context, *, targets=("A.java",), implicated=(), sections=()):
+def _gate_run(tmp_path, monkeypatch, existing_code_context, *, targets=("A.java",), implicated=(), sections=(), hints=None, source=None):
     from kriya.workflow import attempt, investigation
 
-    (tmp_path / "A.java").write_text("class A {\n    void a() {}\n}\n")
+    (tmp_path / "A.java").write_text(source or "class A {\n    void a() {}\n}\n")
     calls = []
 
     async def loop(**kwargs):
@@ -640,7 +640,10 @@ def _gate_run(tmp_path, monkeypatch, existing_code_context, *, targets=("A.java"
     state.last_implicated_files = list(implicated)
     kwargs = {"existing_code_context": existing_code_context, "task_description": "t", "design_context": "d",
               "known_target_files": list(targets), "optional_sections": tuple(sections)}
-    asyncio.run(attempt._maybe_run_developer_investigation(state, _investigating_ctx(tmp_path), kwargs, "some-model"))
+    ctx = _investigating_ctx(tmp_path)
+    if hints is not None:
+        ctx.retrieval_member_hints = dict(hints)
+    asyncio.run(attempt._maybe_run_developer_investigation(state, ctx, kwargs, "some-model"))
     return calls, [event for event in state.run_events if event.kind == "investigation.skipped"]
 
 
@@ -666,3 +669,33 @@ def test_investigation_still_runs_when_something_is_not_shown(tmp_path, monkeypa
         kwargs["sections"] = (OptionalSection("graph_context", context, lambda budget: ""),)
     calls, skipped = _gate_run(tmp_path, monkeypatch, context, **kwargs)
     assert len(calls) == 1 and skipped == []
+
+
+# --- SO-INVESTIGATION-SKIP-001 (MR-2 run 7): no investigation pre-pass when every believed-relevant member of every target is shown exactly ---
+_LARGE_A = "class A {\n    void a() {\n        f(1);\n    }\n\n    void a(int x) {\n        f(x);\n    }\n\n    void other() {\n    }\n}\n"
+_MEMBERS_SHOWN = ("=== EXISTING OWNER (member A.a): A.java ===\n    void a() {\n        f(1);\n    }\n\n    void a(int x) {\n        f(x);\n    }\n")
+
+
+def test_hinted_members_already_shown_exactly_run_no_investigation_pre_pass(tmp_path, monkeypatch):
+    """Run 7: s1/s2 paid a 16k-token investigation call (and a follow-up, 168 s) for files too large to show whole while the members the change
+    is about were already in the request. Every overload of every hinted member present byte for byte -> skipped, typed."""
+    calls, skipped = _gate_run(tmp_path, monkeypatch, _MEMBERS_SHOWN, hints={"A.java": ["A.a"]}, source=_LARGE_A)
+    assert calls == [] and [event.details for event in skipped] == [{"reason_code": "TARGET_MEMBERS_SHOWN_EXACT", "members": {"A.java": ["A.a"]}}]
+
+
+@pytest.mark.parametrize("case", ["no_hint", "an_overload_missing", "only_in_an_optional_section", "implicated_elsewhere"])
+def test_investigation_still_runs_when_a_hinted_member_is_not_shown_exactly(tmp_path, monkeypatch, case):
+    from kriya.workflow.context_budget import OptionalSection
+
+    context, kwargs = _MEMBERS_SHOWN, {"hints": {"A.java": ["A.a"]}, "source": _LARGE_A}
+    if case == "no_hint":
+        kwargs["hints"] = {}
+    elif case == "an_overload_missing":
+        context = "=== EXISTING OWNER (member A.a): A.java ===\n    void a() {\n        f(1);\n    }\n"
+    elif case == "only_in_an_optional_section":
+        kwargs["sections"] = (OptionalSection("graph_context", context, lambda budget: ""),)
+    else:
+        kwargs["implicated"] = ("B.java",)
+    calls, skipped = _gate_run(tmp_path, monkeypatch, context, **kwargs)
+    assert len(calls) == 1 and skipped == []
+

@@ -99,7 +99,7 @@ def test_the_engine_injects_every_design_stage_collaborator(tmp_path):
     engine = _engine(tmp_path)
     deps = engine._work_unit_deps()
     assert not_injected(deps) == []
-    assert len(design_stage_fields()) == 65
+    assert len(design_stage_fields()) == 66   # LOCALIZATION-EXTERNAL-CALLEE-FLOOR-001: + external_callee_hints_for
     assert (deps.planner, deps.architect, deps.skill_gap_agent, deps.llm, deps.engineering_triage) == (
         engine.planner, engine.architect, engine.skill_gap_agent, engine.llm, engine.engineering_triage)
     assert deps.registry is engine.kernel.registry and deps.config is engine.kernel.config
@@ -941,3 +941,70 @@ def test_each_closer_forwarder_keeps_the_moved_bodys_signature(name):
     assert body[0].name == "deps"
     assert [(p.name, p.kind, p.default) for p in facade] == [(p.name, p.kind, p.default) for p in body[1:]]
     assert getattr(workflow_module, name).__module__ == "kriya.workflow.workflow"   # the facade keeps the definition
+
+
+# --- SO-REVIEW-CONCISE-001 (MR-2 run 7): the advisory review of an accepted enforce unit -------------------------------------------------
+def _truncated():
+    from kriya.core.completion import CompletionProtocolError, CompletionResult, CompletionStatus
+
+    return CompletionProtocolError(CompletionResult(status=CompletionStatus.OUTPUT_TRUNCATED, content="VERDICT: APPROVED\nFINDINGS:\n- ...",
+                                                    model="m", finish_reason="length"))
+
+
+def _unit_ctx(tmp_path):
+    ctx = _apply_ctx(tmp_path)
+    ctx.structured_plan, ctx.current_subtask_id = object(), "s1"
+    return ctx
+
+
+def test_an_accepted_enforce_unit_gets_the_concise_review_contract_and_its_cap(tmp_path):
+    """Run 7: four unit reviews took 225 s and one ran to the 4096-token cap. An accepted unit of an enforce plan is reviewed under the concise
+    advisory contract (verdict + classified findings, no run instructions) with its 1024-token cap; a direct run keeps the full contract."""
+    from kriya.workflow.stage_review import final_review
+
+    engine = _reviewing_engine(tmp_path, review="VERDICT: APPROVED\nFINDINGS:\nNo findings.")
+    review = asyncio.run(final_review(_unit_ctx(tmp_path / "unit"), _late_deps(engine)))
+    kwargs = engine.reviewer.run.await_args.kwargs
+    assert kwargs["system_prompt_override"] == engine.reviewer.enforce_unit_system_prompt()
+    assert kwargs["max_tokens_override"] == engine.reviewer.ENFORCE_UNIT_MAX_OUTPUT_TOKENS == 1024
+    assert "run instructions" in kwargs["system_prompt_override"] and "PROVEN ISSUE" in kwargs["system_prompt_override"]
+    assert review == "VERDICT: APPROVED\nFINDINGS:\nNo findings."
+
+    direct = _reviewing_engine(tmp_path / "direct")
+    asyncio.run(final_review(_apply_ctx(tmp_path / "direct"), _late_deps(direct)))
+    assert direct.reviewer.run.await_args.kwargs["system_prompt_override"] is None
+    assert direct.reviewer.run.await_args.kwargs["max_tokens_override"] is None
+
+
+def test_one_truncated_unit_review_is_recovered_once_and_a_second_truncation_is_not_performed(tmp_path):
+    """One bounded recovery under the strict limits; a second truncation is the typed refusal (never a performed review - a prepare then
+    refuses the unit, PREPARE_CANDIDATE_NOT_CAPTURED). A non-enforce run never gets the recovery."""
+    from kriya.workflow.stage_review import final_review
+
+    engine = _reviewing_engine(tmp_path)
+    engine.reviewer.run = AsyncMock(side_effect=[_truncated(), "VERDICT: CONCERNS\nFINDINGS:\n- STRONG STATIC INDICATION calc.py:add - x"])
+    ctx = _unit_ctx(tmp_path / "once")
+    review = asyncio.run(final_review(ctx, _late_deps(engine)))
+    assert review.startswith("VERDICT: CONCERNS") and ctx.state.final_review_refusal is None
+    second = engine.reviewer.run.await_args_list[1].kwargs
+    assert second["system_prompt_override"] == engine.reviewer.enforce_unit_system_prompt(strict=True) and second["max_tokens_override"] == 1024
+    assert [e.kind for e in ctx.state.run_events if e.kind.startswith("review.")] == ["review.truncation_recovery"]
+
+    engine.reviewer.run = AsyncMock(side_effect=[_truncated(), _truncated()])
+    ctx = _unit_ctx(tmp_path / "twice")
+    review = asyncio.run(final_review(ctx, _late_deps(engine)))
+    assert review.startswith("Final review not performed: ") and ctx.state.final_review_refusal["reason_code"] == "OUTPUT_TRUNCATED"
+    assert engine.reviewer.run.await_count == 2
+
+    engine.reviewer.run = AsyncMock(side_effect=[_truncated(), "never asked"])
+    ctx = _apply_ctx(tmp_path / "direct")
+    review = asyncio.run(final_review(ctx, _late_deps(engine)))
+    assert review.startswith("Final review not performed: ") and engine.reviewer.run.await_count == 1
+
+
+def test_the_review_stage_truncation_code_is_the_completion_contract_s():
+    from kriya.core.completion import CompletionStatus
+    from kriya.workflow.stage_review import OUTPUT_TRUNCATED_REASON
+
+    assert OUTPUT_TRUNCATED_REASON == CompletionStatus.OUTPUT_TRUNCATED.value
+
