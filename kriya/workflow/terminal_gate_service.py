@@ -94,15 +94,10 @@ def _terminal_candidate_paths(plan: EngineeringPlan) -> List[str]:
     return [path for path, action in final_action.items() if action != FileAction.DELETE]
 
 
-async def _verify_original_requirements(
-    spec_compliance: Any, requirements: RequirementSet, goal: str, candidate_root: str,
-    paths: List[str], ledger: ObligationLedger, baseline_root: Optional[str] = None,
-) -> List[str]:
-    """PRD-020: one verifier pass over the whole candidate, recording each
-    original requirement's outcome (UNKNOWN when the verifier gave none)
-    with the candidate's content fingerprint as its evidence id. Returns
-    the verifier findings (an unavailable verdict, e.g. a call PRD-016
-    refused for size, invented ids) for the gate's message."""
+def _candidate_evidence(goal: str, candidate_root: str, paths: List[str],
+                        baseline_root: Optional[str] = None) -> Tuple[Dict[str, str], Dict[str, Optional[str]], str]:
+    """(contents, baselines, fingerprint) of the final candidate's files: the fingerprint is the evidence id every requirement record
+    and closure of this candidate binds to - deterministic, model-free (whether or not the verifier then runs)."""
     contents: Dict[str, str] = {}
     baselines: Dict[str, Optional[str]] = {}
     for path in paths:
@@ -117,8 +112,45 @@ async def _verify_original_requirements(
             else:
                 baselines[path] = None
     files = sorted(contents)
-    fingerprint = content_revision(
-        goal + "\x00" + "\x00".join(f"{path}\x01{contents[path]}" for path in files))
+    return contents, baselines, content_revision(goal + "\x00" + "\x00".join(f"{path}\x01{contents[path]}" for path in files))
+
+
+def _anchor_requirements_without_verifier(requirements: RequirementSet, goal: str, candidate_root: str, paths: List[str],
+                                          ledger: ObligationLedger) -> None:
+    """MR-2 run 4: with the model-backed verifier off, every still-PENDING requirement is anchored to the final candidate exactly as the
+    verifier path anchors it - UNVERIFIED with the candidate's evidence id (a verifier's own verdict is recorded UNVERIFIED too, never
+    proof) - but with no model claim (MODEL_VERIFIER_DISABLED). Only deterministic evidence for this candidate then closes it; with none it
+    stays UNVERIFIED and the requirement policy refuses it. Dispositioned and non-claim statements are untouched."""
+    from kriya.workflow.requirements import (
+        MODEL_VERIFIER_DISABLED,
+        RequirementOutcome,
+        record_requirement_verdicts,
+        requirement_outcomes,
+    )
+
+    pending = [rid for rid, outcome in requirement_outcomes(ledger, requirements).items() if outcome is RequirementOutcome.PENDING]
+    if not pending:
+        return
+    _contents, _baselines, fingerprint = _candidate_evidence(goal, candidate_root, paths)
+    record_requirement_verdicts(
+        ledger, requirements,
+        {rid: (RequirementOutcome.UNVERIFIED, "no model verifier ran (spec compliance disabled)", MODEL_VERIFIER_DISABLED) for rid in pending},
+        revision="terminal", evidence_fingerprint=fingerprint, source="workflow_controller.terminal_requirements",
+        gate_evidence=["enforce terminal gates: every subtask verified"], only=pending,
+    )
+
+
+async def _verify_original_requirements(
+    spec_compliance: Any, requirements: RequirementSet, goal: str, candidate_root: str,
+    paths: List[str], ledger: ObligationLedger, baseline_root: Optional[str] = None,
+) -> List[str]:
+    """PRD-020: one verifier pass over the whole candidate, recording each
+    original requirement's outcome (UNKNOWN when the verifier gave none)
+    with the candidate's content fingerprint as its evidence id. Returns
+    the verifier findings (an unavailable verdict, e.g. a call PRD-016
+    refused for size, invented ids) for the gate's message."""
+    contents, baselines, fingerprint = _candidate_evidence(goal, candidate_root, paths, baseline_root)
+    files = sorted(contents)
     result = await spec_compliance.check(
         goal=goal, files_written=files, file_contents=contents, requirements=requirements,
         **({"baseline_contents": baselines} if baseline_root else {}),
@@ -545,179 +577,186 @@ class TerminalGateService:
                 request.candidate_root, _terminal_candidate_paths(request.plan), ledger,
                 baseline_root=request.workspace_path,
             )
-            # "Do not modify any other file": decided from what this
-            # final candidate (and the run's committed history)
-            # actually changed, against the files the goal names.
-            from kriya.policy.filesystem import WriteScopeMode
-            from kriya.workflow.toolchain import toolchain_declaration_mutable
-            from kriya.workflow.workflow import (
-                SUITE_BASELINE_LAZY_CAPTURE,
-                close_requirements_by_api_preservation,
-                close_requirements_by_documentation,
-                close_requirements_by_file_immutability,
-                close_requirements_by_mutation_scope,
-                close_requirements_by_suite_preservation,
-                close_requirements_by_test_addition,
-                close_requirements_by_test_immutability,
-                close_requirements_with_acceptance_tests,
-                close_requirements_with_authority_bundle_evidence,
-                close_requirements_with_derived_examples,
-                close_requirements_with_named_tests,
-                created_paths_from_terminal_batch,
-            )
-            contract = request.verification_contract
+        else:
+            _anchor_requirements_without_verifier(requirement_set, request.goal, request.candidate_root,
+                                                  _terminal_candidate_paths(request.plan), ledger)
+        # MR-2 run 4 (RUN4-TERMINAL-AUTHORITY-SKIPPED-001): the deterministic closers - the sealed external authority among them -
+        # judge every final candidate. Only the model-backed verifier above depends on spec compliance; nested under it, the
+        # closers never ran when it was off (mandatory in MR mode) and every contract-bound requirement stayed PENDING. Same as
+        # the unit-level sequence (development_loop._close_and_check_requirements), which has no such condition.
+        # "Do not modify any other file": decided from what this
+        # final candidate (and the run's committed history)
+        # actually changed, against the files the goal names.
+        from kriya.policy.filesystem import WriteScopeMode
+        from kriya.workflow.toolchain import toolchain_declaration_mutable
+        from kriya.workflow.workflow import (
+            SUITE_BASELINE_LAZY_CAPTURE,
+            close_requirements_by_api_preservation,
+            close_requirements_by_documentation,
+            close_requirements_by_file_immutability,
+            close_requirements_by_mutation_scope,
+            close_requirements_by_suite_preservation,
+            close_requirements_by_test_addition,
+            close_requirements_by_test_immutability,
+            close_requirements_with_acceptance_tests,
+            close_requirements_with_authority_bundle_evidence,
+            close_requirements_with_derived_examples,
+            close_requirements_with_named_tests,
+            created_paths_from_terminal_batch,
+        )
+        contract = request.verification_contract
 
-            # Gate F: the closer SEQUENCE, its order and the concatenation are requirement_closers.run_requirement_closers's
-            # (shared with the direct/enforce-unit gate in development_loop). This site supplies the terminal scope's
-            # arguments - each thunk is read right before its closer runs - and the facade names imported above.
-            from kriya.workflow.file_integrity import VerificationTreeBinding
-            from kriya.workflow.requirement_closers import (
-                CONTRACT_CLOSERS,
-                close_requirements_by_file_creation,
-                close_requirements_by_runtime_stdout,
-                closer_call,
-                no_closures,
-                run_requirement_closers,
-                terminal_runtime_stdout_outcomes,
-            )
-            from kriya.workflow.worktree import repository_content_paths
+        # Gate F: the closer SEQUENCE, its order and the concatenation are requirement_closers.run_requirement_closers's
+        # (shared with the direct/enforce-unit gate in development_loop). This site supplies the terminal scope's
+        # arguments - each thunk is read right before its closer runs - and the facade names imported above.
+        from kriya.workflow.file_integrity import VerificationTreeBinding
+        from kriya.workflow.requirement_closers import (
+            CONTRACT_CLOSERS,
+            close_requirements_by_file_creation,
+            close_requirements_by_runtime_stdout,
+            closer_call,
+            no_closures,
+            run_requirement_closers,
+            terminal_runtime_stdout_outcomes,
+        )
+        from kriya.workflow.worktree import repository_content_paths
 
-            bound_tree: List[Any] = []
+        bound_tree: List[Any] = []
 
-            def tree_binding() -> Any:
-                # FILE-INTEGRITY-CONTRACT-001: the named tests run repository code on the candidate; a tracked-content
-                # change fails this gate. Built when the first closer that needs it is about to run (as before: after
-                # the mutation-scope closer, before the acceptance closer), then shared by the later ones.
-                if not bound_tree:
-                    bound_tree.append(VerificationTreeBinding(
-                        request.candidate_root, repository_content_paths(request.workspace_path),
-                        _terminal_candidate_paths(request.plan),
-                    ))
-                return bound_tree[0]
+        def tree_binding() -> Any:
+            # FILE-INTEGRITY-CONTRACT-001: the named tests run repository code on the candidate; a tracked-content
+            # change fails this gate. Built when the first closer that needs it is about to run (as before: after
+            # the mutation-scope closer, before the acceptance closer), then shared by the later ones.
+            if not bound_tree:
+                bound_tree.append(VerificationTreeBinding(
+                    request.candidate_root, repository_content_paths(request.workspace_path),
+                    _terminal_candidate_paths(request.plan),
+                ))
+            return bound_tree[0]
 
-            def contract_group(thunk: Callable[[], Any]) -> Callable[[], Any]:
-                # VERIFICATION-CONTRACT-003: the contract's other closers run on this final candidate - only for a run
-                # that carries a sealed contract; otherwise no closer is called at all.
-                return thunk if contract is not None else (lambda: closer_call(no_closures))
+        def contract_group(thunk: Callable[[], Any]) -> Callable[[], Any]:
+            # VERIFICATION-CONTRACT-003: the contract's other closers run on this final candidate - only for a run
+            # that carries a sealed contract; otherwise no closer is called at all.
+            return thunk if contract is not None else (lambda: closer_call(no_closures))
 
-            closed: Dict[str, List[Dict[str, Any]]] = {}
-            evidence_logs = {
-                "mutation_scope": "Original requirement mutation-scope evidence: %s",
-                "acceptance": "Original requirement acceptance evidence: %s",
-                "named_tests": "Original requirement closure by named tests: %s",
-                "test_immutability": "Original requirement test-immutability evidence: %s",
-                "file_immutability": "Original requirement file-immutability evidence: %s",
-                "suite_preservation": "Original requirement suite-preservation evidence: %s",
-            }
+        closed: Dict[str, List[Dict[str, Any]]] = {}
+        evidence_logs = {
+            "mutation_scope": "Original requirement mutation-scope evidence: %s",
+            "acceptance": "Original requirement acceptance evidence: %s",
+            "named_tests": "Original requirement closure by named tests: %s",
+            "test_immutability": "Original requirement test-immutability evidence: %s",
+            "file_immutability": "Original requirement file-immutability evidence: %s",
+            "suite_preservation": "Original requirement suite-preservation evidence: %s",
+        }
 
-            def log_closed(name: str, closures: List[Dict[str, Any]]) -> None:
-                closed[name] = closures
-                if name in evidence_logs and closures:
-                    logger.info(evidence_logs[name], closures)
-                if name == CONTRACT_CLOSERS[-1] and contract is not None:
-                    contract_closures = [attempt for member in CONTRACT_CLOSERS for attempt in closed[member]]
-                    if contract_closures:
-                        logger.info("Original requirement contract closures: %s", contract_closures)
+        def log_closed(name: str, closures: List[Dict[str, Any]]) -> None:
+            closed[name] = closures
+            if name in evidence_logs and closures:
+                logger.info(evidence_logs[name], closures)
+            if name == CONTRACT_CLOSERS[-1] and contract is not None:
+                contract_closures = [attempt for member in CONTRACT_CLOSERS for attempt in closed[member]]
+                if contract_closures:
+                    logger.info("Original requirement contract closures: %s", contract_closures)
 
-            closure_run = await run_requirement_closers({
-                "mutation_scope": lambda: closer_call(
-                    close_requirements_by_mutation_scope, ledger, requirement_set,
-                    request.candidate_root, request.workspace_path,
-                    candidate_paths=[planned.path for subtask in request.plan.subtasks
-                                     for planned in subtask.planned_files],
-                    revision="terminal",
-                ),
-                # FS-1C2 B2-a: the operator's acceptance file judges the behaviour claims it covers on this final candidate.
-                "acceptance": lambda: closer_call(
-                    close_requirements_with_acceptance_tests, autonomy, ledger,
-                    requirement_set, request.candidate_root, request.workspace_path,
-                    acceptance=request.acceptance, approval=request.acceptance_approval,
-                    modified=_terminal_candidate_paths(request.plan), revision="terminal",
+        closure_run = await run_requirement_closers({
+            "mutation_scope": lambda: closer_call(
+                close_requirements_by_mutation_scope, ledger, requirement_set,
+                request.candidate_root, request.workspace_path,
+                candidate_paths=[planned.path for subtask in request.plan.subtasks
+                                 for planned in subtask.planned_files],
+                revision="terminal",
+            ),
+            # FS-1C2 B2-a: the operator's acceptance file judges the behaviour claims it covers on this final candidate.
+            "acceptance": lambda: closer_call(
+                close_requirements_with_acceptance_tests, autonomy, ledger,
+                requirement_set, request.candidate_root, request.workspace_path,
+                acceptance=request.acceptance, approval=request.acceptance_approval,
+                modified=_terminal_candidate_paths(request.plan), revision="terminal",
+                toolchain_declaration_mutable=toolchain_declaration_mutable(WriteScopeMode.DENY_ALL, (), request.plan),
+                tree_binding=tree_binding(), contract=contract,
+            ),
+            "authority_bundle": contract_group(lambda: closer_call(
+                close_requirements_with_authority_bundle_evidence, autonomy, ledger, requirement_set, contract,
+                request.candidate_root, request.workspace_path, engine=request.engine, revision="terminal",
+                toolchain_declaration_mutable=toolchain_declaration_mutable(WriteScopeMode.DENY_ALL, (), request.plan), tree_binding=tree_binding(),
+            )),
+            "derived_examples": contract_group(lambda: closer_call(
+                close_requirements_with_derived_examples, autonomy, ledger, requirement_set,
+                request.candidate_root, request.workspace_path, engine=request.engine,
+                modified=_terminal_candidate_paths(request.plan), revision="terminal",
+                toolchain_declaration_mutable=toolchain_declaration_mutable(WriteScopeMode.DENY_ALL, (), request.plan), tree_binding=tree_binding(), contract=contract,
+            )),
+            "api_preservation": contract_group(lambda: closer_call(
+                close_requirements_by_api_preservation, ledger, requirement_set, contract,
+                request.candidate_root, request.workspace_path,
+                candidate_paths=_terminal_candidate_paths(request.plan), revision="terminal",
+            )),
+            "test_addition": contract_group(lambda: closer_call(
+                close_requirements_by_test_addition, ledger, requirement_set, contract,
+                request.candidate_root, request.workspace_path, revision="terminal",
+            )),
+            # REQUIREMENT-BEHAVIOR-CLAIM-NO-DETERMINISTIC-CLOSER-001 / S6 (owner ruling 2026-11-17): the SAME two closers the
+            # direct executor runs, on the same sealed requirement, with the terminal's own authoritative evidence for the
+            # final candidate - the creation facts of the batch the commit will write (base tree, start-of-run revision,
+            # declared create), and one run of the sealed statement's script on the isolated final candidate through the
+            # existing runtime-verification seam. No evidence (None) still closes nothing.
+            "file_creation": contract_group(lambda: closer_call(
+                close_requirements_by_file_creation, ledger, requirement_set, contract,
+                request.candidate_root, revision="terminal",
+                created_paths=created_paths_from_terminal_batch(
+                    contract, request.candidate_root, request.workspace_path, writes=self._terminal_batch(request),
+                    candidate_paths=_terminal_candidate_paths(request.plan)),
+            )),
+            "runtime_stdout": contract_group(lambda: closer_call(
+                close_requirements_by_runtime_stdout, ledger, requirement_set, contract,
+                request.candidate_root, attempt="terminal", written_files=_terminal_candidate_paths(request.plan),
+                revision="terminal",
+                gate_outcomes=terminal_runtime_stdout_outcomes(
+                    autonomy, contract, request.candidate_root, request.workspace_path,
+                    written_files=_terminal_candidate_paths(request.plan),
                     toolchain_declaration_mutable=toolchain_declaration_mutable(WriteScopeMode.DENY_ALL, (), request.plan),
-                    tree_binding=tree_binding(), contract=contract,
-                ),
-                "authority_bundle": contract_group(lambda: closer_call(
-                    close_requirements_with_authority_bundle_evidence, autonomy, ledger, requirement_set, contract,
-                    request.candidate_root, request.workspace_path, engine=request.engine, revision="terminal",
-                    toolchain_declaration_mutable=toolchain_declaration_mutable(WriteScopeMode.DENY_ALL, (), request.plan), tree_binding=tree_binding(),
-                )),
-                "derived_examples": contract_group(lambda: closer_call(
-                    close_requirements_with_derived_examples, autonomy, ledger, requirement_set,
-                    request.candidate_root, request.workspace_path, engine=request.engine,
-                    modified=_terminal_candidate_paths(request.plan), revision="terminal",
-                    toolchain_declaration_mutable=toolchain_declaration_mutable(WriteScopeMode.DENY_ALL, (), request.plan), tree_binding=tree_binding(), contract=contract,
-                )),
-                "api_preservation": contract_group(lambda: closer_call(
-                    close_requirements_by_api_preservation, ledger, requirement_set, contract,
-                    request.candidate_root, request.workspace_path,
-                    candidate_paths=_terminal_candidate_paths(request.plan), revision="terminal",
-                )),
-                "test_addition": contract_group(lambda: closer_call(
-                    close_requirements_by_test_addition, ledger, requirement_set, contract,
-                    request.candidate_root, request.workspace_path, revision="terminal",
-                )),
-                # REQUIREMENT-BEHAVIOR-CLAIM-NO-DETERMINISTIC-CLOSER-001 / S6 (owner ruling 2026-11-17): the SAME two closers the
-                # direct executor runs, on the same sealed requirement, with the terminal's own authoritative evidence for the
-                # final candidate - the creation facts of the batch the commit will write (base tree, start-of-run revision,
-                # declared create), and one run of the sealed statement's script on the isolated final candidate through the
-                # existing runtime-verification seam. No evidence (None) still closes nothing.
-                "file_creation": contract_group(lambda: closer_call(
-                    close_requirements_by_file_creation, ledger, requirement_set, contract,
-                    request.candidate_root, revision="terminal",
-                    created_paths=created_paths_from_terminal_batch(
-                        contract, request.candidate_root, request.workspace_path, writes=self._terminal_batch(request),
-                        candidate_paths=_terminal_candidate_paths(request.plan)),
-                )),
-                "runtime_stdout": contract_group(lambda: closer_call(
-                    close_requirements_by_runtime_stdout, ledger, requirement_set, contract,
-                    request.candidate_root, attempt="terminal", written_files=_terminal_candidate_paths(request.plan),
-                    revision="terminal",
-                    gate_outcomes=terminal_runtime_stdout_outcomes(
-                        autonomy, contract, request.candidate_root, request.workspace_path,
-                        written_files=_terminal_candidate_paths(request.plan),
-                        toolchain_declaration_mutable=toolchain_declaration_mutable(WriteScopeMode.DENY_ALL, (), request.plan),
-                        tree_binding=tree_binding()),
-                )),
-                "documentation": contract_group(lambda: closer_call(
-                    close_requirements_by_documentation, ledger, requirement_set, contract,
-                    request.candidate_root, revision="terminal",
-                )),
-                # D8: the terminal writes nothing; the toolchain authority is the approved plan's (the same derivation
-                # its units used).
-                "named_tests": lambda: closer_call(
-                    close_requirements_with_named_tests, autonomy, ledger,
-                    requirement_set, request.candidate_root, request.workspace_path,
-                    modified=_terminal_candidate_paths(request.plan), revision="terminal",
-                    toolchain_declaration_mutable=toolchain_declaration_mutable(WriteScopeMode.DENY_ALL, (), request.plan),
-                    tree_binding=tree_binding(), contract=contract,
-                ),
-                # REQUIREMENT-CLOSURE-PLAIN-GOAL-001: the final candidate's mutation record and its own complete, green
-                # full suite. OD-3: the files the goal froze by name, from the final candidate's mutation record.
-                "test_immutability": lambda: closer_call(
-                    close_requirements_by_test_immutability, ledger, requirement_set,
-                    request.candidate_root, request.workspace_path,
-                    candidate_paths=_terminal_candidate_paths(request.plan), revision="terminal", contract=contract,
-                ),
-                "file_immutability": lambda: closer_call(
-                    close_requirements_by_file_immutability, ledger, requirement_set,
-                    request.candidate_root, request.workspace_path,
-                    candidate_paths=_terminal_candidate_paths(request.plan), revision="terminal", contract=contract,
-                ),
-                "suite_preservation": lambda: closer_call(
-                    close_requirements_by_suite_preservation, autonomy, ledger,
-                    requirement_set, request.candidate_root, request.workspace_path,
-                    revision="terminal", candidate_paths=_terminal_candidate_paths(request.plan),
-                    toolchain_declaration_mutable=toolchain_declaration_mutable(WriteScopeMode.DENY_ALL, (), request.plan),
-                    tree_binding=tree_binding(), contract=contract,
-                    baseline_source=SUITE_BASELINE_LAZY_CAPTURE,  # the enforce gate owns the lazy capture (13.2)
-                ),
-            }, on_closed=log_closed)
-            closure_attempts = closure_run.attempts
-            # The terminal migration gate just judged this same final
-            # candidate; a requirement stating the migration itself
-            # is closed by it (attempt._close_requirements_by_migration_gate).
-            if not migration_gap and requirement_set.requirements:
-                self._close_by_migration_gate(ledger, requirement_set)
+                    tree_binding=tree_binding()),
+            )),
+            "documentation": contract_group(lambda: closer_call(
+                close_requirements_by_documentation, ledger, requirement_set, contract,
+                request.candidate_root, revision="terminal",
+            )),
+            # D8: the terminal writes nothing; the toolchain authority is the approved plan's (the same derivation
+            # its units used).
+            "named_tests": lambda: closer_call(
+                close_requirements_with_named_tests, autonomy, ledger,
+                requirement_set, request.candidate_root, request.workspace_path,
+                modified=_terminal_candidate_paths(request.plan), revision="terminal",
+                toolchain_declaration_mutable=toolchain_declaration_mutable(WriteScopeMode.DENY_ALL, (), request.plan),
+                tree_binding=tree_binding(), contract=contract,
+            ),
+            # REQUIREMENT-CLOSURE-PLAIN-GOAL-001: the final candidate's mutation record and its own complete, green
+            # full suite. OD-3: the files the goal froze by name, from the final candidate's mutation record.
+            "test_immutability": lambda: closer_call(
+                close_requirements_by_test_immutability, ledger, requirement_set,
+                request.candidate_root, request.workspace_path,
+                candidate_paths=_terminal_candidate_paths(request.plan), revision="terminal", contract=contract,
+            ),
+            "file_immutability": lambda: closer_call(
+                close_requirements_by_file_immutability, ledger, requirement_set,
+                request.candidate_root, request.workspace_path,
+                candidate_paths=_terminal_candidate_paths(request.plan), revision="terminal", contract=contract,
+            ),
+            "suite_preservation": lambda: closer_call(
+                close_requirements_by_suite_preservation, autonomy, ledger,
+                requirement_set, request.candidate_root, request.workspace_path,
+                revision="terminal", candidate_paths=_terminal_candidate_paths(request.plan),
+                toolchain_declaration_mutable=toolchain_declaration_mutable(WriteScopeMode.DENY_ALL, (), request.plan),
+                tree_binding=tree_binding(), contract=contract,
+                baseline_source=SUITE_BASELINE_LAZY_CAPTURE,  # the enforce gate owns the lazy capture (13.2)
+            ),
+        }, on_closed=log_closed)
+        closure_attempts = closure_run.attempts
+        # The terminal migration gate just judged this same final
+        # candidate; a requirement stating the migration itself
+        # is closed by it (attempt._close_requirements_by_migration_gate).
+        if not migration_gap and requirement_set.requirements:
+            self._close_by_migration_gate(ledger, requirement_set)
         blocking = self._validators.blocking_requirements(
             ledger, requirement_set,
             unknown_policy=getattr(autonomy, "requirement_unknown_policy", "record"),

@@ -159,10 +159,13 @@ MALFORMED_VERIFIER_RESULT = "MALFORMED_VERIFIER_RESULT"  # UNKNOWN: the answer (
 VERIFIER_CALL_FAILED = "VERIFIER_CALL_FAILED"  # UNKNOWN: no answer at all (backend error, timeout)
 VERIFIER_REQUEST_REFUSED = "VERIFIER_REQUEST_REFUSED"  # UNKNOWN: PRD-016 refused the request before inference
 NOT_YET_VERIFIED = "NOT_YET_VERIFIED"  # PENDING: no verifier verdict recorded yet
+# UNVERIFIED: the model-backed verifier is off for this run (spec compliance disabled - mandatory in MR mode); no model verdict exists and
+# only deterministic evidence for this exact final candidate (the sealed authorities, the contract closers) decides (MR-2 run 4).
+MODEL_VERIFIER_DISABLED = "MODEL_VERIFIER_DISABLED"
 REQUIREMENT_REASON_CODES = frozenset({
     VERIFIER_CONFIRMED, VERIFIER_REPORTED_MISSING, INSUFFICIENT_CODE_EVIDENCE, MISSING_CLAIM_NOT_CONCRETE,
     CLAIM_CONTRADICTS_STRONGER_AUTHORITY, MODEL_RETURNED_NO_VERDICT, MALFORMED_VERIFIER_RESULT,
-    VERIFIER_CALL_FAILED, VERIFIER_REQUEST_REFUSED, NOT_YET_VERIFIED,
+    VERIFIER_CALL_FAILED, VERIFIER_REQUEST_REFUSED, NOT_YET_VERIFIED, MODEL_VERIFIER_DISABLED,
 })
 # TERMINAL-UNKNOWN-ORACLE-DISPATCH-001 (owner mandate 2026-11-25; B1 replay11): the typed reasons an ADVISORY judge gave no
 # verdict for a requirement. Such an UNKNOWN is an absence of model evidence, not a hold: it never suppresses the operator's

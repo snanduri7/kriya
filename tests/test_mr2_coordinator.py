@@ -435,3 +435,95 @@ def test_every_repository_part_is_handed_its_operator_write_scope_and_nothing_el
         with pytest.raises(mr_prepare.PreparedApplyRefused) as refused:
             mr_prepare.mr_write_scope_of(bad)
         assert refused.value.reason_code == mr_prepare.MR_MODE_INVALID
+
+
+# ----------------------------------------------------------------------------- MR-2 run 4: the sealed authority on the FINAL candidate
+
+MR4_GOAL = "Add helper() returning 'from-a-candidate' to liba/helper.py. In libb, call helper() from libb/use.py."
+
+
+def _mr4_bind(tmp_path, *, with_authority: bool = True):
+    """Binds what `kriya generate --mr-mode prepare --verification-authority ... --requirement-disposition ...` binds (kriya/application/run.py),
+    through the CLI's own binders: an authority covering REQ-1 and the operator's OUT_OF_SCOPE disposition of REQ-2 (the other repository's)."""
+    from kriya.cli import _bind_requirement_disposition, _bind_verification_authority
+    from kriya.workflow.authority_bundle import authority_template
+    from kriya.workflow.requirement_contract import requirement_set_for
+    from kriya.workflow.requirement_disposition import OUT_OF_SCOPE, disposition_template
+
+    def bind(engine, workspace):
+        cfg = engine.kernel.config
+        requirements = requirement_set_for(MR4_GOAL, None)
+        assert requirements.ids == ["REQ-1", "REQ-2"]
+        base = _git(workspace, "rev-parse", "HEAD")
+        operator = tmp_path / "operator"
+        (operator / "bundle" / "oracle").mkdir(parents=True)
+        (operator / "bundle" / "oracle" / "verify.sh").write_text("#!/bin/sh\nexit 0\n")
+        manifest = authority_template(str(operator / "bundle"), requirements, MR4_GOAL, base_revision=base, language="python", build_tool="none",
+                                      verify=["sh", "oracle/verify.sh"], prepare=None, covers=[("REQ-1", "BEHAVIOR", "GENERAL", "operator oracle")],
+                                      authority_id="mr4-repro")
+        (operator / "bundle" / "manifest.json").write_text(json.dumps(manifest))
+        disposition = disposition_template(requirements, MR4_GOAL, [("REQ-2", None)], base_revision=base, operator_identity="owner", issued_at="t")
+        disposition["dispositions"][0].update({"disposition": OUT_OF_SCOPE, "reason": "libb's work", "evidence": ["test"]})
+        (operator / "disposition.json").write_text(json.dumps(disposition))
+        engine.requirement_dispositions = _bind_requirement_disposition(cfg, str(operator / "disposition.json"), MR4_GOAL, str(workspace))
+        if with_authority:
+            bundle = _bind_verification_authority(cfg, str(operator / "bundle" / "manifest.json"), MR4_GOAL, str(workspace))
+            engine.verification_authority_bundle = bundle
+            engine.verification_authorities = (bundle.authority(),)
+    return bind
+
+
+@pytest.mark.parametrize("case", ["pass", "fail", "unbound"])
+def test_the_sealed_authority_runs_on_the_final_candidate_and_closes_its_requirement_in_mr_prepare(tmp_path, monkeypatch, case):
+    """Run 4 (20261126T065434-ed09f92c): the unit passed every gate, yet REQ-1..3 - bound by the sealed contract to the Lang authority - stayed
+    PENDING: with spec compliance off (mandatory in MR mode) the final gate ran no closer and anchored no evidence id. Only the authority
+    EXECUTOR is substituted (a recorder); binding, contract, dispositions, production requirement policies, MR prepare and the final gate are
+    real. pass: executed on the exact final candidate and closes REQ-1 with that evidence; fail: REQ-1 not closed, the run fails; unbound: no
+    authority at the final gate is the typed AUTHORITY_NOT_BOUND and the run fails closed."""
+    from kriya.workflow import authority_bundle as ab
+    from kriya.workflow import workflow as wf
+
+    calls, closer_attempts = [], []
+
+    def recorder(bundle, candidate_root, *, state_root, validator_factory):
+        helper = Path(candidate_root) / A_FILE
+        calls.append({"candidate_root": os.path.realpath(candidate_root), "candidate": helper.read_text() if helper.exists() else None})
+        verdict = ab.VERDICT_PASS if calls[-1]["candidate"] == A_SOURCE and case == "pass" else ab.VERDICT_FAIL   # judges the bytes given
+        return ab.AuthorityRun(verdict=verdict, reason_code=ab.AUTHORITY_PASSED if verdict == ab.VERDICT_PASS else ab.AUTHORITY_FAILED,
+                               reason="recorded")
+
+    monkeypatch.setattr(ab, "run_authority_bundle", recorder)
+    real_bound, real_closer = ab.bound_authority_bundle, wf.close_requirements_with_authority_bundle_evidence
+    if case == "unbound":   # bound and sealed at admission, gone when the final gate asks for it
+        monkeypatch.setattr(ab, "bound_authority_bundle", lambda engine: real_bound(engine) if not calls else None)
+
+    def closer(*args, **kwargs):
+        closer_attempts.extend(out := real_closer(*args, **kwargs))
+        return out
+
+    monkeypatch.setattr(wf, "close_requirements_with_authority_bundle_evidence", closer)
+
+    def production(cfg):
+        cfg.autonomy.requirement_unknown_policy = "block"       # the production profile's forced values (kriya/config/resolution.py)
+        cfg.autonomy.requirement_unverified_policy = "block"
+
+    run = run_enforce(tmp_path, plan=_plan(A_FILE), goal=MR4_GOAL, mode="guardrails", units={"s1": (A_FILE, A_SOURCE)},
+                      base_files={"README.md": "base\n", "liba/__init__.py": ""}, configure=production, bind_engine=_mr4_bind(tmp_path),
+                      execute_kwargs={"mr_mode": "prepare", "mr_write_paths": ["liba"]})
+    result = run.result.legacy_result
+    truth = result.get("requirement_truth") or {}
+    assert calls and calls[0]["candidate"] is None, "the baseline authority run judges the unchanged workspace"
+    final = [c for c in calls[1:] if c["candidate"] == A_SOURCE]
+    terminal = [a for a in closer_attempts if a.get("requirement") == "REQ-1"]
+    if case == "unbound":
+        assert not final and [a["reason_code"] for a in terminal][-1:] == [ab.AUTHORITY_NOT_BOUND]
+        assert truth.get("status") == "OPEN_REQUIREMENTS" and result.get("status") != "ready_to_apply"
+        return
+    assert final and all(c["candidate_root"] != calls[0]["candidate_root"] for c in final), "executed on the final candidate, not the workspace"
+    if case == "pass":
+        assert terminal and terminal[-1]["closed"] is True and terminal[-1]["outcome"] == "human_accepted", terminal
+        assert truth.get("status") == "RESOLVED_WITH_OPERATOR_ACCEPTANCE" and truth.get("accepted") == 1, truth
+        assert result.get("status") == "ready_to_apply", (result.get("status"), result.get("error"))
+    else:
+        assert terminal and terminal[-1]["closed"] is False, terminal
+        assert truth.get("status") != "RESOLVED_WITH_OPERATOR_ACCEPTANCE" and result.get("status") != "ready_to_apply", truth

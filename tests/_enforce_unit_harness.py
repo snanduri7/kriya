@@ -70,7 +70,7 @@ def run_enforce(tmp_path, *, plan: EngineeringPlan, units: Dict[str, Tuple[str, 
                 on_tests: Optional[Callable[[Any], Dict[str, Any]]] = None, existing_workspace: Any = None,
                 execute_kwargs: Optional[Dict[str, Any]] = None, configure: Optional[Callable[[Any], None]] = None,
                 protocol_faithful: bool = False, on_run: Optional[Callable[[Any, Any], Optional[Dict[str, Any]]]] = None,
-                parse_result: Any = None) -> Run:
+                parse_result: Any = None, bind_engine: Optional[Callable[[Any, Any], None]] = None) -> Run:
     """``units``: a source may be a callable (called once per Developer request of that unit). ``on_tests(validator)``: the tests gate's answer for that
     validator's tree (default: PASSING). ``existing_workspace``: run again in the workspace an earlier call created (a later run of the same work: nothing is
     created or committed), with ``execute_kwargs`` passed to the controller (``resume=True``). ``configure(cfg)``: adjust the run's configuration.
@@ -203,6 +203,8 @@ def run_enforce(tmp_path, *, plan: EngineeringPlan, units: Dict[str, Tuple[str, 
 
     engine = WorkflowEngine(Kernel(config=cfg), LLMClient(cfg))
     engine.planner.run = AsyncMock(return_value="structured plan")
+    if bind_engine is not None:   # the operator artifacts a real run binds on its engine (kriya/application/run.py), bound to this workspace
+        bind_engine(engine, workspace)
     with patch.object(LLMClient, "_request_once", new=transport), \
          patch.object(GenerationState, "record_event", new=record), \
          patch.object(GenerationState, "record_gate_outcome", new=record_gate), \

@@ -123,6 +123,9 @@ AUTHORITY_TIMEOUT = "AUTHORITY_TIMEOUT"
 AUTHORITY_ASSETS_CHANGED = "AUTHORITY_ASSETS_CHANGED"
 AUTHORITY_CANDIDATE_CHANGED_DURING_RUN = "AUTHORITY_CANDIDATE_CHANGED_DURING_RUN"
 AUTHORITY_VERDICT_INCONSISTENT = "AUTHORITY_VERDICT_INCONSISTENT"
+# MR-2 run 4: the sealed contract binds a requirement to an external authority, yet none is bound to the run that must execute it - a
+# typed refusal (the requirement stays open and the policy refuses), never a silent empty closure.
+AUTHORITY_NOT_BOUND = "AUTHORITY_NOT_BOUND"
 
 
 MEMBERSHIP_EVENT_MAX_ENTRY_NAMES = 5

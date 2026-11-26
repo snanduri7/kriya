@@ -375,8 +375,18 @@ def close_requirements_with_authority_bundle_evidence(
         deps.load_authority_bundle())
 
     bundle = bound_authority_bundle(engine)
-    if bundle is None or contract is None:
+    if contract is None:
         return []
+    if bundle is None:
+        from kriya.workflow.authority_bundle import AUTHORITY_NOT_BOUND
+        from kriya.workflow.contract_compilation import CLOSER_EXTERNAL_ACCEPTANCE
+        from kriya.workflow.requirements import EXTERNAL_ACCEPTANCE_METHOD
+
+        return [{"requirement": rid, "claim": binding.claim, "kind": EXTERNAL_ACCEPTANCE_METHOD, "closed": False,
+                 "authority_digest": binding.authority_digest, "reason_code": AUTHORITY_NOT_BOUND,
+                 "reason": "the sealed contract binds this requirement to an external verification authority, but none is bound to this run: "
+                           "pass the sealed --verification-authority the contract was compiled with"}
+                for rid, binding in contract.binding_closers(CLOSER_EXTERNAL_ACCEPTANCE)]
     config = getattr(getattr(engine, "kernel", None), "config", None)
     state_root = resolve_state_directory(config)[0] if config is not None else None
     if state_root is None:
