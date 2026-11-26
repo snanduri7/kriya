@@ -549,11 +549,22 @@ def _plan_claiming(path: str, requirement_id: str) -> EngineeringPlan:
     return EngineeringPlan.model_validate(plan)
 
 
-def _planner_text(path: str, requirement_id: str) -> str:
+def _plan_of_units(paths: Tuple[str, ...], requirement_id: str) -> EngineeringPlan:
+    """Independent units s1..sN, one planned file each, all claiming ``requirement_id`` (the live Text plan's shape: four independent units,
+    every one claiming REQ-4)."""
+    plan = _plan(paths[0]).model_dump()
+    template = plan["subtasks"][0]
+    plan["subtasks"] = [{**template, "id": f"s{index + 1}", "description": f"write {path}", "requirement_ids": [requirement_id],
+                         "provides": [f"unit_{index + 1}_work"],   # authoritative multi-stage plans declare semantic contracts (the live plan's form)
+                         "planned_files": [{"path": path, "action": "create"}]} for index, path in enumerate(paths)]
+    return EngineeringPlan.model_validate(plan)
+
+
+def _planner_text(path: str, requirement_id: str, plan: Optional[EngineeringPlan] = None) -> str:
     """The Planner's structured-plan TEXT for that plan (what a live Planner returns): the real parse/build/hash path runs on it."""
     from kriya.workflow.plan_schema import PlannerStructuredOutput
 
-    dumped = _plan_claiming(path, requirement_id).model_dump(mode="json")
+    dumped = (plan or _plan_claiming(path, requirement_id)).model_dump(mode="json")
     return json.dumps({key: dumped[key] for key in PlannerStructuredOutput.model_fields if key in dumped}, indent=2)
 
 
@@ -566,6 +577,7 @@ class LivePathRunner(Runner):
         super().__init__(tmp, roots)
         self.goal, self.operator = goal, {}
         self.b_source: Any = B_SOURCE          # B's scripted Developer (a callable reads each request)
+        self.b_extra: Optional[Tuple[str, Any]] = None   # a second, independent B unit s2: (path, source)
         self.developer_calls: list = []        # (repository, mode, Developer requests of that run)
 
     def _operator_files(self, name: str, workspace: Path) -> Tuple[str, str]:
@@ -613,10 +625,13 @@ class LivePathRunner(Runner):
 
         path, source, rid = (A_FILE, A_SOURCE, "REQ-1") if name == "a" else (B_FILE, self.b_source, "REQ-2")
         kwargs = {"mr_mode": mr_mode, **({"mr_set_digest": mr_set_digest} if mr_set_digest else {}), "mr_write_paths": ["liba" if name == "a" else "libb"]}
+        plan, units = _plan_claiming(path, rid), {"s1": (path, source)}
+        if name == "b" and self.b_extra is not None:
+            plan, units = _plan_of_units((path, self.b_extra[0]), rid), {"s1": (path, source), "s2": self.b_extra}
         run = await asyncio.to_thread(
-            run_enforce, self.tmp / name, plan=_plan_claiming(path, rid), goal=goal, mode="guardrails", units={"s1": (path, source)},
+            run_enforce, self.tmp / name, plan=plan, goal=goal, mode="guardrails", units=units,
             existing_workspace=self.roots[name], execute_kwargs=kwargs, configure=production, bind_engine=self._bind(name),
-            on_tests=None if name == "a" else self._b_tests, planner_text=_planner_text(path, rid))
+            on_tests=None if name == "a" else self._b_tests, planner_text=_planner_text(path, rid, plan))
         self.developer_calls.append((name, mr_mode, list(run.developer_calls)))
         return run.result.legacy_result
 
@@ -688,6 +703,7 @@ def test_the_whole_mr_live_path_goes_through_with_authorities_dispositions_scope
 
 B_PARTIAL = "from liba.helper import helper\n\ndef use():\n    return None\n"     # passes B's unit gates; B's sealed authority refuses it
 RECOVERY_HEADER = "--- FINAL ACCEPTANCE FAILURE RECOVERY ---"
+B_EXTRA_FILE, B_EXTRA_SOURCE = "libb/extra.py", "def extra():\n    return 'extra'\n"   # an independent second B unit's work
 B_ORACLE_OUTPUT = f"ORACLE FAIL [MIGRATION] use() does not call helper() in [{B_FILE}]"
 
 
@@ -716,6 +732,8 @@ def test_a_final_authority_refusal_in_prepare_reopens_the_owner_on_the_current_c
         return B_SOURCE if case == "apply_fail" else B_PARTIAL
 
     runner.b_source = b_source
+    if case == "repaired":   # the live Text shape: several independent units claiming the requirement; only the named file's owner is reopened
+        runner.b_extra = (B_EXTRA_FILE, B_EXTRA_SOURCE)
     judged: List[Tuple[str, str, str]] = []
 
     def executor(bundle, candidate_root, *, state_root, validator_factory):
@@ -729,7 +747,9 @@ def test_a_final_authority_refusal_in_prepare_reopens_the_owner_on_the_current_c
             judged.append((bundle.authority_id, mode, "unavailable"))
             return ab.AuthorityRun(verdict=ab.VERDICT_INDETERMINATE, reason_code=ab.AUTHORITY_EXECUTION_UNAVAILABLE, reason="no runtime",
                                    candidate_digest=digest)
-        ok = content == expected and not (bundle.authority_id == "mr-b" and case == "apply_fail" and mode == "apply")
+        extra = Path(candidate_root) / B_EXTRA_FILE
+        ok = (content == expected and not (bundle.authority_id == "mr-b" and case == "apply_fail" and mode == "apply")
+              and not (bundle.authority_id == "mr-b" and case == "repaired" and (not extra.exists() or extra.read_text() != B_EXTRA_SOURCE)))
         judged.append((bundle.authority_id, mode, "PASS" if ok else "FAIL"))
         return ab.AuthorityRun(verdict=ab.VERDICT_PASS if ok else ab.VERDICT_FAIL, reason_code=ab.AUTHORITY_PASSED if ok else ab.AUTHORITY_FAILED,
                                reason="recorded", candidate_digest=digest,
@@ -746,6 +766,9 @@ def test_a_final_authority_refusal_in_prepare_reopens_the_owner_on_the_current_c
             asyncio.run(coordinator.prepare())
         state = coordinator.state()
     b_prepare = json.dumps(coordinator.state()["repositories"]["libb"].get("prepare_result"), default=str)
+    from kriya.control.persistence import load_prepared_candidate
+
+    prepared_units = dict((load_prepared_candidate(str(b_root)) or {}).get("accepted_units") or {})
     if case == "repaired":
         assert len(recovery_requests) == 1 and B_ORACLE_OUTPUT in recovery_requests[0] and B_FILE in recovery_requests[0], recovery_requests
         assert far.FINAL_AUTHORITY_REPAIR_ACCEPTED in b_prepare, "the accepted repair is a typed recovery event of B's prepare"
@@ -755,9 +778,13 @@ def test_a_final_authority_refusal_in_prepare_reopens_the_owner_on_the_current_c
         assert final["global_state"] == mc.APPLIED, final["events"][-3:]
         assert ("mr-b", "apply", "PASS") in judged, judged       # the apply replays the REPAIRED bytes and its final gate passes
         assert (a_root / A_FILE).read_text() == A_SOURCE and (b_root / B_FILE).read_text() == B_SOURCE
+        assert (b_root / B_EXTRA_FILE).read_text() == B_EXTRA_SOURCE, "the other unit's accepted work is applied untouched"
         assert runner.calls == [("a", "prepare"), ("a", "preflight"), ("b", "prepare"), ("b", "preflight"), ("a", "apply"), ("b", "apply")]
         b_developer = {mode: calls for name, mode, calls in runner.developer_calls if name == "b"}
         assert not b_developer["preflight"] and not b_developer["apply"], "a preflight or an apply never calls the model"
+        assert b_developer["prepare"].count("s2") == 1 and b_developer["prepare"].count("s1") == 2, \
+            f"only the owner of the named file is reopened: {b_developer['prepare']}"
+        assert set(prepared_units) == {"s1", "s2"}, prepared_units
         return
     if case == "apply_fail":
         final = asyncio.run(coordinator.apply(_approve(state, coordinator)))
