@@ -20,6 +20,11 @@ AGENTIC-CORE SO-4 (2026-11-24) added one AppConfig field (autonomy.developer_edi
 from that tree and differ from the committed ones in ONE leaf family only, ``effective_config_fingerprint`` (MEASURED leaf by leaf; the new
 default config minus that one field fingerprints to the old value 070c0d47..., the new one is 2fdd4903...). No other leaf changed.
 
+MR-2 run 4 (c3b8b42, regenerated 2026-11-26 - own omission there): with the model verifier off, the final gate anchors every requirement to
+the final candidate (UNVERIFIED, MODEL_VERIFIER_DISABLED, the candidate's evidence id) instead of leaving it PENDING. ONE golden changed,
+enforce_success_with_verification_unit (and its pre-reviewer-established snapshot, same patch): REQ-1's record and outcome, the
+requirement.verdicts event digests and the ledger hash/revision follow. No status, terminal path, attempt count or gate outcome changed.
+
 HX1 (OI-41) made them portable: they pass at any absolute checkout path, under load and without the checkout's untracked
 ``./memory`` (the controls at the end of this file pin each normalization and the isolation).
 """

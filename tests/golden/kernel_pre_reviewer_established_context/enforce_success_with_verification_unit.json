@@ -1466,7 +1466,7 @@
     {
      "attempt": null,
      "content": {
-      "event": "sha256:61004d3e18572688"
+      "event": "sha256:c275e4b1c4359275"
      },
      "event": "requirement.verdicts",
      "kind": "mirror.event",
@@ -1487,7 +1487,7 @@
     {
      "attempt": null,
      "content": {
-      "event": "sha256:ea96a152134ad20c"
+      "event": "sha256:b9b91d20ffd414ce"
      },
      "event": "requirement.truth",
      "kind": "mirror.event",
@@ -2028,7 +2028,7 @@
      "unresolved": [
       {
        "id": "REQ-1",
-       "outcome": "pending",
+       "outcome": "unverified",
        "text": {
         "chars": 20,
         "text": "sha256:f4791ae625dcc414"
@@ -2043,7 +2043,7 @@
      "evidence": {},
      "goal_digest": "91a70e16b303e1a12b681a9e559c7b1e0ca83637245f6aff90fbe90d87e0b934",
      "outcomes": {
-      "REQ-1": "pending"
+      "REQ-1": "unverified"
      },
      "requirements": [
       {
@@ -2059,14 +2059,17 @@
      ],
      "verdicts": {
       "REQ-1": {
-       "detail": "",
-       "evidence_class": null,
-       "evidence_id": null,
-       "model_outcome": "pending",
-       "outcome": "pending",
-       "reason_code": "NOT_YET_VERIFIED",
-       "revision": 0,
-       "source": "requirements.derive_requirements",
+       "detail": {
+        "chars": 48,
+        "text": "sha256:e280c3f35b18383f"
+       },
+       "evidence_class": "MODEL_CLAIMED",
+       "evidence_id": "7ab049e7ec530d86018c0b962d033be294186071f9ed3caf0cf123842cc1cba6",
+       "model_outcome": "unverified",
+       "outcome": "unverified",
+       "reason_code": "MODEL_VERIFIER_DISABLED",
+       "revision": "terminal",
+       "source": "workflow_controller.terminal_requirements",
        "verifier": {}
       }
      },
@@ -2549,14 +2552,14 @@
     {
      "attempt": 0,
      "authority": "advisory",
-     "details": "sha256:a71db84cb960d13d",
+     "details": "sha256:5b0f443765936877",
      "kind": "requirement.verdicts",
      "source": "workflow_controller.enforce"
     },
     {
      "attempt": 0,
      "authority": "authoritative",
-     "details": "sha256:2321ff39eefd55d4",
+     "details": "sha256:f050c9ccc7cd0a95",
      "kind": "requirement.truth",
      "source": "workflow_controller.enforce"
     },
@@ -2570,7 +2573,7 @@
     {
      "attempt": 0,
      "authority": "authoritative",
-     "details": "sha256:f708c8279c48c79e",
+     "details": "sha256:0e2b1e7a27643bde",
      "kind": "result.reconciled",
      "source": "control.run_coordinator"
     }
@@ -2620,8 +2623,8 @@
     "policy_digest": null
    },
    "model_runtime_fingerprint_ids": [],
-   "obligation_ledger_hash": "8ed083e4c19eabbf7da0f8ba0491a2e37d998e8c703742f8fa8aaa1ea7a99322",
-   "obligation_ledger_revision": 8,
+   "obligation_ledger_hash": "da6728906f0be20fb2c1d838c44d50a0306a17faedc6285e9849cc3876421c51",
+   "obligation_ledger_revision": 9,
    "recovery": null,
    "requirement_truth": {
     "accepted": 0,
@@ -2630,7 +2633,7 @@
     "unresolved": [
      {
       "id": "REQ-1",
-      "outcome": "pending"
+      "outcome": "unverified"
      }
     ],
     "verified": 0
