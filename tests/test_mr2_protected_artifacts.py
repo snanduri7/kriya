@@ -1,5 +1,6 @@
-"""MR-2 decision 4: a promoted upstream candidate artifact is consumed by a downstream contained Maven build from a READ-ONLY mount at its exact GAV
-directory, verified before and after every command, never substituted and never replaced by a fallback (kriya/tools/protected_artifacts.py).
+"""MR-2 decision 4: a promoted upstream candidate artifact is consumed by a downstream contained Maven build from READ-ONLY file mounts at their exact
+names in its GAV directory (MAVEN-PACKAGE-PROTECTED-GAV-001), verified before and after every command, never substituted and never replaced by a
+fallback (kriya/tools/protected_artifacts.py).
 
 The container-level facts (Maven resolves the protected jar from the nested read-only mount; in-container write/rm/touch/mv are refused; a missing
 binding fails closed offline and online) were MEASURED by the MR-2 probe on Docker 27.5.1 / maven:3.9-eclipse-temurin-21, 2026-11-25
@@ -7,6 +8,7 @@ binding fails closed offline and online) were MEASURED by the MR-2 probe on Dock
 import hashlib
 import json
 import os
+from pathlib import Path
 
 import pytest
 
@@ -48,6 +50,16 @@ def _bind(workspace, entries):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(pa.binding_document(entries)), encoding="utf-8")
     return path
+
+
+def _expected(store):
+    """MAVEN-PACKAGE-PROTECTED-GAV-001: one READ-ONLY mount per bound FILE at its exact name in the GAV directory (sorted by name)."""
+    return [MountSpec(host_path=str(store / name), container_path=f"{MAVEN_CACHE_MOUNT}/{GAV_DIR}/{name}", writable=False)
+            for name in ("commons-lang3-3.22.1-SNAPSHOT.jar", "commons-lang3-3.22.1-SNAPSHOT.pom")]
+
+
+def _protected(profile, store):
+    return [m for m in profile.additional_mounts if os.path.dirname(m.host_path) == str(store)]
 
 
 def _validator(workspace, backend="oci"):
@@ -127,9 +139,10 @@ def test_the_validator_mounts_the_store_read_only_at_the_exact_gav_inside_the_sc
     with validator.dependency_cache_scope():
         cache = validator._maven_cache_dir()  # pylint: disable=protected-access
         profile, _backend = validator.build_containment_profile_and_backend(dependency_cache_path=cache, dependency_cache_writable=True)
-        protected = [m for m in profile.additional_mounts if m.host_path == str(store)]
-        assert protected == [MountSpec(host_path=str(store), container_path=f"{MAVEN_CACHE_MOUNT}/{GAV_DIR}", writable=False)]
-        assert os.path.isdir(os.path.join(cache, *GAV_DIR.split("/"))), "Kriya creates the nested mount target itself"
+        assert _protected(profile, store) == _expected(store)
+        gav = os.path.join(cache, *GAV_DIR.split("/"))
+        assert sorted(os.listdir(gav)) == sorted(digests), "Kriya creates exactly one mount point per bound file, nothing else"
+        assert all(os.path.getsize(os.path.join(gav, name)) == 0 for name in digests), "a mount point never carries bytes"
         assert profile.dependency_cache_paths == [cache]
 
 
@@ -152,8 +165,7 @@ def test_a_validator_for_a_sandbox_or_copy_of_the_bound_workspace_mounts_that_wo
     with validator.dependency_cache_scope():
         cache = validator._maven_cache_dir()  # pylint: disable=protected-access
         profile, _backend = validator.build_containment_profile_and_backend(dependency_cache_path=cache, dependency_cache_writable=True)
-        assert [m for m in profile.additional_mounts if m.host_path == str(store)] == [
-            MountSpec(host_path=str(store), container_path=f"{MAVEN_CACHE_MOUNT}/{GAV_DIR}", writable=False)]
+        assert _protected(profile, store) == _expected(store)
 
 
 def test_without_a_binding_the_profile_is_unchanged(tmp_path, state):
@@ -210,7 +222,7 @@ def test_a_store_changed_while_the_command_ran_is_a_typed_stop_and_an_unchanged_
             validator._run_cmd_with_timeout(["mvn", "-o", "tamper"], cwd=str(workspace), dependency_cache_path=cache,  # pylint: disable=protected-access
                                             dependency_cache_writable=True)
     assert raised.value.reason_code == pa.PROTECTED_ARTIFACT_DIGEST_MISMATCH
-    assert len(seen) == 2 and all(len(ro) == 1 and ro[0].host_path == str(store) for ro in seen)
+    assert len(seen) == 2 and all(ro == _expected(store) for ro in seen)
 
 
 def test_a_non_isolating_backend_or_a_non_maven_layer_is_refused(tmp_path, state, monkeypatch):
@@ -228,3 +240,84 @@ def test_a_non_isolating_backend_or_a_non_maven_layer_is_refused(tmp_path, state
         with pytest.raises(pa.ProtectedArtifactError) as raised:
             validator._protected_artifact_mounts(maven, NullContainmentBackend())  # pylint: disable=protected-access
         assert raised.value.reason_code == pa.PROTECTED_ARTIFACT_REQUIRES_ISOLATION
+
+
+def test_the_gav_directory_is_reset_before_every_command_and_a_planted_link_is_removed_never_followed(tmp_path, state):
+    """MAVEN-PACKAGE-PROTECTED-GAV-001: the scope repository is writable by contained commands, so a previous command may have left anything at
+    the GAV path. Kriya rebuilds it component by component WITHOUT following a link (nothing outside the repository is touched or deleted) and
+    leaves exactly the empty mount points."""
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    store, digests = _store(tmp_path)
+    _bind(workspace, [_entry(store, digests)])
+    outside = tmp_path / "outside"
+    (outside / "commons" / "commons-lang3" / "3.22.1-SNAPSHOT").mkdir(parents=True)
+    sentinel = outside / "commons" / "commons-lang3" / "3.22.1-SNAPSHOT" / "sentinel.txt"
+    sentinel.write_text("operator data")
+    validator = _validator(workspace)
+    with validator.dependency_cache_scope():
+        cache = validator._maven_cache_dir()  # pylint: disable=protected-access
+        (Path(cache) / "org").mkdir()
+        (Path(cache) / "org" / "apache").symlink_to(outside)        # a planted link where a GAV component belongs
+        validator.build_containment_profile_and_backend(dependency_cache_path=cache, dependency_cache_writable=True)
+        apache = Path(cache) / "org" / "apache"
+        assert apache.is_dir() and not apache.is_symlink(), "the link component is replaced by a real directory"
+        assert sentinel.read_text() == "operator data", "nothing outside the scope repository is touched"
+        gav = Path(cache, *GAV_DIR.split("/"))
+        (gav / "resolver-status.properties").write_text("x")
+        (gav / "stale.jar").write_bytes(b"x")
+        (gav / "sub").mkdir()
+        validator.build_containment_profile_and_backend(dependency_cache_path=cache, dependency_cache_writable=True)
+        assert sorted(os.listdir(gav)) == sorted(digests), "the next command starts from exactly the mount points"
+
+
+@pytest.mark.parametrize("leave, refused", [
+    ({}, False),
+    ({"resolver-status.properties": b"#status"}, False),
+    ({"commons-lang3-3.22.1-20990101.000000-1.jar": b"other bytes"}, True),
+    ({"maven-metadata-central.xml": b"<metadata/>"}, True),
+    ({"_remote.repositories": b"x"}, True),
+    ({"commons-lang3-3.22.1-SNAPSHOT.jar": b"bytes in a mount point"}, True),
+    ({"commons-lang3-3.22.1-SNAPSHOT.pom": None}, True),
+    ({"sub/": None}, True),
+    ({"resolver-status.properties": "link"}, True),
+])
+def test_what_a_command_leaves_beside_the_protected_bytes_is_checked_after_it(tmp_path, state, monkeypatch, leave, refused):
+    """Only the resolver's tracking file may remain beside the mount points; anything that could change what resolves (another JAR, a timestamped
+    snapshot, metadata, a removed or filled mount point, a directory, a link) is PROTECTED_ARTIFACT_DIRECTORY_TAMPERED and no result is used."""
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    store, digests = _store(tmp_path)
+    _bind(workspace, [_entry(store, digests)])
+    validator = _validator(workspace)
+    with validator.dependency_cache_scope():
+        cache = validator._maven_cache_dir()  # pylint: disable=protected-access
+        gav = Path(cache, *GAV_DIR.split("/"))
+
+        def run(_self, cmd, **kwargs):
+            for name, data in leave.items():
+                path = gav / name.rstrip("/")
+                if name.endswith("/"):
+                    path.mkdir()
+                elif data is None:
+                    path.unlink()
+                elif data == "link":
+                    path.symlink_to(store / "commons-lang3-3.22.1-SNAPSHOT.jar")
+                else:
+                    if path.exists():
+                        path.chmod(0o600)   # a mount point is 0o400 on the host; this double stands for a filled one
+                    path.write_bytes(data)
+            return ProcessResult(returncode=0, stdout="", stderr="", timeout=False)
+
+        monkeypatch.setattr(ProcessController, "run", run)
+
+        def call():
+            return validator._run_cmd_with_timeout(["mvn", "package"], cwd=str(workspace), dependency_cache_path=cache,  # pylint: disable=protected-access
+                                                   dependency_cache_writable=True)
+
+        if not refused:
+            assert call()["protected_artifacts"] == pa.binding_identity(pa.load_protected_artifacts(str(workspace)))
+            return
+        with pytest.raises(pa.ProtectedArtifactError) as raised:
+            call()
+    assert raised.value.reason_code == pa.PROTECTED_ARTIFACT_DIRECTORY_TAMPERED

@@ -102,6 +102,7 @@ from kriya.tools.protected_artifacts import (
     binding_identity,
     load_protected_artifacts,
     protected_mounts,
+    verify_gav_directories,
     verify_unchanged,
 )
 from kriya.tools.toolchain_identity import resolve_toolchain_selection
@@ -644,6 +645,7 @@ class PolymorphicValidator:
         self.stack = self._detect_stack()
         self.toolchain_identity = None
         self._protected_in_use: Tuple[Any, ...] = ()   # MR-2: the protected artifacts the profile just built mounts (verified again after the command)
+        self._protected_cache_host: Optional[str] = None   # MAVEN-PACKAGE-PROTECTED-GAV-001: the scope repository holding their GAV directories
         # SO-1R (MAVEN-DEPENDENCY-SEED-002): whether this validator's Maven heads start from the committed base's sealed seed (False only for the
         # seeder itself), the canonical workspace whose committed base the seed is derived from when the component that made a git-less execution
         # copy declares it (the authority run, the candidate promotion), and what the last head was populated with (evidence).
@@ -1674,8 +1676,8 @@ class PolymorphicValidator:
         if (self._gate_caches or {}).get("maven") != dependency_cache_path:
             raise ProtectedArtifactError(PROTECTED_ARTIFACT_TOOL_UNSUPPORTED,
                                          f"protected upstream artifacts are bound to a Maven local repository; {dependency_cache_path!r} is not this scope's")
-        self._protected_in_use = artifacts
-        return protected_mounts(artifacts, cache_host=os.path.abspath(dependency_cache_path), cache_mount=MAVEN_CACHE_MOUNT)
+        self._protected_in_use, self._protected_cache_host = artifacts, os.path.abspath(dependency_cache_path)
+        return protected_mounts(artifacts, cache_host=self._protected_cache_host, cache_mount=MAVEN_CACHE_MOUNT)
 
     def _is_gate_view_root(self, mounted_workspace: str) -> bool:
         return self._gate_view is not None and os.path.realpath(mounted_workspace) == os.path.realpath(self._gate_view.root)
@@ -1785,6 +1787,7 @@ class PolymorphicValidator:
                 f"no containment profile/backend for {cmd[:1]!r}: project-controlled execution has no host mode and is refused, never run uncontained")
         launched = time.monotonic()
         protected, self._protected_in_use = self._protected_in_use, ()
+        protected_cache_host, self._protected_cache_host = self._protected_cache_host, None
         result = ProcessController().run(
             cmd, cwd=cwd, timeout=timeout, stdin_payload=stdin_payload,
             containment_profile=profile, containment_backend=backend,
@@ -1820,6 +1823,8 @@ class PolymorphicValidator:
         if protected:
             # MR-2: the bound bytes are what the command (and its one relaunch) consumed; a store that changed meanwhile is a typed stop, never a result.
             verify_unchanged(protected)
+            # MAVEN-PACKAGE-PROTECTED-GAV-001: and nothing beside them could have changed what resolves (only resolver bookkeeping may remain).
+            verify_gav_directories(protected, cache_host=protected_cache_host or "")
             launched_result["protected_artifacts"] = binding_identity(protected)
         return launched_result
 

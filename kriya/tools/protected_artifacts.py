@@ -2,12 +2,16 @@
 
 What it is. In a coordinated multi-repository change, repository B is verified against repository A's CANDIDATE: the exact JAR/POM built from A's
 verified candidate tree. That artifact is not external dependency material and never enters R3's ephemeral, writable dependency layer as ordinary
-cache content (kriya/tools/dependency_cache.py). It is bound into B's contained Maven execution as a READ-ONLY bind mount nested at its exact GAV
-directory inside the per-scope local repository, for the acquisition and the offline run alike:
+cache content (kriya/tools/dependency_cache.py). Each of its files is bound into B's contained Maven execution as a READ-ONLY bind mount at its
+exact name in the GAV directory inside the per-scope local repository, for the acquisition and the offline run alike
+(MAVEN-PACKAGE-PROTECTED-GAV-001; until 2026-11-27 the whole directory was one read-only mount, which made Maven's resolver bookkeeping write fail
+and cyclonedx abort `package`):
 
 * B's build resolves the GAV from that directory (Maven's local-repository layout), so B consumes exactly the promoted bytes;
-* nothing inside the container can replace, delete, or add a file there (read-only mount; MEASURED, MR-2 probe p3, 2026-11-25: write, rm, touch
-  and mv of the mount all refused), so in-gate substitution is impossible;
+* nothing inside the container can write, delete, rename or rename over a bound file (each is a read-only file mount; MEASURED in the real
+  container by tests/test_so_real_maven_proofs.py); the directory itself is reset by Kriya before every command and checked after it: only the
+  resolver's tracking file may remain beside the bound files, anything else (another JAR, a timestamped snapshot, metadata, a link) is the typed
+  PROTECTED_ARTIFACT_DIRECTORY_TAMPERED stop, so in-gate substitution never yields a result;
 * a GAV that is not bound resolves nowhere: a ``-SNAPSHOT`` of an upstream candidate is in no registry Kriya's acquisition may reach, so a missing
   binding fails the build (MEASURED, probes p5/p8), never falls back to a public copy.
 
@@ -42,9 +46,10 @@ PROTECTED_ARTIFACT_STORE_INVALID = "PROTECTED_ARTIFACT_STORE_INVALID"
 PROTECTED_ARTIFACT_DIGEST_MISMATCH = "PROTECTED_ARTIFACT_DIGEST_MISMATCH"
 PROTECTED_ARTIFACT_TOOL_UNSUPPORTED = "PROTECTED_ARTIFACT_TOOL_UNSUPPORTED"
 PROTECTED_ARTIFACT_REQUIRES_ISOLATION = "PROTECTED_ARTIFACT_REQUIRES_ISOLATION"
+PROTECTED_ARTIFACT_DIRECTORY_TAMPERED = "PROTECTED_ARTIFACT_DIRECTORY_TAMPERED"
 PROTECTED_ARTIFACT_REASON_CODES = frozenset({
     PROTECTED_ARTIFACT_BINDING_INVALID, PROTECTED_ARTIFACT_STORE_INVALID, PROTECTED_ARTIFACT_DIGEST_MISMATCH,
-    PROTECTED_ARTIFACT_TOOL_UNSUPPORTED, PROTECTED_ARTIFACT_REQUIRES_ISOLATION,
+    PROTECTED_ARTIFACT_TOOL_UNSUPPORTED, PROTECTED_ARTIFACT_REQUIRES_ISOLATION, PROTECTED_ARTIFACT_DIRECTORY_TAMPERED,
 })
 
 _SEGMENT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
@@ -179,18 +184,90 @@ def verify_store(artifact: ProtectedArtifact) -> None:
             raise ProtectedArtifactError(PROTECTED_ARTIFACT_DIGEST_MISMATCH, f"{artifact.gav}: {name} is {actual}, the binding names {expected}")
 
 
+#: MAVEN-PACKAGE-PROTECTED-GAV-001: the ONLY names Maven's resolver may leave beside the bound files in a protected GAV directory. MEASURED
+#: (2026-11-27, Maven 3.9.16 in the pinned acquisition image, commons-text 5076f720 `clean package` consuming the run-9 commons-lang3 candidate
+#: under DEPENDENCY_REGISTRY_ONLY): the update check of the -SNAPSHOT GAV records its outcome in ``resolver-status.properties`` (the resolver's
+#: tracking file); cyclonedx makeAggregateBom fails the build when that write is refused. A tracking file carries no artifact bytes and
+#: selects no file: resolution of this GAV still finds only the bound names, which are read-only file mounts. Anything else found there after
+#: a command (another JAR/POM, a timestamped snapshot, a metadata file, a directory or a link) could change what resolves: a typed stop.
+RESOLVER_BOOKKEEPING_NAMES = frozenset({"resolver-status.properties"})
+
+
+def _remove_entry(path: str) -> None:
+    """Remove one directory entry WITHOUT following it (a link is unlinked, never its target)."""
+    info = os.lstat(path)
+    if stat.S_ISDIR(info.st_mode):
+        for name in os.listdir(path):
+            _remove_entry(os.path.join(path, name))
+        os.rmdir(path)
+    else:
+        os.unlink(path)
+
+
+def _gav_directory(cache_host: str, relpath: str) -> str:
+    """The GAV directory inside the Kriya-owned scope repository, made a real directory component by component. The repository is writable
+    by contained commands, so any component a command replaced with a link or a file is removed (never followed) and recreated: nothing Kriya
+    does here ever reaches outside ``cache_host``. Runs only between commands (no container shares the scope repository meanwhile)."""
+    path = cache_host
+    for part in relpath.split("/"):
+        path = os.path.join(path, part)
+        try:
+            info = os.lstat(path)
+        except FileNotFoundError:
+            os.mkdir(path, 0o700)
+            continue
+        if not stat.S_ISDIR(info.st_mode):
+            _remove_entry(path)
+            os.mkdir(path, 0o700)
+    return path
+
+
 def protected_mounts(
     artifacts: Sequence[ProtectedArtifact], *, cache_host: str, cache_mount: str,
 ) -> Tuple[MountSpec, ...]:
-    """READ-ONLY mounts of each verified store at its GAV directory inside the per-scope local repository ``cache_host`` (mounted at
-    ``cache_mount``). The mount targets are created by Kriya inside that Kriya-owned ephemeral directory before the container starts."""
+    """READ-ONLY mounts of each verified store FILE at its exact name in its GAV directory inside the per-scope local repository ``cache_host``
+    (mounted at ``cache_mount``). MAVEN-PACKAGE-PROTECTED-GAV-001: the directory itself is a Kriya-owned directory of that ephemeral repository,
+    reset before every command to hold exactly one empty placeholder (the mount point) per bound file, so Maven can record its resolver
+    bookkeeping beside the bytes while the bytes stay unwritable, undeletable and unrenamable (each is a read-only bind mount). What a command
+    leaves there is checked afterwards (``verify_gav_directories``)."""
     mounts: List[MountSpec] = []
     for artifact in artifacts:
         verify_store(artifact)
-        target = os.path.join(cache_host, *artifact.repository_relpath.split("/"))
-        os.makedirs(target, mode=0o700, exist_ok=True)
-        mounts.append(MountSpec(host_path=artifact.store, container_path=f"{cache_mount}/{artifact.repository_relpath}", writable=False))
+        target = _gav_directory(cache_host, artifact.repository_relpath)
+        for name in os.listdir(target):
+            _remove_entry(os.path.join(target, name))
+        for name, _digest in artifact.files:
+            os.close(os.open(os.path.join(target, name), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o400))
+            mounts.append(MountSpec(host_path=os.path.join(artifact.store, name),
+                                    container_path=f"{cache_mount}/{artifact.repository_relpath}/{name}", writable=False))
     return tuple(mounts)
+
+
+def verify_gav_directories(artifacts: Iterable[ProtectedArtifact], *, cache_host: str) -> None:
+    """After a command: each protected GAV directory holds the bound names (still the empty regular-file mount points) plus, at most, the
+    resolver's bookkeeping files (regular files). Anything else is PROTECTED_ARTIFACT_DIRECTORY_TAMPERED: the command's result is never used."""
+    for artifact in artifacts:
+        target = os.path.join(cache_host, *artifact.repository_relpath.split("/"))
+        bound = {name for name, _digest in artifact.files}
+        try:
+            info = os.lstat(target)
+            if not stat.S_ISDIR(info.st_mode):
+                raise ProtectedArtifactError(PROTECTED_ARTIFACT_DIRECTORY_TAMPERED, f"{artifact.gav}: its GAV directory was replaced")
+            entries = os.listdir(target)
+        except OSError as error:
+            raise ProtectedArtifactError(PROTECTED_ARTIFACT_DIRECTORY_TAMPERED, f"{artifact.gav}: its GAV directory: {error}") from error
+        problems = []
+        if not bound <= set(entries):
+            problems.append(f"mount point(s) removed: {sorted(bound - set(entries))}")
+        for name in sorted(entries):
+            entry = os.lstat(os.path.join(target, name))
+            if name in bound:
+                if not stat.S_ISREG(entry.st_mode) or entry.st_size != 0:
+                    problems.append(f"mount point {name} was replaced")
+            elif name not in RESOLVER_BOOKKEEPING_NAMES or not stat.S_ISREG(entry.st_mode):
+                problems.append(f"unexpected entry {name}")
+        if problems:
+            raise ProtectedArtifactError(PROTECTED_ARTIFACT_DIRECTORY_TAMPERED, f"{artifact.gav}: " + "; ".join(problems))
 
 
 def verify_unchanged(artifacts: Iterable[ProtectedArtifact]) -> None:

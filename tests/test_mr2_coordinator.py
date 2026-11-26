@@ -28,6 +28,16 @@ B_SOURCE = "from liba.helper import helper\n\ndef use():\n    return helper()\n"
 FAILING = {"success": False, "output": "libb/test_use.py F\nE   AssertionError\n1 failed in 0.01s"}
 
 
+
+def _bound_liba_jar(profile) -> str:
+    """The text of the liba JAR B's contained build would resolve: the READ-ONLY mount at its exact file path in the GAV directory
+    (MAVEN-PACKAGE-PROTECTED-GAV-001: one mount per bound file); "" when the profile binds none."""
+    from kriya.tools.containment_oci import MAVEN_CACHE_MOUNT
+
+    target = f"{MAVEN_CACHE_MOUNT}/org/example/liba/1.0-SNAPSHOT/liba-1.0-SNAPSHOT.jar"
+    mounts = [m for m in profile.additional_mounts if m.container_path == target and not m.writable]
+    return Path(mounts[0].host_path).read_text() if mounts else ""
+
 def _plan(path: str) -> EngineeringPlan:
     return EngineeringPlan.model_validate({
         "plan_id": "p", "kind": "task", "global_invariants": [{"id": "gi1", "statement": "x"}], "acceptance_criteria": [],
@@ -78,13 +88,11 @@ class Runner:
         # What B's contained build would actually see: the protected mount the GATE's own validator puts into its containment profile
         # (its tree is the run's plan worktree / attempt worktree, inside the real run context) - never the binding read from B's root
         # (MR-2 run 6: that shortcut hid that the gates of a plan worktree mounted nothing).
-        from kriya.tools.containment_oci import MAVEN_CACHE_MOUNT
 
         with validator.dependency_cache_scope():
             cache = validator._maven_cache_dir()  # pylint: disable=protected-access
             profile, _backend = validator.build_containment_profile_and_backend(dependency_cache_path=cache, dependency_cache_writable=True)
-        mounts = [m for m in profile.additional_mounts if m.container_path.startswith(f"{MAVEN_CACHE_MOUNT}/org/example/liba/")]
-        jar = Path(mounts[0].host_path, "liba-1.0-SNAPSHOT.jar").read_text() if mounts else ""
+        jar = _bound_liba_jar(profile)
         self.b_saw_a.append("from-a-candidate" in jar)
         return PASSING if "from-a-candidate" in jar else FAILING
 
@@ -664,7 +672,6 @@ def test_the_whole_mr_live_path_goes_through_with_authorities_dispositions_scope
         import tempfile
 
         from kriya.tools.containment import declare_execution_copy
-        from kriya.tools.containment_oci import MAVEN_CACHE_MOUNT
 
         path, source = (A_FILE, A_SOURCE) if bundle.authority_id == "mr-a" else (B_FILE, B_SOURCE)
         target = Path(candidate_root) / path
@@ -678,8 +685,7 @@ def test_the_whole_mr_live_path_goes_through_with_authorities_dispositions_scope
             with validator.dependency_cache_scope():
                 profile, _backend = validator.build_containment_profile_and_backend(
                     dependency_cache_path=validator._maven_cache_dir(), dependency_cache_writable=True)  # pylint: disable=protected-access
-            mounts = [m for m in profile.additional_mounts if m.container_path.startswith(f"{MAVEN_CACHE_MOUNT}/org/example/liba/")]
-            ok = ok and bool(mounts) and "from-a-candidate" in Path(mounts[0].host_path, "liba-1.0-SNAPSHOT.jar").read_text()
+            ok = ok and "from-a-candidate" in _bound_liba_jar(profile)
         executions.append((bundle.authority_id, os.path.realpath(candidate_root), ok))
         return ab.AuthorityRun(verdict=ab.VERDICT_PASS if ok else ab.VERDICT_FAIL,
                                reason_code=ab.AUTHORITY_PASSED if ok else ab.AUTHORITY_FAILED, reason="recorded")

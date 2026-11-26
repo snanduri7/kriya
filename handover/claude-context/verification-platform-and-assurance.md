@@ -136,9 +136,15 @@ the candidate promotion get the same private populated head; what the seed lacks
   and the seal's provenance; a gate running it acquires for itself) and the seed seals on the complete ones; none complete = SEED_INCOMPLETE.
   MEASURED 2026-11-26 (commons-text 5076f720 + the protected commons-lang3 candidate, `tests/test_so_real_maven_proofs.py`): `package` runs
   cyclonedx `makeAggregateBom`, which writes `resolver-status.properties` into the READ-ONLY protected GAV directory and aborts, so that goal set
-  can never complete for a protected-artifact consumer; before this rule the whole Text seed was UNAVAILABLE (~177 s lost per process). Known
-  limit: a Text gate that itself ran `package` would fail the same way (no MR-2 Text gate does). Fixes the `0394665` acceptance of a degraded seed
-  "whatever its exit".
+  could not complete for a protected-artifact consumer; before this rule the whole Text seed was UNAVAILABLE (~177 s lost per process). Fixes the
+  `0394665` acceptance of a degraded seed "whatever its exit". The exclusion rule stays as the generic safety net.
+- **Protected GAV directory** (MAVEN-PACKAGE-PROTECTED-GAV-001, 2026-11-27, `kriya/tools/protected_artifacts.py`): root cause of the `package`
+  failure CONFIRMED with Kriya's own seeder (under DEPENDENCY_REGISTRY_ONLY the -SNAPSHOT update check fails and the resolver records it in the
+  GAV directory; plain Docker with full network does not reproduce it). Each bound file is now its own read-only file mount inside a Kriya-owned
+  GAV directory that is rebuilt before every command (component by component, links removed, never followed) and audited after it
+  (`verify_gav_directories`: bound mount points + `RESOLVER_BOOKKEEPING_NAMES` only, else `PROTECTED_ARTIFACT_DIRECTORY_TAMPERED`). MEASURED:
+  Text `clean package` acquires and probes offline with exit 0 and the seed seals with `excluded_goal_sets == []`; in the real container the
+  bound JAR cannot be written, deleted, renamed or renamed over, and a planted timestamped snapshot is refused typed.
 - **Seal** (`dependency_cache.seal_seed`): SNAPSHOT versions, `*.lastUpdated`, `resolver-status.properties` and the protected upstream GAVs are
   stripped; a link or special file refuses; every file bound by size+SHA-256 in `manifest.json` (with the acquisition provenance), its digest the
   `SEALED` marker; read-only; published by atomic rename (a concurrent builder loses cleanly); idle seeds beyond six evicted after a day.

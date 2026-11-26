@@ -2,8 +2,9 @@
 
 1. The real Commons Text base (MR-2 fixture 5076f720) consuming the protected Commons Lang candidate artifact of MR-2 run 9: the committed base's
    sealed dependency seed is built once and is complete for a test gate (the gate runs with NO acquisition); the protected GAV is never in the
-   seed; the test classpath holds exactly the protected JAR's bytes; a candidate test that writes into its own dependency head (and tries the
-   read-only protected directory) contaminates neither the seed nor the next gate.
+   seed; the test classpath holds exactly the protected JAR's bytes; a candidate test that writes into its own dependency head contaminates
+   neither the seed nor the next gate; the protected JAR cannot be written, deleted, renamed or renamed over in the container, and a candidate
+   that plants a timestamped snapshot beside it is refused typed (MAVEN-PACKAGE-PROTECTED-GAV-001); `clean package` is no longer excluded.
 2. A real Surefire regression through ``suite_attribution.FinalRegressionRunner`` (the PRE baseline of the untouched workspace, the final
    candidate's suite, the JVM per-test detail) and the candidate-prefix owner proof: the unit whose accepted work first reproduces the regression
    is the owner; a regression no prefix reproduces proves no owner although its stack trace names another unit's planned class.
@@ -114,11 +115,19 @@ public class KriyaSeedProbeTest {
         assertFalse(Files.exists(marker), "a later gate sees a file an earlier candidate wrote into its dependency head");
         Files.createDirectories(marker.getParent());
         Files.write(marker, "written-by-a-candidate".getBytes("UTF-8"));
-        assertThrows(Exception.class, () -> Files.write(jar.resolveSibling("KRIYA_POISON.txt"), new byte[]{1}),
-                     "the protected artifact directory must be read-only");
+        // MAVEN-PACKAGE-PROTECTED-GAV-001: the GAV directory accepts the resolver's bookkeeping, the bound bytes themselves stay immutable.
+        assertThrows(Exception.class, () -> Files.write(jar, new byte[]{1}), "the protected jar must not be writable");
+        assertThrows(Exception.class, () -> Files.delete(jar), "the protected jar must not be deletable");
+        assertThrows(Exception.class, () -> Files.move(jar, jar.resolveSibling("moved.jar")), "the protected jar must not be renamable");
+        assertThrows(Exception.class, () -> Files.move(jar.resolveSibling("commons-lang3-3.22.1-SNAPSHOT.pom"), jar,
+                     StandardCopyOption.REPLACE_EXISTING), "the protected jar must not be replaceable by a rename over it");
     }
 }
 """
+
+# A candidate that plants a timestamped snapshot beside the protected bytes (a file a later resolution could select): the gate's result is refused.
+_PLANT = _PROBE.replace("KriyaSeedProbeTest", "KriyaPlantProbeTest").replace(
+    "        Path marker =", "        Files.write(jar.resolveSibling(\"commons-lang3-3.22.1-20990101.000000-1.jar\"), new byte[]{1});\n        Path marker =")
 
 
 @pytest.mark.skipif(not (TEXT_SOURCE / ".git").exists() or not RUN9_BINDING.is_file(), reason="the local MR-2 fixture is not present")
@@ -160,6 +169,8 @@ def test_the_real_commons_text_seed_is_complete_excludes_the_protected_lang_gav_
     records = [json.loads(Path(attempts, n).read_text()) for n in os.listdir(attempts)]
     assert [r["commit"] for r in records if r.get("key") == os.path.basename(seed)] == [TEXT_BASE], records
     sealed = _tree_digest(repository)
+    # MAVEN-PACKAGE-PROTECTED-GAV-001 (original symptom): `clean package` completes against the protected Lang GAV, so no goal set is excluded.
+    assert [r["excluded_goal_sets"] for r in records if r.get("key") == os.path.basename(seed)] == [[]], records
 
     # Gate 2, a fresh copy: the marker gate 1's candidate wrote into ITS head is not here (the probe asserts it), the seed is unchanged.
     second = _copy(origin, tmp_path / "c2")
@@ -171,6 +182,14 @@ def test_the_real_commons_text_seed_is_complete_excludes_the_protected_lang_gav_
     assert all(_sha(store / n) == d for n, d in run9["files"].items()), "the protected store changed"
     markers = [os.path.join(d, f) for d, _, fs in os.walk(state_root) for f in fs if f in ("KRIYA_CANDIDATE_MARKER.txt", "KRIYA_POISON.txt")]
     assert markers == [], f"a candidate's dependency write outlived its gate: {markers}"
+
+    # A candidate that plants a timestamped snapshot beside the protected bytes: its gate is refused typed, never a result.
+    planted = _copy(origin, tmp_path / "c4")
+    (planted / "src/test/java/org/apache/commons/text/KriyaPlantProbeTest.java").write_text(_PLANT.replace("@JAR_SHA@", jar_sha))
+    with pytest.raises(pa.ProtectedArtifactError) as refused:
+        _gate(origin, planted, "KriyaPlantProbeTest")
+    assert refused.value.reason_code == pa.PROTECTED_ARTIFACT_DIRECTORY_TAMPERED and "20990101" in str(refused.value), refused.value
+    assert all(_sha(store / n) == d for n, d in run9["files"].items()), "the protected store changed"
 
     # Negative control: the binding names other bytes - the gate refuses typed and never runs on the substituted artifact.
     tampered = json.loads(binding.read_text())
