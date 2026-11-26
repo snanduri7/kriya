@@ -44,7 +44,7 @@ import uuid
 import click
 
 import kriya.cli as cli
-from kriya.control.run_coordinator import _complete_successful_run, begin_mutating_run, mark_run_stage
+from kriya.control.run_coordinator import _terminate_from_result, begin_mutating_run, mark_run_stage
 from kriya.control.run_record import RunLifecycle
 from kriya.core.attempt_evidence import scope
 from kriya.core.state_paths import resolve_state_directory
@@ -186,7 +186,10 @@ def controlled_generate(ctx, goal, file, yes, knowledge_policy, ack, resume, res
         else:
             logger.log_run(run_id=trace_id, goal=goal, run_events=events, gate_outcomes=gates, **common)
         if success:
-            _complete_successful_run(context)
+            # S6 result contract (7370d76): the coordinator's ONE terminal decision, from the record and a result that reports passing gates
+            # and the run's resolved requirement truth - the same call the real CLI wrapper makes. The record still decides: it is never forced.
+            _terminate_from_result(context, {"quality_gates_passed": True, "status": "success",
+                                             "requirement_truth": {"status": "ALL_VERIFIED", "verified": 1, "accepted": 0, "total": 1, "unresolved": []}})
     if rejected:
         # the workflow's own abort result: no status, a checkpoint-style run_id (NOT the trace row id)
         output.result = {"files": [], "quality_gates_passed": False, "review": "reviewed", "run_id": "20200101T000000-0badc0de"}
