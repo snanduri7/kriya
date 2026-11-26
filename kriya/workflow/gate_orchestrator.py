@@ -55,8 +55,12 @@ from kriya.policy.egress import dependency_lookup_decision
 from kriya.policy.filesystem import AuthorizedFileWriter, WriteScopeMode
 from kriya.repository.project_view import BEFORE_CONTEXT_MAX_CHARS, render_before_context
 from kriya.repository.snapshot import display_text
-from kriya.tools.dependency_execution import MAVEN_FORMATTER_APPLIED, MAVEN_FORMATTER_STAGING_REFUSED
-from kriya.tools.validate import MAVEN_VALIDATE_NO_VERDICT_CODES, execution_evidence
+from kriya.tools.validate import (
+    MAVEN_FORMATTER_APPLIED,
+    MAVEN_FORMATTER_STAGING_REFUSED,
+    MAVEN_VALIDATE_NO_VERDICT_CODES,
+    execution_evidence,
+)
 from kriya.workflow.acceptance import output_confirms_nonzero_test_execution, subtask_owns_test_obligation
 from kriya.workflow.banners import log_gate_banner
 from kriya.workflow.candidate_transaction import bind_self_correction_writes

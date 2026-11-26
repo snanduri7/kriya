@@ -191,6 +191,8 @@ PATCH_POINTS: Dict[Tuple[str, str], P] = {
     (W, 'close_requirements_by_mutation_scope'): P(3, W, (('kriya.workflow.terminal_gate_service', 1), (W, 1)), ()),
     (W, 'close_requirements_with_derived_examples'): P(1, W, (('kriya.workflow.terminal_gate_service', 1), (W, 1)), ()),
     (W, 'close_requirements_with_named_tests'): P(1, W, (('kriya.workflow.terminal_gate_service', 1), (W, 1)), ()),
+    # MR-2 run 4: 1 site (tests/test_mr2_coordinator.py: the sealed authority on the final candidate - pass, fail, unbound).
+    (W, 'close_requirements_with_authority_bundle_evidence'): P(1, W, (('kriya.workflow.terminal_gate_service', 1), (W, 1)), ()),
     (W, 'commit_terminal_candidate'): P(3, 'kriya.workflow.terminal_commit', ((W, 1),), ()),   # Gate F: +1 (tests/test_gate_f_milestone_artifact_registry.py: a refused real-workspace commit must leave no registry state)
     # E5: 5 -> 3 lookups: the loop's three loads (auto baseline revision, the baseline capture's revision, the
     # targeted POST replay) moved to development_loop and bind StageDeps.compute_workspace_content_hash (+1 load in
@@ -260,7 +262,8 @@ PATCH_POINTS: Dict[Tuple[str, str], P] = {
     # PlanningDeps.assess_planned_edit (one load in workflow_controller._planning_deps); the sites above are the dynamic proof.
     (C, 'assess_planned_edit'): P(3, 'kriya.workflow.edit_feasibility', ((C, 1),), ()),
     (C, 'blocking_requirements'): P(1, 'kriya.workflow.requirements', ((C, 1),), ()),
-    (C, 'build_engineering_plan_from_planner_output'): P(76, 'kriya.workflow.plan_schema', ((C, 2),), ()),
+    # MR-2: +1 site each for build/parse/validate below (tests/_enforce_unit_harness.py planner_text: the real parse/build drives the plan).
+    (C, 'build_engineering_plan_from_planner_output'): P(77, 'kriya.workflow.plan_schema', ((C, 2),), ()),
     (C, 'build_planning_structural_evidence'): P(3, C, (('kriya.workflow.ownership_findings', 1), (C, 1)), ()),
     (C, 'canonicalize_planned_file_actions'): P(1, 'kriya.workflow.plan_validation', ((C, 2),), ()),
     # E11 characterization: +1 site (tests/test_e11_owner_modules.py: one unit grounding per unit, through this name).
@@ -276,7 +279,7 @@ PATCH_POINTS: Dict[Tuple[str, str], P] = {
     (C, 'STRUCTURED_PLAN_REPAIR_MAX_ATTEMPTS'): P(1, C, ((C, 1),), ()),
     # E11 characterization: +2 sites (tests/test_e11_owner_modules.py).
     (C, 'model_capacities'): P(13, 'kriya.workflow.edit_feasibility', ((C, 1),), ()),
-    (C, 'parse_planner_structured_output'): P(81, 'kriya.agents.contracts', ((C, 2),), ()),
+    (C, 'parse_planner_structured_output'): P(82, 'kriya.agents.contracts', ((C, 2),), ()),
     (C, 'record_plan_created'): P(1, 'kriya.workflow.subtask_telemetry', ((C, 2),), ()),
     (C, 'remove_git_worktree'): P(10, 'kriya.workflow.worktree', ((C, 1),), ()),
     (C, 'resolve_migration_resolution'): P(4, 'kriya.workflow.migration', ((C, 1),), ()),
@@ -296,7 +299,7 @@ PATCH_POINTS: Dict[Tuple[str, str], P] = {
     # E12: 5 -> 2 lookups: the enforce loop's loads moved to enforce_loop and read EnforceDeps (one load in
     # workflow_controller._enforce_deps); the shadow run's load is _shadow_deps' (E12 1/2); the patch sites above
     # are the dynamic proof.
-    (C, 'validate_plan'): P(58, 'kriya.workflow.plan_validation', ((C, 2),), ()),
+    (C, 'validate_plan'): P(59, 'kriya.workflow.plan_validation', ((C, 2),), ()),
     (C, 'validate_stack_contract_artifacts'): P(1, 'kriya.workflow.static_checks', ((C, 1),), ()),
     # E12 characterization: 37 new rows (tests/test_e12_enforce_characterization.py pins the enforce loop's and the shadow
     # run's decisions through these controller names; E12 moves the bodies and reads each through EnforceDeps/ShadowDeps).
@@ -492,8 +495,10 @@ def test_the_table_totals_are_the_measured_e1_baseline():
     # VERIFIER-REGENERATION-SPENT-BY-REFUSAL-001: A 113 -> 114 (grant_developer_attempt, tests/test_verifier_regeneration_spent_by_refusal_001.py; no new row).
     # OWNER-REPAIR-REGRESSION-001: W 113 -> 114 (run_generation_workflow, tests/test_verifier_replay_unit_001.py; no new row).
     # B1-RUN4-CLI-STOP-REASON-001 (recorded late 2026-11-23): W 114 -> 116 (run_generation_workflow, tests/test_file_goal.py:133,145; no new row).
-    assert totals == {A: 114, W: 116, C: 408}  # Wave 7 PRD-032 D12: W 100 -> 101 (run_generation_workflow), C 387 -> 389 (build_engineering_plan_from_planner_output, parse_planner_structured_output): one new test, tests/test_prd032_chaos_recovery.py, patches these documented seams like the shared enforce harnesses (no architecture change, no new row); Gate F: W 99 -> 100 (commit_terminal_candidate: a refused real-workspace commit in tests/test_gate_f_milestone_artifact_registry.py); W3-5: C 386 -> 387 (STRUCTURED_PLAN_REPAIR_MAX_ATTEMPTS, tests/test_e14_pre_characterization.py); W3-3 B: W 98 -> 99 (compile_run_contract: the contract-stage membership stop); D2 M4: 386 -> 383 (the three retired migration patch sites); P-B: +1 W, +1 C; S8: A 114 -> 113 (one deleted host test patched _resolve_java_home_override); D1: C +1 (the ER10 patch of subtask_executor.revalidate_tool_subtask_authority)
-    assert len(PATCH_POINTS) == 137  # Stage B run 4: +1 row (A.grant_developer_attempt); pre-certification 2026-11-17: +1 row (C.WorkflowController.execute, the conftest approval stand-in); S3: +1 row (A.AttemptContext.__init__, the conftest stand-in); W3-5: +1 row (C.STRUCTURED_PLAN_REPAIR_MAX_ATTEMPTS); P-B: +1 row (W.final_review); D1: +1 row (C.subtask_executor.revalidate_tool_subtask_authority)
+    # MR-2: W 116 -> 117 (close_requirements_with_authority_bundle_evidence, tests/test_mr2_coordinator.py), C 408 -> 411 (build/parse/validate:
+    # tests/_enforce_unit_harness.py planner_text drives the real Planner parse and plan build).
+    assert totals == {A: 114, W: 117, C: 411}  # Wave 7 PRD-032 D12: W 100 -> 101 (run_generation_workflow), C 387 -> 389 (build_engineering_plan_from_planner_output, parse_planner_structured_output): one new test, tests/test_prd032_chaos_recovery.py, patches these documented seams like the shared enforce harnesses (no architecture change, no new row); Gate F: W 99 -> 100 (commit_terminal_candidate: a refused real-workspace commit in tests/test_gate_f_milestone_artifact_registry.py); W3-5: C 386 -> 387 (STRUCTURED_PLAN_REPAIR_MAX_ATTEMPTS, tests/test_e14_pre_characterization.py); W3-3 B: W 98 -> 99 (compile_run_contract: the contract-stage membership stop); D2 M4: 386 -> 383 (the three retired migration patch sites); P-B: +1 W, +1 C; S8: A 114 -> 113 (one deleted host test patched _resolve_java_home_override); D1: C +1 (the ER10 patch of subtask_executor.revalidate_tool_subtask_authority)
+    assert len(PATCH_POINTS) == 138  # MR-2: +1 row (W.close_requirements_with_authority_bundle_evidence); Stage B run 4: +1 row (A.grant_developer_attempt); pre-certification 2026-11-17: +1 row (C.WorkflowController.execute, the conftest approval stand-in); S3: +1 row (A.AttemptContext.__init__, the conftest stand-in); W3-5: +1 row (C.STRUCTURED_PLAN_REPAIR_MAX_ATTEMPTS); P-B: +1 row (W.final_review); D1: +1 row (C.subtask_executor.revalidate_tool_subtask_authority)
 
 
 # ----------------------------------------------------------------------------- owner modules (DEPENDENCY-RULES)

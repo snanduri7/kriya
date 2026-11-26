@@ -40,7 +40,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from kriya.config.environment import toolchain, user_home
+from kriya.config.environment import KRIYA_DIRECTORY_NAME, toolchain, user_home
 from kriya.platform.filesystem_semantics import PathRelation, path_relation
 from kriya.tools.containment import ContainmentBackend, ContainmentProfile, NetworkAuthority, TrustClass
 from kriya.tools.containment_oci import (
@@ -662,7 +662,7 @@ def tree_file_identities(root: str) -> Dict[str, Optional[str]]:
     found: Dict[str, Optional[str]] = {}
     for directory, dirnames, filenames in os.walk(root):
         relative = os.path.relpath(directory, root)
-        dirnames[:] = [name for name in dirnames if not (relative == "." and name in (".git", ".kriya"))]
+        dirnames[:] = [name for name in dirnames if not (relative == "." and name in (".git", KRIYA_DIRECTORY_NAME))]
         for name in list(dirnames) + filenames:
             path = os.path.join(directory, name)
             if name in filenames or os.path.islink(path):

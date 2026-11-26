@@ -62,7 +62,6 @@ from kriya.workflow.control_context import WorkflowControlContext
 from kriya.workflow.execution_units import select_execution_units
 from kriya.workflow.outcome import workspace_commit_failure_fields
 from kriya.workflow.plan_schema import EngineeringPlan, Subtask, VerificationMethodType, planner_output_json_schema
-from kriya.workflow.plan_validation import reconcile_invariant_scope
 from kriya.workflow.recovery_plan import (
     RECOVERY_MAY_CHANGE_ALL_UNCHANGED,
     RELATIONSHIP_ARTIFACT_OWNER_NOT_COMPLETED,
@@ -250,6 +249,7 @@ class EnforceDeps:
     candidate_model: Callable[..., Any]
     fit_reference_section: Callable[..., Any]
     fit_structural_evidence: Callable[..., Any]
+    request_capacity: Callable[..., Any]   # EXECUTION-UNIT-SELECTION-001: the Developer request room
     # kriya.workflow.context_projection (all-import cycle)
     project_implementation_source: Callable[..., Any]
     render_established_file_context: Callable[..., Any]
@@ -306,6 +306,9 @@ class EnforceDeps:
     # kriya.workflow.plan_validation (all-import cycle)
     canonicalize_planned_file_actions: Callable[..., Any]
     validate_plan: Callable[..., Any]
+    reconcile_invariant_scope: Callable[..., Any]
+    # kriya.workflow.goal_facts (all-import cycle): INVARIANT-SCOPE-RECONCILIATION-001's goal-authorized callers
+    goal_authorized_callers: Callable[..., Any]
     # kriya.workflow.planner_repair (all-import cycle)
     STRUCTURED_PLAN_REPAIR_MAX_ATTEMPTS: Any
     build_structured_plan_repair_prompt: Callable[..., Any]
@@ -847,9 +850,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
         requirement_set = deps.requirement_set_for(goal, deps.bound_requirement_contract(deps.workflow_engine))
         # INVARIANT-SCOPE-RECONCILIATION-001: the caller files the goal itself requires migrating (goal requirement + structural
         # index) - what lets plan validation tell a goal-authorized file from an unauthorized one; never a planned file.
-        from kriya.workflow.goal_facts import goal_authorized_callers
-
-        goal_caller_paths = goal_authorized_callers(
+        goal_caller_paths = deps.goal_authorized_callers(
             project_store_path(kernel_config, "dependency_graph.db") if isinstance(memory_dir, str) else None,
             workspace_path, goal, [requirement.text for requirement in requirement_set.requirements])
         invariant_dispositions: List[Dict[str, Any]] = []
@@ -1092,7 +1093,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                     # INVARIANT-SCOPE-RECONCILIATION-001 (B1 run 10): a model-authored confinement clause that only goal-authorized
                     # caller files contradict is cut from the effective plan (typed disposition, original text kept for audit);
                     # anything else is left for validate_plan to refuse.
-                    plan, invariant_dispositions = reconcile_invariant_scope(plan, goal=goal, authorized_paths=goal_caller_paths)
+                    plan, invariant_dispositions = deps.reconcile_invariant_scope(plan, goal=goal, authorized_paths=goal_caller_paths)
                     # A verification unit's contract is what its own
                     # depends_on consumes (deterministic restatement).
                     plan, derived_contracts = deps.derive_verification_contracts(plan)
@@ -1542,7 +1543,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
         unit_selection = select_execution_units(
             plan, deps.topological_subtask_order(plan), workspace_path=workspace_path,
             human_in_the_loop=selection_hitl,
-            developer_prompt_tokens=_developer_prompt_room(kernel_config),
+            developer_prompt_tokens=_developer_prompt_room(kernel_config, deps.request_capacity),
             resumed_unit_ids=tuple((getattr(prior_control_state, "subtask_states", None) or {}).keys()),
         )
         for disposition in invariant_dispositions:   # the admitted plan's reconciled invariants, original text kept for audit
@@ -5840,7 +5841,7 @@ def record_committed_effects(control_state: Any, unit_id: str, result: Mapping[s
 # ContractRegistry transition builder (EnforceDeps binds the controller's forwarders, which reach these through the
 # controller's call-time accessor _enforce_loop(); a test patch of the controller name keeps intercepting).
 
-def _developer_prompt_room(kernel_config: Any) -> int:
+def _developer_prompt_room(kernel_config: Any, request_capacity: Callable[..., Any]) -> int:
     """EXECUTION-UNIT-SELECTION-001 (replay10, 2026-11-25): the prompt room of one Developer request, from the ONE source
     every Developer request is fitted against (context_budget.request_capacity: the requested window - num_ctx or the
     declared context_window - bounded by the admission ceiling, minus the output reserve). Reading llm.context_window
@@ -5848,8 +5849,6 @@ def _developer_prompt_room(kernel_config: Any) -> int:
     Unknown (no configuration, or the capacity cannot be computed) is 0: the units are kept."""
     if kernel_config is None or getattr(kernel_config, "llm", None) is None:
         return 0
-    from kriya.workflow.context_budget import request_capacity
-
     try:
         return max(int(request_capacity(kernel_config).tokens), 0)
     except Exception as error:  # an unknown room keeps the Planner's units; never blocks the run

@@ -601,6 +601,9 @@ NAMED_TEST_CLOSURE_METHODS = frozenset({"named_test_run", "named_test_oracle", F
 # (kriya/workflow/authority_bundle.py) is operator sufficiency - HUMAN_ACCEPTED
 # class, never "verified" - and may close the claims its coverage declares.
 EXTERNAL_ACCEPTANCE_METHOD = "external_acceptance_command"
+# MR-2 run 4: a requirement the sealed contract binds to an external authority, in a run no authority is bound to (re-exported by
+# kriya.workflow.authority_bundle beside the other AUTHORITY_* codes).
+AUTHORITY_NOT_BOUND = "AUTHORITY_NOT_BOUND"
 # "It prints hello world when executed." (anchored grammar, kriya/workflow/requirement_scopes.py): the whole stdout of the
 # application run Kriya executed on this exact candidate equals the stated literal (kriya/workflow/contract_closers.py).
 # NOT operator sufficiency and NOT finite-example evidence: it is one observation the statement itself states.

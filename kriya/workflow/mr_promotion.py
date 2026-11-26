@@ -28,6 +28,8 @@ import xml.etree.ElementTree as ET
 import zipfile
 from typing import Any, Callable, Dict, Mapping, Optional, Protocol, Tuple
 
+from kriya.config.environment import KRIYA_DIRECTORY_NAME
+
 MR_PROMOTION_INPUT_INVALID = "MR_PROMOTION_INPUT_INVALID"     # the source is not exactly base commit + candidate (export, overlay path, checkout, inputs changed)
 MR_PROMOTION_GAV_MISMATCH = "MR_PROMOTION_GAV_MISMATCH"       # the project POM does not declare exactly the manifest's GAV (checked before any launch)
 MR_PROMOTION_BUILD_FAILED = "MR_PROMOTION_BUILD_FAILED"       # the contained `mvn package -DskipTests` did not succeed
@@ -50,7 +52,7 @@ class Coordinates(Protocol):
 
 PACKAGE_GOALS = ("package", "-DskipTests")
 DEFAULT_PHASE_TIMEOUT_SECONDS = 1200      # per Maven phase (offline / acquisition / offline); host cold `install -DskipTests` of the fixture took 108 s
-_CONTROL_TOP = frozenset({".git", ".kriya"})
+_CONTROL_TOP = frozenset({".git", KRIYA_DIRECTORY_NAME})
 
 
 def _refuse(code: str, detail: str) -> PromotionBuildRefused:

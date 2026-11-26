@@ -49,6 +49,12 @@ from kriya.tools.dependency_cache import (
     is_ephemeral_cache,
     remove_ephemeral_cache,
 )
+from kriya.tools.dependency_execution import (  # re-exported for the gate orchestrator's formatter staging (MAVEN-SPOTLESS-FORMATTER-CORRECTION-001)
+    MAVEN_FORMATTER_APPLIED as MAVEN_FORMATTER_APPLIED,
+)
+from kriya.tools.dependency_execution import (
+    MAVEN_FORMATTER_STAGING_REFUSED as MAVEN_FORMATTER_STAGING_REFUSED,
+)
 from kriya.tools.dependency_execution import (
     MAVEN_INVOCATION_FAILED,
     PYTHON_ENVIRONMENT_UNAVAILABLE,

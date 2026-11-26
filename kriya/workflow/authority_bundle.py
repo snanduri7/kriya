@@ -82,6 +82,9 @@ from kriya.workflow.requirements import (
     requirement_obligation_id,
     requirement_outcomes,
 )
+from kriya.workflow.requirements import (
+    AUTHORITY_NOT_BOUND as AUTHORITY_NOT_BOUND,
+)
 
 AUTHORITY_FORMAT = "kriya.verification_authority/1"
 AUTHORITY_TYPE = "external_acceptance_command"
@@ -123,9 +126,9 @@ AUTHORITY_TIMEOUT = "AUTHORITY_TIMEOUT"
 AUTHORITY_ASSETS_CHANGED = "AUTHORITY_ASSETS_CHANGED"
 AUTHORITY_CANDIDATE_CHANGED_DURING_RUN = "AUTHORITY_CANDIDATE_CHANGED_DURING_RUN"
 AUTHORITY_VERDICT_INCONSISTENT = "AUTHORITY_VERDICT_INCONSISTENT"
-# MR-2 run 4: the sealed contract binds a requirement to an external authority, yet none is bound to the run that must execute it - a
-# typed refusal (the requirement stays open and the policy refuses), never a silent empty closure.
-AUTHORITY_NOT_BOUND = "AUTHORITY_NOT_BOUND"
+# MR-2 run 4: AUTHORITY_NOT_BOUND (the sealed contract binds a requirement to an external authority, yet none is bound to the run that
+# must execute it) is imported above from kriya.workflow.requirements and re-exported here beside its siblings, so the closer that
+# reports it never imports this non-public AUTHORITY module.
 
 
 MEMBERSHIP_EVENT_MAX_ENTRY_NAMES = 5

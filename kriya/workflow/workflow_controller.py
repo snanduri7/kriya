@@ -166,6 +166,7 @@ from kriya.workflow.context_budget import (
     candidate_model,
     fit_reference_section,
     fit_structural_evidence,
+    request_capacity,
 )
 from kriya.workflow.context_orchestrator import ContextOrchestrator
 from kriya.workflow.context_package import (
@@ -249,7 +250,7 @@ from kriya.workflow.plan_schema import (
     build_engineering_plan_from_planner_output,
 )
 from kriya.workflow.plan_targets import check_plan_targets
-from kriya.workflow.plan_validation import canonicalize_planned_file_actions, validate_plan
+from kriya.workflow.plan_validation import canonicalize_planned_file_actions, reconcile_invariant_scope, validate_plan
 from kriya.workflow.planner_repair import (
     STRUCTURED_PLAN_REPAIR_MAX_ATTEMPTS,
     build_structured_plan_repair_prompt,
@@ -617,6 +618,8 @@ def _enforce_deps(controller: WorkflowController) -> Any:
         build_engineering_plan_from_planner_output=build_engineering_plan_from_planner_output,
         check_plan_targets=check_plan_targets, canonicalize_planned_file_actions=canonicalize_planned_file_actions,
         validate_plan=validate_plan, STRUCTURED_PLAN_REPAIR_MAX_ATTEMPTS=STRUCTURED_PLAN_REPAIR_MAX_ATTEMPTS,
+        reconcile_invariant_scope=reconcile_invariant_scope, goal_authorized_callers=_goal_authorized_callers,
+        request_capacity=request_capacity,
         build_structured_plan_repair_prompt=build_structured_plan_repair_prompt,
         classify_planner_outcome=classify_planner_outcome,
         classify_structured_plan_parse_issue=classify_structured_plan_parse_issue,
@@ -655,6 +658,13 @@ def _load_contract_planning_constraints() -> Any:
     # reaches it, exactly as before
     from kriya.workflow.workflow import documentation_referent_paths, frozen_file_paths, immutable_test_files
     return documentation_referent_paths, frozen_file_paths, immutable_test_files
+
+
+def _goal_authorized_callers(*args: Any, **kwargs: Any) -> Any:
+    # INVARIANT-SCOPE-RECONCILIATION-001: the enforce loop's call-time import of kriya.workflow.goal_facts (all-import cycle), kept
+    # here so the owner module enforce_loop stays outside every import cycle (E6)
+    from kriya.workflow.goal_facts import goal_authorized_callers
+    return goal_authorized_callers(*args, **kwargs)
 
 
 def _load_goal_facts() -> Any:

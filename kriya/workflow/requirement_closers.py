@@ -378,9 +378,8 @@ def close_requirements_with_authority_bundle_evidence(
     if contract is None:
         return []
     if bundle is None:
-        from kriya.workflow.authority_bundle import AUTHORITY_NOT_BOUND
         from kriya.workflow.contract_compilation import CLOSER_EXTERNAL_ACCEPTANCE
-        from kriya.workflow.requirements import EXTERNAL_ACCEPTANCE_METHOD
+        from kriya.workflow.requirements import AUTHORITY_NOT_BOUND, EXTERNAL_ACCEPTANCE_METHOD
 
         return [{"requirement": rid, "claim": binding.claim, "kind": EXTERNAL_ACCEPTANCE_METHOD, "closed": False,
                  "authority_digest": binding.authority_digest, "reason_code": AUTHORITY_NOT_BOUND,

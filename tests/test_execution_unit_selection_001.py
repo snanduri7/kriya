@@ -156,12 +156,12 @@ def test_the_developer_room_is_the_window_every_developer_request_is_fitted_agai
     from kriya.workflow.enforce_loop import _developer_prompt_room
 
     b1 = strict_config(llm=B1_LLM)
-    room = _developer_prompt_room(b1)
+    room = _developer_prompt_room(b1, request_capacity)
     assert room == request_capacity(b1).tokens and room * 2 >= RUN9_EXISTING_SOURCE_BYTES      # Run 9's five files: coalesced
     # negative control: the same binding WITHOUT the num_ctx / admission-ceiling window falls back to the declared default
     plain = strict_config(llm={key: value for key, value in B1_LLM.items() if key not in ("extra_body", "context_policy")})
-    assert _developer_prompt_room(plain) * 2 < RUN9_EXISTING_SOURCE_BYTES
-    assert _developer_prompt_room(None) == 0
+    assert _developer_prompt_room(plain, request_capacity) * 2 < RUN9_EXISTING_SOURCE_BYTES
+    assert _developer_prompt_room(None, request_capacity) == 0
 
 
 # INVARIANT-SCOPE-RECONCILIATION-001 (B1 run 10, MEASURED): the live Planner repeated gi1 verbatim through both bounded repairs;
