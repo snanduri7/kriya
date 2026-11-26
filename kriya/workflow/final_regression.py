@@ -8,10 +8,16 @@ PRE baseline on the untouched workspace (the plan sandbox holds every candidate 
 POST suite on the plan sandbox, judged by the same attribution the units used (``suite_attribution.attribute_suite_result``).
 
 A blocking regression in a GENERATING prepare run is answered like a final-authority refusal (kriya/workflow/final_authority_repair.py): the
-owner(s) the failure output itself names are reopened once, on the current candidate, through the one invocation choke point; the suite and the
-final gates run again. Attribution is evidence only - a compiler diagnostic or a stack frame that names a unit's planned file - else the ONE
-mutating unit of the plan, else none (a typed stop). A failing TEST's name never attributes production ownership. A preflight or an apply never
-repairs: a blocking final regression there is the run's typed failure (``regression_gap``).
+owner(s) the EVIDENCE proves are reopened once, on the current candidate, through the one invocation choke point; the suite and the final gates
+run again. Ownership is proven, never inferred from text (owner ruling 2026-11-26): (1) a test-compilation regression whose typed compiler
+error files (``compile_regression.attribute_compile_regression``, every diagnostic resolved to one tree file) are all planned files of mutating
+units names exactly those units; (2) otherwise the candidate PREFIX replay (``prefix_units`` + ``FinalRegressionRunner.attribute_by_prefix``):
+the untouched workspace plus the accepted snapshot of the first k units in topological order runs the same full suite under the same
+attribution, and the FIRST prefix that reproduces one of the final confirmed regressions proves its k-th unit the owner - exactly what each
+unit's own deferred suite would have shown. Anything else (a unit without exact accepted work, a TOOL unit, two units writing one path, a prefix
+with no verdict, a regression no prefix reproduces) is the typed stop ``FINAL_REGRESSION_OWNER_UNKNOWN``. A failing test's NAME and a stack
+frame are never ownership evidence. A preflight or an apply never repairs: a blocking final regression there is the run's typed failure
+(``regression_gap``).
 
 Scope: a multi-unit (two or more mutating units) MR run with an isolated plan sandbox. A single-unit plan, an in-place run and a non-MR run keep
 the per-unit suite exactly as before.
@@ -19,9 +25,8 @@ the per-unit suite exactly as before.
 from __future__ import annotations
 
 import json
-import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from kriya.workflow.plan_schema import EngineeringPlan, ExecutionMethod, FileAction, Subtask
 
@@ -30,7 +35,7 @@ FINAL_REGRESSION_RECOVERY_ROLE = "final_regression_recovery"
 FINAL_REGRESSION_BLOCKING = "FINAL_REGRESSION_BLOCKING"                         # the final candidate's suite regressed against the untouched base
 FINAL_REGRESSION_ENVIRONMENT = "FINAL_REGRESSION_ENVIRONMENT"                   # the suite (or its baseline) produced no trustworthy verdict
 FINAL_REGRESSION_REPAIR_INELIGIBLE = "FINAL_REGRESSION_REPAIR_INELIGIBLE"       # nothing attributable (no confirmed per-test or compile evidence)
-FINAL_REGRESSION_OWNER_UNKNOWN = "FINAL_REGRESSION_OWNER_UNKNOWN"               # the evidence names no planned file and the plan has several owners
+FINAL_REGRESSION_OWNER_UNKNOWN = "FINAL_REGRESSION_OWNER_UNKNOWN"               # no compiler diagnostic or candidate prefix proves an owner
 FINAL_REGRESSION_OWNERS_EXHAUSTED = "FINAL_REGRESSION_OWNERS_EXHAUSTED"         # every attributed owner was already reopened once in this run
 FINAL_REGRESSION_REPAIR_NO_PROGRESS = "FINAL_REGRESSION_REPAIR_NO_PROGRESS"     # no reopened owner produced an accepted change
 FINAL_REGRESSION_REPAIR_ACCEPTED = "FINAL_REGRESSION_REPAIR_ACCEPTED"           # an owner's repair was accepted; the suite and the final gates run again
@@ -41,7 +46,6 @@ FINAL_REGRESSION_REASON_CODES = (
 )
 
 _EVIDENCE_MAX_CHARS = 6000
-_SOURCE_ROOTS = ("src/main/java/", "src/test/java/", "src/main/kotlin/", "src/test/kotlin/")
 
 
 def mutating_units(plan: EngineeringPlan) -> List[Subtask]:
@@ -63,35 +67,50 @@ class FinalRegression:
     evidence: str = ""
     actionable: bool = False
     details: Dict[str, Any] = field(default_factory=dict)
+    compile_files: Tuple[str, ...] = ()   # the typed compiler error files of a test-compilation regression (repository-relative)
 
 
-def _class_path(planned: str) -> Optional[str]:
-    for root in _SOURCE_ROOTS:
-        if planned.startswith(root) and planned.endswith((".java", ".kt")):
-            return planned[len(root):].rsplit(".", 1)[0]
-    return None
+def attribute_compile_owners(plan: EngineeringPlan, compile_files: Sequence[str]) -> List[str]:
+    """Owner unit ids (plan order) of a test-compilation regression: only when EVERY typed compiler error file is a planned (non-delete) file of a
+    mutating unit; [] otherwise (a broken file no unit planned is not proven by the diagnostic - the prefix replay decides)."""
+    owner_of = {pf.path: st.id for st in mutating_units(plan) for pf in st.planned_files if pf.action != FileAction.DELETE}
+    if not compile_files or any(path not in owner_of for path in compile_files):
+        return []
+    named = {owner_of[path] for path in compile_files}
+    return [st.id for st in plan.subtasks if st.id in named]
 
 
-def attribute_regression_owners(plan: EngineeringPlan, evidence: str) -> Tuple[List[str], str]:
-    """(owner unit ids in plan order, basis). ``trace_or_diagnostic``: the failure output names a mutating unit's planned file - its path (a
-    compiler diagnostic) or its class as a stack frame (``at pkg.Class.member(`` / ``at pkg.Class$Inner.member(``); ``single_mutating_unit``: the
-    plan has exactly one mutating unit; "" otherwise. A test's NAME is never evidence of production ownership."""
-    units = mutating_units(plan)
-    named: List[str] = []
-    for st in units:
-        for pf in st.planned_files:
-            if pf.action == FileAction.DELETE:
-                continue
-            fqn = (_class_path(pf.path) or "").replace("/", ".")
-            frame = re.compile(r"\bat\s+" + re.escape(fqn) + r"[.$]") if fqn else None
-            if pf.path in evidence or (frame is not None and frame.search(evidence)):
-                named.append(st.id)
-                break
-    if named:
-        return named, "trace_or_diagnostic"
-    if len(units) == 1:
-        return [units[0].id], "single_mutating_unit"
-    return [], ""
+def prefix_units(plan: EngineeringPlan, order: Sequence[str], accepted: Mapping[str, Mapping[str, Any]],
+                 ) -> Tuple[Optional[List[Tuple[str, Dict[str, str]]]], str]:
+    """((unit id, {path: exact accepted text}) per mutating unit in topological ``order``, "") when the final candidate is exactly the ordered
+    union of the units' accepted snapshot entries; (None, why) otherwise - never an approximation of the candidate."""
+    if any(st.execution_method == ExecutionMethod.TOOL for st in plan.subtasks):
+        return None, "the plan has a TOOL unit whose effects no accepted snapshot holds"
+    units = {st.id: st for st in mutating_units(plan)}
+    if any(pf.action == FileAction.DELETE for st in plan.subtasks for pf in st.planned_files):
+        return None, "the plan deletes a file (a deleting unit has no accepted snapshot)"
+    prefixes: List[Tuple[str, Dict[str, str]]] = []
+    seen: Dict[str, str] = {}
+    for unit_id in order:
+        if unit_id not in units:
+            continue
+        entry = accepted.get(unit_id)
+        files = entry.get("files") if isinstance(entry, Mapping) else None
+        if not isinstance(files, list) or not files:
+            return None, f"unit {unit_id} has no exact accepted work"
+        overlay: Dict[str, str] = {}
+        for item in files:
+            path, content = (item.get("path"), item.get("content")) if isinstance(item, Mapping) else (None, None)
+            if not isinstance(path, str) or not isinstance(content, str):
+                return None, f"unit {unit_id} holds a malformed accepted file"
+            if path in seen:
+                return None, f"{path} is written by both {seen[path]} and {unit_id}"
+            seen[path] = unit_id
+            overlay[path] = content
+        prefixes.append((unit_id, overlay))
+    if {unit_id for unit_id, _ in prefixes} != set(units):
+        return None, "the topological order does not cover every mutating unit"
+    return prefixes, ""
 
 
 def recovery_context(*, owner_id: str, owner_files: Sequence[str], confirmed_tests: Sequence[str], evidence: str) -> str:

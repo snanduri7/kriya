@@ -909,7 +909,11 @@ _AUDITED_WRITE_SITES = {
     "kriya/repository/bound_tree.py": 2,
     # R3: kriya/tools/dependency_cache.py owns the ephemeral dependency layers under the Kriya state root (the unit directory's marker file, the removal of
     # a scope's layer and of a crashed process's) and the removal of the project venv under a worktree's own .kriya/ - Kriya's scratch, never tracked content.
-    "kriya/tools/dependency_cache.py": 3,
+    # SO-1R (MAVEN-DEPENDENCY-SEED-002): the sealed seed under <state root>/seeds - the staging strip (protected GAV, SNAPSHOT, failed-lookup markers), the
+    # manifest and sealed marker, the atomic publish rename, the verified copy into a private head (and its clean-up on refusal), the durable attempt record.
+    "kriya/tools/dependency_cache.py": 8,
+    # SO-A: the candidate-prefix staging directory under <state root>/final_regression_prefix/<uuid> (removed after the suite ran), never a source tree.
+    "kriya/workflow/suite_attribution.py": 1,
     "kriya/workflow/acceptance_jvm.py": 3, "kriya/workflow/acceptance_approval.py": 2,
     "kriya/workflow/requirement_contract.py": 2,
     # VENV-ADDITIVE-REUSE-001: the install marker beside the project venv and the venv's removal when a declared

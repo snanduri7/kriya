@@ -820,11 +820,11 @@ def test_a_multi_unit_mr_run_verifies_its_final_candidate_with_one_full_suite_an
     transport, the build/test gates and the authority executor scripted). B's plan has two independent units: their unit gates run compile and
     focused tests only; the FULL suite runs once on B's final candidate (the plan sandbox) against a PRE baseline of B's untouched root, before
     B's final gates.
-      repaired         - the final suite fails a test whose traceback names libb/extra.py: only that file's owner (s2) is reopened, once, with the
-                         fenced suite output; the suite and the final gates run again and pass; the apply replays the repaired bytes and its own
-                         fresh final suite passes: APPLIED;
-      unattributable   - the failure names no planned file and the plan has two owners: no Developer is reopened (typed OWNER_UNKNOWN), nothing
-                         applied;
+      repaired         - the final suite fails a test; the candidate-prefix replay (untouched root + units 1..k's accepted files, the same suite
+                         and attribution) first reproduces it with s2's work: only s2 is reopened, once, with the fenced suite output; the suite and
+                         the final gates run again and pass; the apply replays the repaired bytes and its own fresh final suite passes: APPLIED;
+      unattributable   - the final candidate fails but no prefix reproduces it (an interaction): no Developer is reopened (typed OWNER_UNKNOWN),
+                         nothing applied - the traceback naming a planned file is NOT ownership evidence;
       apply_regression - prepare passes; the model-free apply's fresh final suite regresses: B stops typed (global_regression_gap), no model call."""
     from kriya.workflow import authority_bundle as ab
     from kriya.workflow import final_regression as freg
@@ -847,14 +847,16 @@ def test_a_multi_unit_mr_run_verifies_its_final_candidate_with_one_full_suite_an
         if tree == b_root.resolve():
             suites.append((mode, "baseline"))
             return {"success": True, "output": "libb/test_extra.py ..\n========== 2 passed in 0.01s =========="}
-        if not str(tree).endswith(os.path.join(".kriya", "worktree")):
+        prefix = "final_regression_prefix" in str(tree)   # SO-A's candidate-prefix replay: a full suite too
+        if not prefix and not str(tree).endswith(os.path.join(".kriya", "worktree")):
             return {"success": True, "output": "libb/test_extra.py .\n========== 1 passed in 0.01s =========="}     # a unit's focused tests
         extra = (tree / B_EXTRA_FILE).read_text() if (tree / B_EXTRA_FILE).exists() else ""
-        failing = (case == "repaired" and extra == B_EXTRA_SOURCE) or case == "unattributable" or (case == "apply_regression" and mode == "apply")
-        suites.append((mode, "FAIL" if failing else "PASS"))
+        failing = ((case == "repaired" and extra == B_EXTRA_SOURCE) or (case == "unattributable" and not prefix)
+                   or (case == "apply_regression" and mode == "apply"))
+        suites.append((mode, ("PREFIX-" if prefix else "") + ("FAIL" if failing else "PASS")))
         if not failing:
             return {"success": True, "output": "libb/test_extra.py ..\n========== 2 passed in 0.01s =========="}
-        where = "libb/extra.py:2: in extra" if case != "unattributable" else "conftest.py:9: in fixture"
+        where = "libb/extra.py:2: in extra"   # a traceback naming s2's planned file: never ownership evidence on its own
         # pytest's real report shape: the FAILURES section (one block per failing test, with its traceback), then the short summary
         return {"success": False, "output": "libb/test_extra.py F.\n"
                                             "=================================== FAILURES ===================================\n"
@@ -882,6 +884,7 @@ def test_a_multi_unit_mr_run_verifies_its_final_candidate_with_one_full_suite_an
             asyncio.run(coordinator.prepare())
         b_prepare = json.dumps(coordinator.state()["repositories"]["libb"].get("prepare_result"), default=str)
         assert not recovery_requests, "no owner is reopened on unattributable evidence"
+        assert [v for mode, v in suites if mode == "prepare" and v.startswith("PREFIX-")] == ["PREFIX-PASS", "PREFIX-PASS"], suites
         assert freg.FINAL_REGRESSION_OWNER_UNKNOWN in b_prepare and "global_regression_gap" in b_prepare, b_prepare[-1500:]
         assert not (b_root / B_EXTRA_FILE).exists() and not (b_root / B_FILE).exists(), "nothing unverified reaches B's workspace"
         return
@@ -894,15 +897,18 @@ def test_a_multi_unit_mr_run_verifies_its_final_candidate_with_one_full_suite_an
     assert "regression_test" not in outcomes[("b", "prepare")], f"B's two units deferred their full suites: {outcomes[('b', 'prepare')]}"
     assert "regression_test" in outcomes[("a", "prepare")], "single-unit A keeps its unit full suite (outside SO-A's scope)"
     if case == "repaired":
-        assert [v for v in prepare_suites if v != "baseline"] == ["FAIL", "PASS"], suites
+        assert [v for v in prepare_suites if v in ("FAIL", "PASS")] == ["FAIL", "PASS"], suites
+        assert [v for v in prepare_suites if v.startswith("PREFIX-")] == ["PREFIX-PASS", "PREFIX-FAIL"], \
+            f"prefix s1 passes, prefix s1+s2 reproduces: s2 is the PROVEN owner: {suites}"
+        assert "candidate_prefix" in b_prepare, b_prepare[-1500:]
         assert len(recovery_requests) == 1 and "libb/test_extra.py::test_extra" in recovery_requests[0], recovery_requests
         assert "<<<TEST SUITE OUTPUT" in recovery_requests[0] and B_EXTRA_FILE in recovery_requests[0]
         assert freg.FINAL_REGRESSION_REPAIR_ACCEPTED in b_prepare, b_prepare[-1500:]
         b_developer = {mode: calls for name, mode, calls in runner.developer_calls if name == "b"}
         assert b_developer["prepare"].count("s2") == 2 and b_developer["prepare"].count("s1") == 1, \
-            f"only the owner the traceback names is reopened: {b_developer['prepare']}"
+            f"only the owner the prefix replay proves is reopened: {b_developer['prepare']}"
     else:
-        assert [v for v in prepare_suites if v != "baseline"] == ["PASS"], suites
+        assert [v for v in prepare_suites if v != "baseline"] == ["PASS"], suites   # no regression: no prefix replay
     final = asyncio.run(coordinator.apply(_approve(state, coordinator)))
     b_developer = {mode: calls for name, mode, calls in runner.developer_calls if name == "b"}
     assert not b_developer["apply"], "an apply never calls the model"

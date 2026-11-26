@@ -28,7 +28,9 @@ SITES: Dict[Tuple[str, str], str] = {
     # MR-2 step E: the promotion builder's OUTPUT directory (the built jar/pom land there before they are hashed into the store); no validator runs in it -
     # the contained Maven builder (below) builds in its own export and only copies the two checked files here.
     ("kriya/application/mr_coordinator.py", "_promote"): NOT_A_VALIDATOR_TREE,
-    ("kriya/workflow/mr_promotion.py", "build"): CREATOR_DECLARES,    # MR-2: base-commit export + candidate overlay, built by the contained Maven runner
+    ("kriya/workflow/mr_promotion.py", "build"): CREATOR_DECLARES,
+    # SO-A (owner ruling 2026-11-26): a candidate-prefix tree (the untouched workspace's bound tree + units 1..k's accepted files), seeded from the workspace
+    ("kriya/workflow/suite_attribution.py", "attribute_by_prefix"): CREATOR_DECLARES,    # MR-2: base-commit export + candidate overlay, built by the contained Maven runner
     # ENFORCE-VERIFIER-REPLAY-TEST-DEFECT-NEVER-REPAIRED-001: the ephemeral O0 verification tree of an authorized verifier repair. The validator is built by
     # development_loop.verify_repaired_verifier_before_apply with the copy as its own original workspace (pinned in tests/test_verifier_repair_authorization_001.py).
     ("kriya/workflow/verifier_repair.py", "verify_against_pre_repair_owner"): REPLAY_NO_METADATA,

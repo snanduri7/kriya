@@ -336,13 +336,18 @@ units. Single-unit plans, in-place runs and non-MR runs keep the per-unit suite 
   captures the PRE baseline ONCE per run on the untouched workspace (concurrently with the first POST suite on the plan sandbox), judges POST
   with `attribute_suite_result`, resolves ambiguous entries by isolated pristine replay and a test-compilation failure by compiler diagnostics
   (the unit path's rules). A regression is a `TerminalGateReport.regression_gap` (`global_regression_gap`); the other final gates do not run on it.
-- **Repair** (`_repair_final_regression`, generating prepare only): owners from evidence only (`attribute_regression_owners`: a compiler path or a
-  stack frame naming a planned production file; else the single mutating unit; else typed `FINAL_REGRESSION_OWNER_UNKNOWN` - a failing test's
-  name never attributes production ownership); reopened once (shared one-reopen budget with the final-authority repair), accepted like it, folded,
+- **Evidence**: the JVM per-test detail travels with the confirmed tests (`render_blocking_regression_evidence(failure_details=...)`; Surefire's
+  console id `BTest.two` finds the report's `p.BTest.two` by a UNIQUE suffix match, else Surefire's Results line - `_report_detail`).
+- **Repair** (`_repair_final_regression`, generating prepare only): owners are PROVEN, never inferred from text (owner ruling 2026-11-26): the
+  typed compiler error files when every one is a planned file (`attribute_compile_owners`); else the candidate-prefix replay (`prefix_units` +
+  `FinalRegressionRunner.attribute_by_prefix`: the untouched workspace's bound tree plus units 1..k's accepted snapshot files, topological order,
+  the same suite and attribution under scope `final_regression_prefix`; the first prefix reproducing a confirmed regression proves unit k);
+  else typed `FINAL_REGRESSION_OWNER_UNKNOWN` (a TOOL or deleting unit, a shared path, a unit without exact accepted work, a prefix with no
+  verdict, no reproduction). A test name or a stack frame never attributes. Reopened once (shared one-reopen budget with the final-authority repair), accepted like it, folded,
   then the suite and the final gates run again. A preflight/apply never repairs: the gap is the typed stop.
 - **Commit**: `_enforce_contract_transition(final_suite_passed=...)` counts the passing final suite as the PRD-029 downstream verification.
 
-Tests: `tests/test_mr2_coordinator.py::test_a_multi_unit_mr_run_verifies_its_final_candidate_with_one_full_suite_and_repairs_the_named_owner
+Tests: `tests/test_so_real_maven_proofs.py` (real Maven/Surefire: detail, proven owner, unprovable interaction), `tests/test_mr2_coordinator.py::test_a_multi_unit_mr_run_verifies_its_final_candidate_with_one_full_suite_and_repairs_the_named_owner
 [repaired|unattributable|apply_regression]`; `tests/test_so_final_regression_and_prompts.py`.
 
 ## SO-P: Reviewer/Developer prompt bounds and replay localization (owner GO 2026-11-26)

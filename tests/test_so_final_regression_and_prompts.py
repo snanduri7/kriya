@@ -1,7 +1,7 @@
 """SO-A + SO-P (owner GO 2026-11-26): the pure decisions, model- and container-free.
 
-SO-A: which runs defer the unit full suites to the final candidate; owner attribution of a final regression from EVIDENCE only (a compiler
-diagnostic or a stack frame naming a planned production file - never a failing test's name); the single-mutating-unit fallback; the typed unknown;
+SO-A: which runs defer the unit full suites to the final candidate; owner attribution of a final regression from PROVEN evidence only (typed
+compiler error files, else the first reproducing candidate prefix - never a test's name or a stack frame); the typed unknown;
 the fenced recovery text; the runner's fail-closed paths. SO-P: the enforce-unit Reviewer's bounded view of a large edited file (every changed member
 whole, the omitted ranges named, small and new files whole) and the neighborhood tier cap. The integrated paths (prepare -> apply, repair, a
 regression stop in apply) are rehearsed in tests/test_mr2_coordinator.py.
@@ -40,23 +40,66 @@ def test_only_a_multi_unit_isolated_mr_run_defers_its_unit_suites():
     assert not freg.defers_full_regression(two, mr_mode="prepare", isolated=False), "an in-place run has no untouched workspace to compare with"
 
 
-def test_a_stack_frame_or_compiler_path_naming_a_planned_production_file_attributes_its_owner():
+def test_only_typed_compiler_error_files_that_are_all_planned_attribute_their_owners():
     plan = _plan(SUB, SIM)
-    frame = ("java.lang.IllegalArgumentException: x\n\tat org.apache.commons.lang3.Validate.notNullArgument(Validate.java:1)\n"
-             "\tat org.apache.commons.text.similarity.EditDistanceFrom.<init>(EditDistanceFrom.java:93)\n"
-             "\tat org.apache.commons.text.similarity.EditDistanceFromTest.testNull(EditDistanceFromTest.java:40)\n")
-    assert freg.attribute_regression_owners(plan, frame) == (["s2"], "trace_or_diagnostic")
-    compile_error = f"[ERROR] /work/{SUB}:[1312,9] cannot find symbol"
-    assert freg.attribute_regression_owners(plan, compile_error) == (["s1"], "trace_or_diagnostic")
+    assert freg.attribute_compile_owners(plan, [SUB]) == ["s1"]
+    assert freg.attribute_compile_owners(plan, [SIM, SUB]) == ["s1", "s2"]
+    unplanned = "src/test/java/org/apache/commons/text/StringSubstitutorTest.java"
+    assert freg.attribute_compile_owners(plan, [SUB, unplanned]) == [], "a broken file no unit planned is not proven by the diagnostic"
+    assert freg.attribute_compile_owners(plan, []) == [], "a runtime regression has no compiler evidence: never a guess"
 
 
-def test_a_failing_tests_name_never_attributes_production_ownership_and_ambiguity_stops_typed():
+def _entry(*files):
+    return {"digest": "d", "files": [{"path": path, "content": text, "mode": None, "expected_base_revision": "r", "expected_base_exists": True}
+                                     for path, text in files]}
+
+
+def test_candidate_prefixes_follow_the_topological_order_and_refuse_anything_inexact():
     plan = _plan(SUB, SIM)
-    only_test_frames = ("org.opentest4j.AssertionFailedError: expected\n"
-                        "\tat org.apache.commons.text.StringSubstitutorTest.testReplace(StringSubstitutorTest.java:77)\n"
-                        "Tests run: 1, Failures: 1 - StringSubstitutorTest")
-    assert freg.attribute_regression_owners(plan, only_test_frames) == ([], ""), "a test class named after the owner is not evidence"
-    assert freg.attribute_regression_owners(_plan(SUB), only_test_frames) == (["s1"], "single_mutating_unit")
+    accepted = {"s1": _entry((SUB, "sub")), "s2": _entry((SIM, "sim"))}
+    prefixes, why = freg.prefix_units(plan, ["s2", "s1"], accepted)
+    assert why == "" and prefixes == [("s2", {SIM: "sim"}), ("s1", {SUB: "sub"})]
+    assert freg.prefix_units(plan, ["s1", "s2"], {"s1": accepted["s1"]})[0] is None, "a unit without exact accepted work"
+    shared = {"s1": _entry((SUB, "a")), "s2": _entry((SUB, "b"))}
+    assert "written by both" in freg.prefix_units(plan, ["s1", "s2"], shared)[1]
+    assert freg.prefix_units(plan, ["s1"], accepted)[0] is None, "an order that misses a mutating unit"
+
+
+def test_the_first_prefix_reproducing_a_confirmed_regression_is_the_owner_and_nothing_else_attributes(monkeypatch, tmp_path):
+    from kriya.workflow import suite_attribution as sa
+
+    runner = sa.FinalRegressionRunner(workspace_path=str(tmp_path), candidate_path=str(tmp_path), config=SimpleNamespace(autonomy=object()),
+                                      goal="g", run_id="r")
+    runner._baseline = object()
+    seen = []
+    monkeypatch.setattr("kriya.repository.bound_tree.copy_bound_tree", lambda origin, dest: os.makedirs(dest, exist_ok=True))
+    verdicts = {}
+
+    def prefix_validator(tree):
+        return SimpleNamespace(run_tests=lambda regression_comparison: seen.append(sorted(os.listdir(tree))) or {"tree": tree})
+
+    def judge(result, candidate_path, started, scope):
+        assert scope == sa.SCOPE_FINAL_REGRESSION_PREFIX
+        return verdicts[len(seen)]
+    monkeypatch.setattr(runner, "validator_factory", prefix_validator)
+    declared = []
+    monkeypatch.setattr("kriya.tools.containment.declare_execution_copy", lambda validator, tree: declared.append(tree))
+    monkeypatch.setattr(runner, "_judge", judge)
+    prefixes = [("s1", {"A.java": "a"}), ("s2", {"B.java": "b"}), ("s3", {"C.java": "c"})]
+    verdicts.update({1: freg.FinalRegression(), 2: freg.FinalRegression(gap="g", reason_code=freg.FINAL_REGRESSION_BLOCKING, confirmed_tests=("T.x",)),
+                     3: freg.FinalRegression(gap="g", reason_code=freg.FINAL_REGRESSION_BLOCKING, confirmed_tests=("T.x",))})
+    owner, trail = asyncio.run(runner.attribute_by_prefix(prefixes, ["T.x"]))
+    assert owner == "s2" and [t["unit"] for t in trail] == ["s1", "s2"]
+    assert seen == [["A.java"], ["A.java", "B.java"]], "prefix k holds exactly units 1..k"
+    assert len(declared) == 2, "the creator declares every git-less prefix copy"
+    seen.clear()
+    verdicts.update({2: freg.FinalRegression(gap="g", reason_code=freg.FINAL_REGRESSION_BLOCKING, confirmed_tests=("Other.y",)),
+                     3: freg.FinalRegression()})
+    assert asyncio.run(runner.attribute_by_prefix(prefixes, ["T.x"]))[0] is None, "a different failure or no reproduction proves nothing"
+    seen.clear()
+    verdicts.update({1: freg.FinalRegression(gap="e", reason_code=freg.FINAL_REGRESSION_ENVIRONMENT)})
+    owner, trail = asyncio.run(runner.attribute_by_prefix(prefixes, ["T.x"]))
+    assert owner is None and len(trail) == 1, "a prefix with no verdict stops the replay"
 
 
 def test_the_recovery_text_fences_the_suite_output_as_untrusted_and_names_only_the_owners_files():
@@ -132,3 +175,17 @@ def test_the_neighborhood_keeps_exactly_the_related_files_the_targets_reference(
         "every referenced dependency kept (a longer name never matches its prefix), every unreferenced neighbor dropped"
     assert referenced_related_files(related, str(tmp_path), ["New.java"]) is None, "a new target keeps the whole neighborhood"
     assert os.path.exists(tmp_path / "Target.java")
+
+
+def test_a_surefire_console_test_id_finds_its_fully_qualified_report_detail_only_when_unambiguous():
+    """MEASURED 2026-11-26 (real Maven, tests/test_so_real_maven_proofs.py): Surefire's console names ``BTest.two``, the JUnit XML ``p.BTest.two``;
+    the exact-key lookup found nothing and every JVM regression reached the Developer as 'failure detail unavailable'."""
+    from kriya.workflow.validation_baseline import extract_test_failure_sections
+
+    details = {"p.BTest.two": "expected:<2> but was:<22>", "p.CTest.x": "boom", "q.CTest.x": "other"}
+    sections = extract_test_failure_sections("", ["BTest.two", "p.CTest.x", "CTest.x"], details)
+    assert sections["BTest.two"] == "FAILED BTest.two: expected:<2> but was:<22>"
+    assert sections["p.CTest.x"] == "FAILED p.CTest.x: boom", "an exact identity wins"
+    assert "unavailable" in sections["CTest.x"], "the same simple name in two packages is ambiguous: no detail, never a guess"
+    console = "[ERROR] Failures: \n[ERROR]   CTest.x:12 expected:<1> but was:<3>\n"
+    assert extract_test_failure_sections(console, ["CTest.x"], details)["CTest.x"] == "FAILED CTest.x: [ERROR]   CTest.x:12 expected:<1> but was:<3>"

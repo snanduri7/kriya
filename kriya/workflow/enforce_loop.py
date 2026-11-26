@@ -2815,11 +2815,21 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                 if not regression.actionable:
                     record(freg.FINAL_REGRESSION_REPAIR_INELIGIBLE, [], "", [], f"{regression.reason_code}: nothing attributable to a test", tests)
                     return report
-                attributed, basis = freg.attribute_regression_owners(plan, regression.evidence)
+                # Ownership is PROVEN (final_regression module docstring): the typed compiler error files, else the first candidate prefix
+                # that reproduces a confirmed regression; a test's name or a stack frame never attributes.
+                attributed, basis = freg.attribute_compile_owners(plan, regression.compile_files), "compiler_diagnostic"
                 if not attributed:
-                    record(freg.FINAL_REGRESSION_OWNER_UNKNOWN, [], "", [],
-                           "the failure output names no planned file and the plan has several mutating units", tests)
-                    return report
+                    prefixes, refused = freg.prefix_units(plan, deps.topological_subtask_order(plan), accepted_snapshot_units)
+                    trail: List[Dict[str, Any]] = []
+                    if prefixes is not None:
+                        owner_id, trail = await final_regression_state["runner"].attribute_by_prefix(prefixes, regression.confirmed_tests)
+                        attributed, basis = ([owner_id], "candidate_prefix") if owner_id else ([], "")
+                    if not attributed:
+                        record(freg.FINAL_REGRESSION_OWNER_UNKNOWN, [], "", [],
+                               "no evidence proves an owner: " + (refused or "no candidate prefix reproduced a confirmed regression "
+                                                                  f"({json.dumps(trail)[:1500]})"), tests)
+                        return report
+                    deps.logger.warning("FINAL_REGRESSION_OWNER_PROVEN by candidate prefix: %s (trail %s)", attributed, trail)
                 owners = [plan.subtask_by_id(unit_id) for unit_id in attributed
                           if unit_id not in final_reopened and not _completed_tool_dependents(unit_id)
                           and approved_stage_states.get(unit_id) == deps.SubtaskStatus.COMPLETED.value]

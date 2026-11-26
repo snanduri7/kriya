@@ -48,6 +48,7 @@ logger = logging.getLogger(__name__)
 
 SCOPE_FULL_REGRESSION = "full_regression"
 SCOPE_CANDIDATE_GATE = "candidate_gate"
+SCOPE_FINAL_REGRESSION_PREFIX = "final_regression_prefix"   # SO-A: a candidate-prefix replay proving the owner of a final regression
 SCOPE_VERIFICATION_UNIT = "verification_unit"
 SCOPE_TEST_DELTA_COVERING_RUN = "test_delta_covering_run"
 
@@ -216,6 +217,16 @@ class FinalRegressionRunner:
                                          toolchain_declaration_mutable=False)
         return validator.run_tests(regression_comparison=True)
 
+    def validator_factory(self, tree: str) -> Any:
+        """The validator over a candidate-prefix tree: built exactly like the final candidate's (same autonomy, frozen toolchain declaration) and
+        seeded from the untouched workspace's committed base. Its CREATOR (``attribute_by_prefix``) declares the git-less copy."""
+        from kriya.tools.validate import PolymorphicValidator
+
+        validator = PolymorphicValidator(tree, original_workspace_path=self.workspace_path, autonomy_cfg=self.config.autonomy,
+                                         toolchain_declaration_mutable=False)
+        validator.seed_origin_workspace = self.workspace_path
+        return validator
+
     async def run(self) -> FinalRegression:
 
         started = time.monotonic()
@@ -228,6 +239,10 @@ class FinalRegressionRunner:
             self._baseline, result = await asyncio.gather(asyncio.to_thread(self._capture_baseline), asyncio.to_thread(self._candidate_suite))
         else:
             result = await asyncio.to_thread(self._candidate_suite)
+        return self._judge(result, self.candidate_path, started)
+
+    def _judge(self, result: Mapping[str, Any], candidate_path: str, started: float, scope: str = SCOPE_FULL_REGRESSION) -> FinalRegression:
+        """One suite result judged against the PRE baseline by the units' own attribution (the final candidate and every prefix alike)."""
         output = str(result.get("output") or "")
         details: Dict[str, Any] = {"suite_success": bool(result.get("success")), "seconds": round(time.monotonic() - started, 1),
                                    "baseline_status": getattr(self._baseline, "status", None)}
@@ -245,7 +260,7 @@ class FinalRegressionRunner:
                                        "workspace was captured to attribute it", reason_code=FINAL_REGRESSION_BLOCKING,
                                    evidence=output[-_EVIDENCE_MAX_CHARS:], details=details)
         attribution = attribute_suite_result(
-            scope=SCOPE_FULL_REGRESSION, baseline=baseline, result=result, post_environment=None, stability_cache=self.stability_cache,
+            scope=scope, baseline=baseline, result=result, post_environment=None, stability_cache=self.stability_cache,
             replay=self._baseline_run, workspace_path=self.workspace_path)
         details.update(attribution.event_details())
         if not attribution.blocking:
@@ -263,13 +278,17 @@ class FinalRegressionRunner:
                                  if cls in (DeltaClassification.NEW_FAILURE, DeltaClassification.CHANGED_FAILURE)))
         compile_files: Tuple[str, ...] = ()
         if confirmed:
-            evidence = render_blocking_regression_evidence(baseline=baseline, confirmed_test_ids=list(confirmed), raw_output=output)
+            from kriya.tools import test_execution
+
+            # The JVM runners' per-test detail lives in their structured report, never in pytest-shaped output (the unit path passes it too).
+            evidence = render_blocking_regression_evidence(baseline=baseline, confirmed_test_ids=list(confirmed), raw_output=output,
+                                                           failure_details=test_execution.failure_details(dict(result)))
         else:
             # The unit path's P2 rule: no per-test evidence (a test-compilation failure runs no test) under a green, comparable PRE is attributed
             # by the compiler's own diagnostics - those files are the evidence the owner attribution reads.
             from kriya.workflow.compile_regression import attribute_compile_regression
 
-            compile_regression = attribute_compile_regression(attribution.delta, output, self.candidate_path)
+            compile_regression = attribute_compile_regression(attribution.delta, output, candidate_path)
             compile_files = tuple(compile_regression.files) if compile_regression is not None else ()
             evidence = ("COMPILATION FAILURE in: " + ", ".join(compile_files) + "\n" if compile_files else "") + output[-_EVIDENCE_MAX_CHARS:]
         return FinalRegression(
@@ -277,4 +296,47 @@ class FinalRegressionRunner:
                 + (f" ({len(confirmed)} test(s): {', '.join(confirmed[:5])})" if confirmed
                    else f" (test compilation: {', '.join(compile_files)})" if compile_files else " (no per-test attribution)"),
             reason_code=FINAL_REGRESSION_BLOCKING, confirmed_tests=confirmed or tuple(f"compilation:{path}" for path in compile_files),
-            evidence=evidence, actionable=bool(confirmed or compile_files), details=details)
+            evidence=evidence, actionable=bool(confirmed or compile_files), details=details, compile_files=compile_files)
+
+    async def attribute_by_prefix(self, prefixes: List[Tuple[str, Dict[str, str]]], target: Iterable[str]) -> Tuple[Optional[str], List[Dict[str, Any]]]:
+        """(owner unit id or None, per-prefix trail). Prefix k = the untouched workspace's bound tree plus the accepted files of units 1..k; the FIRST
+        prefix whose judged suite reproduces one of ``target`` (the final candidate's confirmed regressions) proves unit k the owner. A prefix with
+        no verdict, or a target no prefix reproduces, proves nothing: None (the caller's typed stop). Every tree is removed."""
+        import shutil
+        import uuid
+
+        from kriya.core.state_paths import ambient_state_directory
+        from kriya.repository.bound_tree import copy_bound_tree
+        from kriya.tools.containment import declare_execution_copy
+        from kriya.workflow.mr_promotion import _check_overlay, _write_overlay
+
+        wanted, overlay, trail = set(target), {}, []
+        if self._baseline is None:
+            return None, [{"stop": "no PRE baseline captured"}]
+        for unit_id, files in prefixes:
+            overlay.update(files)
+            stage = os.path.join(ambient_state_directory(), "final_regression_prefix", uuid.uuid4().hex)
+            tree = os.path.join(stage, "workspace")
+            started = time.monotonic()
+            try:
+                os.makedirs(stage, mode=0o700)
+                copy_bound_tree(self.workspace_path, tree)
+                _check_overlay(overlay)
+                _write_overlay(tree, overlay)
+                validator = self.validator_factory(tree)
+                declare_execution_copy(validator, tree)   # D2 S3 (creator provenance): THIS function made the git-less prefix copy, so it declares it
+                result = await asyncio.to_thread(validator.run_tests, regression_comparison=True)
+                judged = self._judge(result, tree, started, SCOPE_FINAL_REGRESSION_PREFIX)
+            except Exception as error:  # noqa: BLE001 - a prefix that cannot be built or run proves nothing: the typed stop, never a guess
+                trail.append({"unit": unit_id, "error": f"{type(error).__name__}: {error}"})
+                return None, trail
+            finally:
+                shutil.rmtree(stage, ignore_errors=True)
+            reproduced = sorted(wanted & set(judged.confirmed_tests))
+            trail.append({"unit": unit_id, "reason_code": judged.reason_code, "confirmed": list(judged.confirmed_tests)[:10],
+                          "reproduced": reproduced, "seconds": round(time.monotonic() - started, 1)})
+            if judged.reason_code == FINAL_REGRESSION_ENVIRONMENT:
+                return None, trail
+            if reproduced:
+                return unit_id, trail
+        return None, trail

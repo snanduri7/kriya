@@ -1458,13 +1458,26 @@ def extract_test_failure_sections(
             rf"^(FAILED|ERROR)\s+{re.escape(test_id)}(?:\s+-\s+(.*))?$",
             raw_output or "", re.MULTILINE,
         )
-        detail = (failure_details or {}).get(test_id)
+        detail = _report_detail(test_id, failure_details or {})
+        surefire_entry = None if summary_match or detail else re.search(
+            rf"^\[(?:ERROR|WARNING)\]   {re.escape(test_id)}(?::\d+)?(?:\s+.*)?$", raw_output or "", re.MULTILINE)
         result[test_id] = (
             summary_match.group(0) if summary_match
             else f"FAILED {test_id}: {detail}" if detail  # the runner's own structured report (JVM)
+            else f"FAILED {test_id}: {surefire_entry.group(0).strip()}" if surefire_entry  # Surefire's own Results entry
             else f"FAILED {test_id} (failure detail unavailable in raw output)"
         )
     return result
+
+
+def _report_detail(test_id: str, failure_details: Mapping[str, str]) -> Optional[str]:
+    """The structured report's detail of ``test_id``. Surefire's console names a test by its SIMPLE class (``BTest.two``) while the JUnit XML
+    report names it fully qualified (``p.BTest.two``, MEASURED 2026-11-26): an exact identity, else the ONE report identity ending in
+    ``.<test_id>``; two candidates (the same simple name in two packages) are ambiguous - no detail, never a guess."""
+    if test_id in failure_details:
+        return failure_details[test_id]
+    matches = [identity for identity in failure_details if identity.endswith("." + test_id)]
+    return failure_details[matches[0]] if len(matches) == 1 else None
 
 
 def render_blocking_regression_evidence(

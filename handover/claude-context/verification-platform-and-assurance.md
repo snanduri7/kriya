@@ -132,8 +132,13 @@ the candidate promotion get the same private populated head; what the seed lacks
   binding identity - never a path or pid. Built over `snapshot.export_committed_tree` (git archive of HEAD; content filters refused), never the
   work tree; the origin is the canonical workspace of the validator's original workspace or `seed_origin_workspace` (the promotion's export).
 - **Completeness**: an offline probe of every goal set judged by the missing-dependency classification (an expected non-zero test exit is not a
-  missing artifact); one more acquisition and probe; else SEED_INCOMPLETE (no seed, gates acquire for themselves). Fixes the `0394665` acceptance
-  of a degraded seed "whatever its exit".
+  missing artifact); one more acquisition and probe; a goal set still missing an artifact is EXCLUDED (`excluded_goal_sets` in the attempt record
+  and the seal's provenance; a gate running it acquires for itself) and the seed seals on the complete ones; none complete = SEED_INCOMPLETE.
+  MEASURED 2026-11-26 (commons-text 5076f720 + the protected commons-lang3 candidate, `tests/test_so_real_maven_proofs.py`): `package` runs
+  cyclonedx `makeAggregateBom`, which writes `resolver-status.properties` into the READ-ONLY protected GAV directory and aborts, so that goal set
+  can never complete for a protected-artifact consumer; before this rule the whole Text seed was UNAVAILABLE (~177 s lost per process). Known
+  limit: a Text gate that itself ran `package` would fail the same way (no MR-2 Text gate does). Fixes the `0394665` acceptance of a degraded seed
+  "whatever its exit".
 - **Seal** (`dependency_cache.seal_seed`): SNAPSHOT versions, `*.lastUpdated`, `resolver-status.properties` and the protected upstream GAVs are
   stripped; a link or special file refuses; every file bound by size+SHA-256 in `manifest.json` (with the acquisition provenance), its digest the
   `SEALED` marker; read-only; published by atomic rename (a concurrent builder loses cleanly); idle seeds beyond six evicted after a day.

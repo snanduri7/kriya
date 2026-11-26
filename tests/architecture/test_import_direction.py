@@ -406,6 +406,7 @@ ALLOWLIST: Dict[Tuple[str, str], Tuple[str, str]] = {
     ("kriya.workflow.subtask_executor", "kriya.tools.tool"): ("P2", _P2),  # non-public TOOLBOX module
     ("kriya.workflow.subtask_telemetry", "kriya.control.decisions"): ("P2", _P2),  # non-public STATE module
     ("kriya.workflow.subtask_telemetry", "kriya.control.telemetry"): ("P2", _P2),  # non-public STATE module
+    ("kriya.workflow.suite_attribution", "kriya.tools.test_execution"): ("P2", _P2),  # non-public EXECUTION module (SO-A: the JVM per-test failure detail)
     ("kriya.workflow.suite_attribution", "kriya.tools.toolchain_identity"): ("P2", _P2),  # non-public EXECUTION module
     ("kriya.workflow.terminal_commit", "kriya.control.contracts"): ("P2", _P2),  # non-public STATE module
     ("kriya.workflow.terminal_commit", "kriya.static_analysis.service"): ("P2", _P2),  # non-public EXECUTION module

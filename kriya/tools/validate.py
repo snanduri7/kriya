@@ -1578,8 +1578,8 @@ class PolymorphicValidator:
         """One contained registry-scoped acquisition per goal set over an EXPORT of ``commit``'s tracked tree (never the work tree), then an OFFLINE
         completeness probe of every goal set judged by the missing-dependency classification (an expected non-zero test exit is not a missing
         artifact: MEASURED, commons-lang 1880038c's zero-test selector exits 1 after everything resolved); a goal set still missing an artifact gets
-        one more acquisition and probe. Sealed only when nothing is missing; otherwise SEED_INCOMPLETE - recorded, never consumed, the gates acquire
-        for themselves. Every attempt leaves a durable record (``record_seed_attempt``)."""
+        one more acquisition and probe. A goal set still missing an artifact is excluded (recorded); sealed when at least one goal set is complete,
+        otherwise SEED_INCOMPLETE - recorded, never consumed, the gates acquire for themselves. Every attempt leaves a durable record (``record_seed_attempt``)."""
         from kriya.repository.snapshot import export_committed_tree
 
         started = time.monotonic()
@@ -1623,13 +1623,18 @@ class PolymorphicValidator:
                         run(self._seed_goal_argv(goals), acquire=True)
                         if run(self._seed_goal_argv(goals), acquire=False)["missing"]:
                             incomplete.append(" ".join(goals))
-                if incomplete:
+                # Each goal set stands alone (MEASURED, commons-text 5076f720 consuming the protected commons-lang3 candidate: `package` runs
+                # cyclonedx makeAggregateBom, which writes resolver-status.properties into the READ-ONLY protected GAV directory and aborts, so that
+                # goal set can never complete there while `test` does). A goal set still missing an artifact is EXCLUDED and recorded: a gate running
+                # it finds its artifacts missing offline and acquires for itself exactly as before. Nothing complete at all: SEED_INCOMPLETE.
+                record["excluded_goal_sets"] = incomplete
+                if len(incomplete) == len(self._SEED_GOAL_SETS):
                     raise SeedIntegrityError(f"SEED_INCOMPLETE: still missing an artifact offline after two acquisitions for {incomplete}")
                 shutil.copytree(cache, os.path.join(staging, SEED_REPOSITORY), symlinks=True)
             shutil.rmtree(export, ignore_errors=True)
             record["seconds"] = round(time.monotonic() - started, 1)
             published = seal_seed(staging, state_root=state_root, key=key, protected_relpaths=[a.repository_relpath for a in protected],
-                                  provenance={k: record[k] for k in ("commit", "tree", "acquisitions", "probes", "seconds")})
+                                  provenance={k: record[k] for k in ("commit", "tree", "acquisitions", "probes", "seconds", "excluded_goal_sets")})
             record["outcome"] = "SEALED"
         except Exception as error:  # an optimization: any failure leaves every gate exactly as it was (its own acquisition), recorded durably
             record["outcome"], record["reason"] = "UNAVAILABLE", f"{type(error).__name__}: {error}"
