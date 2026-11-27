@@ -232,8 +232,10 @@ def test_the_section_shows_the_complete_contract_of_the_named_method_and_its_spe
     assert "default ResponseEntity<List<ItemDto>> listItems() {" in text and "LIST_ITEMS_EXAMPLE_BODY_MARKER" in text
     assert "return new ResponseEntity<>(HttpStatus.NOT_IMPLEMENTED);" in text
     assert "Unless ItemController.java declares listItems with exactly this parameter list" in text
-    # the method the task does not name: its exact signature only
-    assert 'default ResponseEntity<ItemDto> getItem(@PathVariable("itemId") Integer itemId);' in text
+    # the method the task does not name and nothing shown calls: its exact signature, marked as carrying a body (never as abstract)
+    assert ('default ResponseEntity<ItemDto> getItem(@PathVariable("itemId") Integer itemId) { ... }  // has a generated body, '
+            'not shown') in text
+    assert 'Integer itemId);' not in text
     assert "GET_ITEM_EXAMPLE_BODY_MARKER" not in text
     # the grounded specification operation, verbatim, and only that one
     assert "Originating specification src/main/resources/openapi.yml (input of openapi-generator-maven-plugin in pom.xml)" in text
@@ -241,7 +243,8 @@ def test_the_section_shows_the_complete_contract_of_the_named_method_and_its_spe
            "          description: Items found." in text
     assert "operationId: getItem" not in text and "/items/{itemId}:" not in text
     assert section.shown == [{"target": CONTROLLER, "generated": GENERATED, "type": "com.acme.shop.api.ItemsApi",
-                              "methods": ["listItems"], "spec": "src/main/resources/openapi.yml", "operations": ["listItems"]}]
+                              "methods": ["listItems"], "complete": ["listItems"], "omitted": [],
+                              "spec": "src/main/resources/openapi.yml", "operations": ["listItems"]}]
     assert section.notes == []
 
 
@@ -401,3 +404,88 @@ def test_the_retry_strategy_reports_the_differential_localization_as_a_source_de
     assert classify_failure_attribution("regression_test") is FailureAttributionKind.TEST_DEFECT
     assert classify_file_role(CONTROLLER) is not FileRole.TEST
     assert "regression_differential" not in DETERMINISTIC_ATTRIBUTION_TIERS
+
+
+# ----------------------------------------------------------------------------- GENERATED-CONTRACT-SEMANTICS-001 (live run 20261127T152011-6e966c75)
+# The live candidate read its new parameter through the generated getRequest(), whose default body returns Optional.empty(); the
+# section had shown it as ``default Optional<NativeWebRequest> getRequest();`` - a method with a body rendered as if abstract.
+
+SEMANTIC_GENERATED = """package com.acme.shop.api;
+
+import com.acme.shop.dto.ItemDto;
+import java.util.List;
+import java.util.Optional;
+
+public interface ItemsApi {
+
+    default Optional<NativeWebRequest> getRequest() {
+        return Optional.empty();
+    }
+
+    default String exampleOf(String kind) {
+        return describe(kind);
+    }
+
+    default String describe(String kind) {
+        return exampleOf(kind) + "/" + kind;
+    }
+
+    @Operation(operationId = "listItems", summary = "Lists items")
+    @RequestMapping(method = RequestMethod.GET, value = "/items", produces = { "application/json" })
+    default ResponseEntity<List<ItemDto>> listItems() {
+        getRequest().ifPresent(request -> { /* example response */ });
+        return new ResponseEntity<>(HttpStatus.NOT_IMPLEMENTED);
+    }
+
+    default ResponseEntity<ItemDto> getItem(Integer itemId) {
+        return new ResponseEntity<>(HttpStatus.NOT_IMPLEMENTED);
+    }
+
+    ResponseEntity<Void> deleteItem(Integer itemId);
+}
+"""
+
+
+def _semantic_render(tmp_path, controller_source=CONTROLLER_SOURCE, generated=SEMANTIC_GENERATED, task=TASK):
+    root = str(tmp_path / "ws")
+    _write(root, CONTROLLER, controller_source)
+    snapshot = GeneratedSourceSnapshot(files={GENERATED: generated}, gate="tests")
+    return render_generated_contracts(root, [CONTROLLER], snapshot, task)
+
+
+def test_a_body_the_section_shows_pulls_in_the_complete_body_of_every_same_type_method_it_calls(tmp_path):
+    section = _semantic_render(tmp_path)
+    text = section.text
+    assert "  // getRequest: complete generated declaration (called by listItems)" in text
+    assert "default Optional<NativeWebRequest> getRequest() {\n        return Optional.empty();\n    }" in text
+    assert "getRequest();" not in text                     # never a method with a body shown as a bare declaration
+    # nothing shown calls these: exact signatures, marked as carrying a body; the abstract one keeps its ';'
+    assert "default ResponseEntity<ItemDto> getItem(Integer itemId) { ... }  // has a generated body, not shown" in text
+    assert "  ResponseEntity<Void> deleteItem(Integer itemId);" in text
+    assert section.shown[0]["complete"] == ["listItems", "getRequest"] and section.shown[0]["omitted"] == []
+
+
+def test_a_generated_method_the_candidate_calls_is_shown_complete_and_mutual_calls_terminate(tmp_path):
+    candidate = CONTROLLER_SOURCE.replace("return new ResponseEntity<>(List.of(), HttpStatus.OK);",
+                                          'String hint = exampleOf("list"); // deleteItem( in a comment is not a call\n'
+                                          '        return new ResponseEntity<>(List.of(), HttpStatus.OK);')
+    section = _semantic_render(tmp_path, controller_source=candidate)
+    text = section.text
+    assert "  // exampleOf: complete generated declaration (called by your file's current code)" in text
+    assert "  // describe: complete generated declaration (called by exampleOf)" in text    # exampleOf <-> describe: one each
+    assert text.count("complete generated declaration") == 4
+    assert section.shown[0]["complete"] == ["listItems", "exampleOf", "getRequest", "describe"]
+    # the commented "deleteItem(" is not a call (it stays an abstract signature); the target's own getItem override is a declaration
+    assert "  ResponseEntity<Void> deleteItem(Integer itemId);" in text
+    assert "GET_ITEM" not in text and "default ResponseEntity<ItemDto> getItem(Integer itemId) { ... }" in text
+
+
+def test_a_called_contract_beyond_the_bound_is_reported_never_dropped_silently(tmp_path, monkeypatch):
+    from kriya.workflow import generated_contracts
+
+    monkeypatch.setattr(generated_contracts, "_MAX_COMPLETE_MEMBERS", 1)
+    section = _semantic_render(tmp_path)
+    assert section.shown[0]["complete"] == ["listItems"] and section.shown[0]["omitted"] == ["getRequest"]
+    assert [n["reason_code"] for n in section.notes] == [generated_contracts.REASON_INCOMPLETE]
+    assert ("(Not shown: " + GENERATED + ": the complete declarations of getRequest are called by the code shown but exceed the "
+            "bound of 1 members") in section.text

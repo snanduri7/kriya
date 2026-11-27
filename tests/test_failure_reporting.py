@@ -27,6 +27,7 @@ _REAL_FAILURE_TYPES = {
     "run_verification": FailureCategory.VERIFICATION,
     "run_verification_hung": FailureCategory.VERIFICATION,
     "regression_test": FailureCategory.VERIFICATION,
+    "requirement_acceptance": FailureCategory.VERIFICATION,   # EARLY-REQUIREMENT-ACCEPTANCE-001
     "goal_spec_compliance": FailureCategory.VERIFICATION,
     "test_acceptance": FailureCategory.VERIFICATION,
     "incomplete_generation": FailureCategory.GENERATION_COMPLETENESS,

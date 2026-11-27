@@ -101,6 +101,7 @@ _FAILURE_TYPE_TO_CATEGORY: Dict[str, FailureCategory] = {
     "run_verification": FailureCategory.VERIFICATION,
     "run_verification_hung": FailureCategory.VERIFICATION,
     "regression_test": FailureCategory.VERIFICATION,
+    "requirement_acceptance": FailureCategory.VERIFICATION,   # EARLY-REQUIREMENT-ACCEPTANCE-001: the sealed authority refused the candidate
     "goal_spec_compliance": FailureCategory.VERIFICATION,
     # PRD-020: an original requirement without accepted evidence.
     "requirements_unresolved": FailureCategory.VERIFICATION,

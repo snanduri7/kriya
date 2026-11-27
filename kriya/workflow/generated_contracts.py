@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from kriya.code_intel.parsing import parse_text
+from kriya.workflow.edit_safety import _strip_java_comments_and_strings
 
 GENERATED_CONTRACTS_HEADER = "=== Generated Build Contracts (read-only reference; build output, NOT editable) ==="
 REASON_AMBIGUOUS = "GENERATED_TYPE_AMBIGUOUS"
@@ -36,6 +37,8 @@ _OPERATION_ID_RE = re.compile(r"\boperationId\s*=\s*\"([^\"]+)\"")
 _HTTP_METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
 _OPENAPI_PLUGIN = "openapi-generator-maven-plugin"
 _MAX_SPEC_BYTES = 4 * 1024 * 1024
+_MAX_COMPLETE_MEMBERS = 24
+_MAX_COMPLETE_CHARS = 60_000
 
 
 @dataclass
@@ -187,8 +190,54 @@ def _spec_operations(text: str, operation_ids: Iterable[str]) -> Dict[str, str]:
     return found
 
 
+def _has_body(owner, member) -> bool:
+    """Whether the generated member carries a body: an interface's default/static/private method, a class's non-abstract method."""
+    modifiers = set(member.modifiers or ())
+    if owner.kind == "interface":
+        return bool(modifiers & {"default", "static", "private"})
+    return "abstract" not in modifiers and "native" not in modifiers
+
+
+def _calls(source: str, names: Iterable[str]) -> List[str]:
+    """The member names ``source`` invokes (``name(``, ``this.name(``, ``Type.super.name(``), comments and literals excluded."""
+    code = _strip_java_comments_and_strings(source)
+    return sorted(n for n in names if re.search(r"(?<![\w$])" + re.escape(n) + r"\s*\(", code))
+
+
+def _complete_members(text: str, by_name: Dict[str, List], start: Sequence, target_text: str,
+                      target_declared: Iterable[str]) -> Tuple[List, Dict[int, str], List[str]]:
+    """GENERATED-CONTRACT-SEMANTICS-001: the members shown with their complete declaration - ``start`` (what the target implements
+    and the task names), every member the target's CURRENT text calls (on a retry or repair, the candidate's own calls), and,
+    transitively, every member of the same type a shown body calls. Bounded (count and characters) with cycle protection; what the
+    bound leaves out is returned, never dropped silently. A member the target itself declares is not "called" by its declaration."""
+    complete: List = []
+    reasons: Dict[int, str] = {}
+    omitted: List[str] = []
+    seen: set = set()
+    size = 0
+    queue: List[Tuple[object, str]] = [(m, "") for m in start]
+    declared = set(target_declared)
+    for name in _calls(target_text, [n for n in by_name if n not in declared]):
+        queue.extend((m, " (called by your file's current code)") for m in by_name[name])
+    while queue:
+        member, reason = queue.pop(0)
+        if id(member) in seen:
+            continue
+        seen.add(id(member))
+        source = _member_source(text, member)
+        if len(complete) >= _MAX_COMPLETE_MEMBERS or size + len(source) > _MAX_COMPLETE_CHARS:
+            omitted.append(member.name)
+            continue
+        complete.append(member)
+        reasons[id(member)] = reason
+        size += len(source)
+        for name in _calls(source, [n for n in by_name if n != member.name]):
+            queue.extend((callee, f" (called by {member.name})") for callee in by_name[name])
+    return complete, reasons, sorted(set(omitted))
+
+
 def _render_type(worktree: str, snapshot, target: str, relation: str, generated_path: str, notes: List[Dict[str, str]],
-                 target_methods: Sequence[str], focus_text: str) -> Optional[Tuple[str, Dict[str, object]]]:
+                 target_methods: Sequence[str], focus_text: str, target_text: str = "") -> Optional[Tuple[str, Dict[str, object]]]:
     text = snapshot.files[generated_path]
     structure = parse_text(generated_path, text)
     types = [s for s in structure.symbols if s.kind in _TYPE_KINDS and s.parent_id is None]
@@ -198,12 +247,17 @@ def _render_type(worktree: str, snapshot, target: str, relation: str, generated_
         return None
     owner = types[0]
     members = [s for s in structure.symbols if s.parent_id == owner.symbol_id]
+    callables = [m for m in members if m.is_callable]
+    by_name: Dict[str, List] = {}
+    for member in callables:
+        by_name.setdefault(member.name, []).append(member)
     declared = set(target_methods)
-    implemented = [m for m in members if m.is_callable and m.name in declared]
+    implemented = [m for m in callables if m.name in declared]
     # Bounded to what the task is about: the methods it names get their complete declaration; when it names none of them, all do.
     named = [m for m in implemented if re.search(r"(?<![\w$])" + re.escape(m.name) + r"(?![\w$])", focus_text or "")]
     overridden = named or implemented
-    others = [m for m in members if m.is_callable and m not in overridden]
+    complete, reasons, omitted = _complete_members(text, by_name, overridden, target_text, declared)
+    others = [m for m in callables if m not in complete]
     constants = [m for m in members if m.kind == "field"]
     lines = [
         f"--- Generated type {owner.lookup_key} ---",
@@ -215,20 +269,29 @@ def _render_type(worktree: str, snapshot, target: str, relation: str, generated_
     if constants:
         lines.append("  // constants")
         lines.extend("  " + _member_source(text, c).strip() for c in constants)
-    for member in overridden:
-        lines.append(f"  // {member.name}: complete generated declaration")
-        if "default" in member.modifiers:
+    for member in complete:
+        lines.append(f"  // {member.name}: complete generated declaration{reasons[id(member)]}")
+        if member in implemented and "default" in member.modifiers:
             lines.append(f"  // NOTE: a default method. Unless {os.path.basename(target)} declares {member.name} with exactly this parameter "
                          "list, Java does not treat it as an override, the method above stays the implementation and its default body "
                          "below runs.")
         lines.append(_member_source(text, member))
     if others:
-        lines.append("  // other members (exact signatures; the task does not name them)")
-        lines.extend(f"  {m.signature_text};" for m in others)
+        lines.append("  // other members (exact signatures; neither the task nor any code shown here calls them)")
+        for member in others:
+            if _has_body(owner, member):
+                lines.append(f"  {member.signature_text} {{ ... }}  // has a generated body, not shown")
+            else:
+                lines.append(f"  {member.signature_text};")
+    if omitted:
+        notes.append({"reason_code": REASON_INCOMPLETE, "target": target, "generated": generated_path,
+                      "detail": "the complete declarations of " + ", ".join(sorted(omitted)) + " are called by the code shown but exceed "
+                                f"the bound of {_MAX_COMPLETE_MEMBERS} members / {_MAX_COMPLETE_CHARS} characters"})
     lines.append("}")
     operation_ids = [match.group(1) for m in overridden for match in [_OPERATION_ID_RE.search(_member_source(text, m))] if match]
     detail: Dict[str, object] = {"target": target, "generated": generated_path, "type": owner.lookup_key,
-                                 "methods": [m.name for m in overridden], "spec": None}
+                                 "methods": [m.name for m in overridden], "complete": [m.name for m in complete],
+                                 "omitted": sorted(omitted), "spec": None}
     if operation_ids:
         grounded = _grounded_spec(worktree, generated_path, structure.namespace)
         spec_text = _read(worktree, grounded[0]) if grounded is not None else None
@@ -278,7 +341,7 @@ def render_generated_contracts(worktree: str, targets: Iterable[str], snapshot, 
                     if key in rendered:
                         continue
                     rendered.add(key)
-                    result = _render_type(worktree, snapshot, target, relation, path, section.notes, methods, focus_text)
+                    result = _render_type(worktree, snapshot, target, relation, path, section.notes, methods, focus_text, text)
                     if result is not None:
                         blocks.append(result[0])
                         section.shown.append(result[1])

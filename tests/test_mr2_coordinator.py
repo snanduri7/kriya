@@ -711,6 +711,7 @@ def test_the_whole_mr_live_path_goes_through_with_authorities_dispositions_scope
 
 B_PARTIAL = "from liba.helper import helper\n\ndef use():\n    return None\n"     # passes B's unit gates; B's sealed authority refuses it
 RECOVERY_HEADER = "--- FINAL ACCEPTANCE FAILURE RECOVERY ---"
+EARLY_HEADER = "REQUIREMENT ACCEPTANCE FAILURE:"   # EARLY-REQUIREMENT-ACCEPTANCE-001: the sealed refusal inside the owning unit
 B_EXTRA_FILE, B_EXTRA_SOURCE = "libb/extra.py", "def extra():\n    return 'extra'\n"   # an independent second B unit's work
 B_ORACLE_OUTPUT = f"ORACLE FAIL [MIGRATION] use() does not call helper() in [{B_FILE}]"
 
@@ -721,10 +722,13 @@ def test_a_final_authority_refusal_in_prepare_reopens_the_owner_on_the_current_c
     operator write scopes; only the model transport, the build/test gates and the authority EXECUTOR scripted - the executor judges the
     bytes it is given and, like the real one, refuses the base tree at admission). B's first candidate passes its unit gates but its sealed
     authority refuses it at the final gate, naming B's file:
-      repaired     - the owner is reopened ON THE CURRENT CANDIDATE with the authority's output, repairs, the final gate passes, the prepared
-                     record carries the repaired bytes (the model-free apply replays them and its final gate passes): APPLIED;
-      no_progress  - the reopened owner returns the same bytes: one reopen, the typed stop, nothing applied, A never redone;
-      unauthorized - the reopened owner writes outside its planned file: refused, never folded, nothing applied;
+      repaired     - (two units; the refused file is s1's, s2 runs last) s2's early check judges the integrated candidate, the refusal names
+                     s1's file so it is NOT s2's retry (EARLY-REQUIREMENT-ACCEPTANCE-001 ownership); the final gate reopens s1 ON THE CURRENT
+                     CANDIDATE with the authority's output, s1 repairs (its early check passes), the final gate passes, the prepared record
+                     carries the repaired bytes (the model-free apply replays them and its final gate passes): APPLIED;
+      no_progress  - (one unit) the early check refuses the unit's candidate inside the unit, with the authority's output; the unit keeps
+                     returning the same bytes, whose verdict is reused (never re-judged): the unit stops typed, nothing applied, A never redone;
+      unauthorized - (one unit) after the early refusal the unit writes outside its planned file: refused, never folded, nothing applied;
       unavailable  - the authority could not judge the final candidate (no runtime): no Developer is ever reopened (typed INELIGIBLE);
       apply_fail   - prepare passed; the authority refuses the replayed candidate in the model-free apply: B stops typed, no model call."""
     from kriya.workflow import authority_bundle as ab
@@ -734,7 +738,7 @@ def test_a_final_authority_refusal_in_prepare_reopens_the_owner_on_the_current_c
     recovery_requests: List[str] = []
 
     def b_source(request: str):
-        if RECOVERY_HEADER in request:
+        if RECOVERY_HEADER in request or EARLY_HEADER in request:
             recovery_requests.append(request)
             return {"repaired": B_SOURCE, "no_progress": B_PARTIAL, "unauthorized": ("libb/other.py", B_SOURCE)}[case]
         return B_SOURCE if case == "apply_fail" else B_PARTIAL
@@ -781,7 +785,8 @@ def test_a_final_authority_refusal_in_prepare_reopens_the_owner_on_the_current_c
         assert len(recovery_requests) == 1 and B_ORACLE_OUTPUT in recovery_requests[0] and B_FILE in recovery_requests[0], recovery_requests
         assert far.FINAL_AUTHORITY_REPAIR_ACCEPTED in b_prepare, "the accepted repair is a typed recovery event of B's prepare"
         b_final = [verdict for authority, mode, verdict in judged if authority == "mr-b" and mode == "prepare"]
-        assert b_final[-2:] == ["FAIL", "PASS"], judged          # the refused candidate, then the repaired one, at B's final gate
+        # admission (base), s2's early check (s1's file refused: not s2's), the final gate, s1's repaired early check, the final gate again
+        assert b_final == ["FAIL", "FAIL", "FAIL", "PASS", "PASS"], judged
         final = asyncio.run(coordinator.apply(_approve(state, coordinator)))
         assert final["global_state"] == mc.APPLIED, final["events"][-3:]
         assert ("mr-b", "apply", "PASS") in judged, judged       # the apply replays the REPAIRED bytes and its final gate passes
@@ -808,12 +813,13 @@ def test_a_final_authority_refusal_in_prepare_reopens_the_owner_on_the_current_c
     if case == "unavailable":
         assert not recovery_requests and far.FINAL_AUTHORITY_REPAIR_INELIGIBLE in b_prepare and ab.AUTHORITY_EXECUTION_UNAVAILABLE in b_prepare
         return
-    if case == "no_progress":   # the reopen is the role's canonical ONE-attempt stop on an identical answer, never the unit's whole retry budget
-        assert len(recovery_requests) == 1, f"one Developer request for the reopen, not {len(recovery_requests)}"
-    assert recovery_requests, "the owner was reopened once"
-    assert far.FINAL_AUTHORITY_REPAIR_NO_PROGRESS in b_prepare and far.FINAL_AUTHORITY_REPAIR_ACCEPTED not in b_prepare, b_prepare[-2000:]
-    b_final = [verdict for authority, mode, verdict in judged if authority == "mr-b" and mode == "prepare" and verdict != "unavailable"]
-    assert b_final == ["FAIL", "FAIL"], f"admission, then ONE final gate - not re-run without an accepted repair: {judged}"
+    # EARLY-REQUIREMENT-ACCEPTANCE-001: the one unit owns the refused file, so the refusal is ITS retry, inside the unit, with the authority's
+    # output - never a final-gate reopen. Its repeated identical candidate is never judged again (the verdict is reused).
+    assert recovery_requests and all(EARLY_HEADER in r and B_ORACLE_OUTPUT in r for r in recovery_requests), recovery_requests
+    assert not any(RECOVERY_HEADER in r for r in recovery_requests), "no final-gate reopen: the unit itself was refused"
+    assert far.FINAL_AUTHORITY_REPAIR_ACCEPTED not in b_prepare
+    b_judged = [verdict for authority, mode, verdict in judged if authority == "mr-b" and mode == "prepare" and verdict != "unavailable"]
+    assert b_judged == ["FAIL", "FAIL"], f"admission, then ONE early verdict for the one refused candidate: {judged}"
 
 
 REGRESSION_HEADER = "--- FINAL REGRESSION FAILURE RECOVERY ---"
@@ -983,6 +989,8 @@ A_WRONG = "def helper():\n    return 'not-the-candidate'\n"     # passes the uni
 def test_a_plain_generate_whose_final_candidate_the_authority_refuses_is_repaired_and_put_to_the_person_again(tmp_path, monkeypatch, shape):
     """MEASURED in the release rehearsal (2026-11-27): a plain `kriya generate` (no MR mode, the CLI's and the desktop launch's path) whose
     first candidate passed its unit gates but was refused by the sealed authority ended FAILED - the bounded repair ran only in an MR prepare.
+    Since EARLY-REQUIREMENT-ACCEPTANCE-001 the sole unit's refusal is its own early retry (asserted below); the final-gate reopen remains
+    for a refusal no unit could take early (tests/test_mr2_coordinator.py "repaired": the refused file belongs to an earlier unit).
     Owner ruling 2026-11-27: a GENERATING plain run repairs exactly as a prepare does. The owner of the refused file is reopened ONCE with the
     authority's output (fenced, untrusted), the final gate runs again on the repaired candidate, the person is asked AGAIN for the changed
     batch (human-in-the-loop: the repaired candidate is reviewed again and the complete change is confirmed after every gate), and only the repaired, authority-PASSED bytes are written."""
@@ -994,7 +1002,7 @@ def test_a_plain_generate_whose_final_candidate_the_authority_refuses_is_repaire
     judged: List[str] = []
 
     def a_source(request: str):
-        if RECOVERY_HEADER in request:
+        if RECOVERY_HEADER in request or EARLY_HEADER in request:
             recovery_requests.append(request)
             return A_SOURCE
         return A_WRONG
@@ -1038,20 +1046,17 @@ def test_a_plain_generate_whose_final_candidate_the_authority_refuses_is_repaire
                       units={"s1": (A_FILE, a_source)}, existing_workspace=a_root, execute_kwargs={}, configure=production,
                       bind_engine=runner._bind("a"), planner_text=_planner_text(A_FILE, "REQ-1", plan), callback=decide)   # pylint: disable=protected-access
     legacy = json.dumps(run.result.legacy_result, default=str)
-    assert len(recovery_requests) == 1 and A_FILE in recovery_requests[0] and "helper() returns the wrong value" in recovery_requests[0], recovery_requests
-    assert ("sole_mutating_unit" if shape == "unclaimed_single_unit" else "planned_file") in legacy, legacy[-1500:]
-    assert far.FINAL_AUTHORITY_REPAIR_ACCEPTED in legacy, legacy[-1500:]
-    assert judged[-2:] == ["FAIL", "PASS"], judged
-    assert (a_root / A_FILE).read_text() == A_SOURCE, "only the repaired, authority-PASSED bytes reach the workspace"
-    # every changed candidate is a fresh decision: the first candidate's review, the repaired candidate's review, then - the repaired unit's
-    # approval no longer being the terminal batch's - the complete change once more AFTER every gate (nothing is ever auto-approved)
-    assert len(decisions) == 3, decisions
-    assert "Every gate has passed on exactly these bytes" in decisions[-1][1], decisions[-1][1]
-    # the run record follows the work (renderer 23ed513 shows exactly this): the repair is a new CANDIDATE - its review is a unit's change, never
-    # "the complete change" - and the run is VERIFYING again before the final gates judge the repaired candidate and the complete change is asked
-    assert [stage for stage, _reason in decisions] == ["CANDIDATE", "CANDIDATE", "VERIFYING"], decisions
-    tail = stages[stages.index("VERIFYING"):]
-    assert tail[:3] == ["VERIFYING", "CANDIDATE", "VERIFYING"], stages
+    # EARLY-REQUIREMENT-ACCEPTANCE-001: the refusal is now caught INSIDE the owning unit (its sole/planned-file owner), while its retry budget
+    # remains - the unit's retry gets the authority's output (fenced, untrusted) and repairs; the final gate still runs its OWN fresh check.
+    assert len(recovery_requests) == 1 and EARLY_HEADER in recovery_requests[0] and RECOVERY_HEADER not in recovery_requests[0], recovery_requests
+    assert A_FILE in recovery_requests[0] and "helper() returns the wrong value" in recovery_requests[0], recovery_requests
+    assert far.FINAL_AUTHORITY_REPAIR_ACCEPTED not in legacy, "no final-gate reopen was needed"
+    assert judged == ["FAIL", "FAIL", "PASS", "PASS"], judged   # admission (base), early refusal, early pass, the final gate's fresh check
+    assert (a_root / A_FILE).read_text() == A_SOURCE, "only the authority-PASSED bytes reach the workspace"
+    # every candidate is a fresh decision of the person (the refused one, the repaired one); the repaired candidate's digest-bound approval is
+    # the terminal batch's, so it is reused at the terminal gate - nothing is ever auto-approved
+    assert [stage for stage, _reason in decisions] == ["CANDIDATE", "CANDIDATE"], decisions
+    assert stages == ["PLANNING", "CANDIDATE", "VERIFYING"], stages
 
 
 @pytest.mark.parametrize("mode, prepared, resumed, allowed", [

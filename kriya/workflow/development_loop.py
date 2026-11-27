@@ -1051,6 +1051,11 @@ async def accept_candidate(ctx: StageContext, deps: StageDeps, run: DevelopmentR
 
     final_candidate_contents = run_terminal_regression(ctx, deps, run)
 
+    # EARLY-REQUIREMENT-ACCEPTANCE-001: the integrated candidate passed its gates and the full regression; before the unit returns it
+    # as implemented, the run's sealed authority judges it (a refusal is this unit's retry, while its budget remains).
+    if ctx.early_acceptance is not None:
+        await run_early_requirement_acceptance(ctx, deps, run)
+
     # Pass seam B, immediately before apply: the terminal regression may have executed run-authored verifiers the candidate gates did not.
     # A verifier already accepted with the same semantic-authority fingerprint is not asked about again.
     await settle_generated_verifiers(ctx, run, final=True)
@@ -1090,6 +1095,71 @@ async def accept_candidate(ctx: StageContext, deps: StageDeps, run: DevelopmentR
     )
 
     return None
+
+
+async def run_early_requirement_acceptance(ctx: StageContext, deps: StageDeps, run: DevelopmentRun) -> None:
+    """EARLY-REQUIREMENT-ACCEPTANCE-001 (kriya/workflow/final_authority_repair.py): run the final gate's sealed-authority closer on this
+    candidate against an isolated ledger copy. An actionable refusal raises the ``requirement_acceptance`` gate failure (the ordinary retry
+    loop: attribution, budgets, checkpoints); a PASS or an authority that could not judge the code changes nothing here. The same candidate
+    (verified-bytes digest) under the same authority is judged once."""
+    from kriya.workflow import final_authority_repair as far
+    from kriya.workflow.authority_bundle import actionable_authority_failures
+
+    early, state = ctx.early_acceptance, ctx.state
+    binding = state.verified_candidate_binding
+    key = (binding.digest if binding is not None else "", early.authority_digest)
+    reused = bool(key[0]) and key in early.judged
+    if reused:
+        refusal = early.judged[key]
+        attempts: List[Dict[str, Any]] = []
+    else:
+        # The final gate anchors every requirement to the exact candidate (its evidence id) before the sealed closer binds a verdict to it;
+        # the isolated copy is anchored the same way, model-free (terminal_gate_service), so the verdict is recorded for THIS candidate.
+        from kriya.workflow.terminal_gate_service import _anchor_requirements_without_verifier
+
+        ledger = early.isolated_ledger()
+        _anchor_requirements_without_verifier(early.requirement_set, early.goal, run.worktree_path, sorted(state.all_files_written), ledger)
+        attempts = await asyncio.to_thread(
+            deps.close_requirements_with_authority_bundle_evidence,
+            deps.config.autonomy, ledger, early.requirement_set, early.contract, run.worktree_path,
+            ctx.workspace_path, engine=deps.engine, revision=state.attempt_number,
+            toolchain_declaration_mutable=toolchain_declaration_mutable(
+                ctx.write_scope_mode, ctx.allowed_write_relpaths, ctx.structured_plan),
+        )
+        actionable, blocking = actionable_authority_failures(attempts)
+        owners = far.attribute_owners(ctx.structured_plan, actionable)[0] if actionable and ctx.structured_plan is not None else []
+        refusal = None
+        if actionable and not blocking and owners == [ctx.current_subtask_id]:
+            statements = {rid: early.requirement_set.get(rid).text for rid in actionable if early.requirement_set.get(rid) is not None}
+            owner_files = sorted(set(ctx.allowed_write_relpaths or ()) | set(state.all_files_written))
+            refusal = {"requirements": sorted(actionable), "owner_files": owner_files,
+                       "text": far.early_acceptance_text(requirements=statements, owner_files=owner_files, diagnostics=actionable)}
+        if key[0]:
+            early.judged[key] = refusal
+    verdicts = [{"requirement": a.get("requirement"), "verdict": a.get("verdict"), "reason_code": a.get("reason_code"),
+                 "closed": bool(a.get("closed"))} for a in attempts if a.get("kind") == "external_acceptance_command"]
+    state.record_event(RunEvent(
+        kind="requirement.early_acceptance", attempt=state.attempt_number, source="development_loop.early_acceptance",
+        authority=EventAuthority.AUTHORITATIVE,
+        message=("early sealed-authority check: " + ("REFUSED " + ", ".join(refusal["requirements"]) if refusal else "no actionable refusal")
+                 + (" (verdict reused: same candidate, same authority)" if reused else "")),
+        details={"candidate_digest": key[0], "authority_digest": key[1], "reused": reused, "verdicts": verdicts,
+                 "owner": ctx.current_subtask_id,
+                 "refused": refusal["requirements"] if refusal else [], "development_feedback": True,
+                 "diagnostic_chars": len(refusal["text"]) if refusal else 0},
+    ))
+    if refusal is None:
+        return
+    failure = Failure(
+        type=far.EARLY_ACCEPTANCE_FAILURE_TYPE, message=refusal["text"], raw_output=refusal["text"],
+        source="early_requirement_acceptance", authority="deterministic", attempt=state.attempt_number,
+        likely_files=list(refusal["owner_files"]), authoritative_files=list(refusal["owner_files"]),
+        diagnostics={"reason_code": "REQUIREMENT_ACCEPTANCE_REFUSED", "refused_requirements": list(refusal["requirements"]),
+                     "candidate_digest": key[0], "authority_digest": key[1]},
+    )
+    state.terminal_regression_succeeded = False
+    state.record_gate_outcome(failure.to_gate_outcome())
+    raise QualityGateFailure(failure)
 
 
 def _observe_test_gate(attempt_ctx: Any, result: Any) -> None:
@@ -1852,4 +1922,4 @@ def run_terminal_regression(ctx: StageContext, deps: StageDeps, run: Development
 
 
 __all__ = ["DevelopmentRun", "accept_candidate", "prepare_development", "run_attempt_loop", "run_development",
-           "run_terminal_regression"]
+           "run_early_requirement_acceptance", "run_terminal_regression"]

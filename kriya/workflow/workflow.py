@@ -2371,6 +2371,10 @@ class WorkflowEngine:
         # unit's verifier. The invocation gets ONE Developer answer, writes no stage checkpoint (a restarted run has no pre-repair owner and so no
         # repair) and applies its candidate only after the same bytes were rejected against the pre-repair owner.
         verifier_repair: Optional[Any] = None,
+        # EARLY-REQUIREMENT-ACCEPTANCE-001 (kriya/workflow/final_authority_repair.py): the enforce controller hands the plan's LAST remaining
+        # mutating unit (its candidate is the integrated change) the run's sealed-authority check, run on each candidate that passed its own
+        # gates and terminal regression. None (every other unit, every direct run): the unit runs no early check.
+        early_acceptance: Optional[Any] = None,
         # VERIFIER-SEMANTIC-AUTHORITY-001 (kriya/workflow/verifier_semantic.py): the controller's RunSemantics (the run's one ledger and its
         # review bindings). None = a direct run: the unit gets a ledger of its own and regenerates nothing.
         verifier_semantic: Optional[Any] = None,
@@ -3218,7 +3222,7 @@ class WorkflowEngine:
             dependent_verification_pending=dependent_verification_pending,
             carried_candidate=carried_candidate, capture_refused_candidate=capture_refused_candidate,
             verifier_repair=verifier_repair, verifier_semantic=verifier_semantic, mutation_approvals=mutation_approvals,
-            obligation_ledger=obligation_ledger, completed_subtask_ids=completed_subtask_ids,
+            early_acceptance=early_acceptance, obligation_ledger=obligation_ledger, completed_subtask_ids=completed_subtask_ids,
             deterministic_failure_diagnostics=deterministic_failure_diagnostics,
         )
         try:

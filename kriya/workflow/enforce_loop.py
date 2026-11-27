@@ -1010,6 +1010,18 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
         # BACKEND-READINESS-004 (D3): the operator's sealed dispositions, recorded once as audit.
         record_contract_dispositions(obligation_ledger, requirement_set, verification_contract,
                                      source="workflow_controller.verification_contract")
+        # EARLY-REQUIREMENT-ACCEPTANCE-001: when the sealed contract binds requirements to a bound external authority, the plan's last
+        # remaining mutating unit has each candidate judged by it before returning (far.early_acceptance_eligible, per invocation).
+        from kriya.workflow.authority_bundle import bound_authority_bundle
+        from kriya.workflow.contract_compilation import CLOSER_EXTERNAL_ACCEPTANCE
+
+        _early_bundle = bound_authority_bundle(deps.workflow_engine)
+        early_acceptance = (
+            far.EarlyAcceptance(requirement_set=requirement_set, contract=verification_contract, ledger=obligation_ledger,
+                                authority_digest=_early_bundle.digest, goal=goal)
+            if _early_bundle is not None and verification_contract is not None
+            and list(verification_contract.binding_closers(CLOSER_EXTERNAL_ACCEPTANCE)) else None
+        )
         # PRV-17 (2026-09-08, P7 efficiency finding) - kriya/workflow/
         # deterministic_failure_diagnostic.py. One store for the whole run,
         # deliberately separate from obligation_ledger above (see that
@@ -2265,6 +2277,8 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                                        freg.FINAL_REGRESSION_RECOVERY_ROLE)
                     or (execution_role == "dependent_reverification" and bool(target.planned_files))
                 ),
+                early_acceptance=(early_acceptance if early_acceptance is not None and far.early_acceptance_eligible(
+                    plan, target.id, completed_subtask_ids, execution_role) else None),
                 # SO-A: a multi-unit MR run's units defer their full suite to the final candidate (run once by the final checks below).
                 defer_full_regression=freg.defers_full_regression(plan, mr_mode=mr_mode, isolated=plan_workspace_path != workspace_path),
                 # The owner's local success is not a verified success while the unit that reopened it has not been verified again:

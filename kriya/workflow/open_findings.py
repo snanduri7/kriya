@@ -82,7 +82,7 @@ FAMILY_OPENING_FAILURE_TYPES = frozenset({
     "brownfield_public_api_changed", "candidate_runtime_entrypoint_invalid", "compile", "contract_registry", "cross_package_symbol_mismatch",
     "deterministic_contract_violation", "duplicate_type_across_files", "file_integrity", "file_integrity_unsupported",
     "goal_insufficient_for_verification", "goal_spec_compliance", "incomplete_generation", "managed_service_runtime_plan_gap", "pom_semantic_validation",
-    "process_terminating_behavior_tested_in_process", "prose_contamination", "regression_test", "regression_unattributed", "requirements_unresolved",
+    "process_terminating_behavior_tested_in_process", "prose_contamination", "regression_test", "regression_unattributed", "requirement_acceptance", "requirements_unresolved",
     "run_verification", "run_verification_hung", "semantic_region_unauthorized", "static_analysis_blocked", "static_analysis_unavailable",
     "static_analysis_unknown", "static_rule_violation", "targeted_test", "test", "test_acceptance", "test_obligation_not_preserved",
     "unrequested_architectural_surface", "unsafe_exception_masking", "unverified_no_change", "verification_authority_required",
