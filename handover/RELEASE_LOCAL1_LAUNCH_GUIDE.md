@@ -100,13 +100,16 @@ Attempts, Evidence.
 
 ## 7. Approve / apply an exact candidate
 
-CLI: Kriya prints the complete diff and asks `Do you approve applying these changes to the codebase? [y/n]`. `y` approves exactly those
-bytes, `n` declines; anything else (Enter, end of input, Ctrl-C) is no decision and applies nothing. In human-in-the-loop mode the question
-comes before the contained build/tests and the authority (CLI-HITL-APPROVAL-BEFORE-VERIFICATION-001); nothing is written unless every gate
-and the authority then pass, and any changed byte is asked again.
+CLI: Kriya prints the diff and asks `Do you approve applying these changes to the codebase? [y/n]`. `y` approves exactly those
+bytes, `n` declines; anything else (Enter, end of input, Ctrl-C) is no decision and applies nothing. In human-in-the-loop mode the first
+question comes before the contained build/tests and the authority (CLI-HITL-APPROVAL-BEFORE-VERIFICATION-001). Expect it more than once:
+when the sealed authority refuses the candidate, Kriya repairs it once (PLAIN-GENERATE-FINAL-REPAIR-001: the owning unit is reopened with
+the authority's output - failing test names and assertion lines, never the test source - as fenced untrusted data) and shows the repaired
+change; after every gate it may ask for the complete change ("Every gate has passed on exactly these bytes"). Nothing is written unless
+every gate and the authority pass on the final bytes.
 
-Desktop: "approval waiting" -> **Review changes** (Changes, Validation) -> **Approve & Continue** -> **Confirm approval** (or Reject).
-Nothing is applied to the folder until you approve.
+Desktop: "Waiting for your approval / Kriya wants to change your project" shows the diff inline; when it has loaded, **Approve & Continue**
+(or **Reject**). The same repeats for a repaired candidate and the complete change. Nothing is applied to the folder until you approve.
 
 Kriya writes the files into the workspace; it never makes a git commit there.
 

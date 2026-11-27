@@ -2749,6 +2749,9 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                 statements = {rid: requirement_set.get(rid).text for rid in actionable if requirement_set.get(rid) is not None}
                 accepted: List[str] = []
                 stop_detail = "no reopened owner produced an accepted change"
+                # The run builds another candidate: the run record goes back to CANDIDATE while the owner is repaired (a review asked now concerns
+                # that unit's change, never the complete change) and returns to VERIFYING before the final gates judge it again.
+                deps.mark_run_stage(workspace_path, deps.RunLifecycle.CANDIDATE)
                 for owner in owners:
                     reopened.add(owner.id)
                     owner_files = sorted(pf.path for pf in owner.planned_files if pf.action != deps.FileAction.DELETE)
@@ -2783,6 +2786,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                         # Changed bytes that were refused are not progress and are never folded: the episode ends with the failure standing.
                         stop_detail = f"owner {owner.id} changed its files but the change was refused (gates, verification or scope)"
                         break
+                deps.mark_run_stage(workspace_path, deps.RunLifecycle.VERIFYING)
                 if not accepted:
                     record(far.FINAL_AUTHORITY_REPAIR_NO_PROGRESS, [o.id for o in owners], basis, [], stop_detail, actionable, digests)
                     return report
@@ -2839,6 +2843,9 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                     return report
                 accepted: List[str] = []
                 stop_detail = "no reopened owner produced an accepted change"
+                # The run builds another candidate: the run record goes back to CANDIDATE while the owner is repaired (a review asked now concerns
+                # that unit's change, never the complete change) and returns to VERIFYING before the final gates judge it again.
+                deps.mark_run_stage(workspace_path, deps.RunLifecycle.CANDIDATE)
                 for owner in owners:
                     final_reopened.add(owner.id)
                     owner_files = sorted(pf.path for pf in owner.planned_files if pf.action != deps.FileAction.DELETE)
@@ -2866,6 +2873,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                     if after != before:
                         stop_detail = f"owner {owner.id} changed its files but the change was refused (gates, verification or scope)"
                         break
+                deps.mark_run_stage(workspace_path, deps.RunLifecycle.VERIFYING)
                 if not accepted:
                     record(freg.FINAL_REGRESSION_REPAIR_NO_PROGRESS, [o.id for o in owners], basis, [], stop_detail, tests)
                     return report
@@ -5364,9 +5372,10 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                     return await _run_final_gates()
 
                 gate_report = await _run_final_checks()
-                if mr_mode == mr_prepare.MR_MODE_PREPARE and mr_prepared is None:
-                    # FINAL-AUTHORITY-REPAIR-001 / SO-A: only a generating prepare run repairs; a preflight or apply never generates. The two
-                    # transitions share the one reopen budget (each owner at most once), so this alternation terminates.
+                if final_repair_allowed(mr_mode, mr_prepared, resumed=bool(legacy_kwargs.get("resume") or legacy_kwargs.get("resume_id"))):
+                    # FINAL-AUTHORITY-REPAIR-001 / SO-A: only a GENERATING run repairs (an MR prepare, or a plain run that is not a resume -
+                    # PLAIN-GENERATE-FINAL-REPAIR-001); a preflight or apply never generates. The two transitions share the one reopen budget
+                    # (each owner at most once), so this alternation terminates.
                     while not gate_report.commit_eligible:
                         before = gate_report
                         if gate_report.regression_gap:
@@ -5804,6 +5813,19 @@ DEPENDENT_VERIFICATION_PENDING_ROLES = frozenset({"owner_recovery", "may_change_
 # Spelled here, not imported: verified_no_change's own imports reach back into this module (an import cycle the
 # architecture guard refuses); tests/test_enforce_no_change_established_upstream_001.py pins the two equal.
 _NO_CHANGE_COMPLETION_KINDS = ("VERIFIED_NO_CHANGE", "NO_CHANGE_DEFERRED_TO_RUNTIME_VERIFIER", "NO_CHANGE_ESTABLISHED_UPSTREAM")
+
+
+def final_repair_allowed(mr_mode: Optional[str], mr_prepared: Optional[Mapping[str, Any]], *, resumed: bool) -> bool:
+    """Whether a failed final gate may be answered by the bounded final-authority / final-regression repair (FINAL-AUTHORITY-REPAIR-001,
+    SO-A). Only a run that GENERATES may repair: an MR prepare (as before), or a plain `kriya generate` (CLI or desktop launch) that is not
+    a resume (PLAIN-GENERATE-FINAL-REPAIR-001, owner ruling 2026-11-27 - measured in the release rehearsal: without it a plain run whose
+    first candidate the sealed authority refused ended FAILED with no repair). A model-free preflight/apply (a loaded prepared record) and a
+    resume never repair. The repaired candidate is a changed batch: commit_service puts it to the person again; nothing is auto-approved."""
+    if mr_prepared is not None:
+        return False
+    if mr_mode == mr_prepare.MR_MODE_PREPARE:
+        return True
+    return mr_mode is None and not resumed
 
 
 def established_context_for_dependencies(established: Mapping[str, str], writers: Mapping[str, str], plan: EngineeringPlan,

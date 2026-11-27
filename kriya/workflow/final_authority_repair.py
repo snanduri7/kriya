@@ -13,7 +13,7 @@ Eligibility (never a blind retry): the ONLY open gap of the final gate is the re
 sealed authority refused for this candidate's code, and no authority attempt failed for any other reason (not bound, unavailable, timeout,
 mismatch, indeterminate - ``authority_bundle.actionable_authority_failures``). Attribution: the planned units whose own planned file the
 authority's output names (exact path, the plan's mutating units only - a path the output names that no unit plans authorizes nothing);
-else the ONE mutating unit that claims the refused requirement; else none (unknown attribution, typed stop).
+else the ONE mutating unit that claims the refused requirement; else, when no unit claims it, the plan's ONE mutating unit; else none (unknown attribution, typed stop).
 """
 from __future__ import annotations
 
@@ -71,7 +71,8 @@ def ineligibility(report: Any, actionable: Mapping[str, str], blocking: Sequence
 
 def attribute_owners(plan: EngineeringPlan, actionable: Mapping[str, str]) -> Tuple[List[str], str]:
     """(owner unit ids in plan order, basis). Basis "planned_file" when the authority's output names a planned file of a mutating unit
-    (exact repository-relative path); "requirement" when exactly one mutating unit claims the refused requirement(s); "" when neither."""
+    (exact repository-relative path); "requirement" when exactly one mutating unit claims the refused requirement(s); "sole_mutating_unit"
+    when no unit claims them and the plan has exactly one mutating unit; "" otherwise."""
     units = _mutating_units(plan)
     text = "\n".join(actionable.values())
     by_file = [st.id for st in units if any(pf.action != FileAction.DELETE and pf.path in text for pf in st.planned_files)]
@@ -80,6 +81,11 @@ def attribute_owners(plan: EngineeringPlan, actionable: Mapping[str, str]) -> Tu
     claimants = [st.id for st in units if set(st.requirement_ids) & set(actionable)]
     if len(claimants) == 1:
         return claimants, "requirement"
+    if not claimants and len(units) == 1:
+        # PLAIN-GENERATE-FINAL-REPAIR-001: a plan with ONE mutating unit and no requirement claims (a plain run's Planner need not state
+        # requirement_ids; MEASURED B1 run 9 / release rehearsal): the only code the candidate changed is that unit's - the same rule the
+        # SO-A final-regression attribution uses ("else the plan's one mutating unit"). Several unclaimed units stay unknown (typed stop).
+        return [units[0].id], "sole_mutating_unit"
     return [], ""
 
 

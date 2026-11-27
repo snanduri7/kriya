@@ -961,9 +961,108 @@ def test_run7_authority_attempts_are_actionable_and_attributed_to_the_owner_of_t
     assert far.attribute_owners(plan, elsewhere) == ([], ""), "two claimants and no planned file named: unknown attribution"
     single = EngineeringPlan.model_validate({**base, "subtasks": [unit("s1", "a/A.java", ["REQ-4"]), unit("s2", "b/B.java", ["REQ-9"])]})
     assert far.attribute_owners(single, {"REQ-4": "no path here"}) == (["s1"], "requirement")
+    # PLAIN-GENERATE-FINAL-REPAIR-001: no claim at all - the plan's ONE mutating unit owns the refused code; two unclaimed units stay unknown
+    sole = EngineeringPlan.model_validate({**base, "subtasks": [unit("s1", "a/A.java", [])]})
+    assert far.attribute_owners(sole, {"REQ-4": "Tests run: 6, Failures: 1 in VetOracleTests"}) == (["s1"], "sole_mutating_unit")
+    two = EngineeringPlan.model_validate({**base, "subtasks": [unit("s1", "a/A.java", []), unit("s2", "b/B.java", [])]})
+    assert far.attribute_owners(two, {"REQ-4": "no path here"}) == ([], ""), "several unclaimed units: unknown attribution, typed stop"
     failed = TerminalGateReport(ran=True, requirement_gap="REQ-4 violated")
     assert far.ineligibility(failed, actionable, [], ["REQ-4", "REQ-5"]) is None
     assert far.ineligibility(TerminalGateReport(ran=True, requirement_gap="x", static_analysis_gap="finding"), actionable, [], ["REQ-4"])
     assert far.ineligibility(failed, actionable, [], ["REQ-4", "REQ-5", "REQ-6"]), "a requirement open for another reason is not repairable"
     assert far.ineligibility(failed, actionable, [{"requirement": "REQ-6", "reason_code": ab.AUTHORITY_TIMEOUT}], ["REQ-4"])
 
+
+
+# ----------------------------------------------------------------------------- PLAIN-GENERATE-FINAL-REPAIR-001 (release kriya-0.1.0-local.1)
+
+A_WRONG = "def helper():\n    return 'not-the-candidate'\n"     # passes the unit gates; the sealed authority refuses it
+
+
+@pytest.mark.parametrize("shape", ["output_names_the_file", "unclaimed_single_unit"])
+def test_a_plain_generate_whose_final_candidate_the_authority_refuses_is_repaired_and_put_to_the_person_again(tmp_path, monkeypatch, shape):
+    """MEASURED in the release rehearsal (2026-11-27): a plain `kriya generate` (no MR mode, the CLI's and the desktop launch's path) whose
+    first candidate passed its unit gates but was refused by the sealed authority ended FAILED - the bounded repair ran only in an MR prepare.
+    Owner ruling 2026-11-27: a GENERATING plain run repairs exactly as a prepare does. The owner of the refused file is reopened ONCE with the
+    authority's output (fenced, untrusted), the final gate runs again on the repaired candidate, the person is asked AGAIN for the changed
+    batch (human-in-the-loop: the repaired candidate is reviewed again and the complete change is confirmed after every gate), and only the repaired, authority-PASSED bytes are written."""
+    from kriya.workflow import authority_bundle as ab
+    from kriya.workflow import final_authority_repair as far
+
+    _manifest, runner, a_root, _b_root = _full_live_path(tmp_path)
+    recovery_requests: List[str] = []
+    judged: List[str] = []
+
+    def a_source(request: str):
+        if RECOVERY_HEADER in request:
+            recovery_requests.append(request)
+            return A_SOURCE
+        return A_WRONG
+
+    def executor(bundle, candidate_root, *, state_root, validator_factory):
+        del state_root, validator_factory
+        target = Path(candidate_root) / A_FILE
+        content = target.read_text() if target.exists() else ""
+        ok = content == A_SOURCE
+        judged.append("PASS" if ok else "FAIL")
+        return ab.AuthorityRun(verdict=ab.VERDICT_PASS if ok else ab.VERDICT_FAIL, reason_code=ab.AUTHORITY_PASSED if ok else ab.AUTHORITY_FAILED,
+                               reason="recorded", candidate_digest="sha256:" + hashlib.sha256(content.encode()).hexdigest(),
+                               verify_result={"returncode": 0 if ok else 1, "timeout": False, "stderr": "",
+                                              "stdout": "ORACLE PASS\n" if ok else (f"ORACLE FAIL [VALUE] helper() returns the wrong value in [{A_FILE}]\n"
+                                                                    if shape == "output_names_the_file" else
+                                                                    "ORACLE FAIL [TESTS] HelperOracleTest.helper_value: helper() returns the wrong value\n")})
+
+    monkeypatch.setattr(ab, "run_authority_bundle", executor)
+    from kriya.workflow import workflow_controller as wc
+
+    stages: List[str] = []
+    real_mark = wc.mark_run_stage
+
+    def mark(workspace_path, state, **evidence):   # the run record's lifecycle as the controller marks it (what the desktop's progress follows)
+        stages.append(state.value)
+        return real_mark(workspace_path, state, **evidence)
+
+    monkeypatch.setattr(wc, "mark_run_stage", mark)
+    decisions: List[Tuple[str, str]] = []
+
+    def decide(files, reason):
+        decisions.append((stages[-1] if stages else "", reason))
+        return True
+
+    def production(cfg):
+        cfg.autonomy.requirement_unknown_policy = "block"
+        cfg.autonomy.requirement_unverified_policy = "block"
+
+    plan = _plan_claiming(A_FILE, "REQ-1") if shape == "output_names_the_file" else _plan(A_FILE)
+    run = run_enforce(tmp_path / "plain", plan=plan, goal=MR_FULL_GOAL, mode="human-in-the-loop",
+                      units={"s1": (A_FILE, a_source)}, existing_workspace=a_root, execute_kwargs={}, configure=production,
+                      bind_engine=runner._bind("a"), planner_text=_planner_text(A_FILE, "REQ-1", plan), callback=decide)   # pylint: disable=protected-access
+    legacy = json.dumps(run.result.legacy_result, default=str)
+    assert len(recovery_requests) == 1 and A_FILE in recovery_requests[0] and "helper() returns the wrong value" in recovery_requests[0], recovery_requests
+    assert ("sole_mutating_unit" if shape == "unclaimed_single_unit" else "planned_file") in legacy, legacy[-1500:]
+    assert far.FINAL_AUTHORITY_REPAIR_ACCEPTED in legacy, legacy[-1500:]
+    assert judged[-2:] == ["FAIL", "PASS"], judged
+    assert (a_root / A_FILE).read_text() == A_SOURCE, "only the repaired, authority-PASSED bytes reach the workspace"
+    # every changed candidate is a fresh decision: the first candidate's review, the repaired candidate's review, then - the repaired unit's
+    # approval no longer being the terminal batch's - the complete change once more AFTER every gate (nothing is ever auto-approved)
+    assert len(decisions) == 3, decisions
+    assert "Every gate has passed on exactly these bytes" in decisions[-1][1], decisions[-1][1]
+    # the run record follows the work (renderer 23ed513 shows exactly this): the repair is a new CANDIDATE - its review is a unit's change, never
+    # "the complete change" - and the run is VERIFYING again before the final gates judge the repaired candidate and the complete change is asked
+    assert [stage for stage, _reason in decisions] == ["CANDIDATE", "CANDIDATE", "VERIFYING"], decisions
+    tail = stages[stages.index("VERIFYING"):]
+    assert tail[:3] == ["VERIFYING", "CANDIDATE", "VERIFYING"], stages
+
+
+@pytest.mark.parametrize("mode, prepared, resumed, allowed", [
+    (None, None, False, True),                 # a plain generating run (CLI / desktop launch)
+    ("prepare", None, False, True),            # an MR prepare (unchanged)
+    (None, None, True, False),                 # a resume never repairs
+    ("preflight", {"state": "VERIFIED"}, False, False),
+    ("apply", {"state": "READY_TO_APPLY"}, False, False),
+])
+def test_only_a_generating_run_may_answer_a_failed_final_gate_with_a_repair(mode, prepared, resumed, allowed):
+    """Negative control of PLAIN-GENERATE-FINAL-REPAIR-001: preflight, apply (a loaded prepared record) and resume keep the strict refusal."""
+    from kriya.workflow.enforce_loop import final_repair_allowed
+
+    assert final_repair_allowed(mode, prepared, resumed=resumed) is allowed
