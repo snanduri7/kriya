@@ -29,10 +29,11 @@ enumerating.
 Opt-in via autonomy.self_correction_loop_enabled (default False) - this
 module is only ever imported when the flag is on (see the call sites in
 attempt.py), so it costs nothing when disabled."""
+import json
 import logging
 import os
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Set
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from kriya.core.llm import LLMClient
 from kriya.policy.errors import PolicyDeniedError
@@ -313,6 +314,31 @@ def _to_openai_tool_call_dicts(tool_calls: List[Dict[str, Any]]) -> List[Dict[st
     ]
 
 
+_EDITS_ALLOWED_CONTROL_CHARACTERS = frozenset("\n\r\t")
+
+
+def _decode_stringified_edits(value: str) -> Tuple[Optional[List[Dict[str, str]]], Optional[str]]:
+    """QWEN-TOOL-ARGUMENTS-001 (owner probe self-correction-6turn-live-20261127T131509Z, owner GO 2026-11-27): the pinned Qwen sent
+    apply_patch's 'edits' as a STRING holding one JSON array whose string values carry raw line breaks (0x0A) - the code being patched -
+    which strict JSON forbids; both payloads were rejected as "requires a non-empty 'edits' list". Exactly one narrow representation is
+    accepted: no control character other than LF/CR/TAB, ONE json.loads(strict=False), and the result must be a non-empty list of objects
+    holding exactly string 'search' and 'replace'. It then goes through the unchanged validation. Errors name the shape, never the payload."""
+    if any(ord(ch) < 0x20 and ch not in _EDITS_ALLOWED_CONTROL_CHARACTERS for ch in value):
+        return None, ("ERROR: apply_patch 'edits' arrived as a string containing control characters other than line feed, carriage return "
+                      "or tab; send 'edits' as a JSON array of {\"search\": ..., \"replace\": ...} objects.")
+    try:
+        decoded = json.loads(value, strict=False)
+    except ValueError:
+        return None, ("ERROR: apply_patch 'edits' arrived as a string that is not one JSON array; send 'edits' as a JSON array of "
+                      "{\"search\": ..., \"replace\": ...} objects.")
+    if (not isinstance(decoded, list) or not decoded
+            or not all(isinstance(item, dict) and set(item) == {"search", "replace"}
+                       and isinstance(item["search"], str) and isinstance(item["replace"], str) for item in decoded)):
+        return None, (f"ERROR: apply_patch 'edits' arrived as a string whose JSON is a {type(decoded).__name__}, not a non-empty list of "
+                      "objects holding exactly string 'search' and 'replace'.")
+    return decoded, None
+
+
 def _inspect_generated_type(fqcn: str, worktree_path: str, files_in_scope: List[str],
                             baseline_contents: Optional[Dict[str, str]]) -> Optional[str]:
     """SELF-CORRECTION-GENERATED-REACH-001 (owner self-correction probe 2026-11-27: inspect_class VetsApi answered "not a file ... could not
@@ -408,14 +434,19 @@ def _dispatch_tool_call(
         if not filepath or filepath not in known_files:
             return f"ERROR: '{filepath}' is not a file in this attempt's sandbox. Known files: {sorted(known_files)}"
         read_files.add(filepath)
+        # QWEN-TOOL-ARGUMENTS-001: read_file's schema has only 'filepath'; an argument it does not support (live: 'lines') is said to be
+        # ignored, never silently - the whole authorized file follows.
+        ignored = sorted(set(args) - {"filepath"})
+        notice = (f"NOTE: read_file does not support {', '.join(repr(a) for a in ignored)}; that argument was not honored - the whole file "
+                  "follows.\n") if ignored else ""
         if filepath in modified_files:
-            return modified_files[filepath]
+            return notice + modified_files[filepath]
         full_path = os.path.join(worktree_path, filepath)
         if not os.path.exists(full_path):
             return f"ERROR: '{filepath}' is listed as written but not found on disk."
         snapshot = load_snapshot(full_path)
         observed_revisions[filepath] = snapshot.raw_sha256
-        return display_text(snapshot.raw_bytes)
+        return notice + display_text(snapshot.raw_bytes)
 
     if name == "list_files":
         substring = args.get("filter") or ""
@@ -519,6 +550,10 @@ def _dispatch_tool_call(
                 f"PLAN_SCOPE_INSUFFICIENT: '{filepath}' is readable for diagnosis but is not "
                 f"inside this subtask's approved writable scope: {sorted(writable_files)}"
             )
+        if isinstance(edits, str):
+            edits, edits_error = _decode_stringified_edits(edits)
+            if edits_error:
+                return edits_error
         if not isinstance(edits, list) or not edits:
             return "ERROR: apply_patch requires a non-empty 'edits' list, each with 'search' and 'replace'."
 
