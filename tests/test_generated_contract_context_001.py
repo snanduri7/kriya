@@ -15,8 +15,12 @@ import types
 
 import pytest
 
-from kriya.tools import generated_sources
-from kriya.tools.generated_sources import GeneratedSourceSnapshot, capture_scope, collect_generated_sources
+from kriya.core.attempt_evidence import generated_sources
+from kriya.core.attempt_evidence.generated_sources import (
+    GeneratedSourceSnapshot,
+    capture_scope,
+    collect_generated_sources,
+)
 from kriya.workflow.attribution import attribute_failure
 from kriya.workflow.failure import Failure
 from kriya.workflow.generated_contracts import (
@@ -165,7 +169,7 @@ def _snapshot(tmp_path):
     return collect_generated_sources(_view(tmp_path), ["target"], "tests")
 
 
-# ----------------------------------------------------------------------------- capture (kriya/tools/generated_sources.py)
+# ----------------------------------------------------------------------------- capture (kriya/core/attempt_evidence/generated_sources.py)
 
 def test_the_capture_keeps_only_generated_java_below_the_registered_output_roots(tmp_path):
     snapshot = _snapshot(tmp_path)

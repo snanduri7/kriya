@@ -16,13 +16,14 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Seque
 from kriya.capabilities import BUILD_ADAPTERS, GRADLE, JAVA, JAVAC, PIP, PYTHON, build_adapter_for_tool
 from kriya.config.config import AutonomyConfig
 from kriya.config.environment import KRIYA_DIRECTORY_NAME, PROJECT_PYTHON_INTERPRETER
+from kriya.core.attempt_evidence import generated_sources
 from kriya.core.attempt_evidence import scope as attempt_evidence_scope
 from kriya.policy.enforcement import enforce_hard_invariants
 from kriya.policy.errors import PolicyDeniedError
 from kriya.policy.execution import ExecutionPolicy, extract_install_package_target
 from kriya.policy.filesystem import is_within_scope, make_workspace_scope
 from kriya.policy.model import ActionRequest, ActionType
-from kriya.tools import generated_sources, test_execution
+from kriya.tools import test_execution
 from kriya.tools.containment import (
     BACKEND_BIND_SOURCE_MISSING_BUT_PRESENT_ON_HOST,
     BACKEND_TARGET_NOT_STARTED,

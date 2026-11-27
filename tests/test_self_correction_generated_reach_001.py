@@ -8,7 +8,7 @@ dependencies" - the type exists only in the run's captured build output - and th
 import os
 from unittest.mock import MagicMock
 
-from kriya.tools.generated_sources import GeneratedSourceSnapshot, capture_scope
+from kriya.core.attempt_evidence.generated_sources import GeneratedSourceSnapshot, capture_scope
 from kriya.tools.validate import PolymorphicValidator
 from kriya.workflow.self_correction import _dispatch_tool_call
 

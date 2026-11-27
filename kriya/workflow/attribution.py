@@ -1076,7 +1076,7 @@ _JAVA_TYPE_KINDS = frozenset({"class", "interface", "enum", "record", "annotatio
 
 
 def _declared_java_types(path: str, content: str) -> List[Tuple[str, str]]:
-    from kriya.code_intel.parsing import parse_text  # local: tree-sitter only through code_intel
+    from kriya.code_intel.service import parse_text  # local: tree-sitter only through code_intel
 
     structure = parse_text(path, content)
     return [(s.lookup_key, s.name) for s in structure.symbols if s.kind in _JAVA_TYPE_KINDS and s.parent_id is None]
@@ -1084,7 +1084,7 @@ def _declared_java_types(path: str, content: str) -> List[Tuple[str, str]]:
 
 def _test_references(test_path: str, test_content: str, changed_path: str, changed_content: str) -> bool:
     if test_path.endswith(".java") and changed_path.endswith(".java"):
-        from kriya.code_intel.parsing import parse_text
+        from kriya.code_intel.service import parse_text
 
         test = parse_text(test_path, test_content)
         body = _strip_java_comments_and_strings(test_content)
@@ -1097,7 +1097,7 @@ def _test_references(test_path: str, test_content: str, changed_path: str, chang
                 return True
         return False
     if test_path.endswith(".py") and changed_path.endswith(".py"):
-        from kriya.code_intel.parsing import python_module_name
+        from kriya.code_intel.service import python_module_name
 
         module = python_module_name(changed_path)
         parent, _, leaf = module.rpartition(".")

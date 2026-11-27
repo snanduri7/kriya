@@ -1012,15 +1012,16 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                                      source="workflow_controller.verification_contract")
         # EARLY-REQUIREMENT-ACCEPTANCE-001: when the sealed contract binds requirements to a bound external authority, the plan's last
         # remaining mutating unit has each candidate judged by it before returning (far.early_acceptance_eligible, per invocation).
-        from kriya.workflow.authority_bundle import bound_authority_bundle
+        # The sealed contract's own binding names the authority (its digest); whether that authority is actually bound to this run is
+        # the closer's answer (AUTHORITY_NOT_BOUND is never an actionable refusal). The splitter is the controller's existing one.
         from kriya.workflow.contract_compilation import CLOSER_EXTERNAL_ACCEPTANCE
 
-        _early_bundle = bound_authority_bundle(deps.workflow_engine)
+        _early_bindings = list(verification_contract.binding_closers(CLOSER_EXTERNAL_ACCEPTANCE)) if verification_contract is not None else []
         early_acceptance = (
             far.EarlyAcceptance(requirement_set=requirement_set, contract=verification_contract, ledger=obligation_ledger,
-                                authority_digest=_early_bundle.digest, goal=goal)
-            if _early_bundle is not None and verification_contract is not None
-            and list(verification_contract.binding_closers(CLOSER_EXTERNAL_ACCEPTANCE)) else None
+                                authority_digest=_early_bindings[0][1].authority_digest, goal=goal,
+                                actionable=deps.actionable_authority_failures)
+            if _early_bindings else None
         )
         # PRV-17 (2026-09-08, P7 efficiency finding) - kriya/workflow/
         # deterministic_failure_diagnostic.py. One store for the whole run,

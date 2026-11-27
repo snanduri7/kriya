@@ -343,7 +343,7 @@ class InvestigationDependencies:
     dependency_graph_db_path: str
     search_code: Callable[[str], Awaitable[List[Dict[str, Any]]]]
     source_cache: SourceDerivationCache
-    # DEVELOPER-INVESTIGATION-REACH-001: the run's captured build-generated sources (kriya/tools/generated_sources.py; read-only build
+    # DEVELOPER-INVESTIGATION-REACH-001: the run's captured build-generated sources (kriya/core/attempt_evidence/generated_sources.py; read-only build
     # output, never a write target) - inspect_member and find_symbol also resolve against them; None = nothing captured.
     generated_sources: Optional[Any] = None
     # Writable targets whose complete current bytes are already in the Developer request: a lookup of one is answered with a one-line
@@ -376,7 +376,7 @@ def _generated_symbol_locations(deps: InvestigationDependencies, symbol: str) ->
     simple = symbol.rsplit(".", 1)[-1]
     if not files or not re.fullmatch(r"[\w$]+", simple):
         return []
-    from kriya.code_intel.parsing import parse_text
+    from kriya.code_intel.service import parse_text
 
     found: List[Dict[str, Any]] = []
     pattern = re.compile(r"(?<![\w$])" + re.escape(simple) + r"(?![\w$])")

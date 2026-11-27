@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, MagicMock
 from test_dev_inv_001_investigation import _deps, _native_result, _propose_result, _write
 
 from kriya.config.config import ModelCapabilities
-from kriya.tools.generated_sources import GeneratedSourceSnapshot, capture_scope
+from kriya.core.attempt_evidence.generated_sources import GeneratedSourceSnapshot, capture_scope
 from kriya.workflow.investigation import InvestigationRequest, dispatch_investigation_request, run_investigation_loop
 from kriya.workflow.state import GenerationState
 

@@ -7,7 +7,7 @@ attempts between a signature that does not override (compile error) and dropping
 501).
 
 This module renders, for each writable Java target, the generated types it extends or implements, resolved from the build's own
-output (kriya/tools/generated_sources.py) through the target's exact imports or package: the type's declaration line and annotations,
+output (kriya/core/attempt_evidence/generated_sources.py) through the target's exact imports or package: the type's declaration line and annotations,
 its constants, the COMPLETE declaration (annotations, signature, default body) of every method the target declares by name, and the
 signatures of the rest. Where the generator's input is grounded - an ``openapi-generator-maven-plugin`` execution in the module's
 pom.xml whose ``apiPackage``/``modelPackage`` is the generated type's package and whose ``inputSpec`` is a repository file - the
@@ -26,7 +26,7 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
-from kriya.code_intel.parsing import parse_text
+from kriya.code_intel.service import parse_text
 from kriya.workflow.edit_safety import _strip_java_comments_and_strings
 
 GENERATED_CONTRACTS_HEADER = "=== Generated Build Contracts (read-only reference; build output, NOT editable) ==="

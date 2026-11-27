@@ -102,7 +102,9 @@ MODULES: Dict[str, Module] = {
         owner_paths=("kriya/core/attempt_evidence/",),
         public=("kriya.core.attempt_evidence", "kriya.core.attempt_evidence.scope",
                 "kriya.core.attempt_evidence.model", "kriya.core.attempt_evidence.reader",
-                "kriya.core.attempt_evidence.decisions"),
+                "kriya.core.attempt_evidence.decisions",
+                # GENERATED-CONTRACT-CONTEXT-001: the run's captured build-generated sources (gate views write, STATE opens, KERNEL reads)
+                "kriya.core.attempt_evidence.generated_sources"),
         layer=2),
     "PROVIDER": Module(
         owner_paths=("kriya/core/llm.py", "kriya/core/inference_runtime.py", "kriya/core/model_runtime.py",

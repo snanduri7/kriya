@@ -343,13 +343,13 @@ def _inspect_generated_type(fqcn: str, worktree_path: str, files_in_scope: List[
                             baseline_contents: Optional[Dict[str, str]]) -> Optional[str]:
     """SELF-CORRECTION-GENERATED-REACH-001 (owner self-correction probe 2026-11-27: inspect_class VetsApi answered "not a file ... could not
     be resolved" for the generated interface the candidate implements; the model spent its remaining turns hunting). A type the run's build
-    generated is read from the run's captured snapshot (kriya/tools/generated_sources.py) - the same source and read authority the
+    generated is read from the run's captured snapshot (kriya/core/attempt_evidence/generated_sources.py) - the same source and read authority the
     Developer investigation uses - and rendered by the generated-contract renderer: complete declarations of the type's methods that the
     in-scope file's CHANGED methods implement (against ``baseline_contents``) and of every same-type member those or the file call; exact
     signatures of the rest. Labelled read-only build output. None: not a captured generated type (the caller's other paths decide)."""
-    from kriya.code_intel.parsing import parse_text
+    from kriya.code_intel.service import parse_text
+    from kriya.core.attempt_evidence.generated_sources import current_snapshot
     from kriya.policy.filesystem import AuthorizedFileReader
-    from kriya.tools.generated_sources import current_snapshot
     from kriya.workflow.generated_contracts import generated_type_path, render_generated_type
 
     snapshot = current_snapshot()
@@ -484,7 +484,7 @@ def _dispatch_tool_call(
         external_api = validator.inspect_external_class(fqcn)
         if external_api:
             return external_api
-        from kriya.tools.generated_sources import current_snapshot
+        from kriya.core.attempt_evidence.generated_sources import current_snapshot
 
         snapshot = current_snapshot()
         if snapshot is not None and snapshot.truncated:

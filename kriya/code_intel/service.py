@@ -34,6 +34,10 @@ from kriya.code_intel.model import (
     source_digest,
 )
 from kriya.code_intel.parsing import is_structural_path, java_invocations, parse_file
+
+# The RETRIEVAL public contract for the kernel's structural parses (tests/architecture/module_map.py: code_intel.parsing is not public).
+from kriya.code_intel.parsing import parse_text as parse_text
+from kriya.code_intel.parsing import python_module_name as python_module_name
 from kriya.code_intel.store import StructuralStore, identifier_terms
 from kriya.config.environment import child_environment
 from kriya.platform import git_argv, git_environment

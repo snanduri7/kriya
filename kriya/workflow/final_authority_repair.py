@@ -158,8 +158,10 @@ class EarlyAcceptance:
     never written), the bound authority's digest, and the verdicts already obtained per (candidate digest, authority digest) so the same
     candidate is never judged twice."""
 
-    def __init__(self, *, requirement_set: Any, contract: Any, ledger: Any, authority_digest: str, goal: str = "") -> None:
+    def __init__(self, *, requirement_set: Any, contract: Any, ledger: Any, authority_digest: str, goal: str = "",
+                 actionable: Any = None) -> None:
         self.goal = goal
+        self.actionable = actionable          # authority_bundle.actionable_authority_failures, handed in by the controller
         self.requirement_set = requirement_set
         self.contract = contract
         self.ledger = ledger

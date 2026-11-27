@@ -1103,7 +1103,6 @@ async def run_early_requirement_acceptance(ctx: StageContext, deps: StageDeps, r
     loop: attribution, budgets, checkpoints); a PASS or an authority that could not judge the code changes nothing here. The same candidate
     (verified-bytes digest) under the same authority is judged once."""
     from kriya.workflow import final_authority_repair as far
-    from kriya.workflow.authority_bundle import actionable_authority_failures
 
     early, state = ctx.early_acceptance, ctx.state
     binding = state.verified_candidate_binding
@@ -1115,7 +1114,7 @@ async def run_early_requirement_acceptance(ctx: StageContext, deps: StageDeps, r
     else:
         # The final gate anchors every requirement to the exact candidate (its evidence id) before the sealed closer binds a verdict to it;
         # the isolated copy is anchored the same way, model-free (terminal_gate_service), so the verdict is recorded for THIS candidate.
-        from kriya.workflow.terminal_gate_service import _anchor_requirements_without_verifier
+        from kriya.workflow.requirement_anchoring import _anchor_requirements_without_verifier
 
         ledger = early.isolated_ledger()
         _anchor_requirements_without_verifier(early.requirement_set, early.goal, run.worktree_path, sorted(state.all_files_written), ledger)
@@ -1126,7 +1125,7 @@ async def run_early_requirement_acceptance(ctx: StageContext, deps: StageDeps, r
             toolchain_declaration_mutable=toolchain_declaration_mutable(
                 ctx.write_scope_mode, ctx.allowed_write_relpaths, ctx.structured_plan),
         )
-        actionable, blocking = actionable_authority_failures(attempts)
+        actionable, blocking = early.actionable(attempts)
         owners = far.attribute_owners(ctx.structured_plan, actionable)[0] if actionable and ctx.structured_plan is not None else []
         refusal = None
         if actionable and not blocking and owners == [ctx.current_subtask_id]:

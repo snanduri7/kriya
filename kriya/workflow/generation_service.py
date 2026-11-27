@@ -217,7 +217,7 @@ async def _maybe_run_developer_investigation(
         finally:
             store.close()
 
-    from kriya.tools.generated_sources import current_snapshot
+    from kriya.core.attempt_evidence.generated_sources import current_snapshot
 
     investigation_deps = InvestigationDependencies(
         workspace_path=ctx.workspace_path, worktree_path=ctx.worktree_path,
@@ -756,7 +756,7 @@ def _append_generated_contracts(state: RunState, ctx: AttemptCtx, kwargs: Dict[s
     build-generated supertype contract of the Java files it may write, as MANDATORY reference text (kriya/workflow/
     generated_contracts.py). Appended once per request; never a target, a write scope or an optional section the fitter may trim."""
     # local: generation_service imports no tools module at load time
-    from kriya.tools.generated_sources import current_snapshot
+    from kriya.core.attempt_evidence.generated_sources import current_snapshot
     from kriya.workflow.generated_contracts import GENERATED_CONTRACTS_HEADER, render_generated_contracts
 
     snapshot = current_snapshot()

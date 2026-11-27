@@ -12,6 +12,7 @@ import pytest
 
 from kriya.policy.filesystem import WriteScopeMode
 from kriya.workflow import final_authority_repair as far
+from kriya.workflow.authority_bundle import actionable_authority_failures
 from kriya.workflow.development_loop import run_early_requirement_acceptance
 from kriya.workflow.failure import FailureAttributionKind, QualityGateFailure, classify_failure_attribution
 from kriya.workflow.obligations import ObligationLedger
@@ -53,10 +54,10 @@ def _harness(attempts, *, digest="cand-1", monkeypatch, plan=None, current="s1")
     ledger = ObligationLedger()
     calls = []
     anchored = []
-    from kriya.workflow import terminal_gate_service
+    from kriya.workflow import requirement_anchoring
 
     # the final gate's own anchoring (requirement -> this candidate's evidence id), on the isolated copy only
-    monkeypatch.setattr(terminal_gate_service, "_anchor_requirements_without_verifier",
+    monkeypatch.setattr(requirement_anchoring, "_anchor_requirements_without_verifier",
                         lambda requirements, goal, root, paths, ledger_arg: anchored.append((goal, root, paths, ledger_arg)))
 
     def closer(autonomy, ledger_arg, requirement_set, contract, candidate_root, workspace_path, **kwargs):
@@ -65,7 +66,7 @@ def _harness(attempts, *, digest="cand-1", monkeypatch, plan=None, current="s1")
 
     early = far.EarlyAcceptance(
         requirement_set=types.SimpleNamespace(get=lambda rid: types.SimpleNamespace(text="no match answers 404")),
-        contract=object(), ledger=ledger, authority_digest="auth-1", goal="the goal")
+        contract=object(), ledger=ledger, authority_digest="auth-1", goal="the goal", actionable=actionable_authority_failures)
     state = GenerationState()
     state.attempt_number = 4
     state.all_files_written = {TARGET}

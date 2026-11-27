@@ -1063,7 +1063,7 @@ def begin_mutating_run(
         # observational (never raises, never alters the run); its store opens
         # at the first scope that knows the configuration.
         # GENERATED-CONTRACT-CONTEXT-001: every gate view closed during the run offers its build-generated sources to this run's sink.
-        from kriya.tools.generated_sources import capture_scope as generated_source_scope
+        from kriya.core.attempt_evidence.generated_sources import capture_scope as generated_source_scope
         with run_log(context.run_id, canonical), attempt_evidence_scope.run_scope(context), generated_source_scope():
             token = _ACTIVE_RUN.set(context)
             try:

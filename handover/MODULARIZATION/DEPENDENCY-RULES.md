@@ -127,3 +127,9 @@ Reversed edges out of lower layers:
 7. `kriya/workflow` never imports `kriya/metrics` (existing tripwire, kept).
 8. Coordinators/services never import the controller/engine facades (existing `test_prd030_terminal_services.py`, `test_prd031_coordinators.py` kept and generalized by `test_patch_points.py`).
 9. (Owner directive 2 #9) An old physical path is acceptable; an old architectural dependency is not. By P1/P2 every forbidden direct import is gone, every facade is removed or carries a written justification in `FACADES` that `test_facades.py` asserts, and architecture tests protect each ownership. Module-level kernel purity is judged by dependencies and state, not by directory layout.
+
+Public-surface note (2026-11-27, GENERATED-CONTRACT-CONTEXT-001 / DEVELOPER-INVESTIGATION-REACH-001): the run's captured build-generated sources
+live in EVIDENCE as `core.attempt_evidence.generated_sources` (public): EXECUTION (`tools.validate`, the gate view's close) writes it, STATE
+(`control.run_coordinator`, the run scope) opens it, KERNEL (Developer context, investigation, self-correction) reads it - every edge in the
+matrix direction. KERNEL's structural parses go through the RETRIEVAL public contract `code_intel.service` (`parse_text`,
+`python_module_name` re-exported), never `code_intel.parsing` directly.
