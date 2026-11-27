@@ -169,6 +169,7 @@ from kriya.workflow.failure_grounding import (
     extract_error_source_locations,
     extract_implicated_files,
     ground_runtime_resource_failure,
+    resolve_failing_test_files,
 )
 from kriya.workflow.file_integrity import edit_changes_nothing
 from kriya.workflow.generation_manifest import FileRole, classify_file_role
@@ -191,6 +192,10 @@ logger = logging.getLogger(__name__)
 AttributionTier = Literal[
     "self_diagnosis", "locator", "architectural_owner", "subtask_scope",
     "subtask_dependency", "judge", "triage", "full_set",
+    # REGRESSION-DIFFERENTIAL-ATTRIBUTION-001: a test that passed on the untouched baseline fails on the candidate, its own source is
+    # unchanged, and it references a type the candidate changed. Deterministic evidence, structural (not compiler-resolved); NOT in
+    # DETERMINISTIC_ATTRIBUTION_TIERS: it localizes within the candidate's own changes and never grounds a plan-scope revision.
+    "regression_differential",
 ]
 Confidence = Literal["high", "medium", "low"]
 
@@ -1060,6 +1065,99 @@ async def _tier_triage(
     return AttributionResult(tier="triage", files=files, confidence=confidence, reasoning=reasoning)
 
 
+# REGRESSION-DIFFERENTIAL-ATTRIBUTION-001 (release run 20261127T112356-84aecb02, attempts 2/4/7): two VetRestControllerV1Tests cases
+# passed on the baseline and answered 501 on the candidate, whose only change was VetRestControllerV1.java. The failure carried no
+# file:line locator (an HTTP status assertion), the subtask tiers are not wired on this path and triage needs two known files, so the
+# cascade ended in full_set/low with no file and the retry strategy kept the TEST_DEFECT label - a product regression reported as a
+# test problem. This tier uses the regression gate's own per-test classification (diagnostics["new_failing_tests"], NEW_FAILURE only)
+# and repository facts, never a test's name: the test file must be unique, unchanged against the baseline, and its source must
+# reference a type declared in a production file this candidate changed.
+_JAVA_TYPE_KINDS = frozenset({"class", "interface", "enum", "record", "annotation"})
+
+
+def _declared_java_types(path: str, content: str) -> List[Tuple[str, str]]:
+    from kriya.code_intel.parsing import parse_text  # local: tree-sitter only through code_intel
+
+    structure = parse_text(path, content)
+    return [(s.lookup_key, s.name) for s in structure.symbols if s.kind in _JAVA_TYPE_KINDS and s.parent_id is None]
+
+
+def _test_references(test_path: str, test_content: str, changed_path: str, changed_content: str) -> bool:
+    if test_path.endswith(".java") and changed_path.endswith(".java"):
+        from kriya.code_intel.parsing import parse_text
+
+        test = parse_text(test_path, test_content)
+        body = _strip_java_comments_and_strings(test_content)
+        for qualified, simple in _declared_java_types(changed_path, changed_content):
+            package = qualified.rsplit(".", 1)[0] if "." in qualified else ""
+            if qualified in test.imports:
+                return True
+            visible = test.namespace == package or f"{package}.*" in test.imports
+            if visible and re.search(r"(?<![\w$])" + re.escape(simple) + r"(?![\w$])", body):
+                return True
+        return False
+    if test_path.endswith(".py") and changed_path.endswith(".py"):
+        from kriya.code_intel.parsing import python_module_name
+
+        module = python_module_name(changed_path)
+        parent, _, leaf = module.rpartition(".")
+        for line in test_content.splitlines():
+            statement = line.strip()
+            match = re.match(r"import\s+([\w.]+)", statement) or re.match(r"from\s+([\w.]+)\s+import\s+(.+)", statement)
+            if not match:
+                continue
+            if match.group(1) == module or match.group(1).startswith(module + "."):
+                return True
+            if len(match.groups()) > 1 and match.group(1) == parent and re.search(r"(?<![\w])" + re.escape(leaf) + r"(?![\w])", match.group(2)):
+                return True
+        return False
+    return False
+
+
+def _attribute_from_regression_differential(
+    failure: Failure, known_files: List[str], original_contents: Optional[Dict[str, str]],
+    file_content_provider: Optional[Callable[[str], Optional[str]]], workspace_root: Optional[str],
+) -> Optional[AttributionResult]:
+    if failure.type != "regression_test" or original_contents is None or file_content_provider is None or not workspace_root:
+        return None
+    tests = [t for t in (failure.diagnostics or {}).get("new_failing_tests") or [] if isinstance(t, str)]
+    if not tests:
+        return None
+    changed: Dict[str, str] = {}
+    for path in known_files:
+        if classify_file_role(path) is FileRole.TEST:
+            continue
+        current = file_content_provider(path)
+        if current is not None and current != original_contents.get(path):
+            changed[path] = current
+    if not changed:
+        return None
+    test_files = resolve_failing_test_files(tests, workspace_root)
+    implicated: List[str] = []
+    for test_id in tests:
+        test_path = test_files.get(test_id)
+        if test_path is None:
+            return None  # a failing test this evidence cannot place: no localization from the others
+        test_content = file_content_provider(test_path)
+        if test_content is None:
+            return None
+        if test_path in original_contents and original_contents[test_path] != test_content:
+            return None  # the candidate changed the test itself: not a regression of unchanged evidence
+        referenced = [path for path, content in changed.items() if _test_references(test_path, test_content, path, content)]
+        if not referenced:
+            return None
+        implicated.extend(p for p in referenced if p not in implicated)
+    files = sorted(implicated)
+    return AttributionResult(
+        tier="regression_differential", files=files, confidence="high" if len(files) == 1 else "medium",
+        reasoning=(
+            f"Likely candidate regression: {', '.join(tests)} passed on the untouched baseline and fail on this candidate; "
+            f"their source is unchanged and references a type declared in {', '.join(files)}, which this candidate changed "
+            "(baseline differential plus structural reference evidence; not compiler-resolved)."
+        ),
+    )
+
+
 async def attribute_failure(
     failure: Failure,
     known_files: List[str],
@@ -1190,6 +1288,12 @@ async def attribute_failure(
     # that the plan omitted the actual owner is precisely the signal that
     # must be allowed to request scope revision.
     result = _attribute_from_grounded_architectural_owner(failure)
+    if result:
+        return result
+
+    result = _attribute_from_regression_differential(
+        failure, known_files, original_contents, file_content_provider, workspace_root,
+    )
     if result:
         return result
 

@@ -1417,3 +1417,62 @@ def resolve_repository_locator_files(
     return sorted(
         paths[0] for paths in matches.values() if len(paths) == 1
     )
+
+
+def resolve_failing_test_files(
+    test_ids: Iterable[str],
+    workspace_path: str,
+    *,
+    max_files_scanned: int = 20_000,
+) -> Dict[str, Optional[str]]:
+    """REGRESSION-DIFFERENTIAL-ATTRIBUTION-001: test identity -> the unique repository test file that declares it, or None.
+
+    A pytest node id names its file (``tests/test_x.py::test_y``). A JVM identity is ``Class.method`` with the class fully qualified
+    (JUnit XML) or simple (console summary): a qualified class must be the file at its package path, a simple one the ONLY test file
+    of that name. Never a guess between duplicate names; no file content is read here."""
+    resolved: Dict[str, Optional[str]] = {}
+    wanted_suffix: Dict[str, str] = {}
+    wanted_basename: Dict[str, str] = {}
+    for test_id in test_ids:
+        resolved[test_id] = None
+        if "::" in test_id:
+            path = test_id.split("::", 1)[0]
+            full = os.path.join(workspace_path, path)
+            if path and not os.path.isabs(path) and ".." not in path.split("/") and os.path.isfile(full) and not os.path.islink(full):
+                resolved[test_id] = path
+            continue
+        if "." not in test_id:
+            continue
+        owner = test_id.rsplit(".", 1)[0]
+        if "." in owner:
+            wanted_suffix[test_id] = owner.replace(".", "/") + ".java"
+        else:
+            wanted_basename[test_id] = owner + ".java"
+    if not wanted_suffix and not wanted_basename:
+        return resolved
+    by_suffix: Dict[str, List[str]] = {suffix: [] for suffix in wanted_suffix.values()}
+    by_basename: Dict[str, List[str]] = {name: [] for name in wanted_basename.values()}
+    scanned = 0
+    for relative in candidate_member_paths(workspace_path, _PARKED_ROOT_PRUNED_DIRECTORIES):
+        scanned += 1
+        if scanned > max_files_scanned:
+            return resolved
+        if not relative.endswith(".java") or classify_file_role(relative) is not FileRole.TEST:
+            continue
+        full = os.path.join(workspace_path, relative)
+        if os.path.islink(full) or not os.path.isfile(full):
+            continue
+        normalized = relative.replace(os.sep, "/")
+        for suffix, found in by_suffix.items():
+            if normalized == suffix or normalized.endswith("/" + suffix):
+                found.append(normalized)
+        found = by_basename.get(os.path.basename(normalized))
+        if found is not None:
+            found.append(normalized)
+    for test_id, suffix in wanted_suffix.items():
+        if len(by_suffix[suffix]) == 1:
+            resolved[test_id] = by_suffix[suffix][0]
+    for test_id, name in wanted_basename.items():
+        if len(by_basename[name]) == 1:
+            resolved[test_id] = by_basename[name][0]
+    return resolved

@@ -756,6 +756,35 @@ async def _repair_refused_edits(deps: GenerationDeps, state: RunState, ctx: Atte
     return repaired
 
 
+def _append_generated_contracts(state: RunState, ctx: AttemptCtx, kwargs: Dict[str, Any]) -> None:
+    """GENERATED-CONTRACT-CONTEXT-001: every Developer request (first attempt, retry, fallback model, repair) carries the
+    build-generated supertype contract of the Java files it may write, as MANDATORY reference text (kriya/workflow/
+    generated_contracts.py). Appended once per request; never a target, a write scope or an optional section the fitter may trim."""
+    # local: generation_service imports no tools module at load time
+    from kriya.tools.generated_sources import current_snapshot
+    from kriya.workflow.generated_contracts import GENERATED_CONTRACTS_HEADER, render_generated_contracts
+
+    snapshot = current_snapshot()
+    shown = str(kwargs.get("existing_code_context") or "")
+    if snapshot is None or GENERATED_CONTRACTS_HEADER in shown:
+        return
+    targets = list(dict.fromkeys(
+        list(kwargs.get("known_target_files") or getattr(ctx, "expected_files_upfront", None) or ())
+        + list(getattr(ctx, "allowed_write_relpaths", None) or ())
+    ))
+    section = render_generated_contracts(ctx.worktree_path, targets, snapshot, str(kwargs.get("task_description") or ""))
+    if not section.text:
+        return
+    kwargs["existing_code_context"] = shown + section.text
+    state.record_event(RunEvent(
+        kind="context.generated_contracts", attempt=state.attempt_number, source="generation_service._append_generated_contracts",
+        authority=EventAuthority.ADVISORY,
+        message=f"build-generated contracts shown for {len(section.shown)} supertype(s) of the writable files (reference only)",
+        details={"snapshot_digest": snapshot.digest, "snapshot_gate": snapshot.gate, "snapshot_truncated": snapshot.truncated,
+                 "shown": section.shown, "notes": section.notes, "chars": len(section.text)},
+    ))
+
+
 async def _run_developer_generation_as_developer(
     deps: GenerationDeps, state: RunState, ctx: AttemptCtx, **kwargs,
 ) -> List[Dict[str, str]]:
@@ -764,6 +793,7 @@ async def _run_developer_generation_as_developer(
     file_count = len(targets or ctx.expected_files_upfront or state.all_files_written or [None])
     kwargs = deps._enter_developer_model(state, ctx, kwargs)
     deps._require_qualified_retry_identity(state, ctx, kwargs)
+    _append_generated_contracts(state, ctx, kwargs)
     active_model = kwargs.get("model_override") or ctx.kernel.config.llm.model
     deps._ensure_generation_time_budget(
         state, ctx, file_count=file_count, active_model=active_model,

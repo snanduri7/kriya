@@ -1616,6 +1616,11 @@ def run_terminal_regression(ctx: StageContext, deps: StageDeps, run: Development
                         _regression_failure_output, worktree_path,
                         _regression_known_files, state.attempt_number,
                     )
+                    if _baseline_delta_result is not None:
+                        # REGRESSION-DIFFERENTIAL-ATTRIBUTION-001: the tests that passed (or were absent) on the untouched baseline
+                        # and fail now - the gate's own per-test classification, handed to attribution as structured evidence.
+                        failure.diagnostics = {**(failure.diagnostics or {}), "new_failing_tests": sorted(
+                            key for key, cls in _baseline_delta_result.level2.items() if cls is DeltaClassification.NEW_FAILURE)}
                 state.record_gate_outcome(failure.to_gate_outcome())
                 raise QualityGateFailure(failure)
             deps._record_future_owner_verification_deferred(

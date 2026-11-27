@@ -22,7 +22,7 @@ from kriya.policy.errors import PolicyDeniedError
 from kriya.policy.execution import ExecutionPolicy, extract_install_package_target
 from kriya.policy.filesystem import is_within_scope, make_workspace_scope
 from kriya.policy.model import ActionRequest, ActionType
-from kriya.tools import test_execution
+from kriya.tools import generated_sources, test_execution
 from kriya.tools.containment import (
     BACKEND_BIND_SOURCE_MISSING_BUT_PRESENT_ON_HOST,
     BACKEND_TARGET_NOT_STARTED,
@@ -563,7 +563,7 @@ def _verification_gate(name: str):
                     _record_gate_result(name, result, started)
                     return result
                 finally:
-                    self._close_gate_scope(scope)
+                    self._close_gate_scope(scope, name)
         return wrapper
     return decorate
 
@@ -799,9 +799,15 @@ class PolymorphicValidator:
             artifacts = sorted(set(artifacts or []) | set(self.tree_binding.check(name, ephemeral_untracked=ephemeral)))
         return artifacts
 
-    def _close_gate_scope(self, view: Optional[GateView]) -> None:
+    def _close_gate_scope(self, view: Optional[GateView], name: str = "") -> None:
         if view is None:
             return
+        # GENERATED-CONTRACT-CONTEXT-001: the build's generated Java sources exist only in this view; the run's sink keeps a bounded,
+        # read-only copy for the Developer's context before the view is removed. Observational: a capture failure never changes the gate.
+        try:
+            generated_sources.capture_from_view(view.root, sorted(view.output_roots), name)
+        except Exception as error:  # noqa: BLE001 - reference evidence only; the gate's own verdict is already decided
+            logger.warning("Generated-source capture from the %s gate view failed: %s", name, error)
         self.workspace_path = view.workspace_path
         self._gate_view, self._gate_view_binding = None, None
         self._owned_trees.discard(os.path.realpath(view.root))
@@ -822,7 +828,7 @@ class PolymorphicValidator:
                     raise
                 self._leave_gate_scope(name, name == RUNTIME_VERIFICATION_GATE)
             finally:
-                self._close_gate_scope(scope)
+                self._close_gate_scope(scope, name)
 
     @contextlib.contextmanager
     def dependency_cache_scope(self):
