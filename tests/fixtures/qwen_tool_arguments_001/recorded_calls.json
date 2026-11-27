@@ -1,5 +1,5 @@
 {
- "source": "recorded owner probes 2026-11-27 (pinned qwen3-coder:30b-kriya-60a16193a400); candidate = the investigation probe's model-produced VetRestControllerV1.java (spring-petclinic-rest, Apache-2.0)",
+ "source": "recorded owner probes 2026-11-27 (pinned qwen3-coder:30b-kriya-60a16193a400); candidate = the investigation probe's model-produced VetRestControllerV1.java (spring-petclinic-rest, Apache-2.0); + the 6 calls of self-correction-6turn-qwenargs-live-20261127T140115Z",
  "target": "src/main/java/org/springframework/samples/petclinic/rest/controller/v1/VetRestControllerV1.java",
  "candidate": "/*\n * Copyright 2016-2018 the original author or authors.\n *\n * Licensed under the Apache License, Version 2.0 (the \"License\");\n * you may not use this file except in compliance with the License.\n * You may obtain a copy of the License at\n *\n *      http://www.apache.org/licenses/LICENSE-2.0\n *\n * Unless required by applicable law or agreed to in writing, software\n * distributed under the License is distributed on an \"AS IS\" BASIS,\n * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\n * See the License for the specific language governing permissions and\n * limitations under the License.\n */\npackage org.springframework.samples.petclinic.rest.controller.v1;\n\nimport org.springframework.http.HttpHeaders;\nimport org.springframework.http.HttpStatus;\nimport org.springframework.http.ResponseEntity;\nimport org.springframework.samples.petclinic.mapper.SpecialtyMapper;\nimport org.springframework.samples.petclinic.mapper.VetMapper;\nimport org.springframework.samples.petclinic.model.Specialty;\nimport org.springframework.samples.petclinic.model.Vet;\nimport org.springframework.samples.petclinic.rest.api.VetsApi;\nimport org.springframework.samples.petclinic.rest.dto.VetDto;\nimport org.springframework.samples.petclinic.service.ClinicService;\nimport org.springframework.security.access.prepost.PreAuthorize;\nimport org.springframework.web.bind.annotation.*;\nimport org.springframework.web.util.UriComponentsBuilder;\n\nimport jakarta.transaction.Transactional;\nimport java.util.ArrayList;\nimport java.util.List;\nimport java.util.stream.Collectors;\n\n/**\n * @author Vitaliy Fedoriv\n */\n\n@RestController\n@CrossOrigin(exposedHeaders = \"errors, content-type\")\n@RequestMapping(\"api\")\npublic class VetRestControllerV1 implements VetsApi {\n\n    private final ClinicService clinicService;\n    private final VetMapper vetMapper;\n    private final SpecialtyMapper specialtyMapper;\n\n    public VetRestControllerV1(ClinicService clinicService, VetMapper vetMapper, SpecialtyMapper specialtyMapper) {\n        this.clinicService = clinicService;\n        this.vetMapper = vetMapper;\n        this.specialtyMapper = specialtyMapper;\n    }\n\n    @PreAuthorize(\"hasRole(@roles.VET_ADMIN)\")\n    @Override\n    public ResponseEntity<List<VetDto>> listVets(@RequestParam(required = false) String specialty) {\n        List<Vet> vets;\n        if (specialty != null && !specialty.trim().isEmpty()) {\n            // Filter by specialty name (case-insensitive)\n            List<Specialty> specialties = this.clinicService.findSpecialtiesByNameIn(Set.of(specialty));\n            if (specialties.isEmpty()) {\n                return new ResponseEntity<>(HttpStatus.NOT_FOUND);\n            }\n            // Get vets that have the specified specialty\n            vets = this.clinicService.findAllVets().stream()\n                .filter(vet -> vet.getSpecialties().stream()\n                    .anyMatch(spec -> spec.getName().equalsIgnoreCase(specialty)))\n                .collect(Collectors.toList());\n            if (vets.isEmpty()) {\n                return new ResponseEntity<>(HttpStatus.NOT_FOUND);\n            }\n        } else {\n            // No filtering - get all vets\n            vets = this.clinicService.findAllVets();\n        }\n        \n        List<VetDto> vetDtos = new ArrayList<>(vetMapper.toVetDtos(vets));\n        if (vetDtos.isEmpty()) {\n            return new ResponseEntity<>(HttpStatus.NOT_FOUND);\n        }\n        return new ResponseEntity<>(vetDtos, HttpStatus.OK);\n    }\n\n    @PreAuthorize(\"hasRole(@roles.VET_ADMIN)\")\n    @Override\n    public ResponseEntity<VetDto> getVet(Integer vetId)  {\n        Vet vet = this.clinicService.findVetById(vetId);\n        if (vet == null) {\n            return new ResponseEntity<>(HttpStatus.NOT_FOUND);\n        }\n        return new ResponseEntity<>(vetMapper.toVetDto(vet), HttpStatus.OK);\n    }\n\n    @PreAuthorize(\"hasRole(@roles.VET_ADMIN)\")\n    @Override\n    public ResponseEntity<VetDto> addVet(VetDto vetDto) {\n        HttpHeaders headers = new HttpHeaders();\n        Vet vet = vetMapper.toVet(vetDto);\n        if(vet.getNrOfSpecialties() > 0){\n            List<Specialty> vetSpecialities = this.clinicService.findSpecialtiesByNameIn(vet.getSpecialties().stream().map(Specialty::getName).collect(Collectors.toSet()));\n            vet.setSpecialties(vetSpecialities);\n        }\n        this.clinicService.saveVet(vet);\n        headers.setLocation(UriComponentsBuilder.newInstance().path(\"/api/vets/{id}\").buildAndExpand(vet.getId()).toUri());\n        return new ResponseEntity<>(vetMapper.toVetDto(vet), headers, HttpStatus.CREATED);\n    }\n\n    @PreAuthorize(\"hasRole(@roles.VET_ADMIN)\")\n    @Override\n    public ResponseEntity<VetDto> updateVet(Integer vetId,VetDto vetDto)  {\n        Vet currentVet = this.clinicService.findVetById(vetId);\n        if (currentVet == null) {\n            return new ResponseEntity<>(HttpStatus.NOT_FOUND);\n        }\n        currentVet.setFirstName(vetDto.getFirstName());\n        currentVet.setLastName(vetDto.getLastName());\n        currentVet.clearSpecialties();\n        for (Specialty spec : specialtyMapper.toSpecialtys(vetDto.getSpecialties())) {\n            currentVet.addSpecialty(spec);\n        }\n        if(currentVet.getNrOfSpecialties() > 0){\n            List<Specialty> vetSpecialities = this.clinicService.findSpecialtiesByNameIn(currentVet.getSpecialties().stream().map(Specialty::getName).collect(Collectors.toSet()));\n            currentVet.setSpecialties(vetSpecialities);\n        }\n        this.clinicService.saveVet(currentVet);\n        return new ResponseEntity<>(vetMapper.toVetDto(currentVet), HttpStatus.NO_CONTENT);\n    }\n\n    @PreAuthorize(\"hasRole(@roles.VET_ADMIN)\")\n    @Transactional\n    @Override\n    public ResponseEntity<VetDto> deleteVet(Integer vetId) {\n        Vet vet = this.clinicService.findVetById(vetId);\n        if (vet == null) {\n            return new ResponseEntity<>(HttpStatus.NOT_FOUND);\n        }\n        this.clinicService.deleteVet(vet);\n        return new ResponseEntity<>(HttpStatus.NO_CONTENT);\n    }\n}\n",
  "calls": [
@@ -114,6 +114,88 @@
    "arguments": {
     "path": "src/main/java/org/springframework/samples/petclinic/service/ClinicService.java",
     "member_id": "ClinicService.findSpecialtiesByNameIn"
+   }
+  },
+  {
+   "loop": "self_correction",
+   "probe": "self-correction-6turn-qwenargs-live-20261127T140115Z",
+   "name": "read_file",
+   "arguments": {
+    "filepath": "src/main/java/org/springframework/samples/petclinic/rest/controller/v1/VetRestControllerV1.java"
+   }
+  },
+  {
+   "loop": "self_correction",
+   "probe": "self-correction-6turn-qwenargs-live-20261127T140115Z",
+   "name": "inspect_class",
+   "arguments": {
+    "fully_qualified_name": "org.springframework.samples.petclinic.rest.api.VetsApi"
+   }
+  },
+  {
+   "loop": "self_correction",
+   "probe": "self-correction-6turn-qwenargs-live-20261127T140115Z",
+   "name": "apply_patch",
+   "arguments": {
+    "filepath": "src/main/java/org/springframework/samples/petclinic/rest/controller/v1/VetRestControllerV1.java",
+    "edits": [
+     {
+      "replace": "import java.util.ArrayList;\nimport java.util.Collection;\nimport java.util.List;\nimport java.util.Set;\nimport java.util.stream.Collectors;",
+      "search": "import java.util.ArrayList;\nimport java.util.List;\nimport java.util.stream.Collectors;"
+     },
+     {
+      "replace": "@PreAuthorize(\"hasRole(@roles.VET_ADMIN)\")\n    public ResponseEntity<List<VetDto>> listVets(@RequestParam(required = false) String specialty) {",
+      "search": "@PreAuthorize(\"hasRole(@roles.VET_ADMIN)\")\n    @Override\n    public ResponseEntity<List<VetDto>> listVets(@RequestParam(required = false) String specialty) {"
+     },
+     {
+      "replace": "List<Vet> vets;\n        if (specialty != null && !specialty.trim().isEmpty()) {\n            // Filter by specialty name (case-insensitive)\n            Collection<Specialty> specialties = this.clinicService.findSpecialtiesByNameIn(Set.of(specialty));\n            if (specialties.isEmpty()) {\n                return new ResponseEntity<>(HttpStatus.NOT_FOUND);\n            }\n            // Get vets that have the specified specialty\n            vets = this.clinicService.findAllVets().stream()\n                .filter(vet -> vet.getSpecialties().stream()\n                    .anyMatch(spec -> spec.getName().equalsIgnoreCase(specialty)))\n                .collect(Collectors.toList());\n            if (vets.isEmpty()) {\n                return new ResponseEntity<>(HttpStatus.NOT_FOUND);\n            }\n        } else {\n            // No filtering - get all vets\n            vets = this.clinicService.findAllVets();\n        }\n        \n        List<VetDto> vetDtos = new ArrayList<>(vetMapper.toVetDtos(vets));",
+      "search": "List<Vet> vets;\n        if (specialty != null && !specialty.trim().isEmpty()) {\n            // Filter by specialty name (case-insensitive)\n            List<Specialty> specialties = this.clinicService.findSpecialtiesByNameIn(Set.of(specialty));\n            if (specialties.isEmpty()) {\n                return new ResponseEntity<>(HttpStatus.NOT_FOUND);\n            }\n            // Get vets that have the specified specialty\n            vets = this.clinicService.findAllVets().stream()\n                .filter(vet -> vet.getSpecialties().stream()\n                    .anyMatch(spec -> spec.getName().equalsIgnoreCase(specialty)))\n                .collect(Collectors.toList());\n            if (vets.isEmpty()) {\n                return new ResponseEntity<>(HttpStatus.NOT_FOUND);\n            }\n        } else {\n            // No filtering - get all vets\n            vets = this.clinicService.findAllVets();\n        }\n        \n        List<VetDto> vetDtos = new ArrayList<>(vetMapper.toVetDtos(vets));"
+     }
+    ]
+   }
+  },
+  {
+   "loop": "self_correction",
+   "probe": "self-correction-6turn-qwenargs-live-20261127T140115Z",
+   "name": "read_file",
+   "arguments": {
+    "filepath": "src/main/java/org/springframework/samples/petclinic/rest/controller/v1/VetRestControllerV1.java"
+   }
+  },
+  {
+   "loop": "self_correction",
+   "probe": "self-correction-6turn-qwenargs-live-20261127T140115Z",
+   "name": "apply_patch",
+   "arguments": {
+    "filepath": "src/main/java/org/springframework/samples/petclinic/rest/controller/v1/VetRestControllerV1.java",
+    "edits": [
+     {
+      "replace": "import jakarta.transaction.Transactional;\nimport java.util.ArrayList;\nimport java.util.Collection;\nimport java.util.List;\nimport java.util.Set;\nimport java.util.stream.Collectors;",
+      "search": "import jakarta.transaction.Transactional;\nimport java.util.ArrayList;\nimport java.util.List;\nimport java.util.stream.Collectors;"
+     },
+     {
+      "replace": "@PreAuthorize(\"hasRole(@roles.VET_ADMIN)\")\n    public ResponseEntity<List<VetDto>> listVets(@RequestParam(required = false) String specialty) {",
+      "search": "@PreAuthorize(\"hasRole(@roles.VET_ADMIN)\")\n    @Override\n    public ResponseEntity<List<VetDto>> listVets(@RequestParam(required = false) String specialty) {"
+     },
+     {
+      "replace": "List<Vet> vets;\n        if (specialty != null && !specialty.trim().isEmpty()) {\n            // Filter by specialty name (case-insensitive)\n            Collection<Specialty> specialties = this.clinicService.findSpecialtiesByNameIn(Set.of(specialty));\n            if (specialties.isEmpty()) {\n                return new ResponseEntity<>(HttpStatus.NOT_FOUND);\n            }\n            // Get vets that have the specified specialty\n            vets = this.clinicService.findAllVets().stream()\n                .filter(vet -> vet.getSpecialties().stream()\n                    .anyMatch(spec -> spec.getName().equalsIgnoreCase(specialty)))\n                .collect(Collectors.toList());\n            if (vets.isEmpty()) {\n                return new ResponseEntity<>(HttpStatus.NOT_FOUND);\n            }\n        } else {\n            // No filtering - get all vets\n            vets = this.clinicService.findAllVets();\n        }\n        \n        List<VetDto> vetDtos = new ArrayList<>(vetMapper.toVetDtos(vets));",
+      "search": "List<Vet> vets;\n        if (specialty != null && !specialty.trim().isEmpty()) {\n            // Filter by specialty name (case-insensitive)\n            List<Specialty> specialties = this.clinicService.findSpecialtiesByNameIn(Set.of(specialty));\n            if (specialties.isEmpty()) {\n                return new ResponseEntity<>(HttpStatus.NOT_FOUND);\n            }\n            // Get vets that have the specified specialty\n            vets = this.clinicService.findAllVets().stream()\n                .filter(vet -> vet.getSpecialties().stream()\n                    .anyMatch(spec -> spec.getName().equalsIgnoreCase(specialty)))\n                .collect(Collectors.toList());\n            if (vets.isEmpty()) {\n                return new ResponseEntity<>(HttpStatus.NOT_FOUND);\n            }\n        } else {\n            // No filtering - get all vets\n            vets = this.clinicService.findAllVets();\n        }\n        \n        List<VetDto> vetDtos = new ArrayList<>(vetMapper.toVetDtos(vets));"
+     }
+    ]
+   }
+  },
+  {
+   "loop": "self_correction",
+   "probe": "self-correction-6turn-qwenargs-live-20261127T140115Z",
+   "name": "apply_patch",
+   "arguments": {
+    "filepath": "src/main/java/org/springframework/samples/petclinic/rest/controller/v1/VetRestControllerV1.java",
+    "edits": [
+     {
+      "replace": "import java.util.ArrayList;\nimport java.util.Collection;\nimport java.util.List;\nimport java.util.Set;\nimport java.util.stream.Collectors;",
+      "search": "import java.util.ArrayList;\nimport java.util.List;\nimport java.util.stream.Collectors;"
+     }
+    ]
    }
   }
  ]

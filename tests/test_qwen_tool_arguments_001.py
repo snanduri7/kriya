@@ -19,8 +19,10 @@ from kriya.workflow.self_correction import _dispatch_tool_call
 FIXTURE = json.load(open(os.path.join(os.path.dirname(__file__), "fixtures", "qwen_tool_arguments_001", "recorded_calls.json")))
 TARGET = FIXTURE["target"]
 SELF_CORRECTION = [c for c in FIXTURE["calls"] if c["loop"] == "self_correction"]
+FIRST_SIX = [c for c in FIXTURE["calls"] if not c["probe"].startswith("self-correction-6turn-qwenargs")]   # the 14 calls before the fix
+NATIVE_MULTI = [c for c in FIXTURE["calls"] if c["probe"].startswith("self-correction-6turn-qwenargs") and c["name"] == "apply_patch"][:2]
 INVESTIGATION = [c for c in FIXTURE["calls"] if c["loop"] == "investigation"]
-STRINGIFIED = [c for c in SELF_CORRECTION if c["name"] == "apply_patch"]
+STRINGIFIED = [c for c in SELF_CORRECTION if c["name"] == "apply_patch" and isinstance(c["arguments"]["edits"], str)]
 
 
 def _dispatch(tmp_path, name, arguments, *, writable=(TARGET,)):
@@ -37,22 +39,22 @@ def _dispatch(tmp_path, name, arguments, *, writable=(TARGET,)):
 
 
 def test_the_corpus_is_the_recorded_one():
-    assert len(FIXTURE["calls"]) == 14 and len(SELF_CORRECTION) == 10 and len(INVESTIGATION) == 4
+    assert len(FIXTURE["calls"]) == 20 and len(FIRST_SIX) == 14 and len(SELF_CORRECTION) == 16 and len(INVESTIGATION) == 4
     assert len(STRINGIFIED) == 2 and all(isinstance(c["arguments"]["edits"], str) for c in STRINGIFIED)
     assert all("\n" in c["arguments"]["edits"] for c in STRINGIFIED)                 # the raw line feeds strict JSON refuses
 
 
-def test_the_first_recorded_patch_now_reaches_the_unchanged_edit_engine_which_refuses_its_anchor(tmp_path):
-    """Recorded patch 1 (imports + the whole listVets method): decoded, it reaches FILE-INTEGRITY validation - and edit #2's SEARCH block
-    starts '@PreAuthorize...' without the line's 4-space indentation, so no single indentation shift maps it onto the file. The unchanged
-    exact-anchor rule refuses it (this is what the model would have been told live), nothing is written."""
-    text, modified, content = _dispatch(tmp_path, "apply_patch", STRINGIFIED[0]["arguments"])
-    assert "requires a non-empty 'edits' list" not in text
-    assert text.startswith(f"ERROR: patch did not apply to '{TARGET}': INDENTATION_STYLE_MISMATCH: edit #2"), text[:300]
-    assert modified == {} and content == FIXTURE["candidate"]
-    native_text, _modified, _ = _dispatch(tmp_path / "native", "apply_patch",
-                                          {**STRINGIFIED[0]["arguments"], "edits": json.loads(STRINGIFIED[0]["arguments"]["edits"], strict=False)})
-    assert native_text == text                                       # exactly what the same edits as a native array get
+@pytest.mark.parametrize("which", ["stringified 6turn #1", "native qwenargs #1", "native qwenargs #2"])
+def test_each_recorded_multi_line_patch_now_applies_through_the_first_line_indentation_repair(tmp_path, which):
+    """FIRST-LINE-INDENT-TOLERANCE-001: the three recorded multi-line patches (each refused live as INDENTATION_STYLE_MISMATCH: the first
+    SEARCH line lost its indentation) apply; only the lines the patch names change, and the first replaced line keeps the file's indent."""
+    call = {"stringified 6turn #1": STRINGIFIED[0], "native qwenargs #1": NATIVE_MULTI[0], "native qwenargs #2": NATIVE_MULTI[1]}[which]
+    text, modified, content = _dispatch(tmp_path, "apply_patch", call["arguments"])
+    assert text.startswith("Patch applied to"), text[:300]
+    assert TARGET in modified and "    @PreAuthorize(\"hasRole(@roles.VET_ADMIN)\")\n    public ResponseEntity<List<VetDto>> listVets(" in content
+    before, after = FIXTURE["candidate"].splitlines(), content.splitlines()
+    assert after[:30] == before[:30] or "import java.util.Set;" in content                 # the header region changes only by the imports
+    assert before[-20:] == after[-20:]                                                       # the methods after listVets are untouched
 
 
 def test_the_second_recorded_patch_now_applies_exactly_as_its_native_array_would(tmp_path):
@@ -131,7 +133,9 @@ def test_malformed_or_truncated_tool_arguments_reach_each_loop_as_the_truth_not_
 
 
 def test_a_refused_patch_says_how_to_recover_and_the_anchor_rule_is_unchanged(tmp_path):
-    text, modified, content = _dispatch(tmp_path, "apply_patch", STRINGIFIED[0]["arguments"])
-    assert "INDENTATION_STYLE_MISMATCH: edit #2" in text and modified == {} and content == FIXTURE["candidate"]
+    edits = json.loads(STRINGIFIED[0]["arguments"]["edits"], strict=False)
+    edits[1]["replace"] = "  " + edits[1]["replace"]          # REPLACE's first line indented differently again: not inferable, refused
+    text, modified, content = _dispatch(tmp_path, "apply_patch", {"filepath": TARGET, "edits": edits})
+    assert "INDENTATION_STYLE_MISMATCH: edit #2" in text and "cannot be inferred" in text and modified == {} and content == FIXTURE["candidate"]
     assert text.endswith("Nothing was changed. Call read_file, then copy each SEARCH line exactly as the file has it - including every "
                          "line's leading indentation - and do not re-send this patch unchanged.")

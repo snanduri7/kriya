@@ -107,6 +107,7 @@ class AppliedEdit:
     start_line: int  # 0-based, inclusive, in the source
     end_line: int    # exclusive
     tolerant: bool
+    first_line_indent_restored: bool = False   # FIRST-LINE-INDENT-TOLERANCE-001: the one narrow repair below was used
 
 
 @dataclass(frozen=True)
@@ -197,6 +198,30 @@ def _reindent(replace: List[str], mode: str, prefix: str, file_indent_chars: set
     return result
 
 
+def _first_line_indent_repair(matched: Sequence[str], search: Sequence[str], replace: List[str], indent_chars: set,
+                              operation_id: str, refusal: "FileIntegrityError") -> List[str]:
+    """FIRST-LINE-INDENT-TOLERANCE-001 (owner GO 2026-11-27; the pinned Qwen dropped the leading indentation of the FIRST line of every
+    multi-line SEARCH block in three recorded patches - '@PreAuthorize(...)' for '    @PreAuthorize(...)' - while every later line kept
+    the file's own; the single-shift rule refused all three). The one narrow repair, tried only after that rule refused a block that
+    matched uniquely by content: the first SEARCH line differs from its source line in leading whitespace only, and every OTHER line maps
+    under the existing single-shift rule. REPLACE's later lines follow that shift exactly as before; REPLACE's first line takes the source
+    line's own indentation only when it carries exactly the first SEARCH line's indentation (the same habit), otherwise that indentation
+    cannot be inferred and the original refusal stands. Non-whitespace text is never touched. Anything else re-raises ``refusal``."""
+    if len(search) < 2 or not search[0].strip(" \t") or _leading(search[0]) == _leading(matched[0]):
+        raise refusal
+    mode, prefix = _indent_transform(matched[1:], search[1:], operation_id)    # raises its own refusal when the rest is inconsistent
+    if not replace:
+        return replace
+    if _leading(replace[0]) != _leading(search[0]):
+        raise FileIntegrityError(
+            INDENTATION_STYLE_MISMATCH,
+            f"edit {operation_id}: the SEARCH block's first line is indented differently from the file's, and the REPLACE block's first "
+            "line is indented differently again, so its indentation cannot be inferred - copy the first line's indentation exactly",
+        )
+    first = _leading(matched[0]) + replace[0][len(_leading(replace[0])):]
+    return [first] + _reindent(replace[1:], mode, prefix, indent_chars, operation_id)
+
+
 def apply_line_block_edits(text: str, edits: Sequence[AnchoredReplace]) -> EditResult:
     """Apply every edit to ``text`` (LF-normalized) as complete-line blocks.
 
@@ -235,12 +260,19 @@ def apply_line_block_edits(text: str, edits: Sequence[AnchoredReplace]) -> EditR
             )
         start = exact[0]
         end = start + len(search)
+        restored = False
         if tolerant:
             matched = lines[start:end]
-            mode, prefix = _indent_transform(matched, search, edit.operation_id)
             indent_chars = {char for line in matched for char in _leading(line)}
-            replace = _reindent(replace, mode, prefix, indent_chars, edit.operation_id)
-        located.append((start, end, replace, AppliedEdit(edit.operation_id, start, end, tolerant)))
+            try:
+                mode, prefix = _indent_transform(matched, search, edit.operation_id)
+                replace = _reindent(replace, mode, prefix, indent_chars, edit.operation_id)
+            except FileIntegrityError as refusal:
+                if refusal.reason_code != INDENTATION_STYLE_MISMATCH:
+                    raise
+                replace = _first_line_indent_repair(matched, search, replace, indent_chars, edit.operation_id, refusal)
+                restored = True
+        located.append((start, end, replace, AppliedEdit(edit.operation_id, start, end, tolerant, restored)))
     located.sort(key=lambda item: item[0])
     for previous, current in zip(located, located[1:], strict=False):
         if current[0] < previous[1]:

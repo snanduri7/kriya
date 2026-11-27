@@ -1034,9 +1034,13 @@ def test_the_scenario04_attempts_are_refused_transactions(tmp_path, monkeypatch)
     # refused on Protocol.java's own no-op edit, and the parser proposal is still never staged.
     assert third.proposals == (_proposal(s04.PROTOCOL, 0, "ok", "no_op_edit", "refused"), _proposal(s04.PARSER, 1))
     assert (third.decision, third.refused) == ("refused", ((s04.PROTOCOL, "no_op_edit"),))
-    assert fourth.proposals == (_proposal(s04.PROTOCOL, 0, "ok", "INDENTATION_STYLE_MISMATCH", "refused"),
+    # FIRST-LINE-INDENT-TOLERANCE-001: attempt 4's Protocol edit is the recorded first-line habit ('private int protocolVersion;' for
+    # '    private int protocolVersion;', every later line exact) - an independent, earlier live instance of the pattern the 2026-11-27 probes
+    # measured. The edit engine now repairs that one line; the attempt is still refused, by the next check (the analysis names code the
+    # edit does not touch), and the parser proposal is still never staged.
+    assert fourth.proposals == (_proposal(s04.PROTOCOL, 0, "ok", "diagnosis_mismatch", "refused"),
                                 _proposal(s04.PARSER, 1))
-    assert (fourth.decision, fourth.refused) == ("refused", ((s04.PROTOCOL, "INDENTATION_STYLE_MISMATCH"),))
+    assert (fourth.decision, fourth.refused) == ("refused", ((s04.PROTOCOL, "diagnosis_mismatch"),))
 
 
 # ------------------------------------------------------------------------- post-move pins (E10 post-move mutants)
