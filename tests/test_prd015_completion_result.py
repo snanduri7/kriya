@@ -237,7 +237,11 @@ async def test_malformed_native_arguments_keep_the_established_empty_object_cont
     with patch.object(llm.client.chat.completions, "create",
                       new=AsyncMock(return_value=_response(None, tool_calls=[_native_call("get_weather", "{x")]))):
         legacy = await llm.complete_with_tools([{"role": "user", "content": "x"}], [])
-    assert legacy == {"content": "", "tool_calls": [{"id": "call_1", "name": "get_weather", "arguments": {}}]}
+    # QWEN-TOOL-ARGUMENTS-002: the empty object stays, and the call carries the truth both tool loops deliver (nothing is repaired)
+    [call] = legacy["tool_calls"]
+    assert legacy["content"] == "" and {k: call[k] for k in ("id", "name", "arguments")} == {"id": "call_1", "name": "get_weather", "arguments": {}}
+    assert call["argument_error"].startswith("the tool call's arguments were not valid JSON (possibly cut off before the end); nothing was executed.")
+    assert result.tool_calls[0]["argument_error"] == call["argument_error"]
 
 
 def test_structured_parse_status():

@@ -605,7 +605,11 @@ def _dispatch_tool_call(
             # Fed back to the model as this tool call's result, NOT raised - the
             # whole point of this loop is letting the model retry within its
             # turn budget before attempt.py's own terminal QualityGateFailure.
-            return f"ERROR: patch did not apply to '{filepath}': {anchor_ex}"
+            # QWEN-TOOL-ARGUMENTS-002 (recorded probe patch: the SEARCH block's first line lost its indentation): the refusal says how to
+            # recover, the anchor rule itself is unchanged.
+            return (f"ERROR: patch did not apply to '{filepath}': {anchor_ex}. Nothing was changed. Call read_file, then copy each "
+                    "SEARCH line exactly as the file has it - including every line's leading indentation - and do not re-send this "
+                    "patch unchanged.")
 
         # CORR-018 general-case closure (2026-09-13, Task 15): self-
         # correction is the one write path in the generation pipeline that

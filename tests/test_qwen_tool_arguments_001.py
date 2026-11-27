@@ -111,3 +111,27 @@ def test_every_recorded_investigation_call_normalizes_to_a_well_formed_request()
     for index, call in enumerate(INVESTIGATION):
         request = normalize_native_tool_call({"id": str(index), "name": call["name"], "arguments": call["arguments"]})
         assert isinstance(request, InvestigationRequest) and request.verb == "inspect_member", (call, request)
+
+
+# ----------------------------------------------------------------------------- QWEN-TOOL-ARGUMENTS-002 (adopted from the Cline v4.1.28 study)
+
+def test_malformed_or_truncated_tool_arguments_reach_each_loop_as_the_truth_not_a_missing_field(tmp_path):
+    from kriya.workflow.investigation import MalformedInvestigationRequest
+
+    error = ("the tool call's arguments were not valid JSON (possibly cut off before the end); nothing was executed. Send the call again "
+             "with one complete JSON object, escaping quotes and line breaks inside string values.")
+    root = tmp_path / "ws"
+    (root / os.path.dirname(TARGET)).mkdir(parents=True, exist_ok=True)
+    (root / TARGET).write_text(FIXTURE["candidate"])
+    text = _dispatch_tool_call({"name": "apply_patch", "arguments": {}, "argument_error": error}, str(root),
+                               MagicMock(spec=PolymorphicValidator), [TARGET], {TARGET}, "", {}, set(), {}, set())
+    assert text == f"ERROR: incompatible tool arguments: {error}" and (root / TARGET).read_text() == FIXTURE["candidate"]
+    request = normalize_native_tool_call({"id": "1", "name": "inspect_member", "arguments": {}, "argument_error": error})
+    assert isinstance(request, MalformedInvestigationRequest) and error in request.detail
+
+
+def test_a_refused_patch_says_how_to_recover_and_the_anchor_rule_is_unchanged(tmp_path):
+    text, modified, content = _dispatch(tmp_path, "apply_patch", STRINGIFIED[0]["arguments"])
+    assert "INDENTATION_STYLE_MISMATCH: edit #2" in text and modified == {} and content == FIXTURE["candidate"]
+    assert text.endswith("Nothing was changed. Call read_file, then copy each SEARCH line exactly as the file has it - including every "
+                         "line's leading indentation - and do not re-send this patch unchanged.")

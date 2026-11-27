@@ -1430,8 +1430,14 @@ class LLMClient:
                     "using an empty argument object.",
                     tc.name,
                 )
+                # QWEN-TOOL-ARGUMENTS-002: the empty object is kept (callers and records rely on it), but the call now carries the
+                # TRUTH as a typed argument_error both tool loops already deliver to the model - never a downstream "missing field"
+                # error about arguments the model did send. Nothing is repaired (a truncated value is never completed by a guess).
                 tool_calls.append({
                     "id": tc.id, "name": tc.name, "arguments": {}, "source": "native",
+                    "argument_error": ("the tool call's arguments were not valid JSON (possibly cut off before the end); nothing was "
+                                       "executed. Send the call again with one complete JSON object, escaping quotes and line breaks "
+                                       "inside string values."),
                 })
                 result.parser_status = "malformed_tool_arguments"
                 continue
