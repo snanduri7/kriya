@@ -53,7 +53,8 @@ def _bind(workspace, entries):
 
 
 def _expected(store):
-    """MAVEN-PACKAGE-PROTECTED-GAV-001: one READ-ONLY mount per bound FILE at its exact name in the GAV directory (sorted by name)."""
+    """MAVEN-PACKAGE-PROTECTED-GAV-001: one READ-ONLY mount per bound FILE at its exact name in the GAV directory (sorted by name). The rest of the
+    layout (anchors, the read-only GAV directory, the tracking file) is pinned by the layout test below."""
     return [MountSpec(host_path=str(store / name), container_path=f"{MAVEN_CACHE_MOUNT}/{GAV_DIR}/{name}", writable=False)
             for name in ("commons-lang3-3.22.1-SNAPSHOT.jar", "commons-lang3-3.22.1-SNAPSHOT.pom")]
 
@@ -141,8 +142,9 @@ def test_the_validator_mounts_the_store_read_only_at_the_exact_gav_inside_the_sc
         profile, _backend = validator.build_containment_profile_and_backend(dependency_cache_path=cache, dependency_cache_writable=True)
         assert _protected(profile, store) == _expected(store)
         gav = os.path.join(cache, *GAV_DIR.split("/"))
-        assert sorted(os.listdir(gav)) == sorted(digests), "Kriya creates exactly one mount point per bound file, nothing else"
-        assert all(os.path.getsize(os.path.join(gav, name)) == 0 for name in digests), "a mount point never carries bytes"
+        assert sorted(os.listdir(gav)) == sorted([*digests, "resolver-status.properties"]), \
+            "Kriya creates exactly one mount point per bound file and the empty tracking file, nothing else"
+        assert all(os.path.getsize(os.path.join(gav, name)) == 0 for name in os.listdir(gav)), "a mount point never carries bytes"
         assert profile.dependency_cache_paths == [cache]
 
 
@@ -205,7 +207,7 @@ def test_a_store_changed_while_the_command_ran_is_a_typed_stop_and_an_unchanged_
 
     def run(_self, cmd, **kwargs):
         mounts = kwargs["containment_profile"].additional_mounts
-        seen.append([m for m in mounts if not m.writable])
+        seen.append([m for m in mounts if os.path.dirname(m.host_path) == str(store)])
         if "tamper" in cmd:
             jar.write_bytes(b"swapped-mid-run")
         return ProcessResult(returncode=0, stdout="", stderr="", timeout=False)
@@ -268,7 +270,57 @@ def test_the_gav_directory_is_reset_before_every_command_and_a_planted_link_is_r
         (gav / "stale.jar").write_bytes(b"x")
         (gav / "sub").mkdir()
         validator.build_containment_profile_and_backend(dependency_cache_path=cache, dependency_cache_writable=True)
-        assert sorted(os.listdir(gav)) == sorted(digests), "the next command starts from exactly the mount points"
+        assert sorted(os.listdir(gav)) == sorted([*digests, "resolver-status.properties"]), "the next command starts from exactly the mount points"
+        assert (gav / "resolver-status.properties").stat().st_size == 0, "the tracking file starts empty (Kriya-created)"
+
+
+def test_no_ancestor_of_the_protected_bytes_is_a_plain_writable_directory(tmp_path, state):
+    """MR-PROTECTED-GAV-IN-COMMAND-RENAME-001 (MEASURED pre-fix: a command moved the GAV directory away, a fresh JVM loaded a forged JAR at the GAV
+    path, the layout was restored before exit). Every ancestor between the scope repository root and the GAV directory is a read-write self-bind
+    (a mount point: EBUSY on rename/removal), the GAV directory a READ-ONLY self-bind, the tracking file a read-write self-bind of a Kriya-created
+    empty file, each bound file a read-only mount of the store; ancestors shared by two artifacts are bound once; nested GAVs are refused."""
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    store, digests = _store(tmp_path)
+    other_store = tmp_path / "store" / "text"
+    other_store.mkdir()
+    other = {}
+    for name in ("commons-text-1.0-SNAPSHOT.jar", "commons-text-1.0-SNAPSHOT.pom"):
+        (other_store / name).write_bytes(name.encode())
+        other[name] = hashlib.sha256(name.encode()).hexdigest()
+    _bind(workspace, [_entry(store, digests), _entry(other_store, other, artifact_id="commons-text", version="1.0-SNAPSHOT")])
+    validator = _validator(workspace)
+    with validator.dependency_cache_scope():
+        cache = validator._maven_cache_dir()  # pylint: disable=protected-access
+        profile, _backend = validator.build_containment_profile_and_backend(dependency_cache_path=cache, dependency_cache_writable=True)
+        protected = [m for m in profile.additional_mounts if m.container_path.startswith(MAVEN_CACHE_MOUNT + "/")]
+
+        def self_bind(relpath, writable):
+            return MountSpec(host_path=os.path.join(cache, *relpath.split("/")), container_path=f"{MAVEN_CACHE_MOUNT}/{relpath}", writable=writable)
+
+        text_dir = "org/apache/commons/commons-text/1.0-SNAPSHOT"
+        assert protected == [
+            *(self_bind(r, True) for r in ("org", "org/apache", "org/apache/commons", "org/apache/commons/commons-lang3",
+                                           "org/apache/commons/commons-text")),
+            self_bind(GAV_DIR, False), self_bind(text_dir, False),
+            *_expected(store), self_bind(f"{GAV_DIR}/resolver-status.properties", True),
+            *(MountSpec(host_path=str(other_store / name), container_path=f"{MAVEN_CACHE_MOUNT}/{text_dir}/{name}", writable=False)
+              for name in ("commons-text-1.0-SNAPSHOT.jar", "commons-text-1.0-SNAPSHOT.pom")),
+            self_bind(f"{text_dir}/resolver-status.properties", True),
+        ]
+        assert all(os.path.isdir(m.host_path) and not os.path.islink(m.host_path) for m in protected if not m.container_path.endswith((".jar", ".pom", ".properties")))
+    nested = []
+    for group, artifact, version in (("org.example", "a", "1"), ("org.example.a.1", "x", "2")):   # org/example/a/1 contains org/example/a/1/x/2
+        nested_store = tmp_path / "nested" / artifact
+        nested_store.mkdir(parents=True)
+        files = {}
+        for name in (f"{artifact}-{version}.jar", f"{artifact}-{version}.pom"):
+            (nested_store / name).write_bytes(name.encode())
+            files[name] = hashlib.sha256(name.encode()).hexdigest()
+        nested.append(_entry(nested_store, files, group_id=group, artifact_id=artifact, version=version))
+    with pytest.raises(pa.ProtectedArtifactError) as raised:
+        pa.protected_mounts(pa.parse_binding(pa.binding_document(nested)), cache_host=str(tmp_path / "c"), cache_mount=MAVEN_CACHE_MOUNT)
+    assert raised.value.reason_code == pa.PROTECTED_ARTIFACT_BINDING_INVALID
 
 
 @pytest.mark.parametrize("leave, refused", [
@@ -302,6 +354,7 @@ def test_what_a_command_leaves_beside_the_protected_bytes_is_checked_after_it(tm
                 elif data is None:
                     path.unlink()
                 elif data == "link":
+                    path.unlink(missing_ok=True)
                     path.symlink_to(store / "commons-lang3-3.22.1-SNAPSHOT.jar")
                 else:
                     if path.exists():

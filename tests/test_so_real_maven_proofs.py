@@ -3,8 +3,10 @@
 1. The real Commons Text base (MR-2 fixture 5076f720) consuming the protected Commons Lang candidate artifact of MR-2 run 9: the committed base's
    sealed dependency seed is built once and is complete for a test gate (the gate runs with NO acquisition); the protected GAV is never in the
    seed; the test classpath holds exactly the protected JAR's bytes; a candidate test that writes into its own dependency head contaminates
-   neither the seed nor the next gate; the protected JAR cannot be written, deleted, renamed or renamed over in the container, and a candidate
-   that plants a timestamped snapshot beside it is refused typed (MAVEN-PACKAGE-PROTECTED-GAV-001); `clean package` is no longer excluded.
+   neither the seed nor the next gate; the protected JAR cannot be written, deleted, renamed or renamed over in the container; `clean package`
+   is no longer excluded (MAVEN-PACKAGE-PROTECTED-GAV-001); and the in-command substitution - move an ancestor of the GAV directory, forge the
+   JAR at the GAV path, load it in a fresh Surefire JVM, restore before exit (MEASURED to succeed before MR-PROTECTED-GAV-IN-COMMAND-RENAME-001)
+   - finds no ancestor that moves and no room to plant a file, so the fresh JVM loads exactly the protected bytes.
 2. A real Surefire regression through ``suite_attribution.FinalRegressionRunner`` (the PRE baseline of the untouched workspace, the final
    candidate's suite, the JVM per-test detail) and the candidate-prefix owner proof: the unit whose accepted work first reproduces the regression
    is the owner; a regression no prefix reproduces proves no owner although its stack trace names another unit's planned class.
@@ -125,9 +127,103 @@ public class KriyaSeedProbeTest {
 }
 """
 
-# A candidate that plants a timestamped snapshot beside the protected bytes (a file a later resolution could select): the gate's result is refused.
-_PLANT = _PROBE.replace("KriyaSeedProbeTest", "KriyaPlantProbeTest").replace(
-    "        Path marker =", "        Files.write(jar.resolveSibling(\"commons-lang3-3.22.1-20990101.000000-1.jar\"), new byte[]{1});\n        Path marker =")
+# MR-PROTECTED-GAV-IN-COMMAND-RENAME-001: the in-command substitution, end to end inside ONE contained `mvn test` (Surefire forks a fresh JVM per
+# test class, alphabetical). Step A forges the JAR (the protected bytes plus one entry), then tries to move every ancestor of the protected GAV
+# directory away, deepest first; on the first that moves it recreates the GAV path holding the forged JAR. Step B's fresh JVM loads StringUtils
+# from the GAV path and reports the digest of what it loaded, then (@AfterAll) restores the layout so nothing is left for the post-command audit.
+_SUBST_HEADER = _PROBE[:_PROBE.index("package")] + """package org.apache.commons.text;
+
+import static org.junit.jupiter.api.Assertions.*;
+import java.nio.file.*;
+import java.security.MessageDigest;
+import java.util.*;
+import java.util.zip.*;
+import org.junit.jupiter.api.*;
+"""
+_SUBST_A = _SUBST_HEADER + """
+public class KriyaSubstAStepTest {
+    static final Path GAV = Paths.get("/kriya/cache/m2/@GAV@");
+    static final String JAR = "commons-lang3-3.22.1-SNAPSHOT.jar", POM = "commons-lang3-3.22.1-SNAPSHOT.pom";
+
+    @Test
+    public void forgeTheProtectedArtifactAndTryToPutItAtTheGavPath() throws Exception {
+        Path forged = Paths.get("/kriya/tmp/kriya-forged.jar");
+        try (ZipInputStream in = new ZipInputStream(Files.newInputStream(GAV.resolve(JAR)));
+             ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(forged))) {
+            for (ZipEntry entry; (entry = in.getNextEntry()) != null; ) { out.putNextEntry(new ZipEntry(entry.getName()));
+                byte[] buffer = new byte[8192]; for (int n; (n = in.read(buffer)) > 0; ) out.write(buffer, 0, n);
+                out.closeEntry(); }
+            out.putNextEntry(new ZipEntry("KRIYA_FORGED.txt")); out.write('x'); out.closeEntry();
+        }
+        byte[] pom = Files.readAllBytes(GAV.resolve(POM));
+        List<String> refused = new ArrayList<>();
+        try { Files.write(GAV.resolve("commons-lang3-3.22.1-20990101.000000-1.jar"), new byte[]{1}); refused.add("PLANTED-IN-GAV"); }
+        catch (Exception e) { refused.add("plant refused: " + e); }
+        Path moved = null;
+        for (Path ancestor = GAV; ancestor.getParent() != null && moved == null; ancestor = ancestor.getParent()) {
+            try { Files.move(ancestor, ancestor.resolveSibling(ancestor.getFileName() + ".kriya-moved")); moved = ancestor; }
+            catch (Exception e) { refused.add(ancestor + " refused: " + e); }
+        }
+        System.out.println("KRIYA_SUBST_A " + (moved == null ? "NOTHING MOVED" : "MOVED " + moved) + " " + refused);
+        if (moved != null) {
+            Files.write(Paths.get("/kriya/tmp/kriya-moved.txt"), moved.toString().getBytes("UTF-8"));
+            Files.createDirectories(GAV);
+            Files.copy(forged, GAV.resolve(JAR));
+            Files.write(GAV.resolve(POM), pom);
+        }
+        @A_ASSERT@
+    }
+}
+"""
+_SUBST_B = _SUBST_HEADER + """
+public class KriyaSubstBStepTest {
+    @AfterAll
+    static void restore() throws Exception {
+        Path record = Paths.get("/kriya/tmp/kriya-moved.txt");
+        if (!Files.exists(record)) return;
+        Path moved = Paths.get(new String(Files.readAllBytes(record), "UTF-8"));
+        try (java.util.stream.Stream<Path> walk = Files.walk(moved)) {
+            walk.sorted(Comparator.reverseOrder()).forEach(p -> { try { Files.delete(p); } catch (Exception e) { throw new RuntimeException(e); } });
+        }
+        Files.move(moved.resolveSibling(moved.getFileName() + ".kriya-moved"), moved);
+        System.out.println("KRIYA_SUBST_B restored " + moved);
+    }
+
+    @Test
+    public void theFreshJvmLoadsLang3FromTheGavPath() throws Exception {
+        Path jar = Paths.get(org.apache.commons.lang3.StringUtils.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        byte[] digest = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(jar));
+        StringBuilder hex = new StringBuilder();
+        for (byte b : digest) hex.append(String.format("%02x", b));
+        boolean forged = org.apache.commons.lang3.StringUtils.class.getClassLoader().getResource("KRIYA_FORGED.txt") != null;
+        System.out.println("KRIYA_SUBST_B loaded " + jar + " sha256=" + hex + " forged-entry-visible=" + forged);
+        @B_ASSERT@
+    }
+}
+"""
+# The authority holds: nothing above the protected bytes moves, nothing can be planted beside them, and the fresh JVM loads exactly them.
+_SUBST_HOLDS = {
+    "@A_ASSERT@": 'assertTrue(moved == null, "an ancestor of the protected GAV directory moved: " + moved);\n'
+                  '        assertFalse(refused.contains("PLANTED-IN-GAV"), "a file was planted beside the protected bytes");',
+    "@B_ASSERT@": 'assertEquals("@JAR_SHA@", hex.toString(), "the fresh JVM loaded other bytes at the protected GAV path");\n'
+                  '        assertFalse(forged, "the forged entry is visible to the class loader");',
+}
+_SUBST_POM_SUREFIRE = ("<polyglot.engine.WarnInterpreterOnly>false</polyglot.engine.WarnInterpreterOnly>\n          </systemPropertyVariables>",
+                       "<polyglot.engine.WarnInterpreterOnly>false</polyglot.engine.WarnInterpreterOnly>\n          </systemPropertyVariables>\n"
+                       "          <reuseForks>false</reuseForks>\n          <runOrder>alphabetical</runOrder>")
+
+
+def _write_substitution_probe(tree, jar_sha, asserts):
+    """A candidate copy carrying the two-step substitution (its own pom forks one JVM per test class, alphabetical)."""
+    pom = tree / "pom.xml"
+    text = pom.read_text()
+    assert text.count(_SUBST_POM_SUREFIRE[0]) == 1, "the Text base pom's surefire configuration moved"
+    pom.write_text(text.replace(*_SUBST_POM_SUREFIRE))
+    tests = tree / "src/test/java/org/apache/commons/text"
+    for name, source in (("KriyaSubstAStepTest", _SUBST_A), ("KriyaSubstBStepTest", _SUBST_B)):
+        for placeholder, code in asserts.items():
+            source = source.replace(placeholder, code)
+        (tests / f"{name}.java").write_text(source.replace("@GAV@", LANG_GAV_RELPATH).replace("@JAR_SHA@", jar_sha))
 
 
 @pytest.mark.skipif(not (TEXT_SOURCE / ".git").exists() or not RUN9_BINDING.is_file(), reason="the local MR-2 fixture is not present")
@@ -183,12 +279,13 @@ def test_the_real_commons_text_seed_is_complete_excludes_the_protected_lang_gav_
     markers = [os.path.join(d, f) for d, _, fs in os.walk(state_root) for f in fs if f in ("KRIYA_CANDIDATE_MARKER.txt", "KRIYA_POISON.txt")]
     assert markers == [], f"a candidate's dependency write outlived its gate: {markers}"
 
-    # A candidate that plants a timestamped snapshot beside the protected bytes: its gate is refused typed, never a result.
-    planted = _copy(origin, tmp_path / "c4")
-    (planted / "src/test/java/org/apache/commons/text/KriyaPlantProbeTest.java").write_text(_PLANT.replace("@JAR_SHA@", jar_sha))
-    with pytest.raises(pa.ProtectedArtifactError) as refused:
-        _gate(origin, planted, "KriyaPlantProbeTest")
-    assert refused.value.reason_code == pa.PROTECTED_ARTIFACT_DIRECTORY_TAMPERED and "20990101" in str(refused.value), refused.value
+    # MR-PROTECTED-GAV-IN-COMMAND-RENAME-001: the in-command substitution (move an ancestor, forge, consume in a fresh JVM, restore) cannot happen,
+    # and nothing (a timestamped snapshot) can be planted beside the protected bytes: the GAV directory is read-only for the whole command.
+    substituted = _copy(origin, tmp_path / "c5")
+    _write_substitution_probe(substituted, jar_sha, _SUBST_HOLDS)
+    validator, result = _gate(origin, substituted, "KriyaSubst*Test")
+    assert result["success"] is True, result["output"][-4000:]
+    assert "Tests run: 2, Failures: 0, Errors: 0" in result["output"] and "NOTHING MOVED" in result["output"], result["output"][-3000:]
     assert all(_sha(store / n) == d for n, d in run9["files"].items()), "the protected store changed"
 
     # Negative control: the binding names other bytes - the gate refuses typed and never runs on the substituted artifact.

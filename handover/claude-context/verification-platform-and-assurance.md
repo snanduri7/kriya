@@ -144,7 +144,17 @@ the candidate promotion get the same private populated head; what the seed lacks
   GAV directory that is rebuilt before every command (component by component, links removed, never followed) and audited after it
   (`verify_gav_directories`: bound mount points + `RESOLVER_BOOKKEEPING_NAMES` only, else `PROTECTED_ARTIFACT_DIRECTORY_TAMPERED`). MEASURED:
   Text `clean package` acquires and probes offline with exit 0 and the seed seals with `excluded_goal_sets == []`; in the real container the
-  bound JAR cannot be written, deleted, renamed or renamed over, and a planted timestamped snapshot is refused typed.
+  bound JAR cannot be written, deleted, renamed or renamed over.
+- **Protected GAV path for the whole command** (MR-PROTECTED-GAV-IN-COMMAND-RENAME-001, 2026-11-27, `protected_mounts`): a read-only file mount
+  protects its inode, not its path. MEASURED before the fix (Text base + run 9 Lang, real Surefire with one fork per class): a candidate test
+  moved the GAV directory away (the file mounts moved with it), forged the JAR at the GAV path, a fresh JVM loaded the forged bytes, the layout
+  was restored before exit, the post-command audit passed and the gate returned success. Now every ancestor between the scope repository root
+  and the GAV directory is a structural anchor (read-write self-bind, the `.kriya` anchor pattern: EBUSY), the GAV directory is a READ-ONLY
+  self-bind, and only `resolver-status.properties` (a Kriya-created empty file) is a read-write file mount, updated in place by resolver 1.9.27
+  (TRACED). MEASURED after: no ancestor up to `/` moves, nothing can be planted in the GAV directory, the fresh JVM loads the protected bytes;
+  `clean package` still seals with no excluded goal set. The pre/post audit stays as defense in depth. A candidate's `.mvn/maven.config`
+  cannot redirect the local repository (MEASURED: Kriya's command-line `-Dmaven.repo.local` wins, Maven 3.9.16). Not decidable by a mount: B's
+  own sources defining A's classes, or in-JVM build extensions declared by B's POM.
 - **Seal** (`dependency_cache.seal_seed`): SNAPSHOT versions, `*.lastUpdated`, `resolver-status.properties` and the protected upstream GAVs are
   stripped; a link or special file refuses; every file bound by size+SHA-256 in `manifest.json` (with the acquisition provenance), its digest the
   `SEALED` marker; read-only; published by atomic rename (a concurrent builder loses cleanly); idle seeds beyond six evicted after a day.

@@ -8,13 +8,16 @@ exact name in the GAV directory inside the per-scope local repository, for the a
 and cyclonedx abort `package`):
 
 * B's build resolves the GAV from that directory (Maven's local-repository layout), so B consumes exactly the promoted bytes;
-* nothing inside the container can write, delete, rename or rename over a bound file (each is a read-only file mount; MEASURED in the real
-  container by tests/test_so_real_maven_proofs.py); the directory itself is reset by Kriya before every command and checked after it: only the
-  resolver's tracking file may remain beside the bound files, anything else (another JAR, a timestamped snapshot, metadata, a link) is the typed
-  PROTECTED_ARTIFACT_DIRECTORY_TAMPERED stop, so a substitute LEFT at command end never yields a result. Known limit (MR-PROTECTED-GAV-
-  IN-COMMAND-RENAME-001, pre-existing: MEASURED 2026-11-27 with the old directory mount too): the scope repository is writable, so a command
-  can rename an ancestor directory of the mounts (the mounts move with it), use other bytes at the GAV path and restore everything before it
-  exits; only a layout where no writable ancestor exists closes that window;
+* the bytes at that PATH stay the bound bytes for the whole command (MR-PROTECTED-GAV-IN-COMMAND-RENAME-001): a read-only file mount protects
+  its inode, not its path, so every ancestor of the GAV directory inside the writable scope repository is a structural anchor (a read-write
+  self-bind: EBUSY on rename or removal), the GAV directory itself is a read-only self-bind (nothing created, removed or renamed in it), and only
+  the resolver's tracking file is writable in place (``protected_mounts``). MEASURED before the fix: a candidate test moved the GAV directory
+  away, a fresh Surefire JVM loaded a forged JAR at the GAV path and the layout was restored before exit, so the post-command audit passed;
+  after it, no ancestor up to ``/`` moves and nothing can be planted (tests/test_so_real_maven_proofs.py). The directory is still reset before
+  and audited after every command (``verify_gav_directories``, defense in depth);
+* what a mount cannot decide: the candidate's own build definition. B's sources may define classes of A's packages (its output directory
+  precedes dependency JARs) and its POM may load in-JVM build extensions; the binding guarantees the bytes at the GAV path, not which class
+  definition B's build ends up using;
 * a GAV that is not bound resolves nowhere: a ``-SNAPSHOT`` of an upstream candidate is in no registry Kriya's acquisition may reach, so a missing
   binding fails the build (MEASURED, probes p5/p8), never falls back to a public copy.
 
@@ -225,25 +228,58 @@ def _gav_directory(cache_host: str, relpath: str) -> str:
     return path
 
 
+def _placeholder(path: str, mode: int) -> None:
+    os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), mode))
+
+
 def protected_mounts(
     artifacts: Sequence[ProtectedArtifact], *, cache_host: str, cache_mount: str,
 ) -> Tuple[MountSpec, ...]:
-    """READ-ONLY mounts of each verified store FILE at its exact name in its GAV directory inside the per-scope local repository ``cache_host``
-    (mounted at ``cache_mount``). MAVEN-PACKAGE-PROTECTED-GAV-001: the directory itself is a Kriya-owned directory of that ephemeral repository,
-    reset before every command to hold exactly one empty placeholder (the mount point) per bound file, so Maven can record its resolver
-    bookkeeping beside the bytes while the bytes stay unwritable, undeletable and unrenamable (each is a read-only bind mount). What a command
-    leaves there is checked afterwards (``verify_gav_directories``)."""
-    mounts: List[MountSpec] = []
+    """The mounts that bind each verified store FILE at its exact name in its GAV directory inside the per-scope local repository ``cache_host``
+    (mounted at ``cache_mount``), such that the bytes at that PATH are the bound bytes for the whole command, not only at its end
+    (MR-PROTECTED-GAV-IN-COMMAND-RENAME-001). A read-only file mount protects its inode, never its path: a writable ancestor can be renamed away
+    (the mount moves with it) and the path re-created over other bytes (MEASURED: a fresh Surefire JVM loaded a forged JAR that way and the
+    command restored the layout before exit). So, from the outside in:
+
+    * every ancestor between the repository root and the GAV directory is a STRUCTURAL ANCHOR - bound read-write onto itself, the pattern of the
+      workspace's ``.kriya`` anchor (kriya/tools/containment_oci.py): a mount point cannot be renamed, removed or replaced (EBUSY), while Maven
+      still writes the rest of the repository beneath it;
+    * the GAV directory is bound READ-ONLY onto itself: nothing can be created, removed or renamed in it (no planted snapshot, metadata or link);
+    * each bound file is a READ-ONLY file mount of the store file over its placeholder;
+    * ``resolver-status.properties`` (MAVEN-PACKAGE-PROTECTED-GAV-001: Maven 3.9's resolver records its snapshot update check there and cyclonedx
+      aborts ``package`` when it cannot) is a Kriya-created empty file bound READ-WRITE over itself; the resolver updates it in place (TRACED,
+      resolver 1.9.27 DefaultTrackingFileManager.update: FileChannel.open(CREATE, WRITE), lock, truncate, write).
+
+    The GAV directory is reset by Kriya before every command (any entry removed without following it) and audited after it
+    (``verify_gav_directories``, defense in depth). Every directory this binds exists on the host as a real directory (``_gav_directory``)."""
+    relpaths = [artifact.repository_relpath for artifact in artifacts]
+    for relpath in relpaths:
+        if any(other != relpath and other.startswith(relpath + "/") for other in relpaths):
+            raise ProtectedArtifactError(PROTECTED_ARTIFACT_BINDING_INVALID, f"the GAV directory {relpath!r} contains another protected GAV")
+    anchors: List[str] = []
+    gav_mounts: List[MountSpec] = []
+    file_mounts: List[MountSpec] = []
+
+    def bind(relpath: str, writable: bool) -> MountSpec:
+        return MountSpec(host_path=os.path.join(cache_host, *relpath.split("/")), container_path=f"{cache_mount}/{relpath}", writable=writable)
+
     for artifact in artifacts:
         verify_store(artifact)
         target = _gav_directory(cache_host, artifact.repository_relpath)
         for name in os.listdir(target):
             _remove_entry(os.path.join(target, name))
+        parts = artifact.repository_relpath.split("/")
+        anchors.extend("/".join(parts[:depth]) for depth in range(1, len(parts)))
+        gav_mounts.append(bind(artifact.repository_relpath, writable=False))
         for name, _digest in artifact.files:
-            os.close(os.open(os.path.join(target, name), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o400))
-            mounts.append(MountSpec(host_path=os.path.join(artifact.store, name),
-                                    container_path=f"{cache_mount}/{artifact.repository_relpath}/{name}", writable=False))
-    return tuple(mounts)
+            _placeholder(os.path.join(target, name), 0o400)
+            file_mounts.append(MountSpec(host_path=os.path.join(artifact.store, name),
+                                         container_path=f"{cache_mount}/{artifact.repository_relpath}/{name}", writable=False))
+        for name in sorted(RESOLVER_BOOKKEEPING_NAMES):
+            _placeholder(os.path.join(target, name), 0o600)
+            file_mounts.append(bind(f"{artifact.repository_relpath}/{name}", writable=True))
+    anchor_mounts = [bind(relpath, writable=True) for relpath in sorted(set(anchors), key=lambda r: (r.count("/"), r))]
+    return tuple(anchor_mounts + gav_mounts + file_mounts)
 
 
 def verify_gav_directories(artifacts: Iterable[ProtectedArtifact], *, cache_host: str) -> None:
