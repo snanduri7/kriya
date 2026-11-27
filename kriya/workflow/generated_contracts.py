@@ -263,7 +263,7 @@ def _render_type(worktree: str, snapshot, target: str, relation: str, generated_
         f"--- Generated type {owner.lookup_key} ---",
         f"Generated file (build output, not a repository file; you cannot edit it): {generated_path}",
         f"Captured from the build of the '{snapshot.gate}' gate.",
-        f"Your file {target} {relation} it.",
+        f"Your file {target} {relation} it." if relation else "Shown on request (a tool lookup of this type).",
         _type_header(text, owner),
     ]
     if constants:
@@ -358,3 +358,28 @@ def render_generated_contracts(worktree: str, targets: Iterable[str], snapshot, 
             + "\n\n".join(blocks + note_lines) + "\n"
         )
     return section
+
+
+def generated_type_path(snapshot, fully_qualified_name: str) -> Optional[str]:
+    """SELF-CORRECTION-GENERATED-REACH-001: the captured generated file that declares exactly ``fully_qualified_name`` (its path names the
+    type and its own package says so), or None. Several candidates -> None (never a guess)."""
+    files = getattr(snapshot, "files", None) or {}
+    if not files or "." not in fully_qualified_name:
+        return None
+    candidates = _generated_index(files).get(fully_qualified_name, [])
+    exact = [path for path in candidates
+             if parse_text(path, files[path]).namespace + "." + fully_qualified_name.rsplit(".", 1)[-1] == fully_qualified_name]
+    return exact[0] if len(exact) == 1 else None
+
+
+def render_generated_type(worktree: str, snapshot, generated_path: str, *, target: str = "", target_text: str = "",
+                          target_methods: Sequence[str] = (), focus_text: str = "") -> Optional[str]:
+    """One captured generated type through the same rendering the Developer's contract section uses (header, constants, complete
+    declarations of the focused implemented methods and of every same-type member they or ``target_text`` call, exact signatures of the
+    rest, grounded spec operations), for a tool lookup. None when the file does not parse completely (the caller reports it)."""
+    notes: List[Dict[str, str]] = []
+    result = _render_type(worktree, snapshot, target, "", generated_path, notes, list(target_methods), focus_text, target_text)
+    if result is None:
+        return None
+    note_lines = [f"(Not shown: {n['detail']} [{n['reason_code']}])" for n in notes]
+    return "\n".join([result[0]] + note_lines)

@@ -313,6 +313,63 @@ def _to_openai_tool_call_dicts(tool_calls: List[Dict[str, Any]]) -> List[Dict[st
     ]
 
 
+def _inspect_generated_type(fqcn: str, worktree_path: str, files_in_scope: List[str],
+                            baseline_contents: Optional[Dict[str, str]]) -> Optional[str]:
+    """SELF-CORRECTION-GENERATED-REACH-001 (owner self-correction probe 2026-11-27: inspect_class VetsApi answered "not a file ... could not
+    be resolved" for the generated interface the candidate implements; the model spent its remaining turns hunting). A type the run's build
+    generated is read from the run's captured snapshot (kriya/tools/generated_sources.py) - the same source and read authority the
+    Developer investigation uses - and rendered by the generated-contract renderer: complete declarations of the type's methods that the
+    in-scope file's CHANGED methods implement (against ``baseline_contents``) and of every same-type member those or the file call; exact
+    signatures of the rest. Labelled read-only build output. None: not a captured generated type (the caller's other paths decide)."""
+    from kriya.code_intel.parsing import parse_text
+    from kriya.policy.filesystem import AuthorizedFileReader
+    from kriya.tools.generated_sources import current_snapshot
+    from kriya.workflow.generated_contracts import generated_type_path, render_generated_type
+
+    snapshot = current_snapshot()
+    path = generated_type_path(snapshot, fqcn) if snapshot is not None else None
+    if path is None:
+        return None
+    try:
+        AuthorizedFileReader(worktree_path).raise_if_denied(os.path.join(worktree_path, path))
+    except PolicyDeniedError as denial:
+        return f"ERROR: {denial}"
+    target, target_text, methods, changed = "", "", [], []
+    for relative in files_in_scope:
+        if not relative.endswith(".java"):
+            continue
+        try:
+            with open(os.path.join(worktree_path, relative), "r", encoding="utf-8") as handle:
+                current = handle.read()
+        except OSError:
+            continue
+        if fqcn.rsplit(".", 1)[-1] not in current:
+            continue
+        target, target_text = relative, current
+        baseline = (baseline_contents or {}).get(relative) or ""
+        before_sources: Dict[str, Set[str]] = {}
+        for symbol in parse_text(relative, baseline).symbols:
+            if symbol.is_callable:
+                before_sources.setdefault(symbol.name, set()).add(_symbol_text(baseline, symbol))
+        for symbol in parse_text(relative, current).symbols:
+            if symbol.is_callable:
+                methods.append(symbol.name)
+                if _symbol_text(current, symbol) not in before_sources.get(symbol.name, set()):
+                    changed.append(symbol.name)
+        break
+    rendered = render_generated_type(worktree_path, snapshot, path, target=target, target_text=target_text,
+                                     target_methods=methods, focus_text=" ".join(changed))
+    if rendered is None:
+        return f"'{fqcn}' is a build-generated source of this run ({path}) but it did not parse completely, so its declaration cannot be shown."
+    return (f"'{fqcn}' is BUILD-GENERATED (read-only build output, not a sandbox file - you cannot edit it; captured from the "
+            f"'{snapshot.gate}' gate build): {path}\n{rendered}")
+
+
+def _symbol_text(text: str, symbol: Any) -> str:
+    data = text.encode("utf-8")
+    return data[symbol.declaration.start_byte:symbol.declaration.end_byte].decode("utf-8", "replace")
+
+
 def _dispatch_tool_call(
     call: Dict[str, Any],
     worktree_path: str,
@@ -390,13 +447,23 @@ def _dispatch_tool_call(
                 f"'{simple_name}' matches multiple files already in this sandbox: "
                 f"{', '.join(workspace_matches)} - use read_file with the exact path you mean."
             )
+        generated = _inspect_generated_type(fqcn, worktree_path, files_in_scope, baseline_contents)
+        if generated is not None:
+            return generated
         external_api = validator.inspect_external_class(fqcn)
         if external_api:
             return external_api
+        from kriya.tools.generated_sources import current_snapshot
+
+        snapshot = current_snapshot()
+        if snapshot is not None and snapshot.truncated:
+            return (f"'{fqcn}' is not a file in this sandbox, not among the captured build-generated sources (that capture is INCOMPLETE: "
+                    "the build produced more generated sources than are kept, so it may still exist) and not resolvable from the "
+                    "project's dependencies.")
         return (
-            f"'{fqcn}' is not a file in this sandbox, and its real shape could not be resolved "
-            "from the project's dependencies (is it declared and does the project's classpath "
-            "actually resolve? try list_dependencies or resolve_missing_dependency)."
+            f"'{fqcn}' is not a file in this sandbox, not a build-generated source of this run, and its real shape could not be "
+            "resolved from the project's dependencies (is it declared and does the project's classpath actually resolve? try "
+            "list_dependencies or resolve_missing_dependency)."
         )
 
     if name == "resolve_missing_dependency":
