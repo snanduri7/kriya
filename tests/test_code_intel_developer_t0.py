@@ -165,32 +165,25 @@ def test_first_attempt_shows_the_exact_current_target_whole_once_never_the_index
     assert retrieval[0].details["candidates"][0]["lookup_key"] == "shop.OrderService.total"
 
 
-def test_a_genuine_retry_receives_exact_current_t0_with_its_package_never_the_indexed_body(tmp_path):
-    """After a real failure the retry keeps the grounded member (a173191: a failure with no locator still grounds the planned
-    targets), bound to its lines and raw revision, with the Code Intelligence package beside it - all from the current bytes."""
+def test_a_genuine_retry_receives_the_exact_current_target_never_the_indexed_body(tmp_path):
+    """After a real failure the retry keeps the target grounded (a173191: a failure with no locator still grounds the planned
+    targets) and shows it from the current bytes - whole when it fits (RETRY-SLICE-WHOLE-OWNER-001), never the indexed body."""
     developer, events = _run(tmp_path, "OrderService.total must also subtract the loyalty credit exactly once")
     assert len(developer) >= 2, "the scripted no-op edit must fail attempt 1 and reach a retry"
     prompt = developer[1]
-    owner = prompt[prompt.index("=== EXISTING OWNER (member OrderService.total"):]
-    header, body = owner.split("===\n", 1)[0], owner.split("===\n", 1)[1]
-    # T0: the CURRENT bytes, bound to their exact lines and raw revision.
-    assert "lines 13-15" in header and "revision " in header and "tier=member_exact" in header
-    assert CURRENT_BODY in body.split("=== EXISTING OWNER")[0]
+    # RETRY-SLICE-WHOLE-OWNER-001: the grounded target fits, so the retry shows its CURRENT bytes whole, exactly once (as attempt 1 does);
+    # a target that does not fit keeps the member slice and its package (tests/test_retry_slice_whole_owner_001.py negative control).
+    assert prompt.count("=== EXISTING OWNER") == 1
+    assert "=== EXISTING OWNER (full source, tier=full): " + TARGET + " ===" in prompt
+    owner = prompt[prompt.index("=== EXISTING OWNER (full source"):]
+    assert owner.count(CURRENT_BODY) == 1 and "tier=member_exact" not in prompt
+    # (the unwritten target is also Graph-RAG matched, so the semantic reference context carries it too - pre-existing, inside the budget)
     assert INDEXED_BODY not in prompt
-    # The package beside it, from the same current bytes.
-    contract = prompt[prompt.index("OWNER CONTRACT: EXISTING SOURCE"):]
-    assert "#### Enclosing declarations (read-only)" in contract
-    assert "package shop;" in contract and "public class OrderService" in contract
-    assert '@Value("${orders.discount}") private int discount' in contract
-    assert "import java.util.List;" not in contract  # imports the member does not use stay out of the package
-    assert "int loyaltyCredit(int subtotal)" in contract  # sibling signatures
-    assert "src/main/resources/application.properties:1  orders.discount=5" in contract  # T3
     [retry] = [e.details for e in events if e.kind == "context.retry_member_hint_package" and e.attempt == 2]
     assert TARGET in retry["target_files"]
-    composition = [e.details for e in events if e.kind == "developer.prompt_composition"][1]
-    assert composition["t0_member_tokens"] > 0 and composition["t0_header_tokens"] > 0
-    assert composition["t3_tokens"] > 0 and composition["sibling_signatures_tokens"] > 0
-    assert composition["prompt_tokens_reported"] > composition["t0_member_tokens"]
+    [package] = [e.details for e in events if e.kind == "context.retry_member_hint_package" and e.attempt == 2]
+    assert (TARGET, "full") in {(tier["path"], tier["tier"]) for tier in package["tiers"]}
+    assert any(tier["member_id"] for tier in package["tiers"] if tier["path"] == TARGET)   # the member stays a grounding record
 
 
 def test_skills_and_optional_context_cannot_evict_t0(tmp_path):

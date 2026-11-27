@@ -1009,7 +1009,9 @@ def test_no_retry_grounding_runs_before_a_failure_but_a_locator_less_retry_keeps
     retry.last_attempt_mode = "full_set"
     grounded = _prepared(retry, ctx, target_files=[])
     assert set(grounded.member_hints) == {RUN6_TARGET}
-    assert "=== EXISTING OWNER (member ConfigUtils.parseCommaSeparatedNames" in grounded.member_hint_rendered
+    # RETRY-SLICE-WHOLE-OWNER-001: the grounded target fits, so the retry shows it whole once (its members stay grounding records)
+    assert "=== EXISTING OWNER (full source, tier=full): " + RUN6_TARGET + " ===" in grounded.member_hint_rendered
+    assert "=== EXISTING OWNER (member " not in grounded.member_hint_rendered
     assert [event.attempt for event in retry.run_events if event.kind == "context.retry_member_hint_package"] == [2]
 
 

@@ -10,7 +10,7 @@
      ]
     },
     "fitted_prompts": [
-     "sha256:902bcd0aa62b4b50"
+     "sha256:dcf3073eed4b828b"
     ],
     "keys": [
      "api_key_override",
@@ -553,7 +553,7 @@
   "model_prompts": [
    [
     "primary-coder:30b",
-    "sha256:1e965a6c328732f4"
+    "sha256:0557b5d11c6084d1"
    ],
    [
     "primary-coder:30b",
@@ -1603,7 +1603,7 @@
   "model_prompts": [
    [
     "primary-coder:30b",
-    "sha256:4db0b588c6ff761d"
+    "sha256:603d031cc59066ef"
    ],
    [
     "primary-coder:30b",

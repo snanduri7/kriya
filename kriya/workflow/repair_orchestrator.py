@@ -725,8 +725,11 @@ def _prepare_retry_context(
                                      ctx.skills_prompt, ctx.design, ctx.plan),
             ctx.design, ctx.plan, base_code_context,
         )
+        # RETRY-SLICE-WHOLE-OWNER-001 (live CLI run 2, MEASURED): a grounded target whose complete source fits is shown whole, as on
+        # attempt 1 (DEVELOPER-CONTEXT-AUTHORITY-001); member-only rendering hid its imports, class header and leading @Override from
+        # every retry. The member units stay as grounding records; a target that does not fit keeps its exact member slice.
         retry_member_rendered, retry_member_package = deps._target_package_with_window_reserve(
-            ctx, list(retry_member_hints.keys()), retry_member_limit, prompt_window, retry_member_hints,
+            ctx, list(retry_member_hints.keys()), retry_member_limit, prompt_window, retry_member_hints, whole_when_fits=True,
         )
         if retry_member_rendered:
             member_hint_rendered = retry_member_rendered
