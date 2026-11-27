@@ -789,18 +789,18 @@ class TestInvestigationLoopBudget:
 
 class TestEvidenceDrivenMutationReadiness:
     @pytest.mark.asyncio
-    async def test_stops_immediately_once_mutation_readiness_achieved(self, tmp_path):
-        """A single inspect_member call against the DECLARED target, naming
-        the member independently GROUNDED as relevant (known_target_member_
-        hints - MUTATION_RELEVANCE_GATE), produces real, exact evidence -
-        the loop stops right there (terminal_reason=MUTATION_READY) rather
-        than spending any of the remaining, generously-sized turn budget or
-        waiting for the model to say it's ready on its own."""
+    async def test_exact_target_evidence_never_ends_the_investigation_of_what_the_target_depends_on(self, tmp_path):
+        """DEVELOPER-INVESTIGATION-REACH-001 (live run 20261127T152011-6e966c75): exact evidence for the DECLARED target's grounded member
+        (formerly the MUTATION_READY stop) is recorded once, and the model goes on to the file the target depends on - the loop ends on
+        the model's own PROPOSE, never on the target being known."""
         _write(tmp_path, "a.py", "class Foo:\n    def bar(self):\n        return 1\n")
+        _write(tmp_path, "b.py", "class Base:\n    def bar(self):\n        return 0\n")
         llm = MagicMock()
-        llm.complete_with_tools = AsyncMock(
-            return_value=_native_result("inspect_member", {"path": "a.py", "member_id": "Foo.bar"}),
-        )
+        llm.complete_with_tools = AsyncMock(side_effect=[
+            _native_result("inspect_member", {"path": "a.py", "member_id": "Foo.bar"}),
+            _native_result("inspect_member", {"path": "b.py", "member_id": "Base.bar"}),
+            _propose_result(),
+        ])
         deps = _deps(tmp_path)
         result = await run_investigation_loop(
             llm=llm, capabilities=ModelCapabilities(native_tool_calls=True),
@@ -808,20 +808,17 @@ class TestEvidenceDrivenMutationReadiness:
             max_turns=8, known_target_files=["a.py"],
             known_target_member_hints={"a.py": ["Foo.bar"]},
         )
-        assert result.terminal_reason == "MUTATION_READY"
-        assert result.turns_used == 1
-        assert llm.complete_with_tools.await_count == 1
-        assert len(result.evidence) == 1
-        readiness_events = [e for e in result.events if e.kind == "investigation.mutation_ready"]
-        assert len(readiness_events) == 1
-        assert readiness_events[0].details["turn"] == 1
+        assert result.terminal_reason == "PROPOSE"
+        assert result.turns_used == 3 and llm.complete_with_tools.await_count == 3
+        assert [item.path for item in result.evidence] == ["a.py", "b.py"]     # the dependency was reached after the target
+        readiness_events = [e for e in result.events if e.kind == "investigation.target_evidence_exact"]
+        assert len(readiness_events) == 1 and readiness_events[0].details["turn"] == 1
+        assert not [e for e in result.events if e.kind == "investigation.mutation_ready"]
 
     @pytest.mark.asyncio
-    async def test_readiness_fires_mid_stream_not_only_on_turn_one(self, tmp_path):
-        """Turn 1 is real progress (a signatures-tier find_symbol hit) but
-        not yet mutation-grade evidence; turn 2 reaches the declared
-        target's real member body and readiness fires there - proving the
-        check runs every turn, not merely once at the start."""
+    async def test_target_evidence_is_recorded_mid_stream_and_the_model_still_decides_when_to_stop(self, tmp_path):
+        """Turn 1 is a signatures-tier find_symbol hit; turn 2 reaches the declared target's real member body and the exact-target event
+        is recorded THERE (the check runs every turn); the loop still ends only on the model's own PROPOSE (turn 3)."""
         _write(tmp_path, "a.py", "class Foo:\n    def bar(self):\n        return 1\n")
         db_path = tmp_path / "dependency_graph.db"
         graph = DependencyGraph(str(db_path))
@@ -831,7 +828,7 @@ class TestEvidenceDrivenMutationReadiness:
         llm.complete_with_tools = AsyncMock(side_effect=[
             _native_result("find_symbol", {"symbol": "Foo"}),
             _native_result("inspect_member", {"path": "a.py", "member_id": "Foo.bar"}),
-            _propose_result(),  # never reached
+            _propose_result(),  # reached: exact target evidence is not a stop
         ])
         deps = _deps(tmp_path, db_path=str(db_path))
         result = await run_investigation_loop(
@@ -840,9 +837,9 @@ class TestEvidenceDrivenMutationReadiness:
             max_turns=8, known_target_files=["a.py"],
             known_target_member_hints={"a.py": ["Foo.bar"]},
         )
-        assert result.terminal_reason == "MUTATION_READY"
-        assert result.turns_used == 2
-        assert llm.complete_with_tools.await_count == 2
+        assert result.terminal_reason == "PROPOSE"
+        assert result.turns_used == 3 and llm.complete_with_tools.await_count == 3
+        assert [e.details["turn"] for e in result.events if e.kind == "investigation.target_evidence_exact"] == [2]
 
     @pytest.mark.asyncio
     async def test_exact_member_without_a_relevant_hint_does_not_trigger_readiness(self, tmp_path):
@@ -1426,18 +1423,18 @@ class TestFeatureFlagIntegration:
         ctx.kernel.config.llm.capabilities = ModelCapabilities(native_tool_calls=True)
         (tmp_path / "dependency_graph.db").write_bytes(b"")
         ctx.developer.llm = MagicMock()
-        ctx.developer.llm.complete_with_tools = AsyncMock(
-            return_value=_native_result("inspect_member", {"path": "a.py", "member_id": "Foo.bar"}),
-        )
+        ctx.developer.llm.complete_with_tools = AsyncMock(side_effect=[
+            _native_result("inspect_member", {"path": "a.py", "member_id": "Foo.bar"}),
+            _propose_result(),
+        ])
         state = GenerationState()
         kwargs = {
             "existing_code_context": "", "task_description": "t", "design_context": "d",
             "known_target_files": ["a.py"],
         }
         await _maybe_run_developer_investigation(state, ctx, kwargs, ctx.kernel.config.llm.model)
-        # A single turn was enough - readiness fired through the real seam,
-        # merging the grounded member into known_target_context_items.
-        assert ctx.developer.llm.complete_with_tools.await_count == 1
+        # The grounded member reached the real seam and was merged into known_target_context_items; the model's PROPOSE ended the loop.
+        assert ctx.developer.llm.complete_with_tools.await_count == 2
         assert state.known_target_context_items["a.py"].member_id == "Foo.bar"
         assert state.known_target_context_items["a.py"].tier == "member_exact"
 

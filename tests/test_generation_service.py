@@ -647,10 +647,13 @@ def _gate_run(tmp_path, monkeypatch, existing_code_context, *, targets=("A.java"
     return calls, [event for event in state.run_events if event.kind == "investigation.skipped"]
 
 
-def test_a_target_already_shown_whole_runs_no_investigation_pre_pass(tmp_path, monkeypatch):
-    """FIRST RED at 6f617d8: run 6 spent 13 investigation calls (623 s) inspecting the file whose complete source the request held."""
+def test_a_target_already_shown_whole_still_runs_the_pre_pass_and_is_not_fetched_again(tmp_path, monkeypatch):
+    """DEVELOPER-INVESTIGATION-REACH-001 (live run 20261127T152011-6e966c75: skipped on all 13 attempts as TARGETS_SHOWN_WHOLE while the change
+    needed a generated interface outside the target): the visible target no longer suppresses the pre-pass; the loop is told it is shown
+    whole, so a lookup of it is a one-line note (the run 6 waste - 13 calls re-inspecting it - stays closed)."""
     calls, skipped = _gate_run(tmp_path, monkeypatch, "=== File: A.java ===\nclass A {\n    void a() {}\n}\n")
-    assert calls == [] and [event.details for event in skipped] == [{"reason_code": "TARGETS_SHOWN_WHOLE", "targets": ["A.java"]}]
+    assert len(calls) == 1 and skipped == []
+    assert calls[0]["deps"].shown_whole == ("A.java",)
 
 
 @pytest.mark.parametrize("case", ["members_only", "implicated_elsewhere", "new_file", "only_in_an_untrusted_optional_section"])
@@ -676,11 +679,11 @@ _LARGE_A = "class A {\n    void a() {\n        f(1);\n    }\n\n    void a(int x)
 _MEMBERS_SHOWN = ("=== EXISTING OWNER (member A.a): A.java ===\n    void a() {\n        f(1);\n    }\n\n    void a(int x) {\n        f(x);\n    }\n")
 
 
-def test_hinted_members_already_shown_exactly_run_no_investigation_pre_pass(tmp_path, monkeypatch):
-    """Run 7: s1/s2 paid a 16k-token investigation call (and a follow-up, 168 s) for files too large to show whole while the members the change
-    is about were already in the request. Every overload of every hinted member present byte for byte -> skipped, typed."""
+def test_hinted_members_already_shown_exactly_still_run_the_pre_pass(tmp_path, monkeypatch):
+    """DEVELOPER-INVESTIGATION-REACH-001: the hinted members being shown exactly (formerly TARGET_MEMBERS_SHOWN_EXACT, a skip) says nothing about
+    what they depend on: the pre-pass runs; the finding is recorded as advisory evidence, the file is not marked shown whole."""
     calls, skipped = _gate_run(tmp_path, monkeypatch, _MEMBERS_SHOWN, hints={"A.java": ["A.a"]}, source=_LARGE_A)
-    assert calls == [] and [event.details for event in skipped] == [{"reason_code": "TARGET_MEMBERS_SHOWN_EXACT", "members": {"A.java": ["A.a"]}}]
+    assert len(calls) == 1 and skipped == [] and calls[0]["deps"].shown_whole == ()
 
 
 @pytest.mark.parametrize("case", ["no_hint", "an_overload_missing", "only_in_an_optional_section", "implicated_elsewhere"])

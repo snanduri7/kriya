@@ -312,10 +312,11 @@ def test_the_analysis_stage_adds_the_members_calling_a_dependency_callee_the_goa
     assert floor["members"] == {TARGET: ["OrderService.loyaltyCredit"]}, floor
 
 
-def test_a_target_too_large_to_show_whole_skips_the_investigation_when_its_hinted_members_are_shown_exactly(tmp_path):
-    """SO-INVESTIGATION-SKIP-001 through the real composition (real index, analysis stage, attempt-1 known-target package): the target is far
-    larger than the request can show whole, the goal names OrderService.total, the package shows that member exactly - so the investigation
-    pre-pass is skipped, typed, and no investigation request is made (run 7: 168 s on s1/s2)."""
+def test_a_target_too_large_to_show_whole_still_investigates_when_its_hinted_members_are_shown_exactly(tmp_path):
+    """Through the real composition (real index, analysis stage, attempt-1 known-target package): the target is far larger than the request
+    can show whole, the goal names OrderService.total, the package shows that member exactly. Formerly (SO-INVESTIGATION-SKIP-001) the
+    pre-pass was skipped; DEVELOPER-INVESTIGATION-REACH-001: shown members say nothing about their dependencies, so the pre-pass runs (one
+    model turn here, the scripted model proposing at once) and the finding is recorded as advisory evidence."""
     from kriya.config.config import ModelCapabilities
 
     filler = "".join(f"    int filler{i}(int v) {{\n        return v + {i};\n    }}\n\n" for i in range(1500))
@@ -328,6 +329,7 @@ def test_a_target_too_large_to_show_whole_skips_the_investigation_when_its_hinte
     _developer, events = _run(tmp_path, "OrderService.total must also subtract the loyalty credit exactly once", source=source,
                               configure=investigating)
     first = [e for e in events if e.kind.startswith("investigation.") and e.attempt == 1]   # later retries of the scripted no-op edit may investigate
-    assert [e.kind for e in first] == ["investigation.skipped"], [e.kind for e in first]
-    assert first[0].details["reason_code"] == "TARGET_MEMBERS_SHOWN_EXACT" and "OrderService.total" in first[0].details["members"][TARGET]
+    assert [e.kind for e in first] == ["investigation.targets_already_shown", "investigation.completed"], [e.kind for e in first]
+    assert "OrderService.total" in first[0].details["members_shown_exact"][TARGET] and first[0].details["targets_shown_whole"] == []
+    assert first[1].details["turns_used"] == 1 and first[1].details["terminal_reason"] == "PROPOSE"
 

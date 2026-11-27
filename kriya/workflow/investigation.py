@@ -51,8 +51,9 @@ import json
 import logging
 import os
 import re
+import types
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple, Union
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 from kriya.agents.contracts import REPOSITORY_PRECEDENT_REUSE_GUIDANCE
 from kriya.config.config import ModelCapabilities
@@ -150,7 +151,8 @@ INSPECT_MEMBER_TOOL: Dict[str, Any] = {
     "function": {
         "name": "inspect_member",
         "description": (
-            "Look up the real, current structure of one file already in this repository. "
+            "Look up the real, current structure of one file already in this repository, or of a build-generated source "
+            "file (a path find_symbol returned, e.g. under target/generated-sources; read-only build output). "
             "With 'member_id', returns that member's exact current body (class/method/function). "
             "Without it, returns a listing of the file's top-level members and their line ranges, "
             "so you can pick the right member_id on a follow-up call."
@@ -341,6 +343,12 @@ class InvestigationDependencies:
     dependency_graph_db_path: str
     search_code: Callable[[str], Awaitable[List[Dict[str, Any]]]]
     source_cache: SourceDerivationCache
+    # DEVELOPER-INVESTIGATION-REACH-001: the run's captured build-generated sources (kriya/tools/generated_sources.py; read-only build
+    # output, never a write target) - inspect_member and find_symbol also resolve against them; None = nothing captured.
+    generated_sources: Optional[Any] = None
+    # Writable targets whose complete current bytes are already in the Developer request: a lookup of one is answered with a one-line
+    # note instead of resending it (B1 run 6 spent 13 turns re-inspecting the file being edited); it never ends or suppresses investigation.
+    shown_whole: Tuple[str, ...] = ()
 
 
 def _current_root(deps: InvestigationDependencies) -> str:
@@ -350,6 +358,40 @@ def _current_root(deps: InvestigationDependencies) -> str:
 def _reader(deps: InvestigationDependencies) -> AuthorizedFileReader:
     extra = (deps.worktree_path,) if deps.worktree_path else ()
     return AuthorizedFileReader(deps.workspace_path, extra_readable_roots=extra)
+
+
+_GENERATED_LABEL = "generated build output, read-only - you cannot edit it"
+
+
+def _generated_text(deps: InvestigationDependencies, path: str) -> Optional[str]:
+    """The captured build-generated source at exactly this view-relative path (DEVELOPER-INVESTIGATION-REACH-001), or None."""
+    files = getattr(deps.generated_sources, "files", None) or {}
+    return files.get(path)
+
+
+def _generated_symbol_locations(deps: InvestigationDependencies, symbol: str) -> List[Dict[str, Any]]:
+    """find_symbol over the captured generated sources: the declarations named ``symbol`` (simple name, or a dotted lookup key ending in
+    it), parsed by code_intel; only files whose text names the symbol are parsed; bounded by _MAX_SYMBOL_RESULTS."""
+    files = getattr(deps.generated_sources, "files", None) or {}
+    simple = symbol.rsplit(".", 1)[-1]
+    if not files or not re.fullmatch(r"[\w$]+", simple):
+        return []
+    from kriya.code_intel.parsing import parse_text
+
+    found: List[Dict[str, Any]] = []
+    pattern = re.compile(r"(?<![\w$])" + re.escape(simple) + r"(?![\w$])")
+    for path in sorted(files):
+        if len(found) >= _MAX_SYMBOL_RESULTS:
+            break
+        if not pattern.search(files[path]):
+            continue
+        for item in parse_text(path, files[path]).symbols:
+            if item.name == simple and (symbol == simple or item.lookup_key.endswith(symbol)):
+                found.append({"filepath": path, "name": item.lookup_key, "type": f"{item.kind}, {_GENERATED_LABEL}",
+                              "start_line": item.declaration.start_line, "end_line": item.declaration.end_line})
+                if len(found) >= _MAX_SYMBOL_RESULTS:
+                    break
+    return found
 
 
 def _resolve_inspect_member(
@@ -368,12 +410,19 @@ def _resolve_inspect_member(
     except PolicyDeniedError as denial:
         return f"ERROR: {denial}", []
 
+    if path in deps.shown_whole:
+        return (f"'{path}' is already in your request in full (its current bytes, in the evidence above): no lookup needed - "
+                "look up the OTHER files it depends on instead."), []
     resolver = CurrentSourceResolver(
         deps.workspace_path, deps.worktree_path, content_cache=deps.source_cache.content_cache,
     )
     resolved = resolver.resolve(path)
-    if not resolved.exists:
+    generated = _generated_text(deps, path) if not resolved.exists else None
+    if not resolved.exists and generated is None:
         return f"ERROR: '{path}' does not exist in the current worktree ({resolved.status}).", []
+    if generated is not None:
+        resolved = types.SimpleNamespace(content=generated, revision="generated:" + str(getattr(deps.generated_sources, "digest", ""))[:16])
+    label = f" [{_GENERATED_LABEL}]" if generated is not None else ""
 
     boundaries = member_boundaries_for(path, resolved.content)
     if boundaries is None:
@@ -389,11 +438,11 @@ def _resolve_inspect_member(
         listing = "\n".join(f"{b.member_id}: lines {b.start_line}-{b.end_line}" for b in shown)
         item = make_context_item(
             path=path, content=listing,
-            reason="developer_investigation:inspect_member:listing",
-            source_type="named_in_request", trust_level="repository",
+            reason="developer_investigation:inspect_member:listing" + (":generated" if generated is not None else ""),
+            source_type="contract_provider" if generated is not None else "named_in_request", trust_level="repository",
             tier="signatures", is_exact=True, revision=resolved.revision,
         )
-        return f"Members of '{path}':\n{listing}", [item]
+        return f"Members of '{path}'{label}:\n{listing}", [item]
 
     matches = boundaries_matching_member_id(boundaries, member_id)
     if not matches:
@@ -410,13 +459,13 @@ def _resolve_inspect_member(
         body = extract_member_body(resolved.content, boundary.start_line, boundary.end_line)
         items.append(make_context_item(
             path=path, content=body,
-            reason=f"developer_investigation:inspect_member:{member_id}",
-            source_type="named_in_request", trust_level="repository",
+            reason=f"developer_investigation:inspect_member:{member_id}" + (":generated" if generated is not None else ""),
+            source_type="contract_provider" if generated is not None else "named_in_request", trust_level="repository",
             member_id=member_id, start_line=boundary.start_line, end_line=boundary.end_line,
             tier="member_exact", is_exact=True, revision=resolved.revision,
         ))
         rendered_blocks.append(
-            f"=== {path}::{member_id} (lines {boundary.start_line}-{boundary.end_line}) ===\n{body}"
+            f"=== {path}::{member_id} (lines {boundary.start_line}-{boundary.end_line}){label} ===\n{body}"
         )
     return "\n\n".join(rendered_blocks), items
 
@@ -477,7 +526,10 @@ def _resolve_find_symbol(
     symbol = arguments.get("symbol")
     if not isinstance(symbol, str) or not symbol:
         raise InvestigationVerbArgumentError("find_symbol requires a non-empty 'symbol' string.")
+    generated = _generated_symbol_locations(deps, symbol)
     if not os.path.exists(deps.dependency_graph_db_path):
+        if generated:
+            return _render_location_matches(deps, symbol, generated, verb="find_symbol")
         return "No dependency graph index is available for this workspace.", []
     from kriya.analyzer.graph import DependencyGraph
     graph = DependencyGraph(deps.dependency_graph_db_path)
@@ -485,7 +537,8 @@ def _resolve_find_symbol(
         locations = graph.find_symbol_locations(symbol, limit=_MAX_SYMBOL_RESULTS)
     finally:
         graph.close()
-    return _render_location_matches(deps, symbol, locations, verb="find_symbol")
+    return _render_location_matches(deps, symbol, (list(locations) + generated)[:_MAX_SYMBOL_RESULTS + len(generated)],
+                                    verb="find_symbol")
 
 
 def _resolve_find_callers(
@@ -924,12 +977,18 @@ def _to_tool_call_wire_dicts(tool_calls: List[Dict[str, Any]]) -> List[Dict[str,
 
 def _initial_user_message(
     task_description: str, design_context: str, existing_code_context: str,
-    known_target_files: Optional[List[str]],
+    known_target_files: Optional[List[str]], *, shown_whole: Sequence[str] = (), generated_available: bool = False,
 ) -> str:
     targets_line = (
         f"Files this attempt is expected to write: {', '.join(known_target_files)}\n\n"
         if known_target_files else ""
     )
+    if shown_whole:
+        targets_line += (f"Already in the evidence below in full: {', '.join(shown_whole)}. Do not look these up again; look up what they "
+                         "depend on (types they extend or implement, methods they call) when that is not shown.\n\n")
+    if generated_available:
+        targets_line += ("Build-generated sources (for example under target/generated-sources) can be found with find_symbol and read with "
+                         "inspect_member; they are read-only build output.\n\n")
     return (
         f"=== Task ===\n{task_description}\n\n"
         f"=== Design guidance ===\n{design_context}\n\n"
@@ -1007,6 +1066,7 @@ async def run_investigation_loop(
         return InvestigationLoopResult(turns_used=0, terminal_reason="BUDGET_EXHAUSTED")
 
     tracker = _NoProgressTracker()
+    target_evidence_recorded = False
     evidence: List[ContextItem] = []
     events: List[RunEvent] = []
     turns_used = 0
@@ -1014,7 +1074,9 @@ async def run_investigation_loop(
 
     use_native = bool(capabilities.native_tool_calls)
     system_prompt = _native_system_prompt() if use_native else _marker_system_prompt()
-    first_message = _initial_user_message(task_description, design_context, existing_code_context, known_target_files)
+    first_message = _initial_user_message(task_description, design_context, existing_code_context, known_target_files,
+                                          shown_whole=deps.shown_whole,
+                                          generated_available=bool(getattr(deps.generated_sources, "files", None)))
     capacity = request_fit.capacity() if request_fit is not None else None
     if request_fit is not None:
         # The tool schemas are part of every native request's fixed cost
@@ -1146,19 +1208,17 @@ async def run_investigation_loop(
             break
 
         evidence.extend(items)
-        if _mutation_readiness_achieved(evidence, known_target_files, known_target_member_hints):
+        # DEVELOPER-INVESTIGATION-REACH-001 (live run 20261127T152011-6e966c75): exact evidence for the file being edited says nothing about
+        # the dependencies the change needs (there: a generated interface's default methods), so it is recorded, never a reason to stop -
+        # the model's own PROPOSE, no progress, a full request and the turn budget end the loop.
+        if not target_evidence_recorded and _mutation_readiness_achieved(evidence, known_target_files, known_target_member_hints):
+            target_evidence_recorded = True
             events.append(RunEvent(
-                kind="investigation.mutation_ready", attempt=attempt_number,
+                kind="investigation.target_evidence_exact", attempt=attempt_number,
                 source="investigation.run_investigation_loop", authority=EventAuthority.ADVISORY,
-                message=(
-                    f"Mutation-readiness achieved on turn {turn + 1} - authoritative exact "
-                    "evidence is now available; stopping early rather than spending remaining "
-                    "turn budget or waiting for the model to say it's ready."
-                ),
+                message=f"Exact evidence for a writable target was gathered on turn {turn + 1}; investigation continues until the model proposes.",
                 details={"turn": turn + 1, "evidence_count": len(evidence)},
             ))
-            terminal_reason = "MUTATION_READY"
-            break
     else:
         terminal_reason = "BUDGET_EXHAUSTED"
 

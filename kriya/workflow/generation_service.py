@@ -173,16 +173,11 @@ async def _maybe_run_developer_investigation(
     remaining = configured_max - used_so_far
     if remaining <= 0:
         return
-    shown_whole = _targets_already_shown_whole(deps, state, ctx, kwargs)
-    if shown_whole:
-        state.record_event(RunEvent(
-            kind="investigation.skipped", attempt=state.attempt_number, source="generation_service._maybe_run_developer_investigation",
-            authority=EventAuthority.ADVISORY,
-            message="every writable target's complete current source is already in this request and no failure-implicated file lies outside "
-                    "them: no investigation pre-pass",
-            details={"reason_code": "TARGETS_SHOWN_WHOLE", "targets": shown_whole},
-        ))
-        return
+    # DEVELOPER-INVESTIGATION-REACH-001 (live run 20261127T152011-6e966c75: the pre-pass was skipped on all 13 attempts as
+    # TARGETS_SHOWN_WHOLE / TARGET_MEMBERS_SHOWN_EXACT while the change needed a generated interface's default methods, outside the
+    # target): the target being visible never means its dependencies are. Those findings no longer suppress the pre-pass; they tell the
+    # loop which files not to fetch again (the B1 run 6 / MR-2 run 7 waste they were added for: re-inspecting the file being edited).
+    shown_whole = _targets_already_shown_whole(deps, state, ctx, kwargs) or []
 
     resolve_model_capability_profile = deps.load_resolve_model_capability_profile()
     InvestigationDependencies, render_investigation_evidence, run_investigation_loop = deps.load_investigation()
@@ -222,10 +217,12 @@ async def _maybe_run_developer_investigation(
         finally:
             store.close()
 
+    from kriya.tools.generated_sources import current_snapshot
+
     investigation_deps = InvestigationDependencies(
         workspace_path=ctx.workspace_path, worktree_path=ctx.worktree_path,
         dependency_graph_db_path=db_path, search_code=_search_code,
-        source_cache=ctx.source_cache,
+        source_cache=ctx.source_cache, generated_sources=current_snapshot(), shown_whole=tuple(shown_whole),
     )
     # MUTATION_RELEVANCE_GATE for readiness (2026-09-19, VAL-001 G1 follow-
     # up): "an exact member exists in the right file" is NOT the same claim
@@ -252,15 +249,13 @@ async def _maybe_run_developer_investigation(
                 if member_id not in existing:
                     existing.append(member_id)
     shown_exact = _target_members_already_shown_exact(deps, state, ctx, kwargs, known_target_member_hints)
-    if shown_exact:
+    if shown_whole or shown_exact:
         state.record_event(RunEvent(
-            kind="investigation.skipped", attempt=state.attempt_number, source="generation_service._maybe_run_developer_investigation",
-            authority=EventAuthority.ADVISORY,
-            message="every member believed relevant to every writable target is already in this request, byte for byte, and no "
-                    "failure-implicated file lies outside them: no investigation pre-pass",
-            details={"reason_code": "TARGET_MEMBERS_SHOWN_EXACT", "members": shown_exact},
+            kind="investigation.targets_already_shown", attempt=state.attempt_number,
+            source="generation_service._maybe_run_developer_investigation", authority=EventAuthority.ADVISORY,
+            message="the writable targets (or their relevant members) are already in this request; the pre-pass still runs, for what they depend on",
+            details={"targets_shown_whole": list(shown_whole), "members_shown_exact": shown_exact or {}},
         ))
-        return
     result = await run_investigation_loop(
         llm=ctx.developer.llm, capabilities=capability_profile.capabilities, deps=investigation_deps,
         task_description=str(kwargs.get("task_description") or ""),
