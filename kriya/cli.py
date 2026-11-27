@@ -4467,11 +4467,13 @@ def mr_status_cmd(mr_id: Optional[str], json_output: bool) -> None:
     """Show recorded multi-repository changes (no MR_ID: the list, most recent first) or one change: its global state, each repository's
     state and phase results in application order, the set approval as the approval store verifies it, and the next steps the coordinator
     allows. Read-only: it approves, applies and changes nothing (the same projection the desktop cockpit shows)."""
-    from kriya.application import mr_status
-    from kriya.config.mr_approval import MRApprovalRefused
+    # the same `mr` service KUP's mr.list / mr.status reach through the client
+    from kriya.application import MultiRepositoryStatusService
+    from kriya.application.mr_approval_service import MRApprovalRefused
 
+    service = MultiRepositoryStatusService()
     try:
-        data = mr_status.status(mr_id) if mr_id else mr_status.list_changes()
+        data = service.status(None, mr_id) if mr_id else service.list(None)
     except MRApprovalRefused as refusal:
         click.secho(f"Refused: {refusal}", fg="red", err=True)
         sys.exit(2)

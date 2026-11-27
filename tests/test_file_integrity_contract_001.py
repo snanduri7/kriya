@@ -912,6 +912,9 @@ _AUDITED_WRITE_SITES = {
     # SO-1R (MAVEN-DEPENDENCY-SEED-002): the sealed seed under <state root>/seeds - the staging strip (protected GAV, SNAPSHOT, failed-lookup markers), the
     # manifest and sealed marker, the atomic publish rename, the verified copy into a private head (and its clean-up on refusal), the durable attempt record.
     "kriya/tools/dependency_cache.py": 8,
+    # MAVEN-PACKAGE-PROTECTED-GAV-001 / MR-PROTECTED-GAV-IN-COMMAND-RENAME-001: protected_artifacts._remove_entry resets a protected GAV directory INSIDE the
+    # scope's ephemeral Maven repository before each command (lstat, a link is unlinked never followed) - Kriya's scratch under the state root, never tracked content.
+    "kriya/tools/protected_artifacts.py": 2,
     # SO-A: the candidate-prefix staging directory under <state root>/final_regression_prefix/<uuid> (removed after the suite ran), never a source tree.
     "kriya/workflow/suite_attribution.py": 1,
     "kriya/workflow/acceptance_jvm.py": 3, "kriya/workflow/acceptance_approval.py": 2,

@@ -11,7 +11,9 @@ import os
 from dataclasses import dataclass
 from typing import Any, Dict, List, Sequence, Tuple
 
-from kriya.config.mr_approval import MRApprovalRefused, grant_set_approval, set_digest_of
+# MRApprovalRefused is re-exported: adapters (the CLI) catch the approval store's refusal through this public module, never the authority module.
+from kriya.config.mr_approval import MRApprovalRefused as MRApprovalRefused
+from kriya.config.mr_approval import grant_set_approval, set_digest_of
 from kriya.control.persistence import load_accepted_candidate, load_prepared_candidate
 from kriya.workflow.mr_prepare import PreparedApplyRefused, prepared_member
 
