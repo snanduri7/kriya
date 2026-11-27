@@ -401,6 +401,19 @@ _EXECUTION_EVIDENCE_KEYS = (
 )
 
 
+# A gate result that passed WITHOUT verifying anything carries one of these (lower-case) phrases in its output; every consumer of gate
+# evidence (workflow._gate_outcome_proven, verified_no_change) treats such a pass as unconfirmed, never as proof.
+UNCONFIRMED_GATE_MARKERS = (
+    "quality gate skipped", "not confirmed", "no compile check available",
+    "no test runner available", "no java test config found",
+)
+NO_FILES_TO_COMPILE = "No files to compile check: quality gate skipped, NOT confirmed to compile (no compiler ran)."
+
+
+def gate_output_unconfirmed(output: Any) -> bool:
+    return any(marker in str(output or "").lower() for marker in UNCONFIRMED_GATE_MARKERS)
+
+
 def execution_evidence(result: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """The containment evidence a validator/process result carries, as the
     gate-outcome fields that persist it with the verdict. Empty for an
@@ -2639,7 +2652,9 @@ class PolymorphicValidator:
 
     def _run_compile_check(self, files: List[str], *, deadline: Optional[float]) -> Dict[str, Any]:
         if not files:
-            return {"success": True, "output": "No files to compile check."}
+            # COMPILE-CHECK-EMPTY-LIST-SUCCESS-001: nothing was compiled. Still not a failure (a run that wrote nothing has nothing to
+            # compile), but worded with the UNCONFIRMED_GATE_MARKERS so no authority path ever counts it as a verified compile.
+            return {"success": True, "output": NO_FILES_TO_COMPILE}
 
         # A from-scratch workspace can be marker-free when the validator is
         # constructed and gain its first source file moments later during the

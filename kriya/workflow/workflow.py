@@ -55,7 +55,7 @@ from kriya.static_analysis.service import (
     static_analysis_result_fields,
 )
 from kriya.tools import test_execution
-from kriya.tools.validate import PolymorphicValidator
+from kriya.tools.validate import UNCONFIRMED_GATE_MARKERS, PolymorphicValidator
 from kriya.workflow import requirement_closers as closers
 from kriya.workflow.acceptance import output_confirms_nonzero_test_execution
 from kriya.workflow.acceptance_approval import bound_approval
@@ -408,10 +408,7 @@ _RESUME_REFUSAL_REASON_CODES = {"commit_state": "UNCERTAIN_COMMIT_STATE"}
 _PHASE_BANNER_WIDTH = 70
 
 
-_UNRESOLVED_GATE_MARKERS = (
-    "quality gate skipped", "not confirmed", "no compile check available",
-    "no test runner available", "no java test config found",
-)
+_UNRESOLVED_GATE_MARKERS = UNCONFIRMED_GATE_MARKERS   # owned by kriya/tools/validate.py (the validator words its own skips)
 
 
 def _record_review_fit(state: Any, stage: str, fit: Any) -> None:

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence, Tuple
 
+from kriya.tools.validate import gate_output_unconfirmed
 from kriya.workflow import milestone_completion as mc
 from kriya.workflow.plan_schema import EngineeringPlan, ExecutionRole, RequirementOwnershipRelation
 
@@ -105,6 +106,8 @@ def unit_coverage_items(
         outcome = _latest(gate_outcomes, _GATE_TYPES_FOR_KIND.get(kind, ()), attempt) if kind else None
         if outcome is None:
             continue
+        if outcome.get("success") is True and gate_output_unconfirmed(outcome.get("output")):
+            continue   # COMPILE-CHECK-EMPTY-LIST-SUCCESS-001: a gate that passed without verifying anything covers nothing (UNCOVERED)
         passed = outcome.get("success") is True
         item = {"criterion_id": criterion_id, "kind": outcome["type"], "selector": criterion.tool_name,
                 "attempt": attempt}
