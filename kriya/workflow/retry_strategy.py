@@ -1535,13 +1535,16 @@ async def _record_attempt_failure(
         # had already happened. DETERMINISTIC_ATTRIBUTION_TIERS (attribution
         # .py) is the SAME set that function already uses, so the decision
         # to reopen and the resulting obligation's own recorded authority
-        # can never disagree again. misdirected_edit remains its own
-        # unconditional disjunct - a real, deterministic edit-safety fact
-        # (the search block for this file was found instead inside a
-        # DIFFERENT known file), not an attribution tier at all.
+        # can never disagree again.
+        # MISDIRECTION-RECOVERY-OWNER-001 (live CLI B1 release run, 2026-11-28, MEASURED): a misdirected_edit is text
+        # resemblance between an unmatched SEARCH and another file, never evidence that a completed, independently
+        # passing earlier subtask is wrong. Its former unconditional disjunct here set plan_scope_conflict for s1's
+        # ConfigUtilsParser.java and reopened s1 seven times (VERIFIED_NO_CHANGE_REFUSED) instead of retrying s2. A
+        # misdirected_edit never grounds a plan-scope revision: the failed subtask retries under its own budgets
+        # (find_misdirected_edit_target names only files inside the caller's write scope), else stops truthfully.
         scope_conflict_is_grounded = (
             attribution.tier in DETERMINISTIC_ATTRIBUTION_TIERS
-            or fail_type == "misdirected_edit"
+            and fail_type != "misdirected_edit"
         )
         # Verification-routing fix (PRV-06, 2026-08-29): a DENY_ALL context
         # (a verification-only subtask, files=[]) has an EMPTY allowed

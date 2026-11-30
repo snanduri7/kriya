@@ -87,6 +87,7 @@ from kriya.workflow.context_budget import (
     build_code_context,
     build_known_target_context,
     developer_reference,
+    estimate_tokens,
     fenced_reference_section,
     investigation_evidence_char_budget,
     referenced_related_files,
@@ -521,11 +522,11 @@ def _effective_retry_temperature(ctx: "AttemptContext", model_identity: str) -> 
 def _prepare_retry_context(
     state: GenerationState, ctx: "AttemptContext", *,
     target_files: List[str], prompt_window: int, model_identity: str,
-    base_code_context: str = "", enable_no_progress_gate: bool = True,
+    base_code_context: str = "", enable_no_progress_gate: bool = True, displaceable_tokens: int = 0,
 ) -> RetryContextPreparation:
     """VAL-001 G1-R3: the centralized retry-time source/member-hint preparation. The body is kriya/workflow/repair_orchestrator.py (E7); its
     collaborators are resolved here, at call time (_repair_deps)."""
-    return repair_orchestrator._prepare_retry_context(_repair_deps(), state, ctx, target_files=target_files, prompt_window=prompt_window, model_identity=model_identity, base_code_context=base_code_context, enable_no_progress_gate=enable_no_progress_gate)
+    return repair_orchestrator._prepare_retry_context(_repair_deps(), state, ctx, target_files=target_files, prompt_window=prompt_window, model_identity=model_identity, base_code_context=base_code_context, enable_no_progress_gate=enable_no_progress_gate, displaceable_tokens=displaceable_tokens)
 
 
 def _record_all_files_written_as_exact_context(
@@ -947,22 +948,22 @@ def _new_java_files(ctx: "AttemptContext", known_target_files: Optional[List[str
 
 def _target_package_with_goal_member_fallback(
     ctx: "AttemptContext", paths: List[str], limit: int, prompt_window: int, member_hints: Dict[str, List[str]],
-    whole_when_fits: bool = False,
+    whole_when_fits: bool = False, displaceable_tokens: int = 0,
 ) -> Tuple[str, Any, Optional[Dict[str, Any]]]:
     """KNOWN-TARGET-GOAL-NAMED-MEMBER-HINT-001: the attempt-1 known-target package. The body is
     kriya/workflow/generation_service.py (E6)."""
     return generation_service._target_package_with_goal_member_fallback(_generation_deps(), ctx, paths, limit, prompt_window,
-                                                                    member_hints, whole_when_fits)
+                                                                    member_hints, whole_when_fits, displaceable_tokens)
 
 
 def _target_package_with_window_reserve(
     ctx: "AttemptContext", paths: List[str], limit: int, prompt_window: int, member_hints: Dict[str, List[str]],
-    whole_when_fits: bool = False,
+    whole_when_fits: bool = False, displaceable_tokens: int = 0,
 ) -> Tuple[str, Any]:
     """CONTEXT-EDIT-PROTOCOL-001: the known-target package with the exact-window reserve held back when needed. The
     body is kriya/workflow/generation_service.py (E6)."""
     return generation_service._target_package_with_window_reserve(_generation_deps(), ctx, paths, limit, prompt_window,
-                                                              member_hints, whole_when_fits)
+                                                              member_hints, whole_when_fits, displaceable_tokens)
 
 
 def _code_intelligence_for(ctx: "AttemptContext") -> Any:
@@ -3018,6 +3019,7 @@ async def run_attempt(state: GenerationState, ctx: AttemptContext) -> None:
                 prompt_window=allocation_window(ctx.kernel.config),
                 model_identity=ctx.kernel.config.llm.model,
                 base_code_context=base_code_context,
+                displaceable_tokens=estimate_tokens(current_graph_context) if current_graph_context else 0,
                 enable_no_progress_gate=not use_api_contract_recovery,
             )
             retry_package = retry_prep.retry_package
@@ -3166,6 +3168,7 @@ async def run_attempt(state: GenerationState, ctx: AttemptContext) -> None:
             prompt_window=allocation_window(ctx.kernel.config, fallback),
             model_identity=model_override,
             base_code_context=base_code_context,
+            displaceable_tokens=estimate_tokens(current_graph_context) if current_graph_context else 0,
         )
         retry_package = retry_prep.retry_package
         retry_error_context = retry_prep.retry_error_context
@@ -3454,6 +3457,7 @@ async def run_attempt(state: GenerationState, ctx: AttemptContext) -> None:
             prompt_window=active_prompt_window,
             model_identity=model_override or ctx.kernel.config.llm.model,
             base_code_context=active_code_context,
+            displaceable_tokens=estimate_tokens(current_graph_context) if current_graph_context else 0,
         )
         retry_package = retry_prep.retry_package
         retry_error_context = retry_prep.retry_error_context
@@ -3503,6 +3507,8 @@ async def run_attempt(state: GenerationState, ctx: AttemptContext) -> None:
             # complete current source fits is shown whole here - once - instead of as member excerpts (B1 run 6 s1 attempt 1).
             known_target_rendered, known_target_package, goal_member_fallback = _target_package_with_goal_member_fallback(
                 ctx, known_target_files, known_target_limit, active_prompt_window, known_target_member_hints, whole_when_fits=True,
+                # WHOLE-TARGET-OVER-OPTIONAL-CONTEXT-001: the graph neighborhood is an optional, refittable section.
+                displaceable_tokens=estimate_tokens(current_graph_context) if current_graph_context else 0,
             )
             if goal_member_fallback:
                 state.record_event(RunEvent(

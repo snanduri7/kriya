@@ -18,6 +18,8 @@ _OWNER_BLOCK_RE = re.compile(r"^=== EXISTING OWNER \((?P<label>[^\n]*)\): [^\n]*
 _PACKAGE_SECTION_RE = re.compile(r"^#### (?P<title>[^\n]*)\n", re.MULTILINE)
 # Package section title prefix -> tier.
 _SECTION_TIERS = (
+    ("File header", "t0_header"),
+    ("Declared imports", "t0_header"),
     ("Enclosing declarations", "t0_header"),
     ("Other members of the enclosing type", "sibling_signatures"),
     ("Collaborator", "t1"),

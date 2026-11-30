@@ -257,8 +257,10 @@ def test_t0_carries_the_exact_member_bound_to_path_digest_span_and_id(service, w
     digest = hashlib.sha256((workspace / PRICING_PATH).read_bytes()).hexdigest()
     assert package.member_text == service.get_member(target.symbol_id).text
     assert f"{PRICING_PATH}:24-29 sha256={digest} id={target.symbol_id}" in rendered
-    # the enclosing header: package, only the imports the member uses, type, fields, constructors
-    assert "package shop.pricing;" in package.header and "import java.util.List;" not in package.header
+    # PACKING-HEADER-AUTHENTICITY-001: the file's own package/import region verbatim (never a used-imports subset), then the
+    # enclosing signatures (type, fields, constructors) with no import lines
+    assert "package shop.pricing;" in package.source_header and "import java.util.List;" in package.source_header
+    assert not any(line.startswith(("package ", "import ")) for line in package.header)
     assert "public class PriceCalculator" in package.header
     assert any("private final TaxTable taxTable" in line for line in package.header)
     assert any("public PriceCalculator(TaxTable taxTable)" in line for line in package.header)
@@ -277,7 +279,7 @@ def test_t1_collaborators_and_t2_linked_tests(service, workspace):
     assert [key for key, _ in package.collaborators] == ["shop.pricing.TaxTable"]
     assert package.collaborators[0][1] == ["long tax(long cents)"]
     assert [sig for _, sig in package.tests] == ["void testTotalWithTax()"]
-    assert "import java.util.List;" in package.header  # used by this member
+    assert "import java.util.List;" in package.source_header  # the verbatim file header
 
 
 def test_t0_is_never_dropped_for_a_budget_and_optional_tiers_yield_first(service):

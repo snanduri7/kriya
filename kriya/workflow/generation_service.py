@@ -555,7 +555,7 @@ def _developer_optional_sections(
 
 def _target_package_with_goal_member_fallback(
     deps: GenerationDeps, ctx: AttemptCtx, paths: List[str], limit: int, prompt_window: int, member_hints: Dict[str, List[str]],
-    whole_when_fits: bool = False,
+    whole_when_fits: bool = False, displaceable_tokens: int = 0,
 ) -> Tuple[str, Any, Optional[Dict[str, Any]]]:
     """KNOWN-TARGET-GOAL-NAMED-MEMBER-HINT-001: the attempt-1 package, rebuilt
     once with the goal's own named members of a target as member hints when -
@@ -564,7 +564,8 @@ def _target_package_with_goal_member_fallback(
     protected room: P4-T2's Element.java). A target that fits whole, or that
     already has a hint, is never demoted to a member-only view. Returns
     (rendered, package, fallback evidence or None)."""
-    rendered, package = deps._target_package_with_window_reserve(ctx, paths, limit, prompt_window, member_hints, whole_when_fits)
+    rendered, package = deps._target_package_with_window_reserve(ctx, paths, limit, prompt_window, member_hints, whole_when_fits,
+                                                                 displaceable_tokens)
     unfit = sorted({
         entry["path"] for entry in package.omitted
         if entry.get("reason") == deps.REASON_MINIMUM_AUTHORITY_UNFIT and entry["path"] not in member_hints
@@ -575,7 +576,8 @@ def _target_package_with_goal_member_fallback(
     if not goal_hints:
         return rendered, package, None
     merged = {**member_hints, **goal_hints}
-    rendered, package = deps._target_package_with_window_reserve(ctx, paths, limit, prompt_window, merged, whole_when_fits)
+    rendered, package = deps._target_package_with_window_reserve(ctx, paths, limit, prompt_window, merged, whole_when_fits,
+                                                                 displaceable_tokens)
     return rendered, package, {"unfit_targets": unfit, "goal_member_hints": goal_hints,
                                "tiers": [{"path": item.path, "member_id": item.member_id, "tier": item.tier}
                                          for item in package.relevant_files]}
@@ -583,7 +585,7 @@ def _target_package_with_goal_member_fallback(
 
 def _target_package_with_window_reserve(
     deps: GenerationDeps, ctx: AttemptCtx, paths: List[str], limit: int, prompt_window: int, member_hints: Dict[str, List[str]],
-    whole_when_fits: bool = False,
+    whole_when_fits: bool = False, displaceable_tokens: int = 0,
 ) -> Tuple[str, Any]:
     """build_known_target_context at its full budget; when a target is not
     shown whole and exact there, exact windows may be added to the request
@@ -598,6 +600,7 @@ def _target_package_with_window_reserve(
         rendered, package = deps.build_known_target_context(
             paths, ctx.workspace_path, ctx.worktree_path, limit, member_hints=member_hints, cache=ctx.source_cache,
             exact_member_budget=exact_member_budget, code_intelligence=service, whole_when_fits=whole_when_fits,
+            displaceable_tokens=displaceable_tokens,
         )
         shown_whole = {item.path for item in package.relevant_files if item.tier == "full" and item.is_exact}
         if set(paths) <= shown_whole:
@@ -605,7 +608,7 @@ def _target_package_with_window_reserve(
         return deps.build_known_target_context(
             paths, ctx.workspace_path, ctx.worktree_path, max(0, limit - deps.exact_window_reserve(prompt_window)),
             member_hints=member_hints, cache=ctx.source_cache, exact_member_budget=exact_member_budget,
-            code_intelligence=service, whole_when_fits=whole_when_fits,
+            code_intelligence=service, whole_when_fits=whole_when_fits, displaceable_tokens=displaceable_tokens,
         )
     finally:
         if service is not None:

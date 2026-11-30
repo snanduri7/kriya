@@ -743,7 +743,7 @@ E7_ATTEMPT_CALLABLES = {
     "_compute_retry_evidence_fingerprint": "(state, target_files, mode, model_identity, member_hints)",
     "_effective_retry_temperature": "(ctx, model_identity)",
     "_prepare_retry_context": ("(state, ctx, *, target_files, prompt_window, model_identity, base_code_context='', "
-                               "enable_no_progress_gate=True)"),
+                               "enable_no_progress_gate=True, displaceable_tokens=0)"),   # WHOLE-TARGET-OVER-OPTIONAL-CONTEXT-001
     "_retry_package_for_attempt": "(state, ctx, *, target_files, prompt_window, exclude=None)",
     "_materialize_candidate_content": "(ctx, filepath, file_obj)",
     "async _run_coordinated_repair_generation": ("(state, ctx, contract, base_code_context, stream_callback, "

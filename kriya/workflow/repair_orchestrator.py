@@ -602,9 +602,12 @@ class RetryContextPreparation:
 def _prepare_retry_context(
     deps: RepairDeps, state: RunState, ctx: AttemptCtx, *,
     target_files: List[str], prompt_window: int, model_identity: str,
-    base_code_context: str = "", enable_no_progress_gate: bool = True,
+    base_code_context: str = "", enable_no_progress_gate: bool = True, displaceable_tokens: int = 0,
 ) -> RetryContextPreparation:
-    """VAL-001 G1-R3 (run 0c18ac70, 2026-09-18/19): the single, centralized
+    """WHOLE-TARGET-OVER-OPTIONAL-CONTEXT-001: ``displaceable_tokens`` - allocator tokens of the optional graph neighborhood
+    inside ``base_code_context`` (the request fitter rebuilds it smaller); a retry target's whole source may take its room.
+
+    VAL-001 G1-R3 (run 0c18ac70, 2026-09-18/19): the single, centralized
     retry-time source/member-hint preparation step for every ordinary retry
     mode (targeted, fallback_targeted, full_set). Generation strategy must
     never determine whether authoritative context recovery is available -
@@ -730,6 +733,7 @@ def _prepare_retry_context(
         # every retry. The member units stay as grounding records; a target that does not fit keeps its exact member slice.
         retry_member_rendered, retry_member_package = deps._target_package_with_window_reserve(
             ctx, list(retry_member_hints.keys()), retry_member_limit, prompt_window, retry_member_hints, whole_when_fits=True,
+            displaceable_tokens=displaceable_tokens,
         )
         if retry_member_rendered:
             member_hint_rendered = retry_member_rendered

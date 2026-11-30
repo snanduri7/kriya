@@ -14622,7 +14622,10 @@ async def test_handle_attempt_failure_classifies_internal_exception_and_stops_im
 
 
 @pytest.mark.asyncio
-async def test_handle_attempt_failure_stops_when_grounded_repair_is_outside_authorized_scope(tmp_path):
+async def test_handle_attempt_failure_misdirected_edit_outside_scope_is_no_plan_scope_revision(tmp_path):
+    """MISDIRECTION-RECOVERY-OWNER-001 (live CLI B1 release run, 2026-11-28): a misdirected_edit is text resemblance, never
+    grounds for reopening the owner of a file outside the scope - this test formerly pinned the reverse (a plan-scope
+    revision for pom.xml). The failed unit keeps retrying under its own budgets."""
     state = GenerationState()
     state.attempt_number = 2
     state.last_attempt_mode = "targeted"
@@ -14638,16 +14641,9 @@ async def test_handle_attempt_failure_stops_when_grounded_repair_is_outside_auth
 
     should_break = await handle_attempt_failure(state, ctx, exc)
 
-    assert should_break is True
+    assert should_break is False
     assert state.environment_failure is None
-    assert state.plan_scope_conflict["classification"] == "PLAN_SCOPE_DEFECT"
-    assert state.plan_scope_conflict["reason_code"] == "PLAN_SCOPE_REVISION_REQUIRED"
-    assert state.plan_scope_conflict["failure_type"] == "misdirected_edit"
-    assert state.plan_scope_conflict["required_files"] == ["pom.xml"]
-    assert state.plan_scope_conflict["allowed_files"] == ["src/App.java"]
-    assert state.plan_scope_conflict["attribution_tier"] == "judge"
-    assert state.plan_scope_conflict["grounded_owner_files"] == []
-    assert state.plan_scope_conflict["reason"]
+    assert state.plan_scope_conflict is None
 
 
 def _hallucinated_target_scope_denial(tmp_path, relpath: str) -> PolicyDeniedError:

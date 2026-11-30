@@ -1029,6 +1029,17 @@ def _other_written_files(state: RunState, ctx: AttemptCtx, filepath: str) -> Dic
     return other_files
 
 
+def _misdirection_writable(ctx: AttemptCtx) -> Optional[List[str]]:
+    """The write scope a misdirected-edit verdict may name (MISDIRECTION-HEADER-EVIDENCE-001): an allowlisted subtask's
+    own files, nothing under DENY_ALL, None (unrestricted) otherwise - attribution never expands write authority."""
+    mode = getattr(ctx, "write_scope_mode", None)
+    if mode == WriteScopeMode.DENY_ALL:
+        return []
+    if mode == WriteScopeMode.ALLOWLIST and ctx.allowed_write_relpaths:
+        return sorted(normalize_workspace_relpath(p) for p in ctx.allowed_write_relpaths)
+    return None
+
+
 @dataclass(frozen=True)
 class EditRefusal:
     """Why the staging would refuse a file's anchored edits, and the exact current source it judged them against."""
@@ -1059,7 +1070,7 @@ def edit_application_refusal(deps: CandidateDeps, state: RunState, ctx: AttemptC
             return None
     except ValueError as engine_refusal:
         refusal = engine_refusal
-    if deps.find_misdirected_edit_target(edits, current, _other_written_files(state, ctx, filepath)):
+    if deps.find_misdirected_edit_target(edits, current, _other_written_files(state, ctx, filepath), _misdirection_writable(ctx)):
         return None
     message = str(refusal)
     reason = message.split(":", 1)[0]
@@ -1195,7 +1206,7 @@ def _stage_candidate_writes(deps: CandidateDeps, state: RunState, ctx: AttemptCt
                 # already-written file straight from the worktree (nothing keeps
                 # their content in memory this late in the per-file write loop).
                 other_files = _other_written_files(state, ctx, filepath)
-                misdirected_target = deps.find_misdirected_edit_target(edits, orig_text, other_files)
+                misdirected_target = deps.find_misdirected_edit_target(edits, orig_text, other_files, _misdirection_writable(ctx))
                 if misdirected_target:
                     # raw_output (not just message) carries both filenames - it's
                     # what to_gate_outcome() persists as "output" (raw_output or

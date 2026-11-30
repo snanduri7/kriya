@@ -7780,7 +7780,7 @@
     "error_source_context": {
      "src/org/example/Element.java": "    public String absUrl(String key) {"
     },
-    "existing_code_context": "sha256:a6eb2d880ddaf2b3 (41802 chars)",
+    "existing_code_context": "sha256:f2b91bbcdef2c12a (71711 chars)",
     "extra_fix_instruction": "\nBefore writing SEARCH/REPLACE, re-read your own FIX ANALYSIS above. Your REPLACE text MUST implement exactly what you just diagnosed - if your analysis names a specific line, field, or mechanism, your edit must change that exact thing, not something else. A diagnosis that isn't reflected in the edit is worse than no diagnosis at all.\n",
     "files_with_current_content": [
      "src/org/example/Element.java",
@@ -7892,7 +7892,7 @@
     "authority": "advisory",
     "details": {
      "omitted": [],
-     "package_hash": "71eb73538b3b67a937aee01fc8565cded774c8656c712a2dbfea94bab60b51b2",
+     "package_hash": "e21913f783562accb56a850cd03e1c4fa10c8b58a9cf4562b6425e36982683e6",
      "target_files": [
       "src/org/example/Element.java",
       "src/org/example/Medium.java"
@@ -7904,6 +7904,11 @@
        "tier": "member_exact"
       },
       {
+       "member_id": null,
+       "path": "src/org/example/Element.java",
+       "tier": "full"
+      },
+      {
        "member_id": "Medium.medium0",
        "path": "src/org/example/Medium.java",
        "tier": "member_exact"
@@ -7912,9 +7917,14 @@
        "member_id": "Medium.resolve",
        "path": "src/org/example/Medium.java",
        "tier": "member_exact"
+      },
+      {
+       "member_id": null,
+       "path": "src/org/example/Medium.java",
+       "tier": "full"
       }
      ],
-     "unit_count": 3
+     "unit_count": 5
     },
     "kind": "context.retry_member_hint_package",
     "message": "Retry member-hint context package built from Failure evidence.",
@@ -7929,20 +7939,20 @@
       {
        "is_exact": true,
        "known": true,
-       "member_id": "Element.absUrl",
+       "member_id": null,
        "omitted_regions": false,
        "path": "src/org/example/Element.java",
        "source_origin": "already_written",
-       "tier": "member_exact"
+       "tier": "full"
       },
       {
        "is_exact": true,
        "known": true,
-       "member_id": "Medium.medium0",
+       "member_id": null,
        "omitted_regions": false,
        "path": "src/org/example/Medium.java",
        "source_origin": "current_worktree",
-       "tier": "member_exact"
+       "tier": "full"
       }
      ]
     },
@@ -7979,7 +7989,7 @@
    "src/org/example/Util.java": "sha256:431df1fe7cf15efa"
   },
   "fingerprints": [
-   "feb2ce06b751f2ae39dd1307d56b20a11ccbe162bb44d090e13cde7b58799290"
+   "685a83d3afddbceac060143ec18e48f5bed9f0f3468a959b554f2ff91218f9f1"
   ],
   "outcomes": [
    "stopped at the Developer request"
@@ -8070,24 +8080,24 @@
     ],
     "known_target_context_items": {
      "src/org/example/Element.java": {
-      "content": "sha256:5c71856b7283e355",
+      "content": "sha256:ebf5512eed7219e9",
       "is_exact": true,
-      "member_id": "Element.absUrl",
+      "member_id": null,
       "omitted_regions": false,
       "path": "src/org/example/Element.java",
-      "reason": "known_target_member_exact",
+      "reason": "known_target_full_source_upgraded",
       "revision": "ebf5512eed7219e9c235772380ea87c64f6f2582d2fad1bb21dc47753dd29cac",
-      "tier": "member_exact"
+      "tier": "full"
      },
      "src/org/example/Medium.java": {
-      "content": "sha256:3a5da8606857cddd",
+      "content": "sha256:9f79ed74632f04d2",
       "is_exact": true,
-      "member_id": "Medium.medium0",
+      "member_id": null,
       "omitted_regions": false,
       "path": "src/org/example/Medium.java",
-      "reason": "known_target_member_exact",
+      "reason": "known_target_full_source_upgraded",
       "revision": "9f79ed74632f04d2bd8993931b124e196402b0ebbcb96c7dcc0d689eff1ac6a6",
-      "tier": "member_exact"
+      "tier": "full"
      },
      "src/org/example/Util.java": {
       "content": "sha256:431df1fe7cf15efa",
@@ -8145,9 +8155,9 @@
       [
        "src/org/example/Element.java",
        "ebf5512eed7219e9c235772380ea87c64f6f2582d2fad1bb21dc47753dd29cac",
-       "member_exact",
+       "full",
        true,
-       "Element.absUrl",
+       null,
        false,
        [
         "Element.absUrl"
@@ -8160,9 +8170,9 @@
       [
        "src/org/example/Medium.java",
        "9f79ed74632f04d2bd8993931b124e196402b0ebbcb96c7dcc0d689eff1ac6a6",
-       "member_exact",
+       "full",
        true,
-       "Medium.medium0",
+       null,
        false,
        [
         "Medium.medium0",
@@ -8179,7 +8189,7 @@
     ],
     "repair_contract": null,
     "retry_evidence_seen": {
-     "feb2ce06b751f2ae39dd1307d56b20a11ccbe162bb44d090e13cde7b58799290": 2
+     "685a83d3afddbceac060143ec18e48f5bed9f0f3468a959b554f2ff91218f9f1": 2
     },
     "sampling_resamples": 0
    }
@@ -8195,7 +8205,7 @@
     "error_source_context": {
      "src/org/example/Element.java": "    public String absUrl(String key) {"
     },
-    "existing_code_context": "sha256:f1f862b22d16f642 (34510 chars)",
+    "existing_code_context": "sha256:10efffceab1c5210 (34526 chars)",
     "extra_fix_instruction": "\nBefore writing SEARCH/REPLACE, re-read your own FIX ANALYSIS above. Your REPLACE text MUST implement exactly what you just diagnosed - if your analysis names a specific line, field, or mechanism, your edit must change that exact thing, not something else. A diagnosis that isn't reflected in the edit is worse than no diagnosis at all.\n",
     "files_with_current_content": [
      "src/org/example/Element.java",
@@ -8282,7 +8292,7 @@
     "authority": "advisory",
     "details": {
      "omitted": [],
-     "package_hash": "b1e7ce899085d8dbbd082367c71149cc5e4612f1924773cda1c2a4f3ad968fa0",
+     "package_hash": "b2dee93eded0c5fba93feaed5200334189caa779dcfcfc5ceb727e686d0deab2",
      "target_files": [
       "src/org/example/Big.java",
       "src/org/example/Element.java"

@@ -34,7 +34,12 @@ class ContextPackage:
     path: str
     source_digest: str
     member_text: str
-    header: List[str] = field(default_factory=list)
+    header: List[str] = field(default_factory=list)  # enclosing type/field/constructor SIGNATURES (never verbatim source)
+    # PACKING-HEADER-AUTHENTICITY-001: the file's own package/import region, verbatim, and its 1-based line span; or,
+    # when that region cannot be read unambiguously, the complete declared import list (normalized, labelled so).
+    source_header: List[str] = field(default_factory=list)
+    source_header_span: Optional[Tuple[int, int]] = None
+    declared_imports: List[str] = field(default_factory=list)
     members: List[str] = field(default_factory=list)  # other members of the enclosing type (signatures)
     collaborators: List[Tuple[str, List[str]]] = field(default_factory=list)  # (type key, member signatures)
     # (callee lookup key, provenance label, source lines): the minimal source of a method the target member delegates to
@@ -51,8 +56,15 @@ class ContextPackage:
         member as its own authoritative item)."""
         span = f"{self.target_span[0]}-{self.target_span[1]}"
         parts = [f"### Context for {self.target.lookup_key} ({self.path})"]
+        if self.source_header and self.source_header_span:
+            parts.append(f"#### File header (verbatim current source, lines {self.source_header_span[0]}-"
+                         f"{self.source_header_span[1]} of {self.path}, read-only)\n" + "\n".join(self.source_header))
+        elif self.declared_imports:
+            parts.append("#### Declared imports (the complete list, normalized - NOT verbatim source lines, read-only)\n"
+                         + "\n".join(self.declared_imports))
         if self.header:
-            parts.append("#### Enclosing declarations (read-only)\n" + "\n".join(self.header))
+            parts.append("#### Enclosing declarations (signatures only - NOT verbatim source, read-only)\n"
+                         + "\n".join(self.header))
         if self.members:
             parts.append("#### Other members of the enclosing type (signatures, read-only)\n"
                          + "\n".join(self.members))
@@ -84,23 +96,33 @@ _MAX_DELEGATE_CHARS = 2400
 _DELEGATE_LABEL = "DERIVED_DETERMINISTIC: the target member returns the result of this method (its last return)"
 
 
-def _import_names(statement: str, language: str) -> set:
-    """The names an import binds: Java ``a.b.C`` -> {C} (static: the member);
-    Python ``import a.b`` -> {a}, ``import a as b`` -> {b},
-    ``from x import a, b as c`` -> {a, c}."""
-    if language == "java":
-        return {statement.rsplit(".", 1)[-1]}
-    if statement.startswith("from "):
-        names = statement.split(" import ", 1)[-1].strip("() ")
-    else:
-        names = statement[len("import "):]
-    bound = set()
-    for part in names.split(","):
-        part = part.strip().strip("()")
-        if not part:
-            continue
-        bound.add(part.split(" as ", 1)[1].strip() if " as " in part else part.split(".", 1)[0].strip())
-    return bound
+_HEADER_DECLARATION_RE = re.compile(r"^(package|import|from|using|#include)\b")
+_MAX_VERBATIM_HEADER_LINES = 200
+
+
+def _verbatim_import_region(data: Optional[bytes], first_declaration_line: int) -> Optional[Tuple[Tuple[int, int], List[str]]]:
+    """The file's own package/import region, byte-for-byte (PACKING-HEADER-AUTHENTICITY-001): from the first top-level
+    package/import-style line to the last one before ``first_declaration_line`` (1-based), extended while a bracket
+    opened in it is still open (a parenthesized multi-line import). Returns ((first, last) 1-based, lines) or None when
+    there is no such line, the bytes are not UTF-8, or the region exceeds _MAX_VERBATIM_HEADER_LINES."""
+    if data is None:
+        return None
+    try:
+        lines = data.decode("utf-8").splitlines()
+    except UnicodeDecodeError:
+        return None
+    limit = min(len(lines), max(0, first_declaration_line - 1))
+    hits = [index for index in range(limit) if _HEADER_DECLARATION_RE.match(lines[index])]
+    if not hits:
+        return None
+    first, last = hits[0], hits[-1]
+    depth = sum(line.count("(") - line.count(")") for line in lines[first:last + 1])
+    while depth > 0 and last + 1 < limit:
+        last += 1
+        depth += lines[last].count("(") - lines[last].count(")")
+    if depth != 0 or last - first + 1 > _MAX_VERBATIM_HEADER_LINES:
+        return None
+    return (first + 1, last + 1), lines[first:last + 1]
 
 
 def build_package(service, symbol_id: str, budget_tokens: Optional[int] = None,
@@ -122,19 +144,27 @@ def build_package(service, symbol_id: str, budget_tokens: Optional[int] = None,
     by_id = {s.symbol_id: s for s in symbols}
     header: List[str] = []
     used = set(_IDENTIFIER_RE.findall(member.text))
-    if structure is not None:
-        if structure.language == "java" and structure.namespace:
-            header.append(f"package {structure.namespace};")
-        # Only the imports the member uses ("necessary imports"); a wildcard
-        # import cannot be decided and is kept.
-        header.extend(f"import {i};" if structure.language == "java" else i
-                      for i in structure.imports if _import_names(i, structure.language) & used
-                      or i.endswith("*"))
     owner_chain = []
     parent = by_id.get(target.parent_id) if target.parent_id else None
     while parent is not None:
         owner_chain.insert(0, parent)
         parent = by_id.get(parent.parent_id) if parent.parent_id else None
+    source_header: List[str] = []
+    source_header_span: Optional[Tuple[int, int]] = None
+    declared_imports: List[str] = []
+    if structure is not None:
+        # PACKING-HEADER-AUTHENTICITY-001 (live CLI B1 release run, 2026-11-28, MEASURED): this header used to list
+        # only the imports the member uses, rendered as if it were the file's own header; the Developer anchored a
+        # SEARCH on that subset (which matched only a sibling file) and the edit failed. The real region is shown
+        # verbatim, else the complete declared list labelled as normalized - never a filtered list.
+        first_declaration = (owner_chain[0] if owner_chain else target).declaration.start_line
+        region = _verbatim_import_region(service.current_bytes(member.path), first_declaration)
+        if region is not None:
+            source_header_span, source_header = region
+        else:
+            if structure.language == "java" and structure.namespace:
+                declared_imports.append(f"package {structure.namespace};")
+            declared_imports.extend(f"import {i};" if structure.language == "java" else i for i in structure.imports)
     for owner in owner_chain:
         annotations = " ".join(f"@{a}" for a in owner.annotations if owner.language == "java")
         header.append(f"{annotations + ' ' if annotations else ''}{owner.signature_text}")
@@ -145,7 +175,9 @@ def build_package(service, symbol_id: str, budget_tokens: Optional[int] = None,
         for sibling in siblings[:_MAX_HEADER_MEMBERS]:
             annotations = " ".join(f"@{a}" for a in sibling.annotations if sibling.language == "java")
             header.append(f"    {annotations + ' ' if annotations else ''}{sibling.signature_text}")
-    package = ContextPackage(target, member.path, member.source_digest, member.text, header)
+    package = ContextPackage(target, member.path, member.source_digest, member.text, header,
+                             source_header=source_header, source_header_span=source_header_span,
+                             declared_imports=declared_imports)
     package.include_target = include_target
     if budget_tokens is not None and count_tokens(package.render(include_target)) > budget_tokens:
         package.over_budget = True  # T0 stays whole; nothing optional is added

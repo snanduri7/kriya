@@ -1920,7 +1920,9 @@ def _render_known_target_block(items: List[Any], omitted: List[Dict[str, Any]], 
         return ""
     blocks = []
     for item in items:
-        label = f"member {item.member_id}" if item.member_id else "full source"
+        # PACKING-HEADER-AUTHENTICITY-001: "full source" only for the complete file; a signatures/skeleton package is an excerpt.
+        label = (f"member {item.member_id}" if item.member_id
+                 else "full source" if item.tier == "full" else "excerpt, NOT the complete file")
         if item.member_id and item.tier == "member_exact":
             # Code Intelligence T0 binding: exact span and raw revision.
             label += f", lines {item.start_line}-{item.end_line}, revision {str(item.revision)[:16]}"
@@ -1992,8 +1994,14 @@ def build_known_target_context(
     exact_member_budget: Optional[int] = None,
     code_intelligence: Any = None,
     whole_when_fits: bool = False,
+    displaceable_tokens: int = 0,
 ) -> Tuple[str, Any]:
-    """DEVELOPER-CONTEXT-AUTHORITY-001: ``whole_when_fits`` (the attempt-1 known-target package only - the one producer whose targets
+    """WHOLE-TARGET-OVER-OPTIONAL-CONTEXT-001: ``displaceable_tokens`` - allocator tokens of OPTIONAL context the caller
+    already subtracted from ``budget_limit`` (the graph neighborhood, which the Developer request fitter rebuilds smaller
+    when the request does not fit) - widens only the whole-file upgrade's room: a write target shown whole outranks a
+    read-only neighbor, and it spends only room that optional context held, so the request total never grows.
+
+    DEVELOPER-CONTEXT-AUTHORITY-001: ``whole_when_fits`` (the attempt-1 known-target package only - the one producer whose targets
     planned_source excludes, so the whole file cannot appear twice) shows a member-admitted target as its complete current source when
     that fits; a target still shown as members only is labelled so in the rendered block.
 
@@ -2293,7 +2301,10 @@ def build_known_target_context(
         # spends what pass 1 left, within budget_limit, never T0's protected room).
         held = sum(estimate_tokens(item.content) for item in items_by_path.get(path, []))
         full_cost = estimate_tokens(resolved.content)
-        if whole_when_fits and 0 < full_cost <= (budget_limit - consumed) + held:
+        # WHOLE-TARGET-OVER-OPTIONAL-CONTEXT-001 (live CLI B1 release run, 2026-11-28, MEASURED): s2's ConfigUtils.java
+        # (~4.9k allocator tokens) stayed member excerpts because a 39k-char read-only neighbor (RepositorySystemSession.java,
+        # graph context, tier full) had already been subtracted from this limit; the request then used 32k of its 48.9k.
+        if whole_when_fits and 0 < full_cost <= (budget_limit + max(0, displaceable_tokens) - consumed) + held:
             consumed -= held
             consumed_exact -= held
             for member_id, boundary in units:

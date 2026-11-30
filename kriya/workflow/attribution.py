@@ -159,7 +159,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Callable, Collection, Dict, FrozenSet, List, Literal, Optional, Tuple
+from typing import Any, Callable, Collection, Dict, FrozenSet, Iterable, List, Literal, Optional, Tuple
 
 from kriya.analyzer.analyzer import JAVA_METHOD_SIGNATURE_CORE
 from kriya.workflow.edit_safety import _strip_java_comments_and_strings, normalize_whitespace
@@ -1382,8 +1382,21 @@ def _search_block_matches(content: str, search_block: str) -> bool:
     )
 
 
+_DECLARATION_HEADER_PREFIXES = ("package ", "import ", "from ", "using ", "#include ", "#include<")
+
+
+def _is_declaration_header_only(search_block: str) -> bool:
+    """True when every non-blank line of a SEARCH block is a package/import-style declaration (Java/Kotlin/Go
+    ``package``/``import``, Python ``import``/``from ... import``, C# ``using``, C/C++ ``#include``). Such boilerplate
+    is shared verbatim by sibling files of one package, so where it also occurs identifies no file
+    (MISDIRECTION-HEADER-EVIDENCE-001)."""
+    lines = [line.strip() for line in search_block.splitlines() if line.strip()]
+    return bool(lines) and all(line.startswith(_DECLARATION_HEADER_PREFIXES) for line in lines)
+
+
 def find_misdirected_edit_target(
-    edits: List[Dict[str, str]], orig_text: str, other_files: Dict[str, str]
+    edits: List[Dict[str, str]], orig_text: str, other_files: Dict[str, str],
+    writable: Optional[Iterable[str]] = None,
 ) -> Optional[str]:
     """Called from attempt.py's `except ValueError as anchor_ex:` handler, right
     after apply_anchored_edits() has ALREADY raised a "matched 0 times" failure -
@@ -1437,7 +1450,32 @@ def find_misdirected_edit_target(
     failing edit's search block, or None if no failing edit's search block is
     found anywhere else either (the caller falls through to the existing,
     unchanged generic "matched 0 times" failure in that case - this is purely
-    additive, never a regression on the prior behavior)."""
+    additive, never a regression on the prior behavior).
+
+    MISDIRECTION-HEADER-EVIDENCE-001 (live CLI B1 release run, 2026-11-28,
+    MEASURED and replayed model-free): s2's reply held two correct pairs that
+    matched ConfigUtils.java exactly and one import pair whose SEARCH was the
+    package/import header only the established, out-of-scope s1 artifact
+    ConfigUtilsParser.java had. The verdict redirected the subtask to that
+    file and the run stopped on a plan-scope revision. A verdict now needs
+    unambiguous evidence; it is withheld (the ordinary anchored-edit failure
+    on this file stands - fail closed, never a reassignment) when:
+    - another non-inert edit of the same reply matched the intended file
+      (the reply is anchored on its own target: contradictory evidence);
+    - the failing SEARCH is only package/import declarations (shared
+      boilerplate identifies no file);
+    - the failing SEARCH occurs in more than one other candidate (ambiguous);
+    - ``writable`` is given (the caller's write scope; None = unrestricted)
+      and the candidate is outside it: attribution never expands write
+      authority, so a read-only prior-subtask file is never a target."""
+    allowed = None if writable is None else set(writable)
+    candidates = {path: content for path, content in other_files.items() if allowed is None or path in allowed}
+    if any(
+        (edit.get("search") or "") and not edit_changes_nothing(edit.get("search") or "", edit.get("replace") or "")
+        and _search_block_matches(orig_text, edit.get("search") or "")
+        for edit in edits
+    ):
+        return None
     for edit in edits:
         search_block = edit.get("search") or ""
         if not search_block or _search_block_matches(orig_text, search_block):
@@ -1451,9 +1489,11 @@ def find_misdirected_edit_target(
         # file (RUN5-FALSE-MISDIRECTION-001).
         if edit_changes_nothing(search_block, edit.get("replace") or ""):
             continue
-        for other_path, other_content in other_files.items():
-            if _search_block_matches(other_content, search_block):
-                return other_path
+        if _is_declaration_header_only(search_block):
+            continue
+        matches = [path for path, content in candidates.items() if _search_block_matches(content, search_block)]
+        if len(matches) == 1:
+            return matches[0]
     return None
 
 
