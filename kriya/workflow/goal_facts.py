@@ -21,7 +21,7 @@ import logging
 import os
 import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -500,6 +500,147 @@ def developer_goal_facts(goal_text: str, workspace_path: str, dependency_graph_p
             _DEVELOPER_FACTS_CACHE.clear()
         _DEVELOPER_FACTS_CACHE[key] = goal_facts_block(dependency_graph_path, workspace_path, text)
     return _DEVELOPER_FACTS_CACHE[key]
+
+
+ORIGINAL_SOURCE_HEADER = ("=== GOAL-NAMED ORIGINAL SOURCE (DERIVED_DETERMINISTIC, READ-ONLY: the exact current bytes, before this run's "
+                          "changes, of members the goal names that live outside the files this unit may write; read from the "
+                          "workspace through the read authority, never from this run's candidate) ===")
+_MAX_ORIGINAL_MEMBERS = 6
+_MAX_ORIGINAL_CHARS = 12000
+
+
+@dataclass(frozen=True)
+class OriginalMemberSource:
+    path: str
+    member_id: str
+    start_line: int
+    end_line: int
+    file_revision: str
+    body: str
+    # The owner file's own top-level import declarations, verbatim (a body's meaning depends on them: ``toList()`` is
+    # ``Collectors.toList`` - a mutable list - only through ``import static java.util.stream.Collectors.toList``).
+    imports: str = ""
+
+
+_IMPORT_LINE = re.compile(r"^(?:import\s|from\s+\S+\s+import\s)")
+
+
+def _import_declarations(content: str) -> str:
+    return "\n".join(line for line in content.splitlines() if _IMPORT_LINE.match(line))
+
+
+def _authoritative_goal_text(goal_text: str) -> str:
+    from kriya.agents.contracts import AUTHORITATIVE_GOAL_SECTION_HEADER, PLANNED_IMPLEMENTATION_SECTION_HEADER
+
+    if AUTHORITATIVE_GOAL_SECTION_HEADER in goal_text:
+        return goal_text.split(AUTHORITATIVE_GOAL_SECTION_HEADER, 1)[1].split(PLANNED_IMPLEMENTATION_SECTION_HEADER, 1)[0]
+    return goal_text
+
+
+def goal_named_original_members(view: Any, goal: str, workspace_path: str, write_scope: Sequence[str]) -> List[OriginalMemberSource]:
+    """CLI-LIVE2-EXTRACTION-ORIGINAL-SOURCE-001: the members the goal names as ``Owner.member`` (the same structural-index
+    resolution as ``caller_facts``: indexed callables, never a constructor) whose declaring file is NOT in ``write_scope``,
+    each as its exact current workspace body. MEASURED (CLI live2): s1 had to create the class the logic of
+    ``ConfigUtils.parseCommaSeparatedNames``/``...UniqueNames`` moves into; ConfigUtils.java belonged to the later unit s2,
+    so none of s1's three Developer requests held either body and the model re-wrote the logic non-equivalently.
+
+    Evidence only, never authority: no path is added to any write scope or known-target package; a file the read authority
+    denies, a member the current file no longer has (validated against the file's own member boundaries, nothing invented)
+    or an unsupported language contributes nothing. The workspace is the pre-mutation copy (the candidate lives in the
+    run's worktree), so a repair after a later unit rewrote the owner still sees the ORIGINAL behaviour. Bounded."""
+    from kriya.code_intel import locate as loc
+    from kriya.policy.filesystem import AuthorizedFileReader, PolicyDeniedError
+    from kriya.workflow.context_source import (
+        CurrentSourceResolver,
+        boundaries_matching_member_id,
+        extract_member_body,
+        member_boundaries_for,
+    )
+
+    scope = set(write_scope)
+    reader = AuthorizedFileReader(workspace_path)
+    resolver = CurrentSourceResolver(workspace_path, None)
+    found: List[OriginalMemberSource] = []
+    seen: set = set()
+    for name in dict.fromkeys(loc.extract_signals(goal).qualified):
+        if "." not in name or len(found) >= _MAX_ORIGINAL_MEMBERS:
+            continue
+        for symbol in view.find_symbol(name):
+            if not (symbol.is_callable and symbol.kind != "constructor"
+                    and (symbol.lookup_key == name or symbol.lookup_key.endswith("." + name))):
+                continue
+            if symbol.path in scope or (symbol.path, symbol.lookup_key) in seen:
+                continue
+            seen.add((symbol.path, symbol.lookup_key))
+            try:
+                reader.raise_if_denied(os.path.join(workspace_path, symbol.path))
+            except PolicyDeniedError:
+                continue
+            resolved = resolver.resolve(symbol.path)
+            if not resolved.exists:
+                continue
+            boundaries = member_boundaries_for(symbol.path, resolved.content) or []
+            namespace = getattr(view.current_structure(symbol.path), "namespace", "") or ""
+            local = symbol.lookup_key[len(namespace) + 1:] if namespace and symbol.lookup_key.startswith(namespace + ".") else symbol.lookup_key
+            for boundary in boundaries_matching_member_id(boundaries, local):
+                if len(found) >= _MAX_ORIGINAL_MEMBERS:
+                    break
+                found.append(OriginalMemberSource(symbol.path, local, boundary.start_line, boundary.end_line, resolved.revision,
+                                                  extract_member_body(resolved.content, boundary.start_line, boundary.end_line),
+                                                  _import_declarations(resolved.content)))
+    return found
+
+
+def render_original_members(members: Sequence[OriginalMemberSource]) -> str:
+    """The Developer-request block, or "" when nothing was found. A member that would pass the character bound is named
+    as omitted, never cut."""
+    if not members:
+        return ""
+    blocks: List[str] = []
+    used = 0
+    omitted: List[str] = []
+    headed: set = set()
+    for item in members:
+        block = (f"--- {item.path}::{item.member_id} (lines {item.start_line}-{item.end_line}, file revision "
+                 f"{item.file_revision[:16]}) ---\n{item.body}")
+        if item.path not in headed and item.imports:
+            block = f"--- {item.path} import declarations (verbatim) ---\n{item.imports}\n{block}"
+        if used + len(block) <= _MAX_ORIGINAL_CHARS:
+            headed.add(item.path)
+        if used + len(block) > _MAX_ORIGINAL_CHARS:
+            omitted.append(f"{item.path}::{item.member_id}")
+            continue
+        blocks.append(block)
+        used += len(block)
+    lines = ["", "", ORIGINAL_SOURCE_HEADER, *blocks]
+    if omitted:
+        lines.append("Omitted (size bound): " + ", ".join(omitted))
+    lines.append("These are the bodies as they exist before this run. This unit cannot edit their files.")
+    return "\n".join(lines) + "\n"
+
+
+def developer_goal_original_source(goal_text: str, workspace_path: str, dependency_graph_path: Optional[str],
+                                   write_scope: Optional[Sequence[str]]) -> Tuple[str, List[OriginalMemberSource]]:
+    """``goal_named_original_members`` for one bounded unit (its write allow-list), over the user's authoritative goal only
+    (the Planner's strategy text never names what is fetched). ("", []) for a unit without an allow-list (every file is
+    then writable: there is no "outside" to show) or when the index cannot be read."""
+    if not write_scope:
+        return "", []
+    from kriya.workflow.graph_retrieval import open_code_intelligence
+
+    service = None
+    try:
+        service = open_code_intelligence(workspace_path, dependency_graph_path)
+        if service is None:
+            return "", []
+        members = goal_named_original_members(service.current_view(), _authoritative_goal_text(goal_text), workspace_path, write_scope)
+        return render_original_members(members), members
+    except Exception as error:  # context evidence only: an unreadable index adds nothing and never stops the run
+        logger.warning("Goal-named original source unavailable: %s", error)
+        return "", []
+    finally:
+        if service is not None:
+            service.close()
 
 
 def shim_plan_errors(plan_files: List[Tuple[str, str, str]], shims: Dict[str, str]) -> List[str]:

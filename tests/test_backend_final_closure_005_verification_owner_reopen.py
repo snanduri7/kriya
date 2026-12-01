@@ -192,9 +192,10 @@ def test_the_verification_failure_reopens_the_owner_once_and_the_rerun_passes(tm
     assert status == {"s1": "completed", "s2": "completed"}, (status, result.legacy_result.get("status"))
     assert (workspace / SERVICE).read_text() == FIXED_SOURCE
     assert result.legacy_result["status"] == "success"
-    # s1 planned -> s2 verifies (fails) -> s1 reopened with the evidence -> s2 verifies again (its verifier passes,
-    # then the terminal regression runs: two gate runs for a passing verification unit)
-    assert test_gate_runs == ["s1", "s2", "s1", "s2", "s2"]
+    # s1 planned -> s2 verifies (fails) -> s1 reopened with the evidence -> s2 verifies again (its verifier passes; its
+    # terminal regression reuses that exact result on the identical tree: CLI-LIVE2-DUPLICATE-SUITE-001)
+    assert test_gate_runs == ["s1", "s2", "s1", "s2"]
+    assert [e.details["subtask"] for e in events if e.kind == "regression.reused_verification_only_suite"] == ["s2"]
     assert sum(1 for _unit, first in model_calls if "Developer Agent" in first) == 2
     assert [c for c in model_calls if c[0] == "s2"] == []  # the verification unit never calls a model
     reopened = prompts[1]
@@ -256,7 +257,7 @@ def test_an_owner_candidate_whose_final_review_was_not_performed_is_folded_and_r
         tmp_path, owner_fixes=True, owner_review_refused=True)
     status = {r.subtask_id: r.status.value for r in result.subtask_results}
     assert status == {"s1": "completed", "s2": "completed"}
-    assert test_gate_runs == ["s1", "s2", "s1", "s2", "s2"]  # exactly the accepted reopen's shape (the first test of this file)
+    assert test_gate_runs == ["s1", "s2", "s1", "s2"]  # exactly the accepted reopen's shape (the first test of this file)
     assert any("VERIFICATION FAILURE RECOVERY" in p for p in prompts[1:])
     (record,) = result.legacy_result["advisory_reviews_not_performed"]
     assert (record["subtask_id"], record["execution_role"], record["review_performed"]) == (
@@ -330,7 +331,7 @@ def test_a_reopened_owner_that_changes_one_planned_file_and_returns_another_iden
     assert result.legacy_result["status"] == "success"
     assert (workspace / SERVICE).read_text() == FIXED_SOURCE
     assert (workspace / HELPER).read_text() == HELPER_SOURCE
-    assert test_gate_runs == ["s1", "s2", "s1", "s2", "s2"]  # the reopened owner's gates, then the verification rerun (same shape as the single-file reopen)
+    assert test_gate_runs == ["s1", "s2", "s1", "s2"]  # the reopened owner's gates, then the verification rerun (same shape as the single-file reopen)
     # neither run proposes a no-change: both carry a byte change in SERVICE, so HELPER is delivered unchanged
     # (ENFORCE-PARTIAL-NO-CHANGE-COVERAGE-FREE-TEXT-001 generalized this review's rule to every mutating unit),
     # and no typed identical-regeneration stop

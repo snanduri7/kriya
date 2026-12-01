@@ -69,6 +69,7 @@ from kriya.workflow.context_source import (
     extract_member_body,
     member_boundaries_for,
     resolve_member_hints_from_chunk_header,
+    resolve_qualified_member_id,
 )
 from kriya.workflow.run_events import EventAuthority, RunEvent
 
@@ -444,10 +445,14 @@ def _resolve_inspect_member(
         )
         return f"Members of '{path}'{label}:\n{listing}", [item]
 
-    matches = boundaries_matching_member_id(boundaries, member_id)
+    requested_id = member_id
+    resolution = resolve_qualified_member_id(path, resolved.content, boundaries, member_id)
+    member_id = resolution.member_id or member_id
+    matches = boundaries_matching_member_id(boundaries, member_id) if resolution.member_id else []
     if not matches:
         known = ", ".join(b.member_id for b in boundaries[:_MAX_MEMBER_LISTING_ENTRIES])
-        return f"ERROR: no member '{member_id}' found in '{path}'. Known members: {known}", []
+        reason = f" ({resolution.refusal})" if resolution.refusal else ""
+        return f"ERROR: no member '{requested_id}' found in '{path}'{reason}. Known members: {known}", []
     # More than one boundary for the same member_id is a real, non-
     # fabricated ambiguity (an overloaded Java method) - conservatively
     # return every real overload body, mirroring boundaries_matching_

@@ -96,7 +96,7 @@ from kriya.workflow.validation_baseline import (
     regression_unattributed_diagnosis,
     render_blocking_regression_evidence,
 )
-from kriya.workflow.verification_coordinator import is_verification_only_unit
+from kriya.workflow.verification_coordinator import SuiteRunIdentity, is_verification_only_unit, reusable_suite_result
 from kriya.workflow.verifier_semantic import REGENERATE_FAILURE_TYPE, VERIFIER_SEMANTIC_STOP_TYPE, unit_semantics
 from kriya.workflow.worktree import WorktreeSyncError
 
@@ -1360,10 +1360,28 @@ def run_terminal_regression(ctx: StageContext, deps: StageDeps, run: Development
         # MAVEN-REGRESSION-FAE-001: the POST side of the regression comparison runs the baseline's command; with no captured baseline nothing is
         # compared and the suite runs exactly as before (the result says which command ran, for the next milestone's prior-full-suite record).
         _baseline = state.validation_baseline_full_regression
-        if _baseline is not None and getattr(_baseline, "status", None) == "captured" and getattr(_baseline, "outcome", None) is not None:
-            full_test_res = validator.run_tests(regression_comparison=True)
+        _comparison = bool(_baseline is not None and getattr(_baseline, "status", None) == "captured"
+                           and getattr(_baseline, "outcome", None) is not None)
+        # CLI-LIVE2-DUPLICATE-SUITE-001: a verification-only unit already ran this exact suite on this exact tree in this attempt.
+        _reused, _reuse_reason = reusable_suite_result(state.verification_only_suite, SuiteRunIdentity(
+            subtask_id=current_subtask_id, attempt=state.attempt_number, regression_comparison=_comparison,
+            java_home_override=state.java_home_override,
+            toolchain_declaration_mutable=bool(toolchain_declaration_mutable(write_scope_mode, allowed_write_relpaths, structured_plan)),
+            dependency_lookup_allowed=bool(dependency_lookup_decision(deps.config).allowed)))
+        if _reused is not None:
+            full_test_res = _reused
+            logger.info("Quality Gates: full regression reuses the verification-only suite result of this attempt (%s).", _reuse_reason)
+            state.record_event(RunEvent(
+                kind="regression.reused_verification_only_suite", attempt=state.attempt_number,
+                source="development_loop.run_terminal_regression", authority=EventAuthority.AUTHORITATIVE,
+                message="the whole suite already ran in this verification-only attempt on the identical tree with the same command "
+                        "and validator inputs; its result is judged here instead of running it again",
+                details={"subtask": current_subtask_id, "regression_comparison": _comparison, "reason": _reuse_reason},
+            ))
         else:
-            full_test_res = validator.run_tests()
+            if state.verification_only_suite is not None:
+                logger.info("Quality Gates: verification-only suite result not reusable (%s); running the full suite.", _reuse_reason)
+            full_test_res = validator.run_tests(regression_comparison=True) if _comparison else validator.run_tests()
         deps._stop_on_environment_gate_result(state, full_test_res, "regression_test")
         _observe_test_gate(attempt_ctx, full_test_res)
         state.terminal_full_suite_result = full_test_res

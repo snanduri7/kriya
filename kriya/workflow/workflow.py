@@ -214,7 +214,7 @@ from kriya.workflow.file_resolution import (
 from kriya.workflow.file_resolution import (
     normalize_written_filepath as normalize_written_filepath,
 )
-from kriya.workflow.goal_facts import developer_goal_facts, external_callee_hints_for
+from kriya.workflow.goal_facts import developer_goal_facts, developer_goal_original_source, external_callee_hints_for
 from kriya.workflow.graph_retrieval import retrieve_graph_context
 from kriya.workflow.live_lookup import (
     _lookup_external_references as _lookup_external_references,
@@ -1979,6 +1979,7 @@ class WorkflowEngine:
             _split_rules_by_verification=_split_rules_by_verification,
             _stage_skill_conflicts=_stage_skill_conflicts, _write_skill_extraction=_write_skill_extraction,
             decide_localization=decide_localization, developer_goal_facts=developer_goal_facts,
+            developer_goal_original_source=developer_goal_original_source,
             external_callee_hints_for=external_callee_hints_for,
             find_ownership_findings=find_ownership_findings, findings_prompt_block=findings_prompt_block,
             grounded_owner_candidates=grounded_owner_candidates,

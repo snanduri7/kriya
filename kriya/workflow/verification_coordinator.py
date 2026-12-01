@@ -112,8 +112,12 @@ class VerificationCoordinator:
         run_runtime_verification: Callable[[], Awaitable[None]],
         judge_suite: Optional[Callable[[Dict[str, Any]], Tuple[bool, str, Dict[str, Any]]]] = None,
         regression_comparison: bool = False,
+        on_suite_result: Optional[Callable[[Dict[str, Any], bool], None]] = None,
     ) -> None:
         self._validator = validator
+        # CLI-LIVE2-DUPLICATE-SUITE-001: told the raw whole-suite result and the command flag it ran with, so the unit's
+        # terminal regression may reuse it on a provably identical tree (``reusable_suite_result``).
+        self._on_suite_result = on_suite_result
         self._record = record_gate_outcome
         self._run_runtime_verification = run_runtime_verification
         # CANDIDATE-GATE-BASELINE-POLICY-001: the caller's suite judgment -
@@ -187,6 +191,8 @@ class VerificationCoordinator:
                 result = self._validator.run_tests(regression_comparison=True) if self._regression_comparison else self._validator.run_tests()
                 outcome_type = "test"
                 self._stop_on_environment(result, outcome_type, attempt)
+                if self._on_suite_result is not None:
+                    self._on_suite_result(result, self._regression_comparison)
             blocking, evidence, extra = (self._judge_suite(result) if outcome_type == "test" and self._judge_suite is not None
                                          else (not result["success"], result.get("output", ""), {}))
             gates += self._gate(outcome_type, {**result, "success": not blocking}, attempt, extra)
@@ -204,3 +210,56 @@ class VerificationCoordinator:
         if runtime_verified:
             await self._run_runtime_verification()
         return VerificationResult(gates=tuple(gates), runtime_verified=runtime_verified)
+
+
+@dataclass(frozen=True)
+class SuiteRunIdentity:
+    """What a whole-suite result is bound to besides the tree: the unit and attempt it ran in, the command flag
+    (MAVEN-REGRESSION-FAE-001's baseline command or the plain suite) and every validator input that selects the
+    toolchain or its network authority."""
+    subtask_id: Optional[str]
+    attempt: int
+    regression_comparison: bool
+    java_home_override: Optional[str]
+    toolchain_declaration_mutable: bool
+    dependency_lookup_allowed: bool
+
+
+@dataclass(frozen=True)
+class RecordedSuiteRun:
+    identity: SuiteRunIdentity
+    result: Dict[str, Any]
+    tree: Any   # kriya.workflow.file_integrity.VerificationTreeBinding taken right after the suite ran
+
+
+def record_suite_run(identity: SuiteRunIdentity, result: Dict[str, Any], worktree_path: str, workspace_path: str,
+                     candidate_paths: Sequence[str]) -> RecordedSuiteRun:
+    """CLI-LIVE2-DUPLICATE-SUITE-001: bind a verification-only unit's whole-suite result to the exact tree it ran on -
+    every tracked repository path, every candidate path, and every untracked non-ignored path (an earlier unit's new
+    file is untracked in the workspace and not this unit's candidate), each with stat + content identity."""
+    from kriya.workflow.file_integrity import VerificationTreeBinding, untracked_repository_paths
+    from kriya.workflow.worktree import repository_content_paths
+
+    content = set(repository_content_paths(workspace_path)) | set(untracked_repository_paths(worktree_path))
+    return RecordedSuiteRun(identity, dict(result), VerificationTreeBinding(worktree_path, content, candidate_paths))
+
+
+def reusable_suite_result(recorded: Optional[RecordedSuiteRun], identity: SuiteRunIdentity) -> Tuple[Optional[Dict[str, Any]], str]:
+    """The recorded result when the terminal regression would run the SAME command, with the same validator inputs,
+    in the same unit attempt, on a tree whose every bound path still has the recorded content and that gained no
+    untracked repository file; otherwise (None, why). Never a general cache: one record, one consumer, one attempt.
+    MEASURED (CLI live2 s4): a write-less unit ran the 2300-test suite at 23:16:49 and again at 23:19:54 on identical
+    bytes (~182 s), part of why the final-authority repair later had 102 s left against 210 s required."""
+    from kriya.workflow.file_integrity import VerificationGateCreatedFiles, VerificationTreeMutated
+
+    if recorded is None:
+        return None, "no verification-only suite result in this attempt"
+    if recorded.identity != identity:
+        differing = [name for name in identity.__dataclass_fields__
+                     if getattr(recorded.identity, name) != getattr(identity, name)]
+        return None, "identity differs: " + ", ".join(differing)
+    try:
+        recorded.tree.check("verification_only_suite_reuse", phase="before")
+    except (VerificationTreeMutated, VerificationGateCreatedFiles) as changed:
+        return None, f"tree changed since the suite ran: {changed}"
+    return dict(recorded.result), "identical unit attempt, command, validator inputs and tree"

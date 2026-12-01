@@ -525,6 +525,50 @@ def boundaries_matching_member_id(boundaries: List[MemberBoundary], member_id: s
     return [b for b in boundaries if b.member_id == member_id]
 
 
+@dataclass(frozen=True)
+class QualifiedMemberResolution:
+    """``resolve_qualified_member_id``: ``member_id`` is the file-relative id to look up (the requested id itself when it
+    is not package-qualified), or None with ``refusal`` saying why the qualified form names nothing in this file."""
+    member_id: Optional[str]
+    refusal: Optional[str] = None
+
+
+def resolve_qualified_member_id(path: str, content: str, boundaries: List[MemberBoundary], member_id: str) -> QualifiedMemberResolution:
+    """CLI-LIVE2-QUALIFIED-MEMBER-ID-001: a member requested by its package-qualified name (``org.example.Type.member``,
+    the form Kriya's own GOAL-NAMED CALLERS block prints) is the file-relative id (``Type.member``) when, and only when,
+    the file DECLARES that package and the remainder is exactly one of its member ids. MEASURED (CLI live2 s1): the
+    Developer asked ``inspect_member`` for ``org.eclipse.aether.util.ConfigUtils.parseCommaSeparatedNames`` and was
+    refused while ``ConfigUtils.parseCommaSeparatedNames`` was listed as known, then rewrote the logic it never saw.
+
+    Exact ids keep their meaning (an exact match is returned unchanged). No suffix or partial matching: the qualifier
+    must equal the declared package exactly, a file without a readable package declaration (or a language without one)
+    resolves nothing qualified, and a mismatched package is refused naming the package the file declares."""
+    if boundaries_matching_member_id(boundaries, member_id):
+        return QualifiedMemberResolution(member_id)
+    if not path.endswith(".java"):
+        return QualifiedMemberResolution(None, None)
+    from kriya.code_intel.parsing import parse_text
+
+    try:
+        structure = parse_text(path, content)
+    except Exception:  # a grammar failure leaves the package unknown: nothing qualified resolves
+        structure = None
+    package = getattr(structure, "namespace", "") or ""
+    if not package or getattr(structure, "error_count", 1):
+        return QualifiedMemberResolution(None, None)
+    prefix = package + "."
+    if not member_id.startswith(prefix):
+        known_type = any(member_id.endswith("." + b.member_id) for b in boundaries)
+        if known_type:
+            return QualifiedMemberResolution(None, f"'{member_id}' is qualified with a package other than the one '{path}' declares "
+                                                   f"('{package}')")
+        return QualifiedMemberResolution(None, None)
+    local = member_id[len(prefix):]
+    if boundaries_matching_member_id(boundaries, local):
+        return QualifiedMemberResolution(local)
+    return QualifiedMemberResolution(None, f"'{path}' declares package '{package}', but it has no member '{local}'")
+
+
 def resolve_member_hints_from_chunk_header(
     path: str, current_content: str, chunk_text: str,
 ) -> List[MemberHintCandidate]:

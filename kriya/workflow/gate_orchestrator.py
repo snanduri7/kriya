@@ -101,7 +101,12 @@ from kriya.workflow.run_events import EventAuthority, RunEvent
 from kriya.workflow.test_delta import TEST_EXECUTION_EVIDENCE_INDETERMINATE, judge_test_delta
 from kriya.workflow.toolchain import _strip_jdk_incompatible_jvm_flags, pom_names_a_jdk_conditional_flag
 from kriya.workflow.verification_authority import deterministic_sequence_kind
-from kriya.workflow.verification_coordinator import VerificationCoordinator, VerificationRequest
+from kriya.workflow.verification_coordinator import (
+    SuiteRunIdentity,
+    VerificationCoordinator,
+    VerificationRequest,
+    record_suite_run,
+)
 from kriya.workflow.worktree import repository_content_paths
 
 RunState = Any    # kriya.workflow.state.GenerationState
@@ -627,18 +632,32 @@ async def _run_verification_only_attempt(deps: GateDeps, state: RunState, ctx: A
     state.verification_only_inputs = verification_inputs_digest(state, ctx)
     state.verification_only_inputs_attempt = state.attempt_number
     state.candidate_gates_succeeded = False
+    toolchain_mutable = bool(deps._ctx_toolchain_declaration_mutable(ctx))
+    lookup_allowed = bool(dependency_lookup_decision(ctx.kernel.config).allowed)
     validator = PolymorphicValidator(
         ctx.worktree_path, original_workspace_path=ctx.workspace_path,
         autonomy_cfg=ctx.kernel.config.autonomy,
-        toolchain_declaration_mutable=deps._ctx_toolchain_declaration_mutable(ctx),
-        dependency_lookup_allowed=dependency_lookup_decision(ctx.kernel.config).allowed,
+        toolchain_declaration_mutable=toolchain_mutable,
+        dependency_lookup_allowed=lookup_allowed,
     )
+    state.verification_only_suite = None
+
+    def remember_suite(result: Dict[str, Any], regression_comparison: bool) -> None:
+        # CLI-LIVE2-DUPLICATE-SUITE-001: the unit's terminal regression may reuse this exact result (reusable_suite_result).
+        identity = SuiteRunIdentity(
+            subtask_id=ctx.current_subtask_id, attempt=state.attempt_number, regression_comparison=bool(regression_comparison),
+            java_home_override=getattr(validator, "java_home_override", None), toolchain_declaration_mutable=toolchain_mutable,
+            dependency_lookup_allowed=lookup_allowed)
+        state.verification_only_suite = record_suite_run(identity, result, ctx.worktree_path, ctx.workspace_path,
+                                                         list(state.candidate_digests))
+
     # PRD-031: the declared verifiers are sequenced by VerificationCoordinator.
     await VerificationCoordinator(
         validator, record_gate_outcome=lambda outcome: state.record_gate_outcome(outcome),
         run_runtime_verification=lambda: deps._execute_runtime_verification_directly(state, ctx, validator),
         judge_suite=lambda result: deps._judge_candidate_suite(state, ctx, result, deps.SCOPE_VERIFICATION_UNIT),
         regression_comparison=_compared_with_regression_baseline(state),
+        on_suite_result=remember_suite,
     ).verify(VerificationRequest(
         required_verification=ctx.required_verification,
         known_files=sorted(set(ctx.established_files)), attempt_number=state.attempt_number,

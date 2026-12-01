@@ -99,7 +99,7 @@ def test_the_engine_injects_every_design_stage_collaborator(tmp_path):
     engine = _engine(tmp_path)
     deps = engine._work_unit_deps()
     assert not_injected(deps) == []
-    assert len(design_stage_fields()) == 66   # LOCALIZATION-EXTERNAL-CALLEE-FLOOR-001: + external_callee_hints_for
+    assert len(design_stage_fields()) == 67   # LOCALIZATION-EXTERNAL-CALLEE-FLOOR-001: + external_callee_hints_for; CLI-LIVE2-EXTRACTION-ORIGINAL-SOURCE-001: + developer_goal_original_source
     assert (deps.planner, deps.architect, deps.skill_gap_agent, deps.llm, deps.engineering_triage) == (
         engine.planner, engine.architect, engine.skill_gap_agent, engine.llm, engine.engineering_triage)
     assert deps.registry is engine.kernel.registry and deps.config is engine.kernel.config
@@ -214,6 +214,33 @@ def test_the_convention_prompt_is_skills_then_graph_context_then_the_fenced_refe
     assert (ctx.matched_files, ctx.related_files, ctx.graph_retrieval_result) == (["calc.py"], ["util.py"], retrieval)
     assert [e.details["reason_code"] for e in _events(ctx, "retrieval.expansion_seeds")] == ["seeded"]
     assert '"root_path"' not in ctx.repo_context and ctx.repo_model is not None and ctx.repo_slug == "ws"
+
+
+def test_a_bounded_unit_gets_the_goal_named_original_source_for_its_own_write_scope(tmp_path):
+    """CLI-LIVE2-EXTRACTION-ORIGINAL-SOURCE-001: the unit's own allow-list decides what is "outside" it, and the read-only block
+    reaches every Developer request of the unit through skills_prompt (the convention prompt every attempt starts from)."""
+    engine = _engine(tmp_path)
+    (tmp_path / "memory").mkdir()
+    (tmp_path / "memory" / "vector_index.db").write_bytes(b"")
+    seen, facts_index = [], []
+
+    def goal_facts(goal, workspace_path, index_path):
+        facts_index.append(index_path)
+        return ""
+
+    def original_source(goal, workspace_path, index_path, write_scope):
+        seen.append((goal, workspace_path, index_path, write_scope))
+        return "\n\n=== ORIGINAL-SOURCE-BLOCK ===\n", []
+
+    async def unavailable(*_args, **_kwargs):
+        raise RuntimeError("index unreadable")
+    ctx = _ctx(tmp_path, all_gap_report=GapReport(), allowed_write_relpaths=["calc_new.py"], current_subtask_id="s1")
+    asyncio.run(analyze_work_unit(ctx, _deps(engine, retrieve_graph_context=unavailable, configured_client=lambda cfg: None,
+                                             LocalVectorStore=_VectorStore, developer_goal_original_source=original_source,
+                                             developer_goal_facts=goal_facts)))
+    assert [(goal, workspace, scope) for goal, workspace, _index, scope in seen] == [(ctx.goal, ctx.workspace_path, ["calc_new.py"])]
+    assert facts_index == [seen[0][2]]   # the same project index the goal facts read
+    assert "=== ORIGINAL-SOURCE-BLOCK ===" in ctx.skills_prompt and ctx.allowed_write_relpaths == ["calc_new.py"]
 
 
 def test_a_failed_graph_retrieval_degrades_to_the_skills_prompt(tmp_path):

@@ -144,11 +144,18 @@ async def analyze_work_unit(ctx: StageContext, deps: StageDeps) -> None:
     memory_dir = getattr(getattr(deps.config, "paths", None), "memory", None)
     from kriya.memory.project_store import project_store_path
 
-    goal_facts_text = developer_goal_facts(
-        goal, workspace_path,
-        project_store_path(deps.config, "dependency_graph.db") if isinstance(memory_dir, str) else None)  # C-05: this project's index only
+    goal_index_path = project_store_path(deps.config, "dependency_graph.db") if isinstance(memory_dir, str) else None  # C-05: this project's index only
+    goal_facts_text = developer_goal_facts(goal, workspace_path, goal_index_path)
     if goal_facts_text:
         convention_prompt += goal_facts_text
+    # CLI-LIVE2-EXTRACTION-ORIGINAL-SOURCE-001: a bounded unit also sees, read-only, the original bodies of the goal-named members that
+    # live outside its own write scope (e.g. the logic a new class must reproduce while its owner belongs to a later unit).
+    original_source_text, original_members = deps.developer_goal_original_source(
+        goal, workspace_path, goal_index_path, ctx.allowed_write_relpaths)
+    if original_source_text:
+        convention_prompt += original_source_text
+        logger.info("Goal-named original source (read-only) for unit %s: %s", ctx.current_subtask_id,
+                    ", ".join(f"{m.path}::{m.member_id}@{m.file_revision[:12]}" for m in original_members))
     if all_gap_report.has_gaps:
         convention_prompt += "\n\n=== KNOWLEDGE GUARD SAFETY CONSTRAINTS ===\n"
         for g in all_gap_report.gaps:

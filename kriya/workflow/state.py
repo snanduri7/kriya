@@ -723,6 +723,9 @@ class GenerationState:
     # number - what a later retry would have to change to be worth running.
     verification_only_inputs: Optional[str] = None
     verification_only_inputs_attempt: Optional[int] = None
+    # CLI-LIVE2-DUPLICATE-SUITE-001: the whole-suite result of this invocation's verification-only attempt, bound to its
+    # identity and tree (verification_coordinator.RecordedSuiteRun); the unit's terminal regression is its only reader.
+    verification_only_suite: Any = None
     # PRD-028 (kriya/workflow/authority_escalation.py): every member-authority
     # expansion decision this run, GRANTED or INDETERMINATE.
     authority_expansions: List[Any] = field(default_factory=list)

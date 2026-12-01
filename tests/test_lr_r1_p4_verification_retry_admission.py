@@ -136,9 +136,10 @@ def test_case6_verification_only_success_is_unchanged(tmp_path):
     with patch.object(repro, "FAILING", repro.PASSING):
         workspace, events, result, model_calls, test_gate_runs = repro._enforce(tmp_path)
     assert {r.subtask_id: r.status.value for r in result.subtask_results} == {"s1": "completed", "s2": "completed"}
-    # Identical to the pre-fix code (MEASURED at f33d0be): s2's verification, then the enforce terminal's
-    # own test gate - not a retry.
-    assert test_gate_runs == ["s1", "s2", "s2"]
+    # s2's verification runs the suite once; the unit's terminal regression reuses that exact result on the identical
+    # tree (CLI-LIVE2-DUPLICATE-SUITE-001; before it, MEASURED at f33d0be, the same suite ran a second time) - not a retry.
+    assert test_gate_runs == ["s1", "s2"]
+    assert [e.details["subtask"] for e in events if e.kind == "regression.reused_verification_only_suite"] == ["s2"]
     assert [e.attempt for e in events if e.kind == "attempt.failed"] == []
     assert not [e for e in events if e.kind in ("retry.verification_admission", "retry.no_progress_terminal")]
     assert (workspace / repro.SERVICE).read_text() == repro.PRODUCED_SOURCE   # committed at the enforce terminal
