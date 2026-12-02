@@ -1997,6 +1997,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
         established_provenance = deps.EstablishedProvenance(plan_workspace_path)
         subtask_results: List[SubtaskResult] = []
         subtask_call_results: List[Dict[str, Any]] = []
+        subtask_retry_locality: List[Dict[str, Any]] = []   # one row per subtask_call_results entry, recorded with it
         knowledge_gap_break: Optional[Dict[str, Any]] = None
         # ENFORCE-TERMINAL-ENV-REASON-LOST-001: the unit whose own result stopped the run (its id and that result); the terminal aggregation
         # reads a typed stop from it.
@@ -2689,9 +2690,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
             }
             for invalidated_id in invalidated:
                 if approved_stage_states.get(invalidated_id) == deps.SubtaskStatus.COMPLETED.value:
-                    for index in range(len(subtask_results) - 1, -1, -1):
-                        if subtask_results[index].subtask_id == invalidated_id:
-                            snapshot["results"].append((index, subtask_results.pop(index)))
+                    snapshot["results"].extend(pop_stage_results(subtask_results, invalidated_id))
                     if invalidated_id not in convergence_reentry:
                         convergence_reentry.add(invalidated_id)
                         snapshot["reentry"].append(invalidated_id)
@@ -2908,8 +2907,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                 **control_state.subtask_states,
                 **{i: state for i, state in snapshot["control_states"].items() if state is not None},
             })
-            for index, stale_result in sorted(snapshot["results"], key=lambda item: item[0]):
-                subtask_results.insert(index, stale_result)
+            restore_popped_results(subtask_results, snapshot["results"])
             for invalidated_id in snapshot["reentry"]:
                 convergence_reentry.discard(invalidated_id)
 
@@ -5011,6 +5009,13 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                     "owner_recovery_passed": episode_accepted is not None,
                 })
             subtask_call_results.append(call_result)
+            # The retry-locality row of THIS call, bound here to the unit it ran for (B2: never re-associated later by
+            # position against subtask_results, which invalidation/restore reorders and prunes).
+            subtask_retry_locality.append({
+                "subtask_id": subtask.id,
+                "generation_calls": call_result.get("generation_metrics", {}).get("calls"),
+                "quality_gates_passed": bool(call_result.get("quality_gates_passed")),
+            })
 
             # R2: the unit's deterministic gates, by the loop's one reading (an unperformed advisory review excuses
             # nothing else and fails nothing by itself). The name is kept: every branch below already means this.
@@ -5750,14 +5755,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
             aggregated["verifier_repair"] = verifier_repair_record
         if subtask_call_results:
             aggregated["last_subtask_result"] = subtask_call_results[-1]
-            aggregated["subtask_retry_locality"] = [
-                {
-                    "subtask_id": r.subtask_id,
-                    "generation_calls": cr.get("generation_metrics", {}).get("calls"),
-                    "quality_gates_passed": bool(cr.get("quality_gates_passed")),
-                }
-                for r, cr in zip(subtask_results, subtask_call_results, strict=False)
-            ]
+            aggregated["subtask_retry_locality"] = [dict(row) for row in subtask_retry_locality]
 
         # Artifact facts were derived from the verified candidate. Persist
         # those exact facts only after the source commit succeeds. A failure
@@ -5864,6 +5862,24 @@ def established_context_for_dependencies(established: Mapping[str, str], writers
                 frontier.append(dependency)
     return {path: content for path, content in established.items()
             if writers.get(path) is None or writers[path] == unit_id or writers[path] in upstream}
+
+
+def pop_stage_results(results: List[Any], stage_id: str) -> List[Tuple[int, Any]]:
+    """Remove every entry of ``stage_id`` from ``results``, latest first. Returns ``(index, entry)`` in removal order; each
+    index is the entry's position in the list as it was at that removal (what ``restore_popped_results`` inverts)."""
+    removed: List[Tuple[int, Any]] = []
+    for index in range(len(results) - 1, -1, -1):
+        if results[index].subtask_id == stage_id:
+            removed.append((index, results.pop(index)))
+    return removed
+
+
+def restore_popped_results(results: List[Any], removed: Sequence[Tuple[int, Any]]) -> None:
+    """The exact inverse of a sequence of ``pop_stage_results`` removals: re-insert in REVERSE removal order, so every
+    recorded index refers to the list it was taken from. (B1: an ascending sort by index is not the inverse - two stages
+    removed at the same index came back swapped, e.g. [s1, p, d, c] -> [s1, p, c, d].)"""
+    for index, entry in reversed(removed):
+        results.insert(index, entry)
 
 
 def owner_recovery_mutation_scope(owner: Subtask, implicated_artifacts: Sequence[str]) -> List[str]:

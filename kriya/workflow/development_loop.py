@@ -1376,7 +1376,8 @@ def run_terminal_regression(ctx: StageContext, deps: StageDeps, run: Development
                 source="development_loop.run_terminal_regression", authority=EventAuthority.AUTHORITATIVE,
                 message="the whole suite already ran in this verification-only attempt on the identical tree with the same command "
                         "and validator inputs; its result is judged here instead of running it again",
-                details={"subtask": current_subtask_id, "regression_comparison": _comparison, "reason": _reuse_reason},
+                details={"subtask": current_subtask_id, "regression_comparison": _comparison, "reason": _reuse_reason,
+                         "source_gate_id": state.verification_only_suite.gate_id},   # the one executed suite run this result is
             ))
         else:
             if state.verification_only_suite is not None:

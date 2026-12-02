@@ -140,6 +140,8 @@ def test_case6_verification_only_success_is_unchanged(tmp_path):
     # tree (CLI-LIVE2-DUPLICATE-SUITE-001; before it, MEASURED at f33d0be, the same suite ran a second time) - not a retry.
     assert test_gate_runs == ["s1", "s2"]
     assert [e.details["subtask"] for e in events if e.kind == "regression.reused_verification_only_suite"] == ["s2"]
+    # the reuse names the executed suite run it is: s2's suite, the 2nd test-gate invocation of this run
+    assert [e.details["source_gate_id"] for e in events if e.kind == "regression.reused_verification_only_suite"] == ["gate-2"]
     assert [e.attempt for e in events if e.kind == "attempt.failed"] == []
     assert not [e for e in events if e.kind in ("retry.verification_admission", "retry.no_progress_terminal")]
     assert (workspace / repro.SERVICE).read_text() == repro.PRODUCED_SOURCE   # committed at the enforce terminal

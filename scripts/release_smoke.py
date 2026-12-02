@@ -24,15 +24,19 @@ with tempfile.TemporaryDirectory(prefix="kriya-release-smoke-") as work:
     cfg = load_config()
     assert Path(cfg.plugins.directory, "core_tools", "__init__.py").is_file()
     # The bundled skill library ships in the wheel, at the installed global
-    # skills location, and loads through the real SkillEngine.
+    # skills location (next to the installed package, never the source
+    # checkout), and loads through the real SkillEngine. paths.skills is the
+    # project-scoped skills state since a6fa956 (2026-11-16), not this library.
     from kriya.skills.skill import SkillEngine, get_global_skills_dir
-    assert Path(cfg.paths.skills).resolve() == Path(get_global_skills_dir()).resolve()
+    global_skills = Path(get_global_skills_dir()).resolve()
+    assert global_skills.is_relative_to(Path(kriya.__file__).resolve().parents[1]), global_skills
+    assert not global_skills.is_relative_to(source_root), global_skills
     engine = SkillEngine(cfg.paths.skills, load_global=True, load_cwd=False, workspace_path=work)
     engine.discover_and_load()
     bundled = sorted(skill.name for skill in engine.list_skills())
     print(f"BUNDLED SKILLS: {bundled}")
     assert bundled == ["activemq-artemis", "binary-wire-protocol", "ignite-java17", "qpid"], bundled
-    assert Path(cfg.paths.skills, "qpid", "examples", "pom.xml").is_file()
+    assert Path(global_skills, "qpid", "examples", "pom.xml").is_file()
     cfg.paths.memory = str(Path(work, "memory"))
     cfg.mcp = {}
     response = MagicMock()

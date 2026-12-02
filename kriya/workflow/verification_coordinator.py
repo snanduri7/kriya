@@ -17,7 +17,7 @@ and is injected, so this module never imports attempt.py.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from kriya.tools.validate import execution_evidence
 from kriya.workflow.failure import Failure, QualityGateFailure
@@ -230,6 +230,15 @@ class RecordedSuiteRun:
     identity: SuiteRunIdentity
     result: Dict[str, Any]
     tree: Any   # kriya.workflow.file_integrity.VerificationTreeBinding taken right after the suite ran
+    # The executed suite's own identity: the gate_id of its TestExecutionReport (kriya/tools/test_execution.py), the id its
+    # gate.result evidence record carries. "" when the result carries none - such a result is never reused.
+    gate_id: str = ""
+
+
+def suite_run_gate_id(result: Mapping[str, Any]) -> str:
+    """The gate_id of the TestExecutionReport ``run_tests`` attached to ``result`` ("" when it carries none)."""
+    report = result.get("test_execution")
+    return str(report.get("gate_id") or "") if isinstance(report, Mapping) else ""
 
 
 def record_suite_run(identity: SuiteRunIdentity, result: Dict[str, Any], worktree_path: str, workspace_path: str,
@@ -241,7 +250,8 @@ def record_suite_run(identity: SuiteRunIdentity, result: Dict[str, Any], worktre
     from kriya.workflow.worktree import repository_content_paths
 
     content = set(repository_content_paths(workspace_path)) | set(untracked_repository_paths(worktree_path))
-    return RecordedSuiteRun(identity, dict(result), VerificationTreeBinding(worktree_path, content, candidate_paths))
+    return RecordedSuiteRun(identity, dict(result), VerificationTreeBinding(worktree_path, content, candidate_paths),
+                            suite_run_gate_id(result))
 
 
 def reusable_suite_result(recorded: Optional[RecordedSuiteRun], identity: SuiteRunIdentity) -> Tuple[Optional[Dict[str, Any]], str]:
@@ -258,6 +268,9 @@ def reusable_suite_result(recorded: Optional[RecordedSuiteRun], identity: SuiteR
         differing = [name for name in identity.__dataclass_fields__
                      if getattr(recorded.identity, name) != getattr(identity, name)]
         return None, "identity differs: " + ", ".join(differing)
+    if not recorded.gate_id or suite_run_gate_id(recorded.result) != recorded.gate_id:
+        # fail closed: a reused result must name the one executed suite run it is (its gate.result evidence)
+        return None, "the recorded suite result carries no test-execution identity (gate_id)"
     try:
         recorded.tree.check("verification_only_suite_reuse", phase="before")
     except (VerificationTreeMutated, VerificationGateCreatedFiles) as changed:

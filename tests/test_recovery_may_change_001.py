@@ -104,7 +104,7 @@ def _engine(kernel=None):
     return engine
 
 
-async def _execute(tmp_path, plan, *, conflicts, recovery, kernel=None):
+async def _execute(tmp_path, plan, *, conflicts, recovery, kernel=None, metrics=False):
     """Run the enforce loop over ``plan`` with every unit scripted.
 
     ``conflicts``: failing unit id -> the ``required_files`` of each of its successive failing calls (it passes once
@@ -161,8 +161,13 @@ async def _execute(tmp_path, plan, *, conflicts, recovery, kernel=None):
                                               "description": VERIFY_DESCRIPTION, "source": "run_verification"}]}
         return write(planned)
 
+    async def metered_run(**kwargs):
+        # B2: every call reports its own serial as generation_metrics.calls, so a retry-locality row names the call it came from
+        result = await fake_run(**kwargs)
+        return {**result, "generation_metrics": {"calls": len(calls)}}
+
     engine = _engine(kernel)
-    engine.run_generation_workflow = fake_run
+    engine.run_generation_workflow = metered_run if metrics else fake_run
     with patch("kriya.workflow.workflow_controller.parse_planner_structured_output", return_value=(MagicMock(), None)), \
          patch("kriya.workflow.workflow_controller.build_engineering_plan_from_planner_output", return_value=plan), \
          patch("kriya.workflow.workflow_controller.validate_plan",
@@ -482,6 +487,88 @@ async def test_dependents_are_restored_after_an_unchanged_owner_and_stay_invalid
     assert all(c["states"]["d"] != "completed" for c in calls
                if (c["unit"], c["role"]) in (("c", MAY), ("v", "consumer_retry")))   # never completed while stale
     assert result.control_state.subtask_states["d"] == "completed" and result.legacy_result["status"] == "success"
+
+
+@pytest.mark.asyncio
+async def test_b1_a_restored_invalidation_puts_the_results_back_in_their_exact_order(tmp_path, monkeypatch):
+    """B1 (external review 2026-12-02): the unchanged MAY_CHANGE provider p invalidates its completed dependents c and d
+    together (they ran s1, p, c, d: c is removed at index 2, then d at index 2); the restore must give back the order they
+    ran in. The ascending sort by index it replaced swapped them. Negative control: that sort, patched back in."""
+    result, calls = await _execute(tmp_path, _plan(), conflicts={"v": [["cons.py"]]},
+                                   recovery={"p": ["unchanged"], "c": ["changed"]})
+    by_role = {(c["unit"], c["role"]): c["states"] for c in calls}
+    assert by_role[("p", MAY)]["d"] == "pending" and by_role[("p", MAY)]["c"] == "pending"   # the invalidation really ran
+    assert by_role[("c", MAY)]["d"] == "completed"                                           # ... and was restored
+    ran = [c["unit"] for c in calls if c["role"] == "planned" and c["unit"] != "v"]   # the order the results were recorded in
+    assert sorted(ran) == ["c", "d", "p", "s1"] and ran[:2] == ["s1", "p"]
+    order = [r.subtask_id for r in result.subtask_results]
+    assert order[:4] == ran, (order, ran)
+
+    def ascending(results, removed):
+        for index, entry in sorted(removed, key=lambda item: item[0]):
+            results.insert(index, entry)
+
+    other = tmp_path / "mutant"
+    other.mkdir()
+    monkeypatch.setattr(enforce_loop, "restore_popped_results", ascending)
+    mutant, _ = await _execute(other, _plan(), conflicts={"v": [["cons.py"]]}, recovery={"p": ["unchanged"], "c": ["changed"]})
+    assert [r.subtask_id for r in mutant.subtask_results][:4] == ran[:2] + ran[2:][::-1]   # the defect: the two swapped
+
+
+def test_b1_restore_is_the_exact_inverse_of_any_removal_sequence():
+    """B1: for random result lists (repeated stages included) and any order of invalidated stages, removing them with
+    pop_stage_results and restoring with restore_popped_results gives back the identical list (same objects, same order)."""
+    import random
+    from types import SimpleNamespace
+
+    rng = random.Random(20261202)
+    for _ in range(5000):
+        stages = [f"s{i}" for i in range(rng.randint(1, 6))]
+        original = [SimpleNamespace(subtask_id=rng.choice(stages), n=n) for n in range(rng.randint(0, 9))]
+        results = list(original)
+        removed = []
+        for stage in rng.sample(stages, rng.randint(1, len(stages))):
+            removed.extend(enforce_loop.pop_stage_results(results, stage))
+        enforce_loop.restore_popped_results(results, removed)
+        assert [id(r) for r in results] == [id(r) for r in original]
+
+
+@pytest.mark.asyncio
+async def test_b2_every_retry_locality_row_names_the_unit_of_its_own_call_through_invalidation_and_recovery(tmp_path):
+    """B2: each row is recorded with its call result, so its subtask_id is the unit that call ran for - also after the
+    invalidation/restore above reordered subtask_results (the old zip of subtask_results with the call results
+    mislabelled rows from there on). generation_calls carries the call's serial, so each row is checked against the call."""
+    result, calls = await _execute(tmp_path, _plan(), conflicts={"v": [["cons.py"]]},
+                                   recovery={"p": ["unchanged"], "c": ["changed"]}, metrics=True)
+    rows = result.legacy_result["subtask_retry_locality"]
+    assert [(calls[row["generation_calls"] - 1]["unit"]) for row in rows] == [row["subtask_id"] for row in rows], rows
+    serials = [row["generation_calls"] for row in rows]
+    assert serials == sorted(serials) and len(set(serials)) == len(serials)
+    # one row per recorded call result (unchanged semantics): v's row is its consumer retry, which superseded its failing call
+    assert [calls[row["generation_calls"] - 1]["role"] for row in rows if row["subtask_id"] == "v"] == ["consumer_retry"]
+    roles = {calls[s - 1]["role"] for s in serials}
+    assert roles & {"consumer_retry", "dependent_reverification"}, roles   # rows from after the recovery are included
+    assert not roles & {MAY, MUST}                                          # owner reopens are not unit calls (unchanged)
+    assert {row["subtask_id"] for row in rows} >= {"s1", "p", "d", "c", "v"}
+
+
+@pytest.mark.parametrize("scenario", ["changed_then_reentry", "gate_fail", "undeclared", "off_target"])
+@pytest.mark.asyncio
+async def test_b2_retry_locality_rows_stay_bound_to_their_calls_on_the_other_recovery_paths(tmp_path, scenario):
+    """B2 on the other recovery shapes of this file: a changed provider (dependents re-entered), a failed or undeclared
+    MAY_CHANGE owner (group failure) and an off-target write. Every row names the unit of the call it was recorded with,
+    and no call's row appears twice."""
+    plan, recovery = {
+        "changed_then_reentry": (_plan(), {"p": ["changed"], "c": ["unchanged"]}),
+        "gate_fail": (_plan(), {"p": ["gate_fail"], "c": ["changed"]}),
+        "undeclared": (_plan(), {"p": ["undeclared"], "c": ["changed"]}),
+        "off_target": (_two_file_provider_plan(), {"p": [("off_target", "other.txt")], "c": ["changed"]}),
+    }[scenario]
+    result, calls = await _execute(tmp_path, plan, conflicts={"v": [["cons.py"]]}, recovery=recovery, metrics=True)
+    rows = result.legacy_result["subtask_retry_locality"]
+    assert rows and [calls[row["generation_calls"] - 1]["unit"] for row in rows] == [row["subtask_id"] for row in rows], rows
+    serials = [row["generation_calls"] for row in rows]
+    assert len(set(serials)) == len(serials), serials
 
 
 def _two_file_provider_plan():
@@ -828,3 +915,4 @@ def test_the_enforce_loop_hands_every_context_builder_the_scope_conflict_itself(
         (conflict,) = [kw.value for kw in call.keywords if kw.arg == "scope_conflict"]
         assert isinstance(conflict, ast.Name) and conflict.id == "scope_conflict", ast.unparse(call)
         assert all(kw.arg is not None for kw in call.keywords), ast.unparse(call)  # no **splat
+

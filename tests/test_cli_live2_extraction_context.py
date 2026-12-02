@@ -206,7 +206,8 @@ def _git_tree(root):
 
 IDENTITY = SuiteRunIdentity(subtask_id="s4", attempt=1, regression_comparison=True, java_home_override=None,
                             toolchain_declaration_mutable=False, dependency_lookup_allowed=False)
-RESULT = {"success": False, "output": "Tests run: 2300, Failures: 3", "regression_comparison": True}
+RESULT = {"success": False, "output": "Tests run: 2300, Failures: 3", "regression_comparison": True,
+          "test_execution": {"gate_id": "1df519d2", "runner": "maven", "completeness": "COMPLETE"}}
 
 
 def test_an_identical_attempt_reuses_the_exact_result_and_ignored_output_does_not_matter(tmp_path):
@@ -239,6 +240,37 @@ def test_a_different_command_environment_or_attempt_is_never_reused(tmp_path, fi
     recorded = record_suite_run(IDENTITY, RESULT, str(root), str(root), [])
     reused, why = reusable_suite_result(recorded, dataclasses.replace(IDENTITY, **{field: value}))
     assert reused is None and why == f"identity differs: {field}"
+
+
+def test_a_reused_result_names_the_executed_suite_run_it_is(tmp_path):
+    """The recorded run keeps its TestExecutionReport gate_id (the id of its gate.result evidence); a reuse returns that exact
+    result, so the reuse event can name its source (development_loop: details.source_gate_id)."""
+    root = _git_tree(tmp_path / "wt")
+    recorded = record_suite_run(IDENTITY, RESULT, str(root), str(root), [])
+    assert recorded.gate_id == "1df519d2"
+    reused, _ = reusable_suite_result(recorded, IDENTITY)
+    assert reused["test_execution"]["gate_id"] == recorded.gate_id
+
+
+@pytest.mark.parametrize("execution", [None, {}, {"gate_id": ""}, "not-a-report"])
+def test_a_suite_result_without_an_execution_identity_is_never_reused(tmp_path, execution):
+    """Fail closed: same unit attempt, command, inputs and tree, but no test-execution identity - the suite runs again."""
+    root = _git_tree(tmp_path / "wt")
+    result = {k: v for k, v in RESULT.items() if k != "test_execution"}
+    if execution is not None:
+        result["test_execution"] = execution
+    recorded = record_suite_run(IDENTITY, result, str(root), str(root), [])
+    reused, why = reusable_suite_result(recorded, IDENTITY)
+    assert reused is None and why == "the recorded suite result carries no test-execution identity (gate_id)"
+
+
+def test_a_recorded_identity_that_no_longer_matches_its_result_is_never_reused(tmp_path):
+    import dataclasses
+
+    root = _git_tree(tmp_path / "wt")
+    recorded = dataclasses.replace(record_suite_run(IDENTITY, RESULT, str(root), str(root), []), gate_id="another-run")
+    reused, why = reusable_suite_result(recorded, IDENTITY)
+    assert reused is None and "gate_id" in why
 
 
 def test_no_recorded_suite_means_the_suite_runs():

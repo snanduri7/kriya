@@ -96,7 +96,11 @@ def _enforce(tmp_path):
 
     def run_tests(*_args, **_kwargs):
         test_gate_runs.append(active.get("id"))
-        return FAILING if active.get("id") == "s2" else PASSING
+        if active.get("id") != "s2":
+            return PASSING
+        # s2's suite (the one a verification-only s2 records and its terminal regression may reuse) carries, like the real
+        # run_tests, its own invocation identity: a reused result must name it (verification_coordinator.suite_run_gate_id)
+        return {**FAILING, "test_execution": {"gate_id": f"gate-{len(test_gate_runs)}"}}
 
     events = []
     real_record = GenerationState.record_event

@@ -458,12 +458,14 @@ def test_the_loop_reads_the_raw_field_only_to_report_it():
     body = source.split("        async def _invoke_bounded_subtask(", 1)[1].split("\nADVISORY_REVIEW_NOT_PERFORMED = ", 1)[0]
     raw_reads = [line.strip() for line in body.splitlines() if re.search(r'\.get\("quality_gates_passed"\)', line)]
     assert raw_reads == [
+        'bool(owner_result.get("quality_gates_passed")), undeclared)',                                  # FINAL_AUTHORITY_RECOVERY_* log (d6806d3)
+        'bool(owner_result.get("quality_gates_passed")), undeclared)',                                  # FINAL_REGRESSION_RECOVERY_* log (729afa5)
         # S8 (C-07, ruling 9): the resume replay of an accepted unit stands only when the replayed unit passes outright; anything else
         # regenerates the unit (the stricter, fail-safe reading). Classified 2026-11-17, reported to the owner; not a reporting line.
         'if isinstance(replay_result, Mapping) and replay_result.get("quality_gates_passed") is True:',
         'bool(owner_result.get("quality_gates_passed")), bytes_retained, owner_undeclared,',            # RECOVERY_MAY_CHANGE_* log
         'bool(owner_result.get("quality_gates_passed")), owner_undeclared,',                            # VERIFICATION_OWNER_RECOVERY_* log
         '"owner_quality_gates_passed": bool(owner_result.get("quality_gates_passed")),',                # the reopen's evidence event
-        '"quality_gates_passed": bool(cr.get("quality_gates_passed")),',                                # subtask_retry_locality
+        '"quality_gates_passed": bool(call_result.get("quality_gates_passed")),',                       # subtask_retry_locality (B2: recorded with the call)
     ]
     assert 'get("final_review_refusal")' not in body.replace('review_refusal = call_result.get("final_review_refusal")', "")

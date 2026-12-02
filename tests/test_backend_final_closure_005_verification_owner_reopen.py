@@ -151,7 +151,8 @@ def _enforce(tmp_path, *, owner_fixes: bool, plan=None, owner_breaks: bool = Fal
         # the verification unit judges the real tree: green only once the owner's fix is on disk
         import os
         current = open(os.path.join(self.workspace_path, SERVICE), encoding="utf-8").read()
-        return PASSING if current == FIXED_SOURCE else FAILING
+        # like the real run_tests, s2's suite carries its own invocation identity (a reused result must name it)
+        return {**(PASSING if current == FIXED_SOURCE else FAILING), "test_execution": {"gate_id": f"gate-{len(test_gate_runs)}"}}
 
     events = []
     real_record = GenerationState.record_event
