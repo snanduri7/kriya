@@ -427,8 +427,9 @@ class _RefusingReviews:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("extra, accepted", [({}, True), (DETERMINISTIC_FAILURES["candidate_gates_failed"], False)],
                          ids=["review_not_performed", "candidate_gates_failed"])
-async def test_a_may_change_owner_is_judged_by_the_same_predicate(tmp_path, monkeypatch, extra, accepted):
+async def test_a_may_change_owner_is_judged_by_the_same_predicate(tmp_path, monkeypatch, caplog, extra, accepted):
     real_engine = may_change._engine
+    caplog.set_level("INFO")
     # the MAY_CHANGE harness's own module fixture: its scripted units write into the workspace itself
     monkeypatch.setattr("kriya.workflow.workflow_controller.create_git_worktree", lambda workspace: workspace)
     monkeypatch.setattr(may_change, "_engine", lambda kernel=None: _RefusingReviews(real_engine(kernel), extra))
@@ -436,6 +437,12 @@ async def test_a_may_change_owner_is_judged_by_the_same_predicate(tmp_path, monk
                                               recovery={"p": ["changed"], "c": ["unchanged"]})
     legacy = result.legacy_result
     events = may_change._events(result)
+    # ACCEPTANCE-EVIDENCE-TRUTH-001: the log reports the gates as this decision read them (before 1792c1d: the raw field, so
+    # the accepted, review-not-performed owner logged gates=False)
+    lines = [r.getMessage() for r in caplog.records
+             if r.getMessage().startswith(("RECOVERY_MAY_CHANGE_CHANGED", "RECOVERY_MAY_CHANGE_UNCHANGED", "RECOVERY_MAY_CHANGE_FAILED"))
+             and "owner=p " in r.getMessage()]
+    assert lines and all(f"gates={accepted}" in line for line in lines)
     if accepted:
         assert legacy["status"] == "success"
         assert events["p"]["may_change_outcome"] == "changed"
@@ -481,22 +488,6 @@ async def test_the_reopen_evidence_reports_the_gates_as_the_decision_read_them(t
     assert kind == ("verification.owner_recovery_accepted" if accepted else "verification.owner_recovery_rejected")
     assert line.startswith("VERIFICATION_OWNER_RECOVERY_" + ("ACCEPTED" if accepted else "REJECTED"))
     assert (result.legacy_result["status"] == "success") is accepted
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("extra, accepted", [({}, True), (DETERMINISTIC_FAILURES["candidate_gates_failed"], False)],
-                         ids=["review_not_performed", "candidate_gates_failed"])
-async def test_the_may_change_log_reports_the_gates_as_the_decision_read_them(tmp_path, monkeypatch, caplog, extra, accepted):
-    real_engine = may_change._engine
-    monkeypatch.setattr("kriya.workflow.workflow_controller.create_git_worktree", lambda workspace: workspace)
-    monkeypatch.setattr(may_change, "_engine", lambda kernel=None: _RefusingReviews(real_engine(kernel), extra))
-    caplog.set_level("INFO")
-    await may_change._execute(tmp_path, may_change._plan(), conflicts={"v": [["cons.py"]]},
-                              recovery={"p": ["changed"], "c": ["unchanged"]})
-    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith(("RECOVERY_MAY_CHANGE_CHANGED", "RECOVERY_MAY_CHANGE_UNCHANGED", "RECOVERY_MAY_CHANGE_FAILED"))
-             and "owner=p " in r.getMessage()]
-    assert lines and all(f"gates={accepted}" in line for line in lines)
-    assert lines[0].startswith("RECOVERY_MAY_CHANGE_" + ("CHANGED" if accepted else "FAILED"))
 
 
 # ------------------------------------------------------------------ one predicate, no second reading in the loop

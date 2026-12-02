@@ -335,8 +335,10 @@ def test_omitted_members_record_complete_boundaries_per_path_and_replace_the_rec
     assert state.known_target_omitted_members == {"a.py": [(3, 9, "r1"), (12, 20, "r1")], "c.py": [(0, 1, "7")]}
 
 
-def _item(path, tier, member_id=None, label=""):
-    return SimpleNamespace(path=path, tier=tier, member_id=member_id, label=label)
+def _item(path, tier, member_id=None, label="", reason=""):
+    # ContextItem.reason is a required field (kriya/workflow/context_package.py); _record_known_target_package reads it for the
+    # DEVELOPER-CONTEXT-AUTHORITY-001 full-source upgrade. "" = an ordinary item, never the upgrade.
+    return SimpleNamespace(path=path, tier=tier, member_id=member_id, label=label, reason=reason)
 
 
 def test_a_known_target_package_records_the_highest_ranked_member_or_the_last_item():
@@ -939,16 +941,19 @@ _PARAMS = {
 }
 _CONTROLLER_PARAMS = {
     "_evaluate_subtask_verification": ("subtask", "call_result"),
+    # 729afa5 (one final-candidate full suite for multi-unit MR runs): + final_suite_passed, keyword-only, default False
     "_enforce_contract_transition": ("terminal_writes", "*workspace_path", "*goal", "*plan", "*transaction_id",
-                                     "*subtask_call_results"),
+                                     "*subtask_call_results", "*final_suite_passed=False"),
 }
 
 
 def _shape(function):
+    """Each parameter as ``[*]name`` (``*`` = keyword-only), with ``=repr(default)`` when it has one: a new or changed default is a
+    call-shape change and fails here, like a new parameter."""
     out = []
     for parameter in inspect.signature(function).parameters.values():
-        assert parameter.default is inspect.Parameter.empty, parameter
-        out.append(("*" if parameter.kind is inspect.Parameter.KEYWORD_ONLY else "") + parameter.name)
+        default = "" if parameter.default is inspect.Parameter.empty else f"={parameter.default!r}"
+        out.append(("*" if parameter.kind is inspect.Parameter.KEYWORD_ONLY else "") + parameter.name + default)
     return tuple(out)
 
 

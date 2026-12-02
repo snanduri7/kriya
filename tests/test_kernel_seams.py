@@ -89,6 +89,7 @@ KINDS: Dict[Tuple[str, str], str] = {
     (W, 'capture_brownfield_baselines'): 'function',
     (W, 'classify_ownership_violations'): 'function',
     (W, 'close_requirements_by_mutation_scope'): 'function',
+    (W, 'close_requirements_with_authority_bundle_evidence'): 'function',   # MR-2 (tests/test_mr2_coordinator.py)
     (W, 'close_requirements_with_derived_examples'): 'function',
     (W, 'close_requirements_with_named_tests'): 'function',
     (W, 'commit_terminal_candidate'): 'function',
@@ -138,6 +139,7 @@ KINDS: Dict[Tuple[str, str], str] = {
     (W, 'compile_run_contract'): 'function',
     (W, 'immutable_test_files'): 'function',
     (W, 'run_contract_baseline'): 'function',
+    (C, 'mark_run_stage'): 'function',   # MR-2 (tests/test_mr2_coordinator.py:1033)
     (C, 'EstablishedProvenance'): 'class',
     (C, 'TerminalGateRequest'): 'class',
     (C, 'TerminalGateService'): 'class',
@@ -193,6 +195,7 @@ CALL_THROUGH: Dict[str, Tuple[Tuple[str, str], ...]] = {
         (W, "RepositoryAnalyzer"), (W, "_direct_terminal_writes"), (W, "_gate_outcome_proven"), (W, "_migration_identities"), (W, "_run_committed_paths"),
         (W, "_run_static_analysis_gate"), (W, "assert_candidate_unchanged_since_source_review"),
         (W, "capture_brownfield_baselines"), (W, "close_requirements_by_mutation_scope"),
+        (W, "close_requirements_with_authority_bundle_evidence"),     # MR-2: reached by every terminal gate (no bundle -> no entries)
         (W, "close_requirements_with_derived_examples"), (W, "close_requirements_with_named_tests"),
         (W, "commit_terminal_candidate"), (W, "compute_workspace_content_hash"), (W, "create_git_worktree"),
         (W, "delete_checkpoint"), (W, "derive_contract_transition"), (W, "run_attempt"), (W, "save_checkpoint"),
@@ -219,6 +222,7 @@ CALL_THROUGH: Dict[str, Tuple[Tuple[str, str], ...]] = {
         (C, "record_findings"), (C, "record_planner_outcome"), (C, "redirect_immutable_test_edits"),
         (C, "render_localization_candidates"), (C, "save_approved_plan"), (C, "scope_verification_to_requirements"),
         (C, "settle_findings"),
+        (C, "mark_run_stage"),     # MR-2: the run record's lifecycle marks (PLANNING, CANDIDATE, VERIFYING) through EnforceDeps
     ),
 }
 
@@ -543,6 +547,12 @@ E12_LOADERS = {
     "_load_run_shadow_refused": ("kriya.skills.skill", ("RunShadowRefused",)),         # GIT-MIDRUN-COMMITS-S3-001
 }
 _E12_SELF_FIELDS = ("workflow_engine", "_build_context")
+# Fields the controller supplies from a module-level name that is neither the field's own name nor an E12 loader (TRACED,
+# workflow_controller._enforce_deps): a call-through wrapper that imports at call time, and a class re-exported under its own name.
+_E12_FIELD_SOURCES = {
+    "goal_authorized_callers": "_goal_authorized_callers",   # goal-named caller facts (d48bc23): wraps goal_facts.goal_authorized_callers
+    "final_regression_runner": "FinalRegressionRunner",      # 729afa5: kriya.workflow.suite_attribution.FinalRegressionRunner
+}
 
 
 def _e12_fields(owner: str, deps: str) -> List[str]:
@@ -576,7 +586,7 @@ def test_each_e12_deps_builder_resolves_every_controller_name_at_call_time(build
     for field in fields:
         if field in _E12_SELF_FIELDS:
             continue
-        source = f"_{field}" if f"_{field}" in E12_LOADERS else field
+        source = _E12_FIELD_SOURCES.get(field) or (f"_{field}" if f"_{field}" in E12_LOADERS else field)
         marker = object()
         with patch.object(controller_module, source, marker):
             assert getattr(getattr(controller_module, builder)(controller), field) is marker, (builder, field)
