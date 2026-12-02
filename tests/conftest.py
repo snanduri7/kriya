@@ -28,8 +28,18 @@ from _authority_isolation import (
 
 from kriya.core.logging_setup import ENV_LOG_DIR
 from kriya.core.state_paths import ENV_STATE_DIR
+from kriya.repository.git import _REPOSITORY_SELECTING_ENV
 
 _git_quiescence.install()
+
+# TEST-HARNESS-GIT-SELECTOR-ISOLATION-001: a test's git always means the repository the test itself made or names. Inherited repository-selecting
+# variables are removed from this process (and so from every subprocess and xdist worker it starts) before any test module is imported.
+# MEASURED 2026-12-02: `git bisect run` in a linked worktree hands its script GIT_DIR=<main>/.git/worktrees/<wt>; under it the chaos
+# harness's `git init` / `git config user.*` / `git commit "seed"` (tests/_chaos_harness.git_workspace) committed into the caller's worktree
+# and rewrote the shared <main>/.git/config (core.bare=true, user.name=Chaos), breaking the main checkout. The names are the product's own
+# list (kriya/repository/git.py, S19), so the two never drift; the product's semantics are unchanged - a test that exercises them sets
+# these variables explicitly (monkeypatch.setenv / an explicit env), which this removal does not touch.
+INHERITED_GIT_SELECTORS_REMOVED = tuple(name for name in _REPOSITORY_SELECTING_ENV if os.environ.pop(name, None) is not None)
 
 # CERT-TMP-GROWTH-001: pytest's basetemp is a numbered directory every per-test directory is created in. Left in place, a full run piles up ~5 entries per
 # test (47,724 after ~9,700 tests) and kriya.platform.filesystem_semantics.canonical_spelling lists every ancestor of a workspace path in full, so each
