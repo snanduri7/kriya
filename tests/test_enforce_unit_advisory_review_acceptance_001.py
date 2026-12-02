@@ -448,6 +448,57 @@ async def test_a_may_change_owner_is_judged_by_the_same_predicate(tmp_path, monk
         assert ("v", "consumer_retry") not in may_change._reopens(calls)
 
 
+# ------------------------------------------------------------------ the evidence says what the decision read (ACCEPTANCE-EVIDENCE-TRUTH-001)
+
+def _reopen_evidence(caplog, events):
+    """(event kind, its owner_quality_gates_passed, the VERIFICATION_OWNER_RECOVERY_* log line) of the one reopen."""
+    (event,) = [e for e in events if getattr(e, "kind", "").startswith("verification.owner_recovery")]
+    (line,) = [r.getMessage() for r in caplog.records if r.getMessage().startswith(("VERIFICATION_OWNER_RECOVERY_ACCEPTED", "VERIFICATION_OWNER_RECOVERY_REJECTED"))]
+    return event.kind, event.details["owner_quality_gates_passed"], line
+
+
+@pytest.mark.usefixtures("bound_workspace")
+@pytest.mark.asyncio
+@pytest.mark.parametrize("owner_answer, accepted", [
+    (dict(REFUSED), True),                                                              # gates passed, review not performed
+    ({**REFUSED, **DETERMINISTIC_FAILURES["candidate_gates_failed"]}, False),          # a genuine gate failure
+    ({"status": "failure", "quality_gates_passed": False, "_write": ["a.py"], "files": ["a.py"]}, False),  # plain failure
+], ids=["review_not_performed", "candidate_gates_failed", "plain_gate_failure"])
+async def test_the_reopen_evidence_reports_the_gates_as_the_decision_read_them(tmp_path, caplog, owner_answer, accepted):
+    """MEASURED before (46a7eb3): an accepted reopen whose advisory review was not performed logged
+    "VERIFICATION_OWNER_RECOVERY_ACCEPTED ... gates=False" and recorded owner_quality_gates_passed=False in its
+    authoritative event - evidence contradicting its own decision. Both now carry enforce_unit_gates_accepted."""
+    from unittest.mock import patch
+
+    events = []
+    script = {("sv", "planned"): [dict(_NO_CHANGE_POSSIBLE)], ("s0", "verification_owner_recovery"): [owner_answer]}
+    caplog.set_level("INFO")
+    with patch("kriya.core.attempt_evidence.scope.mirror_event", side_effect=lambda event: events.append(event)):
+        result, _calls = await _enforce_scripted(_enforce_engine(tmp_path), tmp_path, _verification_plan(), script)
+    kind, gates, line = _reopen_evidence(caplog, events)
+    assert owner_answer["quality_gates_passed"] is False                                # the raw field is False in every case
+    assert gates is accepted and f"gates={accepted}" in line
+    assert kind == ("verification.owner_recovery_accepted" if accepted else "verification.owner_recovery_rejected")
+    assert line.startswith("VERIFICATION_OWNER_RECOVERY_" + ("ACCEPTED" if accepted else "REJECTED"))
+    assert (result.legacy_result["status"] == "success") is accepted
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("extra, accepted", [({}, True), (DETERMINISTIC_FAILURES["candidate_gates_failed"], False)],
+                         ids=["review_not_performed", "candidate_gates_failed"])
+async def test_the_may_change_log_reports_the_gates_as_the_decision_read_them(tmp_path, monkeypatch, caplog, extra, accepted):
+    real_engine = may_change._engine
+    monkeypatch.setattr("kriya.workflow.workflow_controller.create_git_worktree", lambda workspace: workspace)
+    monkeypatch.setattr(may_change, "_engine", lambda kernel=None: _RefusingReviews(real_engine(kernel), extra))
+    caplog.set_level("INFO")
+    await may_change._execute(tmp_path, may_change._plan(), conflicts={"v": [["cons.py"]]},
+                              recovery={"p": ["changed"], "c": ["unchanged"]})
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith(("RECOVERY_MAY_CHANGE_CHANGED", "RECOVERY_MAY_CHANGE_UNCHANGED", "RECOVERY_MAY_CHANGE_FAILED"))
+             and "owner=p " in r.getMessage()]
+    assert lines and all(f"gates={accepted}" in line for line in lines)
+    assert lines[0].startswith("RECOVERY_MAY_CHANGE_" + ("CHANGED" if accepted else "FAILED"))
+
+
 # ------------------------------------------------------------------ one predicate, no second reading in the loop
 
 def test_the_loop_reads_the_raw_field_only_to_report_it():
@@ -457,15 +508,12 @@ def test_the_loop_reads_the_raw_field_only_to_report_it():
     source = Path(enforce_loop.__file__).read_text(encoding="utf-8")
     body = source.split("        async def _invoke_bounded_subtask(", 1)[1].split("\nADVISORY_REVIEW_NOT_PERFORMED = ", 1)[0]
     raw_reads = [line.strip() for line in body.splitlines() if re.search(r'\.get\("quality_gates_passed"\)', line)]
+    # ACCEPTANCE-EVIDENCE-TRUTH-001 (2026-12-02): the four recovery logs and the reopen's evidence event report the loop's own reading
+    # (owner_gates_accepted / may_change_gates_accepted), so the raw field is read only where it is classified below.
     assert raw_reads == [
-        'bool(owner_result.get("quality_gates_passed")), undeclared)',                                  # FINAL_AUTHORITY_RECOVERY_* log (d6806d3)
-        'bool(owner_result.get("quality_gates_passed")), undeclared)',                                  # FINAL_REGRESSION_RECOVERY_* log (729afa5)
         # S8 (C-07, ruling 9): the resume replay of an accepted unit stands only when the replayed unit passes outright; anything else
         # regenerates the unit (the stricter, fail-safe reading). Classified 2026-11-17, reported to the owner; not a reporting line.
         'if isinstance(replay_result, Mapping) and replay_result.get("quality_gates_passed") is True:',
-        'bool(owner_result.get("quality_gates_passed")), bytes_retained, owner_undeclared,',            # RECOVERY_MAY_CHANGE_* log
-        'bool(owner_result.get("quality_gates_passed")), owner_undeclared,',                            # VERIFICATION_OWNER_RECOVERY_* log
-        '"owner_quality_gates_passed": bool(owner_result.get("quality_gates_passed")),',                # the reopen's evidence event
-        '"quality_gates_passed": bool(call_result.get("quality_gates_passed")),',                       # subtask_retry_locality (B2: recorded with the call)
+        '"quality_gates_passed": bool(call_result.get("quality_gates_passed")),',                       # subtask_retry_locality: a raw per-call metric, by name
     ]
     assert 'get("final_review_refusal")' not in body.replace('review_refusal = call_result.get("final_review_refusal")', "")

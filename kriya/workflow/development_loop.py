@@ -1382,6 +1382,15 @@ def run_terminal_regression(ctx: StageContext, deps: StageDeps, run: Development
         else:
             if state.verification_only_suite is not None:
                 logger.info("Quality Gates: verification-only suite result not reusable (%s); running the full suite.", _reuse_reason)
+                # SUITE-REUSE-REFUSAL-EVIDENCE-001: why a recorded suite was NOT reused (and the suite therefore ran twice) is run
+                # evidence, not only a log line - the decision and its validation are unchanged.
+                state.record_event(RunEvent(
+                    kind="regression.verification_only_suite_not_reused", attempt=state.attempt_number,
+                    source="development_loop.run_terminal_regression", authority=EventAuthority.AUTHORITATIVE,
+                    message="a verification-only suite result of this attempt was recorded but is not reusable here; the full suite runs",
+                    details={"subtask": current_subtask_id, "regression_comparison": _comparison, "reason": _reuse_reason,
+                             "recorded_gate_id": state.verification_only_suite.gate_id or None},
+                ))
             full_test_res = validator.run_tests(regression_comparison=True) if _comparison else validator.run_tests()
         deps._stop_on_environment_gate_result(state, full_test_res, "regression_test")
         _observe_test_gate(attempt_ctx, full_test_res)

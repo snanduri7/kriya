@@ -2779,15 +2779,18 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                     after = tuple(deps.read_file_revision(os.path.join(plan_workspace_path, path)) for path in owner_files)
                     undeclared = sorted(set(owner_result.get("files") or []) - {pf.path for pf in owner.planned_files})
                     owner_status, _owner_error, _owner_codes = deps._evaluate_subtask_verification(owner, owner_result)
+                    # ACCEPTANCE-EVIDENCE-TRUTH-001: the log reports the loop's own gate reading, never the raw field (an
+                    # unperformed advisory review leaves it False beside an acceptance)
+                    owner_gates_accepted = _unit_gates_accepted(owner.id, far.FINAL_AUTHORITY_RECOVERY_ROLE, owner_result)
                     owner_accepted = (
-                        _unit_gates_accepted(owner.id, far.FINAL_AUTHORITY_RECOVERY_ROLE, owner_result)
+                        owner_gates_accepted
                         and owner_status == deps.SubtaskStatus.COMPLETED
                         and after != before
                         and not undeclared
                     )
                     deps.logger.warning("FINAL_AUTHORITY_RECOVERY_%s owner=%s changed=%s gates=%s undeclared=%s",
                                         "ACCEPTED" if owner_accepted else "REJECTED", owner.id, after != before,
-                                        bool(owner_result.get("quality_gates_passed")), undeclared)
+                                        owner_gates_accepted, undeclared)
                     if owner_accepted:
                         control_state = record_committed_effects(control_state, owner.id, owner_result)
                         # The unit's accepted work changed: its snapshot entry is captured again from the repaired bytes (and the review
@@ -2873,11 +2876,12 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                     after = tuple(deps.read_file_revision(os.path.join(plan_workspace_path, path)) for path in owner_files)
                     undeclared = sorted(set(owner_result.get("files") or []) - {pf.path for pf in owner.planned_files})
                     owner_status, _owner_error, _owner_codes = deps._evaluate_subtask_verification(owner, owner_result)
-                    owner_accepted = (_unit_gates_accepted(owner.id, freg.FINAL_REGRESSION_RECOVERY_ROLE, owner_result)
+                    owner_gates_accepted = _unit_gates_accepted(owner.id, freg.FINAL_REGRESSION_RECOVERY_ROLE, owner_result)
+                    owner_accepted = (owner_gates_accepted
                                       and owner_status == deps.SubtaskStatus.COMPLETED and after != before and not undeclared)
                     deps.logger.warning("FINAL_REGRESSION_RECOVERY_%s owner=%s changed=%s gates=%s undeclared=%s",
                                         "ACCEPTED" if owner_accepted else "REJECTED", owner.id, after != before,
-                                        bool(owner_result.get("quality_gates_passed")), undeclared)
+                                        owner_gates_accepted, undeclared)  # ACCEPTANCE-EVIDENCE-TRUTH-001
                     if owner_accepted:
                         control_state = record_committed_effects(control_state, owner.id, owner_result)
                         accepted_snapshot_units = {unit_id: entry for unit_id, entry in accepted_snapshot_units.items() if unit_id != owner.id}
@@ -4118,7 +4122,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                             "RECOVERY_MAY_CHANGE_%s requirement_id=%s owner=%s generation=%d target_changed=%s "
                             "gates=%s bytes_retained=%s undeclared=%s dependents_invalidated=%s",
                             outcome.upper(), candidate_requirement_id, owner_id, generation, target_changed,
-                            bool(owner_result.get("quality_gates_passed")), bytes_retained, owner_undeclared,
+                            may_change_gates_accepted, bytes_retained, owner_undeclared,  # ACCEPTANCE-EVIDENCE-TRUTH-001
                             list(invalidated),
                         )
                         recovery_generation_by_key[generation_key] = generation + 1
@@ -4876,8 +4880,9 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                         static_cause_before
                         and distrusted_marker_cause_stands(call_result, plan_workspace_path, static_cause_paths)
                     )
+                    owner_gates_accepted = _unit_gates_accepted(owner.id, "verification_owner_recovery", owner_result)
                     owner_accepted = (
-                        _unit_gates_accepted(owner.id, "verification_owner_recovery", owner_result)
+                        owner_gates_accepted
                         and owner_status == deps.SubtaskStatus.COMPLETED
                         and after != before
                         and not owner_undeclared
@@ -4886,7 +4891,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                     deps.logger.warning(
                         "VERIFICATION_OWNER_RECOVERY_%s verification=%s owner=%s changed=%s gates=%s undeclared=%s",
                         "ACCEPTED" if owner_accepted else "REJECTED", subtask.id, owner.id, after != before,
-                        bool(owner_result.get("quality_gates_passed")), owner_undeclared,
+                        owner_gates_accepted, owner_undeclared,  # ACCEPTANCE-EVIDENCE-TRUTH-001
                     )
                     if static_cause_unresolved:
                         deps.logger.warning(
@@ -4918,7 +4923,10 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                         details={
                             "verification_subtask_id": subtask.id, "owner_subtask_id": owner.id,
                             "owner_files": owner_files, "changed": after != before,
-                            "owner_quality_gates_passed": bool(owner_result.get("quality_gates_passed")),
+                            # ACCEPTANCE-EVIDENCE-TRUTH-001: the owner's gates as this decision read them
+                            # (enforce_unit_gates_accepted), never the raw unit field - an accepted reopen whose advisory
+                            # review was not performed no longer records False here
+                            "owner_quality_gates_passed": owner_gates_accepted,
                             "undeclared_files": owner_undeclared,
                             "reason_codes": [deps.VERIFICATION_RETRY_NO_CHANGE_POSSIBLE],
                             # OWNER-RECOVERY-STATIC-CAUSE-001: a fact beside the existing code (present only when true), not a new reason code
@@ -5011,6 +5019,9 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
             subtask_call_results.append(call_result)
             # The retry-locality row of THIS call, bound here to the unit it ran for (B2: never re-associated later by
             # position against subtask_results, which invalidation/restore reorders and prunes).
+            # ACCEPTANCE-EVIDENCE-TRUTH-001 (classified): a per-call METRIC that copies the unit result's own raw
+            # quality_gates_passed under the same name (MA7.9); acceptance with an unperformed advisory review is reported
+            # by advisory_reviews_not_performed and the unit's status, never read from this row.
             subtask_retry_locality.append({
                 "subtask_id": subtask.id,
                 "generation_calls": call_result.get("generation_metrics", {}).get("calls"),

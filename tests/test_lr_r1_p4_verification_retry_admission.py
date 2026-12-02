@@ -147,6 +147,51 @@ def test_case6_verification_only_success_is_unchanged(tmp_path):
     assert (workspace / repro.SERVICE).read_text() == repro.PRODUCED_SOURCE   # committed at the enforce terminal
 
 
+def _persisted_events(kind):
+    """The RunEvents of ``kind`` as the run's durable attempt-evidence store holds them (mirror.event records, re-read from disk)."""
+    import json
+    import os
+
+    from kriya.core.attempt_evidence import reader
+
+    state = os.environ["KRIYA_STATE_DIR"]                     # the per-test state directory (tests/conftest.py)
+    found = []
+    for run_id in reader.list_runs(state):
+        run = reader.open_run(state, run_id)
+        for record in run.records():
+            if record["kind"] == "mirror.event" and (record.get("payload") or {}).get("kind") == kind:
+                found.append(json.loads(run.blob(record["blobs"]["event"])))
+    return found
+
+
+def test_case6_a_refused_reuse_runs_the_suite_again_and_its_reason_is_durable_run_evidence(tmp_path):
+    """SUITE-REUSE-REFUSAL-EVIDENCE-001: the recorded s2 suite carries no test-execution identity (a TestExecutionReport whose
+    report destination was unavailable has gate_id ""). Reuse is refused exactly as before - the suite runs a second time and
+    that fresh result is the one judged - and the refusal's reason is now a RunEvent in the run's persisted evidence (before:
+    only a logger.info line)."""
+    with patch.object(repro, "FAILING", repro.PASSING), \
+         patch("kriya.workflow.verification_coordinator.suite_run_gate_id", return_value=""):
+        _workspace, events, result, _calls, test_gate_runs = repro._enforce(tmp_path)
+    assert {r.subtask_id: r.status.value for r in result.subtask_results} == {"s1": "completed", "s2": "completed"}
+    assert test_gate_runs == ["s1", "s2", "s2"]                                   # not reused: the suite ran again
+    assert not [e for e in events if e.kind == "regression.reused_verification_only_suite"]
+    why = "the recorded suite result carries no test-execution identity (gate_id)"
+    assert [(e.details["subtask"], e.details["reason"], e.details["recorded_gate_id"])
+            for e in events if e.kind == "regression.verification_only_suite_not_reused"] == [("s2", why, None)]
+    (durable,) = _persisted_events("regression.verification_only_suite_not_reused")
+    assert durable["details"]["reason"] == why and durable["authority"] == "authoritative"
+
+
+def test_case6_a_reused_suite_records_no_refusal(tmp_path):
+    """Negative control: the reusable case records the reuse, never a refusal."""
+    with patch.object(repro, "FAILING", repro.PASSING):
+        _workspace, events, _result, _calls, test_gate_runs = repro._enforce(tmp_path)
+    assert test_gate_runs == ["s1", "s2"]
+    assert not [e for e in events if e.kind == "regression.verification_only_suite_not_reused"]
+    assert not _persisted_events("regression.verification_only_suite_not_reused")
+    assert len(_persisted_events("regression.reused_verification_only_suite")) == 1
+
+
 _ORIGINAL_PLAN = repro._plan
 
 
