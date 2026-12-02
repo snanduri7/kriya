@@ -587,7 +587,7 @@ def _scripted_developer_answers_speak_the_requested_protocol(request, monkeypatc
 
     async def speaking_the_requested_protocol(self, system_prompt, prompt, **options):
         answer = await real(self, system_prompt, prompt, **options)
-        return as_requested(answer, system_prompt) if isinstance(answer, str) else answer
+        return as_requested(answer, system_prompt, prompt=prompt) if isinstance(answer, str) else answer
 
     monkeypatch.setattr(DeveloperAgent, "_complete_file", speaking_the_requested_protocol)
     yield

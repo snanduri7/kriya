@@ -53,14 +53,46 @@ def sentinel(filepath: str, *, analysis: str = "", content=None, edits=(), no_ch
     return "\n".join(parts) + "\n"
 
 
-def as_requested(answer: str, system_prompt: str, filepath: str = None) -> str:
+# The two texts a request carries when a FAILURE is being repaired: the task's prior-error section (kriya/workflow/retry_prompts.py)
+# and the retry loops' self-consistency nudge (appended only when apply_fix_analysis). Neither is in a no-failure request.
+_PREVIOUS_ERROR_SECTION = "=== Previous Error to Fix ==="
+
+
+def no_failure_alternatives_request(system_prompt: str, filepath: str, prompt) -> bool:
+    """EDIT-FIRST-ALTERNATIVES-001 (2bae24f): a plain modification of an existing file - no failure being repaired - whose
+    capability authorizes both the anchored edit and the whole file is asked as repair_with_patch: analysis required, the EDIT
+    block first and the whole file (FILE) as its alternative. Before 2bae24f the same request was REPAIR_WITH_FULL_FILE (no
+    analysis, FILE only), where a raw scripted answer was the whole file. Recognized only with the user ``prompt`` in hand
+    (unknown -> False, the answer stays as written): the contract offers both blocks for ``filepath``, requires analysis, and
+    the prompt carries neither failure text. A failure's repair is never this request."""
+    if prompt is None or _ANALYSIS_REQUIRED_LINE not in system_prompt:
+        return False
+    if f'<<<KRIYA:EDIT path="{filepath}">>>' not in system_prompt or f'<<<KRIYA:FILE path="{filepath}">>>' not in system_prompt:
+        return False
+    from kriya.agents.agent import DeveloperAgent
+
+    return _PREVIOUS_ERROR_SECTION not in prompt and DeveloperAgent.SELF_CONSISTENCY_NUDGE.strip() not in prompt
+
+
+def as_requested(answer: str, system_prompt: str, filepath: str = None, prompt: str = None) -> str:
     """``answer`` (legacy-shaped) in the protocol ``system_prompt`` asks for;
-    ``filepath`` defaults to the path the structured contract names."""
+    ``filepath`` defaults to the path the structured contract names; ``prompt`` (the user message, when the caller has it)
+    lets a no-failure alternatives request (no_failure_alternatives_request) read a raw answer as the whole file it always was."""
     if not wants_structured(system_prompt) or SENTINEL_PREFIX in answer:
         return answer  # already a sentinel answer (valid or not): never rewritten
     if filepath is None:
         filepath = re.search(r'path="([^"]+)"', system_prompt).group(1)
-    if any(marker in answer for marker in _LEGACY_MARKERS) or _ANALYSIS_REQUIRED_LINE in system_prompt:
+    legacy_marked = any(marker in answer for marker in _LEGACY_MARKERS)
+    if not legacy_marked and no_failure_alternatives_request(system_prompt, filepath, prompt):
+        # The raw-content reading the pre-2bae24f REPAIR_WITH_FULL_FILE request gave this answer, rendered as the FILE
+        # alternative with the analysis the contract now requires; anything the raw reader refuses stays unchanged.
+        from kriya.agents.agent import DeveloperAgent
+
+        parsed = DeveloperAgent.parse_file_payload(answer, filepath)
+        if parsed.kind != FILE:
+            return answer
+        return sentinel(filepath, analysis="the requested change.", content=parsed.content)
+    if legacy_marked or _ANALYSIS_REQUIRED_LINE in system_prompt:
         # A repair request: legacy read it with the marker parser, so a raw
         # answer there was INVALID (no FIX ANALYSIS) and stays unchanged here.
         parsed = parse_legacy_repair(answer, filepath, patch_allowed=True)

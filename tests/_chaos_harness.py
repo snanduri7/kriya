@@ -427,7 +427,8 @@ class ChaosRuntime(FakeRuntimeAdapter):
             from _protocol_responses import as_requested
 
             system = next((str(m.get("content") or "") for m in request.messages if m.get("role") == "system"), "")
-            reply = as_requested(str(reply), system)
+            user = "\n".join(str(m.get("content") or "") for m in request.messages if m.get("role") == "user")
+            reply = as_requested(str(reply), system, prompt=user)
         return ChatResponse(content=str(reply), prompt_tokens=plausible_message_tokens(request.messages, request.tools),
                             completion_tokens=3, finish_reason="stop")
 
