@@ -1,0 +1,302 @@
+{
+    "global_invariants": [
+        {
+            "id": "gi1",
+            "statement": "All generated code must use Java 17 language features and compile with Java 17 compatibility settings"
+        },
+        {
+            "id": "gi2",
+            "statement": "Apache Ignite 2.18.0 must be used with both ignite-core and ignite-spring dependencies"
+        },
+        {
+            "id": "gi3",
+            "statement": "The application must properly handle resource lifecycle management to ensure clean shutdown of Spring and Ignite components"
+        },
+        {
+            "id": "gi4",
+            "statement": "ProtocolParser encode/decode operations must maintain the exact Protocol object identity and not modify input objects"
+        },
+        {
+            "id": "gi5",
+            "statement": "The wire format header must be exactly 9 bytes in big-endian order: protocolVersion(1) + softwareVersion(1) + dataLength(3) + time(4)"
+        }
+    ],
+    "subtasks": [
+        {
+            "id": "s1",
+            "description": "Create Maven project structure with Java 17 compatibility and required Ignite dependencies",
+            "execution_method": "model",
+            "execution_role": "implementation",
+            "depends_on": [],
+            "planned_files": [
+                {
+                    "path": "pom.xml",
+                    "action": "create",
+                    "environment_requirements": ["java", "maven"],
+                    "requires_capabilities": [],
+                    "preserved_references": []
+                }
+            ],
+            "provides": ["maven-project-setup"],
+            "requires": [],
+            "relevant_global_invariant_ids": ["gi1", "gi2"],
+            "verification": [
+                {
+                    "type": "tool",
+                    "description": "Verify Maven project compiles with Java 17 and required dependencies",
+                    "tool_name": "compile",
+                    "verifier_kind": "compile",
+                    "requires_runtime_execution": false
+                }
+            ],
+            "acceptance_criteria_ids": ["ac1"]
+        },
+        {
+            "id": "s2",
+            "description": "Implement Protocol class with protocolVersion, softwareVersion, dataLength, time and body fields",
+            "execution_method": "model",
+            "execution_role": "implementation",
+            "depends_on": [],
+            "planned_files": [
+                {
+                    "path": "src/main/java/com/example/Protocol.java",
+                    "action": "create",
+                    "environment_requirements": ["java"],
+                    "requires_capabilities": [],
+                    "preserved_references": []
+                }
+            ],
+            "provides": ["protocol-class"],
+            "requires": [],
+            "relevant_global_invariant_ids": ["gi1", "gi5"],
+            "verification": [
+                {
+                    "type": "tool",
+                    "description": "Verify Protocol class compiles correctly",
+                    "tool_name": "compile",
+                    "verifier_kind": "compile",
+                    "requires_runtime_execution": false
+                }
+            ],
+            "acceptance_criteria_ids": ["ac2"]
+        },
+        {
+            "id": "s3",
+            "description": "Implement ProtocolParser with encode and decode methods using 9-byte big-endian header format",
+            "execution_method": "model",
+            "execution_role": "implementation",
+            "depends_on": ["s2"],
+            "planned_files": [
+                {
+                    "path": "src/main/java/com/example/ProtocolParser.java",
+                    "action": "create",
+                    "environment_requirements": ["java"],
+                    "requires_capabilities": ["protocol-class"],
+                    "preserved_references": []
+                }
+            ],
+            "provides": ["protocol-parser"],
+            "requires": ["protocol-class"],
+            "relevant_global_invariant_ids": ["gi4", "gi5"],
+            "verification": [
+                {
+                    "type": "tool",
+                    "description": "Verify ProtocolParser compiles correctly",
+                    "tool_name": "compile",
+                    "verifier_kind": "compile",
+                    "requires_runtime_execution": false
+                }
+            ],
+            "acceptance_criteria_ids": ["ac3"]
+        },
+        {
+            "id": "s4",
+            "description": "Create Spring XML configuration file to start embedded Apache Ignite 2.18.0 node with peer class loading enabled",
+            "execution_method": "model",
+            "execution_role": "implementation",
+            "depends_on": [],
+            "planned_files": [
+                {
+                    "path": "src/main/resources/ignite-config.xml",
+                    "action": "create",
+                    "environment_requirements": ["java"],
+                    "requires_capabilities": [],
+                    "preserved_references": []
+                }
+            ],
+            "provides": ["ignite-xml-config"],
+            "requires": [],
+            "relevant_global_invariant_ids": ["gi2", "gi3"],
+            "verification": [
+                {
+                    "type": "tool",
+                    "description": "Verify Spring XML configuration is valid",
+                    "tool_name": "compile",
+                    "verifier_kind": "compile",
+                    "requires_runtime_execution": false
+                }
+            ],
+            "acceptance_criteria_ids": ["ac4"]
+        },
+        {
+            "id": "s5",
+            "description": "Implement main application class that creates sample Protocol, encodes/decodes it, stores in Ignite cache and verifies round-trip",
+            "execution_method": "model",
+            "execution_role": "implementation",
+            "depends_on": ["s3", "s4"],
+            "planned_files": [
+                {
+                    "path": "src/main/java/com/example/App.java",
+                    "action": "create",
+                    "environment_requirements": ["java"],
+                    "requires_capabilities": ["protocol-parser", "ignite-xml-config"],
+                    "preserved_references": []
+                }
+            ],
+            "provides": ["main-application"],
+            "requires": ["protocol-parser", "ignite-xml-config"],
+            "relevant_global_invariant_ids": ["gi1", "gi3"],
+            "verification": [
+                {
+                    "type": "tool",
+                    "description": "Verify main application compiles correctly",
+                    "tool_name": "compile",
+                    "verifier_kind": "compile",
+                    "requires_runtime_execution": false
+                }
+            ],
+            "acceptance_criteria_ids": ["ac5"]
+        },
+        {
+            "id": "s6",
+            "description": "Create JUnit test class to verify ProtocolParser round-trip functionality",
+            "execution_method": "model",
+            "execution_role": "implementation",
+            "depends_on": ["s3"],
+            "planned_files": [
+                {
+                    "path": "src/test/java/com/example/ProtocolParserTest.java",
+                    "action": "create",
+                    "environment_requirements": ["java"],
+                    "requires_capabilities": ["protocol-parser"],
+                    "preserved_references": []
+                }
+            ],
+            "provides": ["protocol-parser-test"],
+            "requires": ["protocol-parser"],
+            "relevant_global_invariant_ids": ["gi4"],
+            "verification": [
+                {
+                    "type": "tool",
+                    "description": "Verify ProtocolParser test compiles and runs successfully",
+                    "tool_name": "test",
+                    "verifier_kind": "test",
+                    "requires_runtime_execution": false
+                }
+            ],
+            "acceptance_criteria_ids": ["ac6"]
+        },
+        {
+            "id": "s7",
+            "description": "Add comprehensive verification to ensure all resources are properly closed and application exits normally",
+            "execution_method": "model",
+            "execution_role": "implementation",
+            "depends_on": ["s5"],
+            "planned_files": [
+                {
+                    "path": "src/main/java/com/example/App.java",
+                    "action": "modify",
+                    "environment_requirements": ["java"],
+                    "requires_capabilities": ["main-application"],
+                    "preserved_references": []
+                }
+            ],
+            "provides": ["application-with-resource-cleanup"],
+            "requires": ["main-application"],
+            "relevant_global_invariant_ids": ["gi3"],
+            "verification": [
+                {
+                    "type": "tool",
+                    "description": "Verify application with resource cleanup compiles correctly",
+                    "tool_name": "compile",
+                    "verifier_kind": "compile",
+                    "requires_runtime_execution": false
+                }
+            ],
+            "acceptance_criteria_ids": ["ac7"]
+        },
+        {
+            "id": "s8",
+            "description": "Run application with Maven to verify functionality and clean exit",
+            "execution_method": "model",
+            "execution_role": "verification",
+            "depends_on": ["s1", "s5", "s7"],
+            "planned_files": [],
+            "provides": [],
+            "requires": ["maven-project-setup", "application-with-resource-cleanup"],
+            "relevant_global_invariant_ids": ["gi1", "gi3"],
+            "verification": [
+                {
+                    "type": "judgment",
+                    "description": "Verify application runs successfully with expected output format and clean exit",
+                    "verifier_kind": "application_runtime",
+                    "requires_runtime_execution": true
+                }
+            ],
+            "acceptance_criteria_ids": ["ac8"]
+        }
+    ],
+    "acceptance_criteria": [
+        {
+            "id": "ac1",
+            "description": "Maven project compiles successfully with Java 17 and required Ignite dependencies",
+            "method": "judgment"
+        },
+        {
+            "id": "ac2",
+            "description": "Protocol class implements all required fields correctly",
+            "method": "judgment"
+        },
+        {
+            "id": "ac3",
+            "description": "ProtocolParser encode/decode methods work with 9-byte big-endian header format",
+            "method": "judgment"
+        },
+        {
+            "id": "ac4",
+            "description": "Spring XML configuration properly starts embedded Ignite node",
+            "method": "judgment"
+        },
+        {
+            "id": "ac5",
+            "description": "Main application correctly creates sample Protocol, encodes/decodes it, stores in cache and verifies round-trip",
+            "method": "judgment"
+        },
+        {
+            "id": "ac6",
+            "description": "JUnit test proves ProtocolParser round trip functionality",
+            "method": "judgment"
+        },
+        {
+            "id": "ac7",
+            "description": "All Spring and Ignite resources are properly closed for clean application exit",
+            "method": "judgment"
+        },
+        {
+            "id": "ac8",
+            "description": "Application runs with Maven and produces expected [RESULT] output line",
+            "method": "judgment"
+        }
+    ],
+    "extension_points": [],
+    "refactor_baseline": null,
+    "integration_relationships": [
+        {
+            "id": "ir1",
+            "kind": "uses",
+            "producer_subtask_ids": ["s4", "s5"],
+            "consumer_subtask_ids": ["s5"],
+            "relationship_statement": "Main application uses Spring XML configuration to start Ignite node"
+        }
+    ]
+}

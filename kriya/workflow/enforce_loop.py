@@ -310,6 +310,7 @@ class EnforceDeps:
     canonicalize_planned_file_actions: Callable[..., Any]
     validate_plan: Callable[..., Any]
     reconcile_invariant_scope: Callable[..., Any]
+    normalize_integration_decision_participants: Callable[..., Any]   # SKILL-INTEGRATION-DECISION-PARTICIPANTS-001
     # kriya.workflow.goal_facts (all-import cycle): INVARIANT-SCOPE-RECONCILIATION-001's goal-authorized callers
     goal_authorized_callers: Callable[..., Any]
     # kriya.workflow.authority_bundle (non-public AUTHORITY): FINAL-AUTHORITY-REPAIR-001's split of the final gate's authority attempts
@@ -896,6 +897,15 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                 reason_codes=[SKILL_INTEGRATION_DECISIONS_INVALID], invalid_subtask_ids=[], repair_attempts=0)
         required_decisions = tuple(getattr(planning_skills, "integration_decisions", ()) or ())
         decision_requirements: Dict[str, Any] = {"required_integration_decisions": required_decisions} if required_decisions else {}
+
+        def _normalized_revision(revised: Any, revision: str, unit_id: str) -> Any:
+            """SKILL-INTEGRATION-DECISION-PARTICIPANTS-001: a deterministic recovery revision can add a participating file to another
+            unit; the decision's derived membership follows it exactly as at admission (recorded), and validate_plan still decides."""
+            normalized, records = deps.normalize_integration_decision_participants(revised, required_decisions)
+            if records:
+                ledger.record_and_persist(workspace_path, "structured_plan_normalized", run_id=run_id, revision=revision,
+                                          unit_id=unit_id, integration_decision_participants=records)
+            return normalized
         if planning_skill_text:
             authoritative_planner_request += planning_skill_text
             deps.logger.info("Planner given %d applicable skill(s): %s", len(planning_skill_names), ", ".join(planning_skill_names))
@@ -1122,12 +1132,16 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                     plan, verification_scope = deps.scope_verification_to_requirements(
                         plan, deps.goal_requires_runtime_behavior(goal),
                     )
-                    if coalesced or immutable_redirects or derived_contracts or verification_scope:
+                    # SKILL-INTEGRATION-DECISION-PARTICIPANTS-001: LAST, over the plan's final units and files - which subtasks a
+                    # declared decision binds is derived, never the Planner's to restate (validate_plan below re-checks everything).
+                    plan, decision_participants = deps.normalize_integration_decision_participants(plan, required_decisions)
+                    if coalesced or immutable_redirects or derived_contracts or verification_scope or decision_participants:
                         ledger.record_and_persist(
                             workspace_path, "structured_plan_normalized", run_id=run_id,
                             repair_attempt=repair_attempts, merges=coalesced,
                             immutable_test_redirects=immutable_redirects,
                             derived_contracts=derived_contracts, verification_scope=verification_scope,
+                            integration_decision_participants=decision_participants,
                         )
                     # TOOL-001 (2026-09-13): TOOL-tagged subtasks are no
                     # longer refused here - they now execute through the
@@ -3313,6 +3327,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                         capability=capability,
                         consumer_artifacts=scope_conflict.get("consumer_artifacts") or (),
                     )
+                    prerequisite_revision = _normalized_revision(prerequisite_revision, "planned_prerequisite", subtask.id)
                     prerequisite_validation = await deps.validate_plan(
                         prerequisite_revision,
                         **decision_requirements,
@@ -3456,6 +3471,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                                 f"{missing_artifact!r} is imported but never planned."
                             ),
                         )
+                        gap_revision = _normalized_revision(gap_revision, "runtime_plan_gap", subtask.id)
                         gap_validation = await deps.validate_plan(
                             gap_revision,
                             **decision_requirements,
@@ -3664,6 +3680,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                 revised_plan = deps.revise_plan_for_grounded_scope_owner(
                     plan, subtask.id, grounded_scope_files, plan_workspace_path,
                 )
+                revised_plan = _normalized_revision(revised_plan, "grounded_scope_owner", subtask.id)
                 revision_validation = await deps.validate_plan(
                     revised_plan,
                     **decision_requirements,

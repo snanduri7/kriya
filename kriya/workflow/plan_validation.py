@@ -544,6 +544,92 @@ def required_integration_decision_findings(plan: EngineeringPlan, required: Opti
     return findings
 
 
+INTEGRATION_DECISION_PARTICIPANTS_NORMALIZED = "PLAN_INTEGRATION_DECISION_PARTICIPANTS_NORMALIZED"
+
+
+def _upstream_closure(subtasks: Sequence[Subtask]) -> Dict[str, Set[str]]:
+    """id -> every OTHER id it depends on, transitively. Cycle-safe (this runs BEFORE validate_plan, which is what refuses a cycle)."""
+    direct = {st.id: list(st.depends_on) for st in subtasks}
+    closure: Dict[str, Set[str]] = {}
+    for start in direct:
+        seen: Set[str] = set()
+        stack = list(direct[start])
+        while stack:
+            current = stack.pop()
+            if current in seen or current == start:
+                continue
+            seen.add(current)
+            stack.extend(direct.get(current, ()))
+        closure[start] = seen
+    return closure
+
+
+def normalize_integration_decision_participants(
+    plan: EngineeringPlan, required: Optional[Sequence[Mapping[str, Any]]],
+) -> Tuple[EngineeringPlan, List[Dict[str, Any]]]:
+    """SKILL-INTEGRATION-DECISION-PARTICIPANTS-001: ``plan`` with each skill-declared decision's relationship naming exactly the subtasks
+    ``decision_participant_subtasks`` derives, when that derived membership is the ONLY thing wrong with it; one record per change.
+
+    Live (Scenario C, 2026-12-03, run 20261203T102036-47376f88): the Planner recorded the declared decision with the right id, exactly the
+    declared alternatives and a valid selection, but named units s4 and s5 while the plan's own files bind s4, s5 and s7 (App.java planned
+    in two units); the identical plan came back from the repair round and planning failed with no unit run. Which subtasks a declared
+    decision binds is not a Planner choice: it is derived here, from the declaration's participant globs and the plan's planned files
+    only, and the validator demands exactly that set. The Planner's own choices are the selection and the decision record itself.
+
+    Changed only when ALL hold (otherwise the plan is returned unchanged and validate_plan refuses it for repair, exactly as before):
+    the decision binds >= 2 subtasks; exactly one relationship carries its id; its alternatives are exactly the declared ids; its
+    selection is one of them (``integration_decision_findings`` finds nothing); every subtask it names exists; and every missing
+    participant has one ordering-consistent role - a CONSUMER when every producer is upstream of it, otherwise a PRODUCER when it is
+    upstream of every consumer (the validator's own producer-before-consumer rule). Named non-participants are removed. Nothing else in
+    the plan is touched - no subtask, dependency, file, selection or alternative. Pure: no I/O, no model."""
+    records: List[Dict[str, Any]] = []
+    relationships = list(plan.integration_relationships)
+    known = {st.id for st in plan.subtasks}
+    upstream: Optional[Dict[str, Set[str]]] = None
+    for declared in required or ():
+        decision_id, alternatives = declared["id"], list(declared["alternatives"])
+        participants = decision_participant_subtasks(plan, declared["participants"])
+        if len(participants) < 2:
+            continue
+        indices = [index for index, rel in enumerate(relationships) if rel.id == decision_id]
+        if len(indices) != 1:
+            continue                                      # absent or recorded twice: the Planner's record to repair
+        rel = relationships[indices[0]]
+        if sorted(rel.alternatives) != sorted(alternatives) or len(rel.alternatives) != len(alternatives):
+            continue
+        if integration_decision_findings([rel]):
+            continue                                      # no valid selection: nothing to normalize around
+        named = set(rel.producer_subtask_ids) | set(rel.consumer_subtask_ids)
+        if named - known or sorted(named) == sorted(participants):
+            continue                                      # an unknown id is the validator's typed refusal; an exact set needs nothing
+        if upstream is None:
+            upstream = _upstream_closure(plan.subtasks)
+        producers = [sid for sid in rel.producer_subtask_ids if sid in participants]
+        consumers = [sid for sid in rel.consumer_subtask_ids if sid in participants]
+        placed = True
+        for missing in (sid for sid in participants if sid not in named):
+            if producers and all(producer in upstream[missing] for producer in producers):
+                consumers.append(missing)
+            elif consumers and all(missing in upstream[consumer] for consumer in consumers):
+                producers.append(missing)
+            else:
+                placed = False                            # no ordering-consistent role: left for the Planner's repair
+                break
+        if not placed or not producers or not consumers:
+            continue
+        relationships[indices[0]] = rel.model_copy(update={"producer_subtask_ids": producers, "consumer_subtask_ids": consumers})
+        records.append({
+            "reason_code": INTEGRATION_DECISION_PARTICIPANTS_NORMALIZED, "decision_id": decision_id, "skill": declared.get("skill"),
+            "selected_alternative": rel.selected_alternative, "derived_participants": list(participants),
+            "before": {"producers": list(rel.producer_subtask_ids), "consumers": list(rel.consumer_subtask_ids)},
+            "after": {"producers": producers, "consumers": consumers},
+        })
+    if not records:
+        return plan, records
+    return EngineeringPlan.model_validate(
+        plan.model_copy(update={"integration_relationships": relationships}).model_dump(mode="json")), records
+
+
 
 # PLAN-INVARIANT-SCOPE-CONTRADICTION-001 (B1 Run 9, MEASURED): the Planner declared gi1 "All changes must be contained
 # within the maven-resolver-util module ..." while its own unit s3 planned files in maven-resolver-impl, and validation

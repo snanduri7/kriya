@@ -250,7 +250,12 @@ from kriya.workflow.plan_schema import (
     build_engineering_plan_from_planner_output,
 )
 from kriya.workflow.plan_targets import check_plan_targets
-from kriya.workflow.plan_validation import canonicalize_planned_file_actions, reconcile_invariant_scope, validate_plan
+from kriya.workflow.plan_validation import (
+    canonicalize_planned_file_actions,
+    normalize_integration_decision_participants,
+    reconcile_invariant_scope,
+    validate_plan,
+)
 from kriya.workflow.planner_repair import (
     STRUCTURED_PLAN_REPAIR_MAX_ATTEMPTS,
     build_structured_plan_repair_prompt,
@@ -621,6 +626,7 @@ def _enforce_deps(controller: WorkflowController) -> Any:
         check_plan_targets=check_plan_targets, canonicalize_planned_file_actions=canonicalize_planned_file_actions,
         validate_plan=validate_plan, STRUCTURED_PLAN_REPAIR_MAX_ATTEMPTS=STRUCTURED_PLAN_REPAIR_MAX_ATTEMPTS,
         reconcile_invariant_scope=reconcile_invariant_scope, goal_authorized_callers=_goal_authorized_callers,
+        normalize_integration_decision_participants=normalize_integration_decision_participants,
         request_capacity=request_capacity, actionable_authority_failures=actionable_authority_failures,
         final_regression_runner=FinalRegressionRunner,
         build_structured_plan_repair_prompt=build_structured_plan_repair_prompt,

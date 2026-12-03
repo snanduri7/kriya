@@ -27,9 +27,11 @@ from kriya.skills.skill import SkillEngine, parse_integration_decisions
 from kriya.workflow import enforce_loop, plan_validation, planner_repair, skill_conventions, skill_extraction
 from kriya.workflow.plan_schema import EngineeringPlan
 from kriya.workflow.plan_validation import (
+    INTEGRATION_DECISION_PARTICIPANTS_NORMALIZED,
     PlanValidationResult,
     decision_participant_subtasks,
     integration_decision_findings,
+    normalize_integration_decision_participants,
     required_integration_decision_findings,
     validate_plan,
 )
@@ -410,3 +412,249 @@ def test_the_shipped_skill_that_runs_8_and_9_used_declares_its_start_up_decision
     required = [{"id": "ignite-java17:spring-xml-startup-mechanism", "alternatives": [a.id for a in decisions[0].alternatives],
                  "participants": decisions[0].participants, "skill": "ignite-java17"}]
     assert _codes(run9, required) == ["INTEGRATION_DECISION_REQUIRED_MISSING"]                 # the plan both runs were given
+
+
+
+# ------------------------------------------------------------------------------------------------- SKILL-INTEGRATION-DECISION-PARTICIPANTS-001
+# Live (Scenario C, 2026-12-03, run 20261203T102036-47376f88, release d3b2b7b): the Planner planned App.java in two units (s5, s7) and, on the
+# repair round, recorded the shipped skill's decision with the right id, alternatives and selection but named s4 and s5 only; the third
+# answer was byte-identical and planning failed (INTEGRATION_DECISION_REQUIRED_MISSING, PLAN_REPAIR_NON_CONVERGENCE) before any unit ran.
+# The fixtures are the three sealed Planner answers of that run (content digests a7534441..., d6879abb... twice).
+LIVE_C = Path(__file__).parent / "fixtures" / "scenario_c_live_20261203"
+SHIPPED_SKILLS = str(Path(__file__).resolve().parents[1] / "skills")
+C_DECISION = "ignite-java17:spring-xml-startup-mechanism"
+
+
+def _live_plan(call):
+    from kriya.agents.contracts import parse_planner_structured_output
+    from kriya.workflow.plan_schema import build_engineering_plan_from_planner_output
+
+    out, issue = parse_planner_structured_output((LIVE_C / f"planner_call{call}.json").read_text(encoding="utf-8"))
+    assert issue is None
+    return build_engineering_plan_from_planner_output(out, plan_id="clive", kind=ChangeKind.TASK)
+
+
+def _shipped_required(tmp_path):
+    """What the enforce loop derives: the applicable shipped skill's declared decisions for the Scenario C goal (the real selection)."""
+    workspace = tmp_path / "ws-c"
+    workspace.mkdir(exist_ok=True)
+    constraints = planning_skill_constraints(sda._config(tmp_path, SHIPPED_SKILLS), str(workspace),
+                                             (LIVE_C / "goal.md").read_text(encoding="utf-8"))
+    return tuple(constraints.integration_decisions), str(workspace)
+
+
+def _relationship(plan, rel_id=C_DECISION):
+    [rel] = [rel for rel in plan.integration_relationships if rel.id == rel_id]
+    return rel
+
+
+def test_the_sealed_live_answers_are_the_failure_the_participant_derivation_explains(tmp_path):
+    required, _ = _shipped_required(tmp_path)
+    assert [d["id"] for d in required] == [C_DECISION]
+    first, second = _live_plan(1), _live_plan(2)
+    assert (LIVE_C / "planner_call2.json").read_bytes() == (LIVE_C / "planner_call3.json").read_bytes()
+    assert decision_participant_subtasks(second, required[0]["participants"]) == ["s4", "s5", "s7"]
+    assert [p.path for p in second.subtask_by_id("s5").planned_files] == [p.path for p in second.subtask_by_id("s7").planned_files] == [
+        "src/main/java/com/example/App.java"]
+    assert _codes(first, required) == ["INTEGRATION_DECISION_REQUIRED_MISSING"]          # no decision recorded at all
+    assert _codes(second, required) == ["INTEGRATION_DECISION_REQUIRED_MISSING"]         # recorded, over s4/s5 only
+    rel = _relationship(second)
+    assert rel.selected_alternative == "direct-ignition-start" and integration_decision_findings([rel]) == []
+
+
+def test_the_derived_membership_is_completed_and_nothing_the_planner_chose_changes(tmp_path):
+    required, _ = _shipped_required(tmp_path)
+    second = _live_plan(2)
+    normalized, [record] = normalize_integration_decision_participants(second, required)
+    rel = _relationship(normalized)
+    assert (rel.producer_subtask_ids, rel.consumer_subtask_ids) == (["s4", "s5"], ["s5", "s7"])   # s7 is downstream of both producers
+    assert record == {"reason_code": INTEGRATION_DECISION_PARTICIPANTS_NORMALIZED, "decision_id": C_DECISION, "skill": "ignite-java17",
+                      "selected_alternative": "direct-ignition-start", "derived_participants": ["s4", "s5", "s7"],
+                      "before": {"producers": ["s4", "s5"], "consumers": ["s5"]},
+                      "after": {"producers": ["s4", "s5"], "consumers": ["s5", "s7"]}}
+    assert _codes(normalized, required) == []
+    before, after = second.model_dump(mode="json"), normalized.model_dump(mode="json")
+    assert before["subtasks"] == after["subtasks"] and before["global_invariants"] == after["global_invariants"]
+    untouched = ("id", "kind", "alternatives", "selected_alternative", "relationship_statement", "participating_artifacts",
+                 "acceptance_condition")
+    assert {k: before["integration_relationships"][0][k] for k in untouched} == {k: after["integration_relationships"][0][k] for k in untouched}
+    assert normalize_integration_decision_participants(normalized, required) == (normalized, [])   # idempotent
+
+
+@pytest.mark.asyncio
+async def test_the_full_validator_admits_the_normalized_second_answer_and_still_refuses_the_first(tmp_path):
+    """The live admission order (parse -> build -> canonicalize -> ... -> normalize -> validate_plan with the run's declared decisions):
+    the FULL validator, not only the decision checks. Answer 1 still needs the Planner's repair; answer 2 is admitted, so answer 3 (the
+    identical repeat) is never needed."""
+    from kriya.workflow.plan_normalization import (
+        coalesce_same_file_owners,
+        derive_verification_contracts,
+        scope_verification_to_requirements,
+    )
+    from kriya.workflow.plan_validation import canonicalize_planned_file_actions
+    from kriya.workflow.static_checks import derive_stack_contract
+    from kriya.workflow.workflow_controller import goal_requires_runtime_behavior
+
+    required, workspace = _shipped_required(tmp_path)
+    goal = (LIVE_C / "goal.md").read_text(encoding="utf-8")
+    codes = {}
+    for call in (1, 2):
+        plan, _ = canonicalize_planned_file_actions(_live_plan(call), workspace)
+        plan, _ = coalesce_same_file_owners(plan)
+        plan, _ = derive_verification_contracts(plan)
+        plan, _ = scope_verification_to_requirements(plan, goal_requires_runtime_behavior(goal))
+        plan, records = normalize_integration_decision_participants(plan, required)
+        result = await validate_plan(plan, workspace_path=workspace, required_integration_decisions=required,
+                                     require_model_planned_files=True, require_semantic_contracts=True,
+                                     runtime_verification_required=goal_requires_runtime_behavior(goal),
+                                     stack_contract=derive_stack_contract(goal))
+        codes[call] = (sorted(set(result.reason_codes)), len(records))
+    assert codes[1] == (["INTEGRATION_DECISION_REQUIRED_MISSING"], 0)
+    assert codes[2] == ([], 1)
+
+
+def _ordered(*units):
+    return EngineeringPlan(plan_id="p", kind=ChangeKind.TASK, subtasks=list(units))
+
+
+def _wide_plan(rel):
+    """s1 exporter <- s2 importer <- s3 importer again (the live shape: one participating file planned in two ordered units)."""
+    plan = sda._plan(rel, extra_units=[sda._unit("s3", "pkg/importer.py", ["s2"])])
+    return plan, [{**REQUIRED[0], "participants": ["exporter.py", "*importer.py"]}]
+
+
+def test_only_a_membership_mismatch_is_normalized_every_other_defect_is_left_for_the_planners_repair():
+    plan, wide = _wide_plan(_rel())
+    normalized, [record] = normalize_integration_decision_participants(plan, wide)
+    assert record["after"] == {"producers": ["s1"], "consumers": ["s2", "s3"]} and _codes(normalized, wide) == []
+    refused = {
+        "absent": sda._plan(extra_units=[sda._unit("s3", "pkg/importer.py", ["s2"])]),
+        "wrong id": _wide_plan(_rel("codecwire:other"))[0],
+        "duplicate": sda._plan(_rel(), _rel(), extra_units=[sda._unit("s3", "pkg/importer.py", ["s2"])]),
+        "alternatives": _wide_plan(_rel(alternatives=(RED, "mode-green")))[0],
+        "extra alternative": _wide_plan(_rel(alternatives=(RED, BLUE, "mode-green")))[0],
+        "no selection": _wide_plan(_rel(selected=""))[0],
+        "selection outside": _wide_plan(_rel(selected="mode-green"))[0],
+        "unknown unit": _wide_plan(_rel(consumers=("s2", "s99")))[0],
+    }
+    for name, bad in refused.items():
+        unchanged, records = normalize_integration_decision_participants(bad, wide)
+        assert records == [] and unchanged is bad, name
+        assert _codes(bad, wide), name                                                     # still refused, exactly as before
+
+
+def test_a_missing_participant_with_no_ordering_consistent_role_is_not_placed():
+    # s3 plans a participating file but is ordered after neither the producer nor before the consumer: no role is derivable.
+    plan = sda._plan(_rel(), extra_units=[sda._unit("s3", "pkg/importer.py")])
+    wide = [{**REQUIRED[0], "participants": ["exporter.py", "*importer.py"]}]
+    unchanged, records = normalize_integration_decision_participants(plan, wide)
+    assert records == [] and unchanged is plan and _codes(plan, wide) == ["INTEGRATION_DECISION_REQUIRED_MISSING"]
+    # upstream of the only consumer: a producer
+    upstream = _ordered(sda._unit("s0", "pkg/importer.py"), sda._unit("s1", "exporter.py", ["s0"]), sda._unit("s2", "importer.py", ["s1"]))
+    upstream = upstream.model_copy(update={"integration_relationships": [_rel()]})
+    normalized, [record] = normalize_integration_decision_participants(upstream, wide)
+    assert record["after"] == {"producers": ["s1", "s0"], "consumers": ["s2"]} and _codes(normalized, wide) == []
+
+
+def test_a_named_non_participant_is_removed_and_an_exact_or_unbound_decision_is_left_alone():
+    extra = sda._plan(_rel(consumers=("s2", "s9")), extra_units=[sda._unit("s9", "unrelated.py", ["s1"])])
+    normalized, [record] = normalize_integration_decision_participants(extra, REQUIRED)
+    assert record["after"] == {"producers": ["s1"], "consumers": ["s2"]} and _codes(normalized, REQUIRED) == []
+    exact = sda._plan(_rel())
+    assert normalize_integration_decision_participants(exact, REQUIRED) == (exact, [])
+    one = [{**REQUIRED[0], "participants": ["exporter.py", "missing/*.py"]}]
+    assert normalize_integration_decision_participants(exact, one) == (exact, [])
+    # a decision that binds ONE subtask requires nothing - its relationship is never rewritten, even into a self-relationship
+    self_named = sda._plan(_rel(producers=("s1", "s2"), consumers=("s1",)))
+    assert normalize_integration_decision_participants(self_named, one) == (self_named, [])
+    assert normalize_integration_decision_participants(exact, None) == (exact, []) == normalize_integration_decision_participants(exact, ())
+
+
+def test_every_plan_the_enforce_loop_validates_is_normalized_first():
+    """Admission and each deterministic recovery revision: the derived membership follows the plan validate_plan judges."""
+    source = inspect.getsource(enforce_loop)
+    calls = source.split("await deps.validate_plan(")
+    assert len(calls) == 5
+    assert "plan, decision_participants = deps.normalize_integration_decision_participants(plan, required_decisions)" in calls[0][-4000:]
+    for before, name in zip(calls[1:4], ("prerequisite_revision", "gap_revision", "revised_plan"), strict=True):
+        assert f"{name} = _normalized_revision({name}," in before[-600:], name
+
+
+async def _enforce_live(tmp_path, answers, *, normalizer=None):
+    """The real controller and enforce loop over the sealed Planner answers: REAL parse, build and normalization; validation is the two
+    real decision checks (the full validator is exercised above); the Developer is scripted."""
+    engine = strict_engine(sda._config(tmp_path, SHIPPED_SKILLS))
+    engine.engineering_triage.classify = AsyncMock(return_value=sda._route())
+    engine.planner.run = AsyncMock(side_effect=[(LIVE_C / f"planner_call{call}.json").read_text(encoding="utf-8") for call in answers])
+    engine.planner.max_output_tokens = None
+    developer_calls, validations = [], []
+
+    async def developer(**kwargs):
+        developer_calls.append(kwargs)
+        files = list(kwargs["allowed_write_relpaths"] or [])
+        for rel in files:
+            path = os.path.join(kwargs["workspace_path"], rel)
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(f"// {rel}\n")
+        evidence = [{"type": vm["type"], "tool_name": vm.get("tool_name"), "description": vm["description"], "passed": True}
+                    for vm in kwargs.get("required_verification") or []]
+        return {"status": "success", "quality_gates_passed": True, "files": files, "verification_results": evidence}
+
+    async def decision_validation(plan, **kwargs):
+        found = (integration_decision_findings(plan.integration_relationships)
+                 + required_integration_decision_findings(plan, kwargs.get("required_integration_decisions")))
+        validations.append({"codes": [code for code, _ in found], "developer_calls_so_far": len(developer_calls), "plan": plan})
+        return PlanValidationResult(valid=not found, errors=[message for _, message in found], reason_codes=[code for code, _ in found])
+
+    engine.run_generation_workflow = developer
+    patches = [patch(f"{C}.validate_plan", new=decision_validation), patch(f"{C}.create_git_worktree", side_effect=lambda workspace: workspace)]
+    if normalizer is not None:
+        patches.append(patch(f"{C}.normalize_integration_decision_participants", new=normalizer))
+    with patches[0], patches[1], (patches[2] if len(patches) > 2 else patch.dict(os.environ, {})):
+        # knowledge_risk_confirmed: KnowledgeGuard is not this contract (the live desktop run passed it with the shipped skill's coverage)
+        result = await WorkflowController(engine).execute((LIVE_C / "goal.md").read_text(encoding="utf-8"), str(tmp_path),
+                                                          migration_mode="enforce", knowledge_risk_confirmed=True)
+    return result, engine.planner.run.await_count, developer_calls, validations
+
+
+def _ledger(tmp_path, kind):
+    from kriya.control.persistence import decision_ledger_path
+    with open(decision_ledger_path(str(tmp_path)), encoding="utf-8") as handle:
+        return [row for row in (json.loads(line) for line in handle if line.strip()) if row["type"] == kind]
+
+
+@pytest.mark.usefixtures("bound_workspace")
+@pytest.mark.asyncio
+async def test_enforce_replay_of_the_live_answers_admits_answer_two_and_every_participant_carries_the_one_selection(tmp_path):
+    _result, planner_calls, developer_calls, validations = await _enforce_live(tmp_path, (1, 2, 3))
+
+    assert planner_calls == 2                                                          # answer 3 is never needed
+    assert [v["codes"] for v in validations[:2]] == [["INTEGRATION_DECISION_REQUIRED_MISSING"], []]
+    assert validations[1]["developer_calls_so_far"] == 0                               # admitted before any Developer
+    [normalized] = [row for row in _ledger(tmp_path, "structured_plan_normalized") if row.get("integration_decision_participants")]
+    [record] = normalized["integration_decision_participants"]
+    assert record["after"] == {"producers": ["s4", "s5"], "consumers": ["s5", "s7"]} and normalized["repair_attempt"] == 1
+    # identity: the plan validate_plan admitted is the plan persisted and scheduled
+    admitted = validations[1]["plan"]
+    from kriya.control.persistence import load_approved_plan
+    document = load_approved_plan(str(tmp_path), validations[1]["plan"].plan_id)
+    persisted = {rel["id"]: rel for rel in document["plan"]["integration_relationships"]}[C_DECISION]
+    assert (persisted["producer_subtask_ids"], persisted["consumer_subtask_ids"]) == (["s4", "s5"], ["s5", "s7"])
+    assert _relationship(admitted).model_dump(mode="json") == persisted
+    contexts = {call["current_subtask_id"]: call["supplementary_context"] for call in developer_calls}
+    for unit in ("s4", "s5", "s7"):
+        assert f'"id": "{C_DECISION}"' in contexts[unit] and '"selected": "direct-ignition-start"' in contexts[unit], unit
+    assert "integration_contracts" not in contexts["s2"]
+
+
+@pytest.mark.usefixtures("bound_workspace")
+@pytest.mark.asyncio
+async def test_mutant_without_the_normalization_reproduces_the_live_planning_failure(tmp_path):
+    result, planner_calls, developer_calls, validations = await _enforce_live(
+        tmp_path, (1, 2, 3), normalizer=lambda plan, required: (plan, []))
+
+    assert developer_calls == [] and planner_calls == 3
+    assert [v["codes"] for v in validations] == [["INTEGRATION_DECISION_REQUIRED_MISSING"]] * 3
+    text = json.dumps(getattr(result, "legacy_result", result), default=str)
+    assert "INTEGRATION_DECISION_REQUIRED_MISSING" in text and "PLAN_REPAIR_NON_CONVERGENCE" in text
