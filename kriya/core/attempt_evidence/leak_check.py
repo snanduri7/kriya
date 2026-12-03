@@ -11,13 +11,14 @@ taken as proof: only bytes are.
 """
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from kriya.config.environment import expand_user
 from kriya.core.attempt_evidence import reader
 
-LEAK_CHECK_VERSION = "kriya.hidden_oracle_leak_check/1"
+LEAK_CHECK_VERSION = "kriya.hidden_oracle_leak_check/2"  # /2: decoded JSON blob text is searched too (LEAK-CHECK-JSON-ESCAPE-001)
 DEFAULT_MARKERS: Tuple[str, ...] = (".kriya/authority", "HIDDEN_EXIT", "REGRESS_EXIT", "oracle-venv",
                                     "external_acceptance_command", "baseline authority", "verdict.json")
 MODEL_FACING_KINDS: Tuple[str, ...] = ("model.request",)
@@ -64,6 +65,31 @@ def hidden_only_units(hidden_texts: Iterable[str], public_texts: Iterable[str]) 
     return [unit for text in hidden_texts for unit in _units(text) if unit not in public]
 
 
+def _json_strings(node: Any, out: List[str]) -> List[str]:
+    if isinstance(node, str):
+        out.append(node)
+    elif isinstance(node, Mapping):
+        for value in node.values():
+            _json_strings(value, out)
+    elif isinstance(node, list):
+        for value in node:
+            _json_strings(value, out)
+    return out
+
+
+def searchable_text(data: bytes) -> str:
+    """A model-facing blob as the model read it. Requests are stored JSON-encoded, so a hidden line carrying a quote, a
+    backslash or a non-ASCII character exists in the bytes only escaped (``\\"``) and a raw grep can never match it
+    (LEAK-CHECK-JSON-ESCAPE-001, measured: 178 of 514 hidden units of a live Scenario C run). The raw text is kept and
+    every decoded string value is appended, so both forms are searched; a blob that is not JSON is searched as-is."""
+    raw = data.decode("utf-8", errors="replace")
+    try:
+        decoded = json.loads(raw)
+    except ValueError:
+        return raw
+    return raw + "\n" + "\n".join(_json_strings(decoded, []))
+
+
 def model_facing_blobs(run: reader.EvidenceRun) -> Tuple[int, Dict[str, Tuple[str, bytes]]]:
     """(record count, blob ref -> (record kind, bytes)) for every model-facing record of ``run``."""
     records = 0
@@ -102,7 +128,7 @@ def check_run(
         return report
     units = hidden_only_units(hidden_texts, public_texts)
     report.hidden_only_units = len(units)
-    texts = {ref: data.decode("utf-8", errors="replace") for ref, (_kind, data) in blobs.items()}
+    texts = {ref: searchable_text(data) for ref, (_kind, data) in blobs.items()}
     for ref, text in texts.items():
         kind = blobs[ref][0]
         for unit in units:

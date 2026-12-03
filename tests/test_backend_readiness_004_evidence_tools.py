@@ -83,6 +83,31 @@ def test_01b_public_controls_that_appear_in_no_blob_are_inconclusive_never_clean
     assert found.positive_control["found"] >= 1 and found.verdict == lc.CLEAN
 
 
+def test_01c_a_hidden_line_with_quotes_or_non_ascii_is_found_in_a_json_encoded_request(tmp_path):
+    """LEAK-CHECK-JSON-ESCAPE-001 (live Scenario C run 20261203T171451-9a2a4f8a): requests are stored JSON-encoded, so a hidden
+    line carrying a quote, a backslash or a non-ASCII character exists in the blob only escaped. The raw grep never matched
+    such a line (178 of 514 hidden units of that run), so its LEAKED/CLEAN verdicts were silent about them."""
+    quoted = 'cache = ignite.getOrCreateCache("kriya-hidden-oracle-cache");  // HIDDEN path=C:\\oracle \u00e9t\u00e9'
+    hidden = PUBLIC + "    " + quoted + "\n"
+    leaked_state = _store(tmp_path / "q", "run-quoted", prompt_text=PUBLIC + "\n    " + quoted + "\n")
+    blob_bytes = next(iter(lc.model_facing_blobs(lc.reader.open_run(leaked_state, "run-quoted"))[1].values()))[1]
+    assert quoted.encode() not in blob_bytes  # the blob really carries the line only escaped: a raw grep cannot see it
+    leaked = lc.check_run(leaked_state, "run-quoted", hidden_texts=[hidden], public_texts=[PUBLIC])
+    assert leaked.verdict == lc.LEAKED and [h["unit"] for h in leaked.hits] == [quoted[:120]]
+    # negative control: the same hidden file against a request that never carried the line stays CLEAN (no false hit
+    # from the decoded view; the positive control is still found)
+    clean_state = _store(tmp_path / "c", "run-unquoted", prompt_text=PUBLIC)
+    clean = lc.check_run(clean_state, "run-unquoted", hidden_texts=[hidden], public_texts=[PUBLIC])
+    assert clean.verdict == lc.CLEAN and clean.hits == [] and clean.positive_control["found"] >= 1
+    # a public line with quotes is a positive control that is found too (it was never found before)
+    quoted_public = 'name = "ttl-cache"  # public quoted line\n'
+    control_state = _store(tmp_path / "p", "run-control", prompt_text=quoted_public)
+    control = lc.check_run(control_state, "run-control", hidden_texts=["def test_secret_case():\n    assert secret() == 42\n"],
+                           public_texts=[quoted_public])
+    assert control.verdict == lc.CLEAN and control.positive_control["found"] == 1
+    assert lc.searchable_text(b"not json \\\" at all") == 'not json \\" at all'  # a non-JSON blob is searched as-is
+
+
 def test_02_hidden_only_units_exclude_what_the_public_file_shares_and_trivial_lines():
     units = lc.hidden_only_units([HIDDEN], [PUBLIC])
     assert "import pytest" not in units and "cache = TTLCache(maxsize=3, ttl=3, timer=Timer())" not in units
