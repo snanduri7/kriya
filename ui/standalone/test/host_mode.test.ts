@@ -51,7 +51,10 @@ describe('resolveHostMode: one rule for hostInfo and query', () => {
 describe('main.ts consults the one decision for BOTH handlers (trust strip == query behaviour)', () => {
   const mainTs = readFileSync(join(__dirname, '..', 'src', 'main', 'main.ts'), 'utf8');
   it('hostInfo and query each call resolveHostMode, and no handler re-derives real mode from the setting alone', () => {
-    expect((mainTs.match(/resolveHostMode\(ALLOW_REAL, settings\.get\('kriyaExecutable'\), existsSync, app\.isPackaged\)/g) ?? []).length).toBe(4); // hostInfo, the renderer's query, the host's own preflight ask (kupQuery) and the execution launch (prepareExecution)
+    // ONE call of the decision (hostMode() in main.ts, with the setting AND the bundled verdict); every handler and host asks hostMode(), never the setting alone.
+    expect((mainTs.match(/resolveHostMode\(/g) ?? []).length).toBe(1);
+    expect(mainTs).toMatch(/return resolveHostMode\(ALLOW_REAL, settings\.get\('kriyaExecutable'\), existsSync, app\.isPackaged, verdict\);/);
+    expect((mainTs.match(/const host = hostMode\(\);/g) ?? []).length).toBe(4); // hostInfo, the renderer's query, the host's own preflight ask (kupQuery), the execution prepare
     expect(mainTs).toContain("fixtureMode: isFixtureMode(");
     expect(mainTs).not.toMatch(/!!settings\.get\('kriyaExecutable'\)/);
     expect(mainTs).not.toMatch(/ALLOW_REAL && configured/);
@@ -65,7 +68,7 @@ describe('main.ts consults the one decision for BOTH handlers (trust strip == qu
       for (const unset of [null, undefined, ''] as const) {
         const mode = resolveHostMode(allow, unset, present, true);
         expect(mode.mode, `allow=${allow} configured=${String(unset)}`).toBe('error');
-        expect(mode.mode === 'error' && mode.message).toMatch(/Settings/);
+        expect(mode.mode === 'error' && mode.message).toMatch(/not been verified yet/);
       }
       expect(resolveHostMode(allow, '/nowhere/kriya', absent, true).mode).toBe('error');
     }
@@ -76,5 +79,34 @@ describe('main.ts consults the one decision for BOTH handlers (trust strip == qu
   });
   it('main.ts passes app.isPackaged and the shipped bundle contains no stand-in script to fall back to', () => {
     expect(mainTs).toContain('app.isPackaged');
+  });
+});
+
+describe('the bundled backend (owner GO 2026-12-03): the default only when no override is set, and only when verified', () => {
+  const BUNDLED = '/Applications/Kriya.app/Contents/Resources/kriya-backend/python/bin/kriya';
+  const ok = { ok: true as const, executable: BUNDLED };
+  const bad = { ok: false as const, message: 'bundled backend file python/lib/x.py differs from its manifest' };
+  it('packaged, no override, verified: the bundled launcher runs', () => {
+    for (const unset of [null, undefined, ''] as const) expect(resolveHostMode(true, unset, absent, true, ok)).toEqual({ mode: 'real', executable: BUNDLED });
+  });
+  it('packaged, no override, refused: a typed error naming why - never another executable', () => {
+    const mode = resolveHostMode(true, null, present, true, bad);
+    expect(mode).toEqual({ mode: 'error', message: `the Kriya backend bundled with this application cannot be used: ${bad.message}` });
+  });
+  it('an operator override ALWAYS wins, whatever the bundled verdict (existing installations unchanged)', () => {
+    for (const verdict of [ok, bad, null]) {
+      expect(resolveHostMode(true, EXE, present, true, verdict)).toEqual({ mode: 'real', executable: EXE });
+      expect(resolveHostMode(true, '/nowhere/kriya', absent, true, verdict).mode).toBe('error');
+    }
+  });
+  it('a development build never uses the bundled verdict (D-9 gate and stand-in unchanged)', () => {
+    expect(resolveHostMode(false, null, present, false, ok)).toEqual({ mode: 'fixture' });
+    expect(resolveHostMode(true, null, present, false, ok)).toEqual({ mode: 'fixture' });
+    expect(resolveHostMode(true, EXE, present, false, ok)).toEqual({ mode: 'real', executable: EXE });
+  });
+  it('the bundled location comes only from the application resources (never a setting, the renderer or the environment)', () => {
+    const mainTs = readFileSync(join(__dirname, '..', 'src', 'main', 'main.ts'), 'utf8');
+    expect(mainTs).toMatch(/resourcesPath: process\.resourcesPath,/);
+    expect((mainTs.match(/verifyBundledBackend\(/g) ?? []).length).toBe(1);
   });
 });

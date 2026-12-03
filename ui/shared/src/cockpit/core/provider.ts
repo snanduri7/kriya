@@ -6,7 +6,7 @@
 import type {
   Capabilities, EvidenceCallContent, EvidenceChangeContent, EvidenceManifest, EvidenceRecords, EvidenceVerify, HistoryList, RunDetail, SnapshotAcquireResult, SnapshotList, SnapshotVerify, WorkspaceDescribe, WorkspaceStatus, ExecutionPreflight, LaunchStatus, RunLog, ExecutionContext, ExecutionModelProbe, ConfigurationApprovalStatus, ChangeApprovalReview, RuntimeCommandReview, SkillsList, SkillsDescribe, ToolsList, ToolsDescribe, ToolsApprovalState, MrList, MrStatus, ProjectRecommendation,
 } from '../../model/kup';
-import type { ExecutionHostPort, HostSettings, OpenInIdeResult, WorkspaceHost } from '../../host/HostAdapter';
+import type { BackendProvenance, ExecutionHostPort, HostSettings, OpenInIdeResult, UseBundledBackendResult, WorkspaceHost } from '../../host/HostAdapter';
 import type { Provenance } from './evidence';
 
 export type ProviderKind = 'kriya' | 'fixture';
@@ -79,6 +79,10 @@ export interface UIProvider {
   readonly execution: ExecutionHostPort | null;
   /** The desktop folder lifecycle (native chooser, remembered folders, menu commands); null when the host has none. */
   readonly desktop: WorkspaceHost | null;
+  /** Which Kriya backend the host runs and where it comes from (Settings -> This computer); null when the host reports none (fixture, browser test). */
+  backend(): BackendProvenance | null;
+  /** "Use the bundled backend": clears the operator override after the host's NATIVE confirmation and settings backup; null when the host cannot. */
+  readonly useBundledBackend: (() => Promise<UseBundledBackendResult>) | null;
   /** `fromTrace`: `runId` is a trace row id (as listRuns returns it) and the evidence run id is resolved by Kriya from that row's recorded
    * event (needs `snapshotId`). Trace ids and evidence ids differ in every real store, so a module never assumes they are equal. */
   evidenceManifest(runId: string, options?: { snapshotId?: string; fromTrace?: boolean }, signal?: AbortSignal): Promise<ProviderResult<EvidenceManifest>>;

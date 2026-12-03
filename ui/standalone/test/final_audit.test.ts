@@ -21,10 +21,11 @@ describe('Electron main (product files) - items 2, 7, 10, 14', () => {
     }
   });
   it('the IPC surface is exactly the typed allowlist - a new channel fails here until it is classified', () => {
-    expect(Object.keys(IPC_CHANNELS).sort()).toEqual(['approveConfiguration', 'cancelRun', 'chooseProjectParent', 'chooseWorkspace', 'clipboardWrite', 'createProject', 'decideApproval', 'decideRuntimeCommand', 'decideVerifierRepair', 'decideVerifierSemantic', 'executionState', 'forgetWorkspace', 'hostInfo', 'initializeProject', 'notifyRun', 'openInIde', 'openTerminal', 'query', 'recentWorkspaces', 'recoverWorkspace', 'rememberWorkspace', 'revealWorkspace', 'settingGet', 'settingSet', 'startRun']);
+    expect(Object.keys(IPC_CHANNELS).sort()).toEqual(['approveConfiguration', 'cancelRun', 'chooseProjectParent', 'chooseWorkspace', 'clipboardWrite', 'createProject', 'decideApproval', 'decideRuntimeCommand', 'decideVerifierRepair', 'decideVerifierSemantic', 'executionState', 'forgetWorkspace', 'hostInfo', 'initializeProject', 'notifyRun', 'openInIde', 'openTerminal', 'query', 'recentWorkspaces', 'recoverWorkspace', 'rememberWorkspace', 'revealWorkspace', 'settingGet', 'settingSet', 'startRun', 'useBundledBackend']);
     // 23 + decideVerifierRepair (the third approval kind) + decideVerifierSemantic (VERIFIER-SEMANTIC-REVIEW-001, the fourth); pinned as the ONLY two additions in the next test.
     // OLD: 24 channels. NEW INVARIANT: 25, each classified here. The old count was right for its tree; a new review kind needs its own typed channel.
-    expect(ALLOWED_CHANNELS).toHaveLength(25);
+    // + useBundledBackend (self-contained application, owner GO 2026-12-03): argument-less; it can only CLEAR the host-owned override (pinned in the next test).
+    expect(ALLOWED_CHANNELS).toHaveLength(26);
     const handled = [...read(MAIN, 'main.ts').matchAll(/ipcMain\.handle\(IPC_CHANNELS\.(\w+)/g)].map((m) => m[1]).sort();
     expect(handled).toEqual(Object.keys(IPC_CHANNELS).sort()); // every channel has exactly one handler, and nothing is handled that is not in the allowlist
     expect(read(MAIN, 'main.ts')).not.toMatch(/ipcMain\.(on|once|handleOnce)\(/);
@@ -35,7 +36,8 @@ describe('Electron main (product files) - items 2, 7, 10, 14', () => {
       'executionState', 'forgetWorkspace', 'hostInfo', 'initializeProject', 'notifyRun', 'openInIde', 'openTerminal', 'query', 'recentWorkspaces', 'recoverWorkspace',
       'rememberWorkspace', 'revealWorkspace', 'settingGet', 'settingSet', 'startRun'];
     expect(before.filter((name) => !(name in IPC_CHANNELS))).toEqual([]); // nothing that existed was dropped or renamed
-    expect(Object.keys(IPC_CHANNELS).filter((name) => !before.includes(name))).toEqual(['decideVerifierRepair', 'decideVerifierSemantic']);
+    expect(Object.keys(IPC_CHANNELS).filter((name) => !before.includes(name))).toEqual(['decideVerifierRepair', 'decideVerifierSemantic', 'useBundledBackend']);
+    expect(IPC_CHANNELS.useBundledBackend).toBe('kriya:host:backend:use-bundled');
     expect(IPC_CHANNELS.decideVerifierSemantic).toBe('kriya:host:execution:decide-verifier-semantic');
     expect(IPC_CHANNELS.decideVerifierRepair).toBe('kriya:host:execution:decide-verifier-repair');
     expect(new Set(ALLOWED_CHANNELS).size).toBe(ALLOWED_CHANNELS.length); // no two names share a channel (a second name could not alias the approval channel)
@@ -51,6 +53,9 @@ describe('Electron main (product files) - items 2, 7, 10, 14', () => {
     const semantic = main.slice(main.indexOf('ipcMain.handle(IPC_CHANNELS.decideVerifierSemantic'), main.indexOf('ipcMain.handle(IPC_CHANNELS.approveConfiguration'));
     expect(semantic.replace(/\s+/g, ' ').trim()).toBe("ipcMain.handle(IPC_CHANNELS.decideVerifierSemantic, async (event, raw: unknown) => { if (!fromOwnedRenderer(event)) throw new Error('unexpected sender'); return verifierSemantics.decide(raw); });");
     expect(read(MAIN, 'verifier_semantic_host.ts')).toMatch(/validateDecideVerifierSemantic\(/);
+    // "Use the bundled backend": the sender check, then its own host with NO argument (the renderer names nothing), and a restart only after it reported success
+    const reset = main.slice(main.indexOf('ipcMain.handle(IPC_CHANNELS.useBundledBackend'), main.indexOf('ipcMain.handle(IPC_CHANNELS.recoverWorkspace'));
+    expect(reset.replace(/\s*\/\/.*$/gm, '').replace(/\s+/g, ' ').trim()).toBe("ipcMain.handle(IPC_CHANNELS.useBundledBackend, async (event) => { if (!fromOwnedRenderer(event)) throw new Error('unexpected sender'); const result = await backendReset.useBundled(); if (result.ok) setTimeout(() => { app.relaunch(); app.quit(); }, 1500); return result; });");
   });
   it('no shell anywhere: nothing spawns through a shell and no exec/eval-style API is used in a product main file', () => {
     for (const f of productMain) {

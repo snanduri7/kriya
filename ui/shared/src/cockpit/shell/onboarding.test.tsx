@@ -112,6 +112,9 @@ describe('Configure Project from the recommendation', () => {
     expect(screen.getByRole('button', { name: 'Start Run' })).toBeDisabled();
     await within(card).findByTestId('setup-qualification');
     expect(within(card).getByRole('button', { name: 'Create Project Configuration' })).toBeEnabled();
+    // DESKTOP-SETUP-CARD-WORDING-001: the card no longer says a run simply uses the built-in defaults - it says they run only when qualified here
+    expect(card).toHaveTextContent("Until then, a run here uses Kriya's built-in defaults, and only when those models are qualified on this computer; otherwise Kriya refuses to start it.");
+    expect(card).not.toHaveTextContent('built-in defaults, not this configuration');
   });
 
   it("a refusal because the models stopped being qualified after the preview is explained in words", async () => {

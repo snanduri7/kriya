@@ -1,8 +1,9 @@
 /**
  * Electron main process (gate A-1). The ONLY process that spawns anything, and only the P-25 grammar through
  * kriya_process.ts. Reads no Kriya state, opens no listener, loads only the local renderer bundle.
- * Backend selection (host_mode.ts): a PACKAGED app has no stand-in and no gate: it is real, or a typed error naming the Settings executable
- * (GUI-APP-REAL-DEFAULT-001: a double-click launch carries no environment variable). The development stand-in (D-9) and every other development driver live in
+ * Backend selection (host_mode.ts): a PACKAGED app has no stand-in and no gate: it is real, or a typed error (GUI-APP-REAL-DEFAULT-001: a double-click launch
+ * carries no environment variable). Its executable: the operator override (host-owned kriyaExecutable setting) when set, otherwise the backend bundled in the
+ * application, verified first (bundled_backend.ts: signature, signed manifest digest, every file, then its own version line). The development stand-in (D-9) and every other development driver live in
  * dev_drivers.ts, which the shipped product package does not contain.
  * GUI-F-A1: that decision is made ONCE (host_mode.ts) and consulted by both the hostInfo and the query handler, so
  * the trust strip never shows a host state the queries do not use; a configured executable that does not exist is
@@ -11,11 +12,13 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, session, shell, type IpcMainInvokeEvent } from 'electron';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, openSync, readFileSync, realpathSync, statSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { CONTENT_SECURITY_POLICY, PERMISSION_DECISION, WEB_PREFERENCES } from './hardening';
 import { buildKriyaChildEnv, resolveConfigDirectory } from './child_env';
-import { isFixtureMode, resolveHostMode } from './host_mode';
+import { isFixtureMode, resolveHostMode, type BundledVerdict, type HostMode } from './host_mode';
+import { verifyBundledBackend, type BundledBackend } from './bundled_backend';
+import { BackendResetHost, backupName, isUseBundledResponse, useBundledDialog } from './backend_reset_host';
 import { PRODUCT_NAME, WINDOW_TITLE, aboutPanelOptions, applicationMenuTemplate, resolveUserData } from './identity';
 import { IPC_CHANNELS, LIMITS, MENU_CHANNEL, type MenuCommand, type KupRequest, validateKupRequest, validateOpenInIde, rendererMayWrite, validateSettingKey, validateSettingValue } from './ipc_contract';
 import { buildKriyaArgv, recoverArgv } from './kriya_argv';
@@ -84,6 +87,10 @@ let projectSetup: ProjectSetupHost;
 let recovery: RecoverHost;
 let projects: ProjectHost;
 let notifications: NotificationHost;
+let backendReset: BackendResetHost;
+/** The verdict on this application's bundled backend: started once at launch for a packaged app (null otherwise), awaited by every handler that resolves the host. */
+let bundledCheck: Promise<BundledBackend> | null = null;
+let bundled: BundledBackend | null = null;
 const liveNotifications = new Set<Notification>(); // a shown notification is kept until it is clicked or closed (otherwise it can be collected before the person sees it)
 let ownedWebContentsId: number | null = null;
 let ownedWindow: BrowserWindow | null = null;
@@ -97,6 +104,83 @@ function errorEnvelope(operation: string, code: string, message: string, detail?
 
 function fromOwnedRenderer(event: IpcMainInvokeEvent): boolean { return ownedWebContentsId !== null && event.sender.id === ownedWebContentsId; }
 
+/** codesign (a fixed system binary, fixed arguments, no shell): resolves its combined output on exit 0, rejects with the last line otherwise. */
+function codesign(args: string[]): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('/usr/bin/codesign', args, { stdio: ['ignore', 'pipe', 'pipe'], shell: false, env: { PATH: '/usr/bin:/bin' } });
+    const chunks: Buffer[] = [];
+    child.stdout.on('data', (c: Buffer) => chunks.push(c));
+    child.stderr.on('data', (c: Buffer) => chunks.push(c));
+    const timer = setTimeout(() => child.kill('SIGKILL'), 60_000);
+    child.on('error', (e) => { clearTimeout(timer); reject(e); });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      const text = Buffer.concat(chunks).toString('utf8').slice(-8000);
+      if (code === 0) resolve(text); else reject(new Error(text.trim().split('\n').slice(-1)[0] || `codesign exited ${code}`));
+    });
+  });
+}
+
+function startBundledCheck(): void {
+  if (!app.isPackaged || bundledCheck) return;
+  bundledCheck = verifyBundledBackend({
+    resourcesPath: process.resourcesPath,
+    verifySignature: async (appPath) => { await codesign(['--verify', '--strict', appPath]); return codesign(['-d', '--verbose=2', appPath]); },
+    selfReport: async (executable) => {
+      // The backend's own identity through the ONE allowlisted grammar (kriya_argv.ts: capabilities), with the fixed child environment.
+      const childEnv = buildKriyaChildEnv(process.env);
+      if (!childEnv.ok) throw new Error(childEnv.message);
+      const outcome = await runKriya({ executable, argv: buildKriyaArgv({ operation: 'capabilities' }), env: childEnv.env, cwd: childEnv.env.HOME });
+      const identity = outcome.kind === 'json' ? (outcome.json as { data?: { identity?: { commit?: unknown; kriya_version?: unknown } } }).data?.identity : undefined;
+      if (typeof identity?.commit !== 'string' || typeof identity.kriya_version !== 'string') throw new Error(outcome.kind === 'json' ? 'no identity in its capabilities answer' : (outcome.message ?? 'no answer'));
+      return { commit: identity.commit, kriyaVersion: identity.kriya_version };
+    },
+  }).catch((error: unknown) => ({ ok: false as const, message: `verification failed: ${error instanceof Error ? error.message : String(error)}` }))
+    .then((verdict) => { bundled = verdict; if (!verdict.ok) process.stderr.write(`[kriya-ui] bundled backend refused: ${verdict.message}\n`); return verdict; });
+}
+
+/** Wait for the bundled backend's verdict (a packaged app only; immediate once known). */
+async function bundledReady(): Promise<void> { if (bundledCheck) await bundledCheck; }
+
+/** THE host decision (host_mode.ts), with the current setting and the bundled verdict. Every handler and host asks this, never the setting alone. */
+function hostMode(): HostMode {
+  const verdict: BundledVerdict = bundled === null ? null : bundled.ok ? { ok: true, executable: bundled.executable } : { ok: false, message: bundled.message };
+  return resolveHostMode(ALLOW_REAL, settings.get('kriyaExecutable'), existsSync, app.isPackaged, verdict);
+}
+
+/** Settings -> This computer: which backend runs and where it comes from (host facts only). */
+function backendProvenance(host: HostMode) {
+  const override = settings.get('kriyaExecutable');
+  return {
+    source: !app.isPackaged ? 'development' as const : override ? 'override' as const : 'bundled' as const,
+    override: override ?? null,
+    executable: host.mode === 'real' ? host.executable : null,
+    problem: host.mode === 'error' ? host.message : null,
+    bundled: bundled === null ? null : bundled.ok
+      ? { available: true, problem: null, versionLine: bundled.identity.versionLine, commit: bundled.identity.commit, tree: bundled.identity.tree, python: bundled.identity.python, signature: bundled.identity.signature, manifestSha256: bundled.identity.manifestSha256 }
+      : { available: false, problem: bundled.message, versionLine: null, commit: null, tree: null, python: null, signature: null, manifestSha256: null },
+  };
+}
+
+async function confirmUseBundled(override: string, version: string): Promise<boolean> {
+  if (dev?.captureActive) return dev.nextConfirmation();
+  const options = useBundledDialog(override, version);
+  const parent = ownedWindow && !ownedWindow.isDestroyed() ? ownedWindow : null;
+  const result = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+  return isUseBundledResponse(result.response);
+}
+
+/** A byte-verified copy of the settings file under a NEW name (O_EXCL: never overwrites), same permissions. */
+async function backupSettings(): Promise<string> {
+  const file = settings.file;
+  const bytes = readFileSync(file);
+  const target = backupName(file, new Date());
+  const fd = openSync(target, 'wx', statSync(file).mode & 0o777);
+  try { writeSync(fd, bytes); fsyncSync(fd); } finally { closeSync(fd); }
+  if (!readFileSync(target).equals(bytes)) throw new Error(`the backup ${target} does not match the settings file`);
+  return target;
+}
+
 const isDirectory = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
 /** The explicit configuration directory (F-5): every kriya child runs with this cwd; Electron's own cwd is never used. */
 function configDirectory() { return resolveConfigDirectory(settings.get('configDirectory'), process.env, isDirectory); }
@@ -105,8 +189,9 @@ function configDirectory() { return resolveConfigDirectory(settings.get('configD
 async function kupQuery(request: KupRequest): Promise<unknown> {
   const refused = workspaces.refuse(request);
   if (refused) return errorEnvelope(request.operation, 'INVALID_REQUEST', refused);
-  const host = resolveHostMode(ALLOW_REAL, settings.get('kriyaExecutable'), existsSync, app.isPackaged);
-  if (host.mode !== 'real') return errorEnvelope(request.operation, 'HOST_ERROR', 'kriya not launched: no real Kriya executable is configured');
+  await bundledReady();
+  const host = hostMode();
+  if (host.mode !== 'real') return errorEnvelope(request.operation, 'HOST_ERROR', `kriya not launched: ${host.mode === 'error' ? host.message : 'no real Kriya executable is configured'}`);
   const dir = configDirectory();
   if (!dir.ok) return errorEnvelope(request.operation, 'HOST_ERROR', `kriya not launched: ${dir.message}`);
   const childEnv = buildKriyaChildEnv(process.env);
@@ -117,7 +202,7 @@ async function kupQuery(request: KupRequest): Promise<unknown> {
 
 /** The executable and fixed child environment for an EXECUTION process (null = fixture stand-in: no execution backend). */
 function prepareExecution() {
-  const host = resolveHostMode(ALLOW_REAL, settings.get('kriyaExecutable'), existsSync, app.isPackaged);
+  const host = hostMode();
   if (host.mode === 'fixture') return null;
   if (host.mode === 'error') return { ok: false as const, message: host.message };
   const childEnv = buildKriyaChildEnv(process.env);
@@ -132,11 +217,12 @@ function mintLaunchId(): string {
 }
 
 function registerIpc() {
-  ipcMain.handle(IPC_CHANNELS.hostInfo, (event) => {
+  ipcMain.handle(IPC_CHANNELS.hostInfo, async (event) => {
     if (!fromOwnedRenderer(event)) throw new Error('unexpected sender');
-    const host = resolveHostMode(ALLOW_REAL, settings.get('kriyaExecutable'), existsSync, app.isPackaged);
+    await bundledReady();
+    const host = hostMode();
     const dir = configDirectory();
-    return { kind: 'electron', hostVersion: HOST_VERSION, fixtureMode: isFixtureMode(host), configDirectory: dir.ok ? dir.directory : null, configDirectorySource: dir.ok ? dir.source : 'invalid', configDirectoryProblem: dir.ok ? null : dir.message };
+    return { kind: 'electron', hostVersion: HOST_VERSION, fixtureMode: isFixtureMode(host), configDirectory: dir.ok ? dir.directory : null, configDirectorySource: dir.ok ? dir.source : 'invalid', configDirectoryProblem: dir.ok ? null : dir.message, backend: backendProvenance(host) };
   });
   ipcMain.handle(IPC_CHANNELS.query, async (event, raw: unknown) => {
     if (!fromOwnedRenderer(event)) throw new Error('unexpected sender');
@@ -151,7 +237,8 @@ function registerIpc() {
     try { argv = buildKriyaArgv(v.value); } catch (error) { oneShotRefusal = error instanceof Error ? error.message : String(error); }
     // GUI-F-A1: the same decision hostInfo reports; a configured executable that does not exist is refused here,
     // never answered by the stand-in.
-    const host = resolveHostMode(ALLOW_REAL, settings.get('kriyaExecutable'), existsSync, app.isPackaged);
+    await bundledReady();
+    const host = hostMode();
     if (host.mode === 'error') return errorEnvelope(v.value.operation, 'HOST_ERROR', `kriya not launched: ${host.message}`);
     // F-5: the child's working directory is the validated configuration directory, in BOTH modes; a missing or invalid
     // one is a typed refusal, never a fallback to Electron's own launch directory.
@@ -266,6 +353,14 @@ function registerIpc() {
   ipcMain.handle(IPC_CHANNELS.cancelRun, async (event) => {
     if (!fromOwnedRenderer(event)) throw new Error('unexpected sender');
     return execution.cancel();   // no argument: the host stops the run IT started
+  });
+  ipcMain.handle(IPC_CHANNELS.useBundledBackend, async (event) => {
+    if (!fromOwnedRenderer(event)) throw new Error('unexpected sender');
+    // No argument: it can only clear the operator override, after a native confirmation and a verified backup. On success Kriya restarts, so every view (capabilities,
+    // readiness, the persistent child) belongs to the bundled backend from the first query - nothing of the previous backend's answers is shown as current.
+    const result = await backendReset.useBundled();
+    if (result.ok) setTimeout(() => { app.relaunch(); app.quit(); }, 1500);
+    return result;
   });
   ipcMain.handle(IPC_CHANNELS.recoverWorkspace, async (event) => {
     if (!fromOwnedRenderer(event)) throw new Error('unexpected sender');
@@ -417,6 +512,7 @@ async function confirmVerifierSemantic(decision: 'expectation_valid' | 'expectat
 app.whenReady().then(async () => {
   app.setAboutPanelOptions(aboutPanelOptions(app.getVersion()));
   settings = new SettingsStore(join(app.getPath('userData'), 'kriya-ui-settings.json'));
+  startBundledCheck(); // runs alongside window creation; every handler that resolves the host awaits its verdict
   reviewChannels = new ReviewChannelHost({ log: dev?.traceLine });
   execution = new ExecutionHost({
     channels: reviewChannels, launch: launchExecution, prepare: prepareExecution, currentWorkspace: () => workspaces.current(), mintLaunchId, now: () => new Date(),
@@ -474,6 +570,12 @@ app.whenReady().then(async () => {
   const activate = () => {
     if (ownedWindow && !ownedWindow.isDestroyed()) { if (ownedWindow.isMinimized()) ownedWindow.restore(); ownedWindow.show(); ownedWindow.focus(); ownedWindow.webContents.send(MENU_CHANNEL, 'showRun' satisfies MenuCommand); }
   };
+  backendReset = new BackendResetHost({
+    override: () => settings.get('kriyaExecutable'),
+    bundled: async () => { await bundledReady(); return bundled?.ok ? { ok: true as const, versionLine: bundled.identity.versionLine } : { ok: false as const, message: bundled ? bundled.message : 'this build has no bundled backend' }; },
+    runActive: () => execution.active(), confirm: confirmUseBundled, backup: backupSettings,
+    clear: () => settings.set('kriyaExecutable', null), log: dev?.traceLine,
+  });
   notifications = new NotificationHost({
     // An evidence/dev build never raises a real notification (it runs unattended on the owner's desktop).
     supported: () => dev === null && Notification.isSupported(),

@@ -103,7 +103,10 @@ describe('host-owned settings (Phase 0): the renderer cannot change the executab
     expect(handler).toContain('rendererMayWrite(k.value, UI_MODE, v.value)');
     expect(handler.indexOf('validateSettingValue')).toBeLessThan(handler.indexOf('rendererMayWrite'));
     expect(handler.indexOf('rendererMayWrite')).toBeLessThan(handler.indexOf('settings.set('));
-    expect((main.match(/settings\.set\(/g) ?? []).length).toBe(3); // the guarded handler + the workspace registry's own recents/current callbacks
+    // the guarded handler + the workspace registry's own recents/current callbacks + "Use the bundled backend", which writes ONE fixed value (null) and nothing from the renderer
+    expect((main.match(/settings\.set\(/g) ?? []).length).toBe(4);
+    expect(main).toContain("clear: () => settings.set('kriyaExecutable', null),");
+    expect((main.match(/settings\.set\('kriyaExecutable'/g) ?? []).length).toBe(1);
   });
   it('malformed IPC never reaches a write: hostile keys and values are rejected before the guard, and the guard rejects every host-owned key', async () => {
     const { validateSettingKey, validateSettingValue, rendererMayWrite } = await import('../src/main/ipc_contract');

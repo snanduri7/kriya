@@ -39,7 +39,23 @@ export interface HostInfo {
   configDirectory: string | null;
   configDirectorySource: 'setting' | 'default_home' | 'invalid';
   configDirectoryProblem: string | null;
+  /** Which Kriya backend this host runs and where it comes from (self-contained application, owner GO 2026-12-03). Absent on a host without one (fixture, browser test). */
+  backend?: BackendProvenance;
 }
+
+/** Host facts only: the operator override (the host-owned kriyaExecutable setting) or the backend bundled in the application, and the bundled backend's verified identity. */
+export interface BackendProvenance {
+  source: 'bundled' | 'override' | 'development';
+  override: string | null;
+  /** The executable the host runs now, or null when it cannot run one (then `problem` says why). */
+  executable: string | null;
+  problem: string | null;
+  /** The bundled backend's verdict: null while not known (or not a packaged application). */
+  bundled: { available: boolean; problem: string | null; versionLine: string | null; commit: string | null; tree: string | null; python: string | null; signature: string | null; manifestSha256: string | null } | null;
+}
+
+/** The answer to "Use the bundled backend" (backend_reset_host.ts): ok, or a closed refusal code; nothing is changed on a refusal. */
+export interface UseBundledBackendResult { ok: boolean; code: 'NOT_OVERRIDDEN' | 'BUNDLED_UNAVAILABLE' | 'RUN_ACTIVE' | 'CONFIRMATION_DECLINED' | 'BACKUP_FAILED' | 'IN_FLIGHT' | 'HOST_ERROR' | null; message: string; backup: string | null }
 
 /** The desktop's folder lifecycle (GUI M5). The host owns the NATIVE chooser and the remembered list; it returns paths and nothing else - what a
  * folder is (identity, Git, state) is Kriya's answer (`workspace.describe`). A host without a native chooser (a browser test host) omits it. */
@@ -117,4 +133,6 @@ export interface HostAdapter {
   getSetting<K extends keyof HostSettings>(key: K): Promise<HostSettings[K] | undefined>;
   setSetting<K extends keyof HostSettings>(key: K, value: HostSettings[K]): Promise<void>;
   hostInfo(): HostInfo;
+  /** Clear the operator override so the verified bundled backend runs; the host confirms natively and backs up its settings first. Absent on a host without a bundled backend. */
+  useBundledBackend?(): Promise<UseBundledBackendResult>;
 }

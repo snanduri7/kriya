@@ -6,14 +6,19 @@
  * apps all come from that bundle, so no amount of window-title code can rename them. This script rebrands a COPY of the stock bundle:
  * Kriya.app, executable `Kriya`, helpers `Kriya Helper*`, identifier com.kriya.app, the Kriya icon when one is supplied.
  *
- *   node mac-app.mjs package [--out DIR] [--icon FILE.icns]   build DIR/Kriya.app with the built app inside (default out/)
+ *   node mac-app.mjs package --backend DIR [--out DIR] [--icon FILE.icns]
+ *                                                            build DIR/Kriya.app with the built app inside (default out/) and the self-contained Kriya
+ *                                                            backend DIR (backend/build_backend.py output) at Contents/Resources/kriya-backend; the product
+ *                                                            package refuses to build without one unless --no-backend says so explicitly
  *   node mac-app.mjs start   [--icon FILE.icns]               dev/test launch through a rebranded dev bundle (.dev/Kriya.app) pointing at this directory
  *   node mac-app.mjs verify  [PATH/Kriya.app]                 check that no user-visible part of the bundle still says Electron
  *
  * The icon is NOT invented here: it is taken from --icon or assets/Kriya.icns. Without one, Electron's default icon file stays and a warning
  * says so (an approved Kriya icon is an owner-supplied asset).
  */
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,6 +30,7 @@ const BUNDLE_ID = 'com.kriya.app';
 const ELECTRON_APP = join(HERE, '..', 'node_modules', 'electron', 'dist', 'Electron.app');
 const DEFAULT_ICON = join(HERE, 'assets', 'Kriya.icns');
 const pkg = JSON.parse(readFileSync(join(HERE, 'package.json'), 'utf8'));
+export const BACKEND_PLIST_KEY = 'KriyaBackendManifestSHA256';
 
 const plutil = (args) => execFileSync('/usr/bin/plutil', args, { encoding: 'utf8' });
 const plistSet = (file, key, value) => plutil(['-replace', key, '-string', value, file]);
@@ -39,7 +45,7 @@ function requireMac() {
 /** The dev/evidence drivers: present in an evidence or dev build, ABSENT from the shipped product. */
 export const DEV_DRIVER_FILES = ['dev_drivers', 'capture', 'measure', 'soak'];
 
-export function rebrand(dest, { icon, appDir, evidence = false }) {
+export function rebrand(dest, { icon, appDir, evidence = false, backend = null }) {
   rmSync(dest, { recursive: true, force: true });
   mkdirSync(dirname(dest), { recursive: true });
   cpSync(ELECTRON_APP, dest, { recursive: true, verbatimSymlinks: true });
@@ -87,6 +93,14 @@ export function rebrand(dest, { icon, appDir, evidence = false }) {
     }
     cpSync(join(appDir, 'dist', 'renderer'), join(app, 'dist', 'renderer'), { recursive: true });
   }
+  if (backend) {
+    // The self-contained backend (owner GO 2026-12-03). Its manifest's sha256 goes into Info.plist, which the code signature below binds: the host trusts the
+    // manifest only through that signed digest (src/main/bundled_backend.ts), and every bundled file only through the manifest.
+    const manifest = join(backend, 'BACKEND_MANIFEST.json');
+    if (!existsSync(manifest)) throw new Error(`${backend} has no BACKEND_MANIFEST.json (build it with backend/build_backend.py)`);
+    cpSync(backend, join(contents, 'Resources', 'kriya-backend'), { recursive: true, verbatimSymlinks: true });
+    plutil(['-insert', BACKEND_PLIST_KEY, '-string', createHash('sha256').update(readFileSync(manifest)).digest('hex'), info]);
+  }
   if (appDir && !evidence) {
     // The product's Electron fuses: RunAsNode, NODE_OPTIONS and --inspect OFF (the stock bundle ships them on). Patched BEFORE the re-sign below.
     const framework = join(dest, ...FRAMEWORK_BINARY);
@@ -94,6 +108,13 @@ export function rebrand(dest, { icon, appDir, evidence = false }) {
   }
   execFileSync('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', dest], { stdio: 'pipe' }); // ad-hoc: a modified bundle must be re-signed to launch on Apple silicon
   return iconNote;
+}
+
+/** codesign prints its details on stderr. */
+function readCodesignDetails(app) {
+  const done = spawnSync('/usr/bin/codesign', ['-d', '--verbose=2', app], { encoding: 'utf8' });
+  if (done.status !== 0) throw new Error(`codesign -d failed: ${done.stderr}`);
+  return `${done.stdout}${done.stderr}`;
 }
 
 /** Findings (empty = the bundle presents itself as Kriya everywhere a user can see a name). */
@@ -133,8 +154,27 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) try {
     if (mode !== 'cockpit') throw new Error(`dist/renderer is a "${mode}" build; only the cockpit is packaged (npm run build)`);
     const evidence = process.argv.includes('--evidence');
     if (evidence && argValue('--out') === undefined) throw new Error('--evidence requires an explicit --out directory: an evidence package must never overwrite the product package (out/Kriya.app)');
-    const note = rebrand(join(out, `${PRODUCT}.app`), { icon, appDir: HERE, evidence });
+    const backendArg = argValue('--backend');
+    if (!evidence && !backendArg && !process.argv.includes('--no-backend')) throw new Error('the product package needs its bundled backend: --backend DIR (backend/build_backend.py output), or --no-backend to build one without');
+    const backend = backendArg ? resolve(backendArg) : null;
+    const note = rebrand(join(out, `${PRODUCT}.app`), { icon, appDir: HERE, evidence, backend });
     if (!evidence) execFileSync(process.execPath, [join(HERE, 'scripts-check-bundle.mjs'), '--package', join(out, `${PRODUCT}.app`)], { stdio: 'inherit' });
+    if (backend) {
+      // The SAME verification the application runs at launch (dist/main/bundled_backend.js): a package whose backend it would refuse is never produced.
+      const { verifyBundledBackend } = createRequire(import.meta.url)(join(HERE, 'dist', 'main', 'bundled_backend.js'));
+      const resources = join(out, `${PRODUCT}.app`, 'Contents', 'Resources');
+      const text = (file, args, env) => execFileSync(file, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...(env ? { env } : {}) });
+      const verdict = await verifyBundledBackend({
+        resourcesPath: resources,
+        verifySignature: async (app) => { execFileSync('/usr/bin/codesign', ['--verify', '--strict', app], { stdio: 'pipe' }); return readCodesignDetails(app); },
+        selfReport: async (exe) => {
+          const identity = JSON.parse(text(exe, ['traces', '--json', '--capabilities'], { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: process.env.HOME ?? '/', PYTHONDONTWRITEBYTECODE: '1' })).data.identity;
+          return { commit: identity.commit, kriyaVersion: identity.kriya_version };
+        },
+      });
+      if (!verdict.ok) throw new Error(`the packaged bundled backend does not verify: ${verdict.message}`);
+      console.log(`  bundled backend: ${verdict.identity.versionLine}, Python ${verdict.identity.python}, manifest ${verdict.identity.manifestSha256}, signature ${verdict.identity.signature}`);
+    }
     const findings = verifyBundle(join(out, `${PRODUCT}.app`));
     console.log(`packaged ${join(out, `${PRODUCT}.app`)}\n  ${note}`);
     for (const f of findings) console.log(`  ${f}`);

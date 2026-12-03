@@ -1,4 +1,4 @@
-import type { CancelRunResult, RecoverWorkspaceResult, ExecutionHostPort, ExecutionState, HostAdapter, HostInfo, HostSettings, KupEnvelope, KupRequest, MenuCommand, DecideApprovalRequest, DecideApprovalResult, DecideRuntimeCommandRequest, DecideVerifierRepairRequest, DecideVerifierSemanticRequest, DecideRuntimeCommandResult, ApproveConfigurationRequest, ApproveConfigurationResult, InitializeProjectRequest, InitializeProjectResult, StartRunRequest, StartRunResult, OpenInIdeRequest, OpenInIdeResult, WorkspaceChoice, WorkspaceHost, ProjectParentChoice, ProjectCreateResult, NotifyRequest, NotifyResult } from '@kriya-ui/shared';
+import type { UseBundledBackendResult, CancelRunResult, RecoverWorkspaceResult, ExecutionHostPort, ExecutionState, HostAdapter, HostInfo, HostSettings, KupEnvelope, KupRequest, MenuCommand, DecideApprovalRequest, DecideApprovalResult, DecideRuntimeCommandRequest, DecideVerifierRepairRequest, DecideVerifierSemanticRequest, DecideRuntimeCommandResult, ApproveConfigurationRequest, ApproveConfigurationResult, InitializeProjectRequest, InitializeProjectResult, StartRunRequest, StartRunResult, OpenInIdeRequest, OpenInIdeResult, WorkspaceChoice, WorkspaceHost, ProjectParentChoice, ProjectCreateResult, NotifyRequest, NotifyResult } from '@kriya-ui/shared';
 
 export interface KriyaHostBridge {
   query(request: unknown): Promise<unknown>;
@@ -25,6 +25,7 @@ export interface KriyaHostBridge {
   decideVerifierSemantic(request: unknown): Promise<unknown>;
   approveConfiguration(request: unknown): Promise<unknown>;
   initializeProject(request: unknown): Promise<unknown>;
+  useBundledBackend(): Promise<unknown>;
   notifyRun(request: unknown): Promise<unknown>;
   onMenuCommand(listener: (command: MenuCommand) => void): () => void;
   measureMode: boolean;
@@ -73,4 +74,9 @@ export class ElectronHostAdapter implements HostAdapter {
     this.info = (await this.bridge.hostInfo()) as HostInfo;
   }
   hostInfo(): HostInfo { return this.info; }
+  async useBundledBackend(): Promise<UseBundledBackendResult> {
+    const result = (await this.bridge.useBundledBackend()) as UseBundledBackendResult;
+    this.info = (await this.bridge.hostInfo()) as HostInfo;
+    return result;
+  }
 }

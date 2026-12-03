@@ -18,7 +18,7 @@ export const DEFAULT_SETTINGS: Settings = { editor: 'vscode', kriyaExecutable: n
 
 export class SettingsStore {
   private cache: Settings | null = null;
-  constructor(private file: string) {}
+  constructor(readonly file: string) {}
   read(): Settings {
     if (this.cache) return this.cache;
     try {

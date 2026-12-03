@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "purpose": "Pinned inputs of the Kriya backend bundled inside Kriya.app (owner GO 2026-12-03: self-contained macOS application). build_backend.py refuses any input whose bytes differ.",
+  "python": {
+    "project": "astral-sh/python-build-standalone",
+    "release": "20261201",
+    "version": "3.14.10",
+    "target": "aarch64-apple-darwin",
+    "asset": "cpython-3.14.10+20261201-aarch64-apple-darwin-install_only.tar.gz",
+    "sha256": "ade4bddbbe48904b26c1ac6fd2f54e68e6a33c90ff8dc3f2d45e441a8a950937",
+    "metadata_asset": "cpython-3.14.10+20261201-aarch64-apple-darwin-pgo+lto-full.tar.zst",
+    "metadata_sha256": "13d37d7bbf79bc42910e4a33e59e2c277ff83369da4246fcfbdea159daa066b5",
+    "license_audit": "2026-12-03: python Python-2.0/CNRI-Python; every extension's components (PYTHON.json build_info.extensions) are 0BSD, Apache-2.0, BSD-2-Clause, BSD-3-Clause, MIT, TCL, X11, Zlib or bzip2-1.0.6; no GPL/LGPL component (readline links macOS libedit; no _gdbm). The license texts ship in the bundle (licenses/python/)."
+  },
+  "kriya_wheel": {
+    "file": "kriya-0.1.0-py3-none-any.whl",
+    "sha256": "570e417e36f7026bdedf95cf1c0716e4b6d89ac5932b0c8b119f47577f0e0558",
+    "commit": "e754519",
+    "tree": "8ebc623b6c46",
+    "accepted": "owner packaged smoke 2026-12-03 (DESKTOP-ONBOARDING-001 closed in 967e09c)"
+  },
+  "requirements": {
+    "file": "tests/certification/requirements.release.hashes.txt",
+    "sha256": "b4583335692ccfa8aa19e9387f8c8beb186f83745e1057654195e13eb710fd58",
+    "install": "the whole lock (the package set of every accepted backend venv: Kriya runs a Python project's tests through its own interpreter when the project has none), every file verified by its hash; the wheel's runtime closure must be inside it"
+  }
+}

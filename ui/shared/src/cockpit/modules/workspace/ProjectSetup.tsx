@@ -57,7 +57,7 @@ export function ProjectSetupCard({ workspace, onCreated }: { workspace: string; 
   return (
     <section className="ck-state ck-setup-card" aria-label="Project setup" data-testid="project-setup">
       <div className="ck-action-head"><strong>Configure this project</strong><Badge tone="info">Recommended</Badge></div>
-      <p style={{ margin: '4px 0' }}>This folder has no Kriya configuration yet. Configure it with the settings Kriya recommends for local models: qualified models, the governed workflow, contained execution and changes held for your approval. Until then, a run here uses Kriya&apos;s built-in defaults, not this configuration.</p>
+      <p style={{ margin: '4px 0' }}>This folder has no Kriya configuration yet. Configure it with the settings Kriya recommends for local models: qualified models, the governed workflow, contained execution and changes held for your approval. Until then, a run here uses Kriya&apos;s built-in defaults, and only when those models are qualified on this computer; otherwise Kriya refuses to start it.</p>
       {!supported ? (
         <p className="muted small" role="note" data-testid="setup-unsupported">This Kriya backend cannot show the recommended configuration before it is created (it predates that check). Create Project Configuration still checks that the models are qualified on this computer before it writes anything.</p>
       ) : data === null ? (

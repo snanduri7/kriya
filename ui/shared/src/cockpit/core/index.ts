@@ -54,3 +54,5 @@ export { RunCapabilityStrip, runCapabilityCells, type RunCapabilityInput, type R
 
 export { INSPECTOR_DRAWER_BELOW, INSPECTOR_NARROW_BELOW, ViewportWidthContext, useViewportWidth } from './viewport';
 export { INSPECTOR_TABS, WorkspaceUiContext, useWorkspaceUi, useWorkspaceUiState, type DockTab, type InspectorTab, type WorkspaceUi } from './workspaceUi';
+/** Host facts a module may show (Settings -> This computer): the backend's provenance and the answer to "Use the bundled backend". */
+export type { BackendProvenance, UseBundledBackendResult } from '../../host/HostAdapter';

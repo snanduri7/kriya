@@ -14,6 +14,8 @@ export class HostProvider implements UIProvider {
 
   get desktop() { return this.host.workspace ?? null; }
   get execution() { return this.host.execution ?? null; }
+  backend() { return this.host.hostInfo().backend ?? null; }
+  get useBundledBackend() { const host = this.host; return host.useBundledBackend ? () => host.useBundledBackend!() : null; }
   openInEditor(path: string, line?: number) { return this.host.openInIde({ path, ...(line !== undefined ? { line } : {}) }); }
   copyText(text: string) { return this.host.copyToClipboard(text); }
 

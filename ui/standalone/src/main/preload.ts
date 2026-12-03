@@ -30,6 +30,7 @@ const api = {
   decideVerifierSemantic: (request: unknown) => ipcRenderer.invoke(IPC_CHANNELS.decideVerifierSemantic, request),
   approveConfiguration: (request: unknown) => ipcRenderer.invoke(IPC_CHANNELS.approveConfiguration, request),
   initializeProject: (request: unknown) => ipcRenderer.invoke(IPC_CHANNELS.initializeProject, request),
+  useBundledBackend: () => ipcRenderer.invoke(IPC_CHANNELS.useBundledBackend),
   notifyRun: (request: unknown) => ipcRenderer.invoke(IPC_CHANNELS.notifyRun, request),
   /** The ONLY inbound channel: a fixed command name from the application menu. The event object and any payload are dropped, never forwarded. */
   onMenuCommand: (listener: (command: MenuCommand) => void) => {

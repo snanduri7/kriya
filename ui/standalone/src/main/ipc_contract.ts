@@ -39,6 +39,9 @@ export const IPC_CHANNELS = {
   // Project Setup: ONE typed action ({workspace}) that asks Kriya to create its recommended kriya.yaml in the open folder. A mutation, so (like workspace.create and
   // configuration.approve) it is refused on the generic query channel. The request carries no setting, model, path or content. See project_setup_host.ts.
   initializeProject: 'kriya:host:project:initialize',
+  // Self-contained application (owner GO 2026-12-03): "Use the bundled backend". NO argument: it can only CLEAR the host-owned operator override
+  // (kriyaExecutable), after a native confirmation and a byte-verified backup of the settings file. See backend_reset_host.ts.
+  useBundledBackend: 'kriya:host:backend:use-bundled',
   // End-user experience: New Project. Two typed steps; the renderer never names where a project is created (an opaque token for a folder the person chose
   // in the NATIVE chooser stands for the parent) and Kriya (`workspace.create`) makes the folder. See project_host.ts.
   chooseProjectParent: 'kriya:host:project:choose-parent',
