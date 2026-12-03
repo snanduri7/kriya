@@ -27,6 +27,7 @@ from kriya.control.launch import LaunchSession
 from kriya.core.state_paths import trace_db_path
 from kriya.kup import execution
 from kriya.kup.cli_ops import run_kup_operation
+from tests._qualified_defaults import stub_qualified_defaults
 
 LID = "20261010T101010-abcdef01"
 TOOLS = [{"tool": "git", "available": True, "path": "/usr/bin/git", "checked": "ran --version"}]
@@ -36,6 +37,7 @@ FILES = [{"filepath": "hello.py", "content": "--- a/hello.py\n+++ b/hello.py\n@@
 @pytest.fixture(autouse=True)
 def _stable(monkeypatch):
     monkeypatch.setattr("kriya.kup.execution.tool_visibility", lambda: [dict(t) for t in TOOLS])
+    stub_qualified_defaults(monkeypatch)  # a folder with no configuration: its default models are qualified here (DESKTOP-ONBOARDING-001)
 
 
 @pytest.fixture

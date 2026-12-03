@@ -57,6 +57,8 @@ describe.skipIf(!available)('runtime-command approval against real Kriya', () =>
     const dir = join(base, 'ws', name);
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'a.txt'), 'a');
+    // a repository-safe configuration file: these runs are about the review path, and an UNCONFIGURED folder is admitted only on qualified default models (DESKTOP-ONBOARDING-001)
+    writeFileSync(join(dir, 'kriya.yaml'), 'llm:\n  context_window: 32768\n');
     return realpathSync(dir);
   };
   const reviewChannels = new ReviewChannelHost(); // D2 M2: the run's private review channel, shared by the execution host and the decision host

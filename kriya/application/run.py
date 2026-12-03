@@ -95,6 +95,37 @@ def _model_identity(cfg) -> Dict[str, Any]:
             "fallback_chain": [entry.model for entry in cfg.llm_chain], "role_overrides": roles}
 
 
+MODELS_NOT_QUALIFIED = "MODELS_NOT_QUALIFIED"
+CONFIGURE_HINT = ("Create the project configuration Kriya recommends (Configure this project), or qualify the models with "
+                  "`kriya model qualify --model <model>`, then check again.")
+
+
+def _unconfigured_model_blocker(cfg, workspace: str) -> Optional[Dict[str, str]]:
+    """DESKTOP-ONBOARDING-001 (owner ruling 2026-12-03): a folder with NO configuration file runs on the built-in defaults, so a run there is
+    admitted only when THOSE models - every role's every binding, each inference identity, the enumeration production admission and the
+    doctor use - are QUALIFIED on this host now (assessed fresh: the kup-stdio service is long-lived and the model server can stop). Setup
+    stays optional: qualified defaults are Ready without a file. A configured folder keeps its own admission contract (not assessed here).
+    An assessment that cannot run, or a model server that does not answer, establishes nothing: blocked, with what was measured."""
+    from kriya.qualification.service import QUALIFIED, assess_with_probe
+
+    try:
+        roles, statuses, probes = assess_with_probe(cfg, workspace_root=workspace)
+    except Exception as error:  # fail closed: an unassessable binding is not qualified
+        return _blocker(MODELS_NOT_QUALIFIED, f"this folder has no Kriya configuration, and whether the default models are qualified on this "
+                                              f"computer could not be determined ({type(error).__name__}: {error}). {CONFIGURE_HINT}")
+    if statuses == {QUALIFIED}:
+        return None
+    silent = [probe for probe in probes if not probe.get("answered")]
+    if probes and len(silent) == len(probes):
+        why = f"the model server did not answer ({silent[0].get('problem') or 'no version reported'})"
+    else:
+        found = sorted({f"{entry.get('model')} is {entry.get('status')}" for entries in roles.values() for entry in entries
+                        if entry.get("status") != QUALIFIED})
+        why = "; ".join(found[:4]) or "no model binding could be assessed"
+    return _blocker(MODELS_NOT_QUALIFIED, f"this folder has no Kriya configuration, and the default models a run here would use are not "
+                                          f"qualified on this computer: {why}. {CONFIGURE_HINT}")
+
+
 def build_preflight(workspace: str, cockpit_state_directory: Optional[str], *, resolved: ResolvedConfiguration,
                     tool_visibility: ToolVisibility) -> Dict[str, Any]:
     """The preflight document for a canonical ``workspace``. ``cockpit_state_directory`` is where the reading side looks (None when the caller
@@ -130,6 +161,10 @@ def build_preflight(workspace: str, cockpit_state_directory: Optional[str], *, r
 
         configuration["fingerprint"] = compute_config_fingerprint(cfg.model_dump())
         model = _model_identity(cfg)
+        if configuration["file"] is None:  # the folder's own answer to "unconfigured" - the same test the desktop's setup card uses
+            unqualified = _unconfigured_model_blocker(cfg, workspace)
+            if unqualified is not None:
+                blockers.append(unqualified)
         try:
             directory, source = resolve_state_directory(cfg)
         except StateDirectoryError as error:
@@ -327,5 +362,5 @@ class RunService:
             logger.warning(f"Failed to mark run '{run_id}' in_progress: {trace_ex}")
 
 
-__all__ = ["DISCOVERY", "INTERACTION_NO_REVIEW", "INTERACTION_REVIEW", "INTERACTION_UNKNOWN", "KNOWLEDGE_POLICY", "RunArtifacts", "RunHandle",
+__all__ = ["DISCOVERY", "MODELS_NOT_QUALIFIED", "INTERACTION_NO_REVIEW", "INTERACTION_REVIEW", "INTERACTION_UNKNOWN", "KNOWLEDGE_POLICY", "RunArtifacts", "RunHandle",
            "RunService", "RunServiceDeps", "TOOLCHAIN_NOTE", "build_preflight"]

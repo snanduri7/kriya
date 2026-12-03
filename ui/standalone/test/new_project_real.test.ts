@@ -50,7 +50,8 @@ describe.skipIf(!available)('New Project, real Kriya', () => {
     expect(described.data!.name).toBe('my app');
     const pre = await query({ operation: 'execution.preflight', workspace: r.path! });
     expect(pre.error).toBeNull();
-    expect(pre.data!.blockers.filter((b: { code: string }) => b.code !== 'TOOL_UNAVAILABLE' && b.code !== 'STATE_DIRECTORY_NOT_OBSERVABLE')).toEqual([]); // nothing about the folder itself blocks a run
+    // nothing about the folder itself blocks a run; this HOME qualifies no model, so the built-in defaults an unconfigured folder runs on are not admitted (DESKTOP-ONBOARDING-001)
+    expect(pre.data!.blockers.filter((b: { code: string }) => b.code !== 'TOOL_UNAVAILABLE' && b.code !== 'STATE_DIRECTORY_NOT_OBSERVABLE').map((b: { code: string }) => b.code)).toEqual(['MODELS_NOT_QUALIFIED']);
     const ctx = await query({ operation: 'execution.context', workspace: r.path! });
     expect(ctx.error).toBeNull();
     expect(ctx.data!.available).toBe(true);

@@ -55,8 +55,9 @@ describe.skipIf(!available)('Project Setup against real Kriya', () => {
 
   it('the whole journey: empty folder is runnable -> the preview names the qualified profile -> Setup REFUSES unqualified models and writes nothing -> the profile is NOT approved -> the GUI approval makes it ready -> a second setup never overwrites', async () => {
     const ws = folder('journey'); open = ws;
-    // 1. a brand-new empty folder: ready on the packaged defaults, nothing to approve
-    expect(await blockers(ws)).toEqual([]);
+    // 1. a brand-new empty folder: nothing to approve, but this HOME qualifies no model, so its built-in default models are not admitted
+    //    (DESKTOP-ONBOARDING-001, owner ruling 2026-12-03: an unconfigured folder runs only on QUALIFIED defaults; setup itself is not required)
+    expect(await blockers(ws)).toEqual(['MODELS_NOT_QUALIFIED']);
     expect(((await send({ operation: 'configuration.approval_status', workspace: ws })).data as Json)).toMatchObject({ status: 'not_required', protected_fields: [] });
     // 2. DESKTOP-ONBOARDING-001: the real project.recommendation. This HOME is temporary, so no model is qualified here (stale since 3a9f158: the
     //    journey used to expect the unqualified defaults to be written). The preview says so and names the qualified profile, not the defaults.
@@ -85,6 +86,7 @@ describe.skipIf(!available)('Project Setup against real Kriya', () => {
     // 4. the GUI's approval path (the same backend authority path as the CLI) bound to what was reviewed
     expect((await approvals.approve({ workspace: ws, fingerprint: status.fingerprint })).approved).toBe(true);
     expect(await blockers(ws)).not.toContain('CONFIG_AUTHORITY_REFUSED');
+    expect(await blockers(ws)).not.toContain('MODELS_NOT_QUALIFIED'); // a configured folder keeps its own admission contract (its production profile admits at run start)
     expect(cli(ws, 'inspect').stdout).toContain('is CURRENT and covers all pending fields');
     // 5. a second setup refuses and the file is untouched
     const again = await setup.initialize({ workspace: ws });

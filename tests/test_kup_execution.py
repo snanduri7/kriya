@@ -25,6 +25,7 @@ from kriya.control.run_coordinator import begin_mutating_run, coordinated_mutati
 from kriya.control.run_ownership import acquire_run_lock
 from kriya.kup import policy, serve
 from kriya.kup.cli_ops import run_kup_operation
+from tests._qualified_defaults import stub_qualified_defaults
 
 LID = "20261010T101010-abcdef01"
 GOAL = "Create a utility library with a slugify function and tests.\nSecond line; $(touch /tmp/pwned) `x`"
@@ -49,6 +50,14 @@ def _stable_tools(request, monkeypatch):
     if "tool" in request.node.name or "preflight_reports_tool" in request.node.name:
         return
     monkeypatch.setattr("kriya.kup.execution.tool_visibility", lambda: [{"tool": "git", "available": True, "path": "/usr/bin/git", "checked": "ran --version"}])
+
+
+@pytest.fixture(autouse=True)
+def _qualified_default_models(request, monkeypatch):
+    """A folder with no configuration is admitted only when the DEFAULT models are qualified here (DESKTOP-ONBOARDING-001): tests that are
+    not about that make them qualified; the ``default_models`` tests below assess them for real (or script their own answer)."""
+    if "default_models" not in request.node.name:
+        stub_qualified_defaults(monkeypatch)
 
 
 @pytest.fixture
@@ -114,6 +123,83 @@ def test_an_active_run_in_the_folder_blocks_the_start(ws):
         data = _preflight(ws)["data"]
     assert data["ready"] is False and data["blockers"][0]["code"] == "RUN_ACTIVE" and LID in data["blockers"][0]["message"]
     assert _preflight(ws)["data"]["ready"] is True, "the lock is released: nothing is remembered"
+
+
+# ---------------------------------------------- default models of an unconfigured folder (DESKTOP-ONBOARDING-001)
+
+def test_no_configuration_and_qualified_default_models_is_ready_without_setup(ws, monkeypatch):
+    stub_qualified_defaults(monkeypatch)
+    data = _preflight(ws)["data"]
+    assert data["configuration"]["source"] == "packaged_default" and data["configuration"]["file"] is None
+    assert data["ready"] is True and data["blockers"] == [], "setup is never a gate: qualified defaults run without a file"
+
+
+@pytest.mark.parametrize("status", ["MISSING", "STALE", "NOT_QUALIFIED", "RUNTIME_NOT_EXACT"])
+def test_no_configuration_and_unqualified_default_models_blocks_the_start(ws, monkeypatch, status):
+    stub_qualified_defaults(monkeypatch, status=status)
+    data = _preflight(ws)["data"]
+    assert data["ready"] is False and [b["code"] for b in data["blockers"]] == ["MODELS_NOT_QUALIFIED"]
+    message = data["blockers"][0]["message"]
+    # the model named is the one a run here would use (the resolved built-in defaults the preflight reports), not a recommended one
+    assert f"{data['model']['model']} is {status}" in message and "Configure this project" in message
+
+
+def test_no_configuration_and_one_unqualified_fallback_binding_blocks_the_start_default_models(ws, monkeypatch):
+    """Every binding counts: a qualified primary does not admit a run whose fallback (or another role's binding) is not qualified."""
+    from kriya.core import model_qualification as mq
+    stub_qualified_defaults(monkeypatch)
+    monkeypatch.setattr(mq, "assess_role_bindings", lambda config, **_k: (
+        {"developer": [{"model": "primary:1", "status": "QUALIFIED"}, {"model": "fallback:2", "status": "STALE"}]}, {"QUALIFIED", "STALE"}))
+    blocker = _preflight(ws)["data"]["blockers"]
+    assert [b["code"] for b in blocker] == ["MODELS_NOT_QUALIFIED"] and "fallback:2 is STALE" in blocker[0]["message"] and "primary:1" not in blocker[0]["message"]
+
+
+def test_no_configuration_and_a_silent_model_server_blocks_with_what_was_measured(ws, monkeypatch):
+    stub_qualified_defaults(monkeypatch, status="RUNTIME_NOT_EXACT", answered=False, problem="/api/version: Connection refused")
+    blocker = _preflight(ws)["data"]["blockers"]
+    assert [b["code"] for b in blocker] == ["MODELS_NOT_QUALIFIED"] and "did not answer (/api/version: Connection refused)" in blocker[0]["message"]
+
+
+def test_no_configuration_and_an_assessment_that_fails_blocks_closed(ws, monkeypatch):
+    def broken(*_a, **_k):
+        raise OSError("qualification store unreadable")
+    monkeypatch.setattr("kriya.qualification.service.assess_with_probe", broken)
+    blocker = _preflight(ws)["data"]["blockers"]
+    assert [b["code"] for b in blocker] == ["MODELS_NOT_QUALIFIED"] and "could not be determined (OSError: qualification store unreadable)" in blocker[0]["message"]
+
+
+def test_no_configuration_on_the_real_assessment_default_models_are_not_admitted(ws):
+    """No stub: conftest's probe-off host cannot identify any runtime exactly, so the real enumeration finds no QUALIFIED binding."""
+    data = _preflight(ws)["data"]
+    assert data["ready"] is False and [b["code"] for b in data["blockers"]] == ["MODELS_NOT_QUALIFIED"]
+
+
+def test_a_configured_folder_keeps_its_own_admission_contract_and_is_not_assessed_here_default_models(ws, monkeypatch):
+    """Preserved: a folder WITH a configuration file is not given the new blocker, even on unqualified models (its runtime profile decides)."""
+    stub_qualified_defaults(monkeypatch, status="MISSING")
+    (ws / "kriya.yaml").write_text("llm:\n  context_window: 12345\n")
+    data = _preflight(ws)["data"]
+    assert data["configuration"]["source"] == "auto_discovered_cwd" and data["ready"] is True and data["blockers"] == []
+
+
+def test_a_configuration_awaiting_approval_is_refused_as_before_default_models(ws, monkeypatch):
+    stub_qualified_defaults(monkeypatch, status="MISSING")
+    (ws / "kriya.yaml").write_text("execution_policy:\n  enabled: true\n")
+    assert [b["code"] for b in _preflight(ws)["data"]["blockers"]] == ["CONFIG_AUTHORITY_REFUSED"]
+
+
+def test_the_launched_process_refuses_unqualified_default_models_before_the_workflow_default_models(ws, monkeypatch):
+    """Run ENTRY, not the display: the desktop's one command line (generate --json --launch-id) re-resolves the preflight and refuses."""
+    stub_qualified_defaults(monkeypatch, status="STALE")
+    seen = {}
+    _install_fake_workflow(monkeypatch, {"status": "success", "quality_gates_passed": True}, seen)
+    result = _launch(ws, monkeypatch)
+    assert result.exit_code == 2, result.output
+    out = _last_json(result)
+    assert out["status"] == "refused" and out["code"] == "MODELS_NOT_QUALIFIED" and seen == {}, "the workflow never started"
+    record = load_launch_record(canonical_workspace(str(ws)), LID)
+    assert record["phase"] == "ENDED" and record["preflight"]["ready"] is False
+    assert [b["code"] for b in record["preflight"]["blockers"]] == ["MODELS_NOT_QUALIFIED"]
 
 
 def test_preflight_is_not_cached_between_calls(ws):

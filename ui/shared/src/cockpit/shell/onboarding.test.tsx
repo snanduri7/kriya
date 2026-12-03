@@ -100,6 +100,20 @@ describe('Configure Project from the recommendation', () => {
     expect(within(card).getByRole('button', { name: 'Create Project Configuration' })).toBeEnabled();
   });
 
+  it('MODELS_NOT_QUALIFIED (owner ruling 2026-12-03): no Ready, Start Run off, Kriya\'s blocker in its words with its code, and the Configure card offered', async () => {
+    const message = 'this folder has no Kriya configuration, and the default models a run here would use are not qualified on this computer: qwen3-coder:30b is MISSING. Create the project configuration Kriya recommends (Configure this project), or qualify the models with `kriya model qualify --model <model>`, then check again.';
+    const { card } = await unconfiguredProject({ recommendation: 'qualified', execution: { outcome: 'success', configuration: { fields: [], unconfigured: { fieldsAfterSetup: AFTER } }, facts: { blockers: [{ code: 'MODELS_NOT_QUALIFIED', message }] } } });
+    const alert = await screen.findByText(/default models a run here would use are not qualified/);
+    expect(alert.closest('[role="alert"]')).toHaveTextContent('Cannot start a run');
+    expect(alert.closest('[role="alert"]')).toHaveTextContent('(MODELS_NOT_QUALIFIED)');
+    expect(screen.queryByText('✓ Ready')).toBeNull();
+    expect(screen.getByText('Cannot start')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Engineering goal'), { target: { value: 'Add a clamp function.' } });
+    expect(screen.getByRole('button', { name: 'Start Run' })).toBeDisabled();
+    await within(card).findByTestId('setup-qualification');
+    expect(within(card).getByRole('button', { name: 'Create Project Configuration' })).toBeEnabled();
+  });
+
   it("a refusal because the models stopped being qualified after the preview is explained in words", async () => {
     const { card } = await unconfiguredProject({ recommendation: 'qualified', execution: { outcome: 'success', configuration: { fields: [], unconfigured: { fieldsAfterSetup: AFTER, fault: { code: 'INVALID_REQUEST', message: 'not qualified', reason: 'model_not_qualified' } } } } });
     await within(card).findByTestId('setup-qualification'); expect(card).toHaveTextContent('fixture-coder:30b-kriya-0001');

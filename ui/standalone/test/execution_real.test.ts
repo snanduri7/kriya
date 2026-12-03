@@ -69,6 +69,9 @@ describe.skipIf(!available)('Start Run against real Kriya with a controlled work
     chmodSync(path, 0o755);
     return path;
   }
+  /** A repository-safe configuration file (no operator-controlled field): runs whose subject is the launch path, not the unconfigured folder, which is
+   *  admitted only on QUALIFIED default models (DESKTOP-ONBOARDING-001, owner ruling 2026-12-03; this HOME qualifies none). */
+  const CONFIGURED = { 'kriya.yaml': 'llm:\n  context_window: 32768\n' } as const;
   function workspace(name: string, files: Record<string, string> = {}): string {
     const dir = join(base, 'ws', name);
     mkdirSync(dir, { recursive: true });
@@ -109,7 +112,7 @@ describe.skipIf(!available)('Start Run against real Kriya with a controlled work
   afterAll(async () => { await service?.stop(); if (base) rmSync(base, { recursive: true, force: true }); });
 
   it('success: the run is followed through durable records, reads stay responsive during it, and the outcome is the RunRecord - linked to the workspace from the first write', async () => {
-    const ws = workspace('success', { 'a.txt': 'a' });
+    const ws = workspace('success', { ...CONFIGURED, 'a.txt': 'a' });
     const exe = executable('success', { outcome: 'success', step_ms: 400 });
     const h = host(ws, exe);
     const t0 = Date.now();
@@ -164,9 +167,31 @@ describe.skipIf(!available)('Start Run against real Kriya with a controlled work
     process.stderr.write(`[exec-timing] start->ack ${ackMs} ms, ack->launch record visible ${firstRecordMs - ackMs} ms, read latency during run max ${Math.max(...readLatencies)} ms (median ${[...readLatencies].sort((a, b) => a - b)[Math.floor(readLatencies.length / 2)]} ms, n=${readLatencies.length})\n`);
   }, 180_000);
 
-  it('GREENFIELD end to end: an EMPTY folder opens, goes through the same preflight/start path, is attributed from the first write, records an ADDED file and refreshes into its own run list', async () => {
-    const ws = workspace('greenfield-empty'); // no files at all
-    expect(readdirSync(ws)).toEqual([]);
+  it('an EMPTY unconfigured folder on unqualified default models: the preflight blocks, the host refuses, and the launched process itself refuses before any workflow (DESKTOP-ONBOARDING-001)', async () => {
+    const ws = workspace('unqualified-empty'); // no files at all: Kriya's built-in defaults, which this HOME has never qualified
+    const pre = (await read({ operation: 'execution.preflight', workspace: ws })).data as Json;
+    expect(pre.ready).toBe(false);
+    expect(pre.configuration).toMatchObject({ source: 'packaged_default', file: null });
+    expect(pre.blockers.map((b: Json) => b.code)).toEqual(['MODELS_NOT_QUALIFIED']);
+    expect(pre.blockers[0].message).toContain(pre.model.model); // the model a run here would use, not a recommended one
+    const h = host(ws, executable('unqualified', { outcome: 'success' }));
+    const r = await h.start({ workspace: ws, goal: 'g' });
+    expect(r).toMatchObject({ started: false, refusal: { code: 'PREFLIGHT_BLOCKED' } });
+    expect(r.refusal!.blockers!.map((b) => b.code)).toEqual(['MODELS_NOT_QUALIFIED']);
+    // run ENTRY, with the host bypassed: the desktop's one command line, run directly, re-resolves the preflight and refuses (exit 2) before the workflow body
+    const direct = spawnSync(executable('unqualified-direct', { outcome: 'success' }), ['generate', '--json', '--launch-id', '20261203T101010-abcdef01'], { cwd: ws, input: 'g', env: { ...env }, encoding: 'utf8' });
+    expect(direct.status).toBe(2);
+    const out = JSON.parse(direct.stdout.slice(direct.stdout.indexOf('{')));
+    expect(out).toMatchObject({ status: 'refused', code: 'MODELS_NOT_QUALIFIED' });
+    expect(readdirSync(ws)).toEqual([]); // nothing was written into the folder (the sealed launch record lives in the state directory)
+    const sealed = (await status(ws, '20261203T101010-abcdef01')).data as Json;
+    expect(sealed.launch.phase).toBe('ENDED');
+    expect(sealed.run_record.found).toBe(false); // no run ever started
+  }, 120_000);
+
+  it('GREENFIELD end to end: a folder with only a configuration file opens, goes through the same preflight/start path, is attributed from the first write, records an ADDED file and refreshes into its own run list', async () => {
+    const ws = workspace('greenfield-empty', CONFIGURED); // no project files at all
+    expect(readdirSync(ws)).toEqual(['kriya.yaml']);
     const described = ((await read({ operation: 'workspace.describe', workspace: ws })).data as Json);
     expect(described.checkout).toMatchObject({ state: 'not_a_repository', head: null, dirty: null }); // facts only; nothing classifies it as greenfield
     const pre = (await read({ operation: 'execution.preflight', workspace: ws })).data as Json;
@@ -187,7 +212,7 @@ describe.skipIf(!available)('Start Run against real Kriya with a controlled work
   }, 180_000);
 
   it('the launch record never holds the goal text, and a hostile goal reaches no shell', async () => {
-    const ws = workspace('hostile');
+    const ws = workspace('hostile', CONFIGURED);
     const marker = join(base, 'pwned');
     const goal = `x; touch ${marker}; $(touch ${marker}) \`touch ${marker}\``;
     const h = host(ws, executable('hostile', { outcome: 'success', step_ms: 50 }));
@@ -203,7 +228,7 @@ describe.skipIf(!available)('Start Run against real Kriya with a controlled work
   }, 120_000);
 
   it('a durable failure outcome is FAILURE (the process still exits normally)', async () => {
-    const ws = workspace('failure');
+    const ws = workspace('failure', CONFIGURED);
     const h = host(ws, executable('failure', { outcome: 'failure', step_ms: 50 }));
     const r = await h.start({ workspace: ws, goal: 'g' });
     await untilExited(h);
@@ -213,7 +238,7 @@ describe.skipIf(!available)('Start Run against real Kriya with a controlled work
   }, 120_000);
 
   it('a crash inside the run is sealed: RunRecord FAILURE, launch ENDED with the error, no trace row invented', async () => {
-    const ws = workspace('crash');
+    const ws = workspace('crash', CONFIGURED);
     const h = host(ws, executable('crash', { outcome: 'crash', step_ms: 50 }));
     const r = await h.start({ workspace: ws, goal: 'g' });
     await untilExited(h);
@@ -225,7 +250,7 @@ describe.skipIf(!available)('Start Run against real Kriya with a controlled work
   }, 120_000);
 
   it('a decision the desktop cannot make stops the run, is recorded with its reason by Kriya, and is read back as approval_required - nothing is approved', async () => {
-    const ws = workspace('approval');
+    const ws = workspace('approval', CONFIGURED);
     const h = host(ws, executable('approval', { outcome: 'approval', step_ms: 50 }));
     const r = await h.start({ workspace: ws, goal: 'g' });
     await untilExited(h);
@@ -238,7 +263,7 @@ describe.skipIf(!available)('Start Run against real Kriya with a controlled work
   }, 120_000);
 
   it('a process killed mid-run leaves a launch that is RUNNING, not live, and interrupted - never a success', async () => {
-    const ws = workspace('die');
+    const ws = workspace('die', CONFIGURED);
     const h = host(ws, executable('die', { outcome: 'die', step_ms: 50 }));
     const r = await h.start({ workspace: ws, goal: 'g' });
     await untilExited(h);
@@ -256,7 +281,7 @@ describe.skipIf(!available)('Start Run against real Kriya with a controlled work
   }, 120_000);
 
   it('a process that exits before Kriya records anything is an exit code and LAUNCH_NOT_FOUND', async () => {
-    const ws = workspace('early');
+    const ws = workspace('early', CONFIGURED);
     const exe = join(base, 'kriya-early');
     writeFileSync(exe, '#!/bin/sh\nexit 1\n');
     chmodSync(exe, 0o755);
@@ -308,7 +333,7 @@ describe.skipIf(!available)('Start Run against real Kriya with a controlled work
   }, 120_000);
 
   it('one run at a time: a held run blocks a second start in the host AND the folder; reads continue; the held run then completes', async () => {
-    const ws = workspace('hold');
+    const ws = workspace('hold', CONFIGURED);
     const release = join(base, 'release-hold');
     const h = host(ws, executable('hold', { outcome: 'hold', step_ms: 50, release }));
     const r = await h.start({ workspace: ws, goal: 'g' });
@@ -328,7 +353,7 @@ describe.skipIf(!available)('Start Run against real Kriya with a controlled work
   }, 180_000);
 
   it('quitting during a run interrupts it like Ctrl-C: Kriya seals the run as a failure and the launch as exit 130 - nothing is reported as finished work', async () => {
-    const ws = workspace('quit');
+    const ws = workspace('quit', CONFIGURED);
     const release = join(base, 'release-never');
     const h = host(ws, executable('quit', { outcome: 'hold', step_ms: 50, release }));
     const r = await h.start({ workspace: ws, goal: 'g' });
@@ -365,7 +390,7 @@ describe.skipIf(!available)('Start Run against real Kriya with a controlled work
     ({ workspace: ws, launch_id: id, review_id: review.review_id, candidate_digest: review.candidate_digest, decision: choice, ...over });
 
   it('APPROVE end to end: the run waits at the real approval path, the typed action is accepted, Kriya records it BEFORE the run continues, and the sealed outcome is SUCCESS linked to the real trace row', async () => {
-    const ws = workspace('review-approve', { 'a.txt': 'a' });
+    const ws = workspace('review-approve', { ...CONFIGURED, 'a.txt': 'a' });
     const h = host(ws, executable('review-approve', { outcome: 'review', step_ms: 100 }));
     const id = (await h.start({ workspace: ws, goal: 'Add a clamp function with tests.' })).launch_id!;
     const pending = await untilPending(ws, id);
@@ -392,7 +417,7 @@ describe.skipIf(!available)('Start Run against real Kriya with a controlled work
   }, 120_000);
 
   it('REJECT end to end: the durable outcome is the recorded human rejection (RunRecord FAILURE, trace row human_rejected), one attempt, no retry', async () => {
-    const ws = workspace('review-reject', { 'a.txt': 'a' });
+    const ws = workspace('review-reject', { ...CONFIGURED, 'a.txt': 'a' });
     const h = host(ws, executable('review-reject', { outcome: 'review', step_ms: 100 }));
     const id = (await h.start({ workspace: ws, goal: 'Add a clamp function with tests.' })).launch_id!;
     const pending = await untilPending(ws, id);
@@ -410,7 +435,7 @@ describe.skipIf(!available)('Start Run against real Kriya with a controlled work
   }, 120_000);
 
   it('a decision for another candidate, another run, another folder, or in the wrong shape fails closed - and the run keeps waiting until the right one arrives', async () => {
-    const ws = workspace('review-stale', { 'a.txt': 'a' });
+    const ws = workspace('review-stale', { ...CONFIGURED, 'a.txt': 'a' });
     const other = workspace('review-elsewhere');
     const h = host(ws, executable('review-stale', { outcome: 'review', step_ms: 100 }));
     const id = (await h.start({ workspace: ws, goal: 'Add a clamp function with tests.' })).launch_id!;
@@ -432,7 +457,7 @@ describe.skipIf(!available)('Start Run against real Kriya with a controlled work
   }, 120_000);
 
   it('a duplicate or late decision is refused: the second approve and a decision after the run ended change nothing', async () => {
-    const ws = workspace('review-duplicate', { 'a.txt': 'a' });
+    const ws = workspace('review-duplicate', { ...CONFIGURED, 'a.txt': 'a' });
     const h = host(ws, executable('review-duplicate', { outcome: 'review', step_ms: 100 }));
     const id = (await h.start({ workspace: ws, goal: 'Add a clamp function with tests.' })).launch_id!;
     const pending = await untilPending(ws, id);
@@ -448,7 +473,7 @@ describe.skipIf(!available)('Start Run against real Kriya with a controlled work
   }, 120_000);
 
   it('a launch process that dies while the review is pending cannot be approved any more, and is never read as a success', async () => {
-    const ws = workspace('review-died', { 'a.txt': 'a' });
+    const ws = workspace('review-died', { ...CONFIGURED, 'a.txt': 'a' });
     const h = host(ws, executable('review-died', { outcome: 'review', step_ms: 100 }));
     const id = (await h.start({ workspace: ws, goal: 'Add a clamp function with tests.' })).launch_id!;
     const pending = await untilPending(ws, id);
@@ -486,7 +511,7 @@ describe.skipIf(!available)('Start Run against real Kriya with a controlled work
   const shapes = { describe: new Set<string>(), preflight: new Set<string>() };
 
   it.each(CASES.map((c) => [c.name, c] as const))('MATRIX: %s - the same cockpit path, the same module data, the recorded truth', async (_name, c) => {
-    const ws = workspace(`matrix-${CASES.indexOf(c)}`);
+    const ws = workspace(`matrix-${CASES.indexOf(c)}`, CONFIGURED);
     c.setup(ws);
     const before = treeDigest(ws);
     const h = host(ws, executable(`matrix-${CASES.indexOf(c)}`, c.script));
@@ -528,7 +553,7 @@ describe.skipIf(!available)('Start Run against real Kriya with a controlled work
   });
 
   it('QUIT while a review is pending: the run is interrupted like Ctrl-C, sealed as a failure, the review is closed undecided, and a late decision is refused - never an approval, never a success', async () => {
-    const ws = workspace('review-quit', { 'a.txt': 'a' });
+    const ws = workspace('review-quit', { ...CONFIGURED, 'a.txt': 'a' });
     const h = host(ws, executable('review-quit', { outcome: 'review', step_ms: 60 }));
     const id = (await h.start({ workspace: ws, goal: 'Add a clamp function with tests.' })).launch_id!;
     const pending = await untilPending(ws, id);
@@ -550,7 +575,7 @@ describe.skipIf(!available)('Start Run against real Kriya with a controlled work
   }, 120_000);
 
   it('a NEW window (a fresh approval host) can decide a review that is still pending: nothing depends on the first window\'s memory', async () => {
-    const ws = workspace('review-reload', { 'a.txt': 'a' });
+    const ws = workspace('review-reload', { ...CONFIGURED, 'a.txt': 'a' });
     const h = host(ws, executable('review-reload', { outcome: 'review', step_ms: 60 }));
     const id = (await h.start({ workspace: ws, goal: 'Add a clamp function with tests.' })).launch_id!;
     approvals(ws); // the first window's proxy is gone with the window
@@ -561,7 +586,7 @@ describe.skipIf(!available)('Start Run against real Kriya with a controlled work
   }, 120_000);
 
   it('REOPEN after an abnormal exit: a run killed outright leaves the folder honestly marked, and the person can see why and what to do - never a silent stuck folder', async () => {
-    const ws = workspace('abnormal-exit', { 'a.txt': 'a' });
+    const ws = workspace('abnormal-exit', { ...CONFIGURED, 'a.txt': 'a' });
     const h = host(ws, executable('abnormal-exit', { outcome: 'review', step_ms: 60 }));
     const id = (await h.start({ workspace: ws, goal: 'Add a clamp function with tests.' })).launch_id!;
     await untilPending(ws, id);
