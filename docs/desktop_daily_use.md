@@ -1,4 +1,4 @@
-# Kriya Desktop - daily use (app 0.0.3, backend e754519)
+# Kriya Desktop - daily use (app 0.0.4, bundled backend e754519)
 
 Checked on 2026-12-03 against the app 0.0.3 staged at `~/Applications/Kriya-0.0.3.app` (source 4906d74; `/Applications/Kriya.app` 0.0.2
 stays installed and untouched), the backend `~/kriya-backend-e754519` (`Kriya 0.1.0 (commit e754519, tree 8ebc623b6c46)`) and the
@@ -16,22 +16,26 @@ Anything the app cannot do is said so; nothing here describes UI that does not e
 | Java 17 and Maven on the PATH (for running the result yourself) | `java -version`, `mvn -v` |
 | The app points at the e754519 backend | section 2 (Settings shows it) |
 
-## 2. Which backend the app runs, and switching it
+## 2. Which backend the app runs
 
-The app does not contain Kriya: it runs the `kriya` command named in its settings file
-`~/Library/Application Support/@kriya-ui/standalone/kriya-ui-settings.json` (`kriyaExecutable`). **Settings shows this path
-read-only** ("Managed by the host / operator; not editable here") - change it only with the script below, with Kriya quit:
+**From app 0.0.4 Kriya carries its own backend** (`Kriya.app/Contents/Resources/kriya-backend`: Python 3.14.10 and the accepted Kriya
+backend, e754519). No Python, Homebrew, virtualenv or settings-file editing is needed. At every launch the app checks the bundle before it
+runs anything - its code signature, the manifest digest in the signed Info.plist, every bundled file, then the backend's own identity - and
+refuses with the reason if anything differs. **Settings -> This computer** shows the backend source:
+
+- **bundled with Kriya** - the default whenever no backend is set on this computer;
+- **set on this computer** (an operator override, the `kriyaExecutable` setting, e.g. from earlier versions) - it always wins, unchanged.
+  **Use the Bundled Backend** clears it: macOS asks you to confirm, the settings file is backed up next to itself
+  (`kriya-ui-settings.json.before-bundled-<time>`), and Kriya restarts on the bundled backend. Refused while a run is in progress.
+
+The three apps (0.0.2, 0.0.3, 0.0.4) share one settings file; 0.0.2/0.0.3 have no bundled backend and show "no Kriya executable" while
+the bundled backend is selected. Rollback / operator override (Kriya quit) - still a Terminal script, now accepting the bundled state:
 
 ```bash
-bash ~/kriya-backends/switch_backend.sh e754519   # current: onboarding + qualified-default admission
+bash ~/kriya-backends/switch_backend.sh e754519   # override: the e754519 venv (same Kriya as bundled in 0.0.4)
 bash ~/kriya-backends/switch_backend.sh c4cca05   # the Scenario C backend (no project.recommendation)
 bash ~/kriya-backends/switch_backend.sh release   # rollback: ~/kriya-desktop-release-0.1.0-local.1 (d3b2b7b)
 ```
-
-The script refuses while Kriya runs, checks the file's shape, the current path and the target's commit/tree, keeps a timestamped
-backup next to the file, changes only that one key and verifies the result. Identity at any time: **Settings -> This computer**
-(open it from the welcome screen or Kriya > Settings, Cmd+,, with no project open), or `~/kriya-backend-e754519/venv/bin/kriya --version`.
-Automatic backend installation (no Terminal) is the next product slice; until then this script is the only switch.
 
 ## 3. Open Kriya and a Maven project
 
@@ -113,7 +117,9 @@ project (owner policy: no automatic commit). Review with `git status` / `git dif
 ## 9. Known limits (open production items)
 
 - No in-app skill selection, pinning or pre-run preview (section 4).
-- Backend installation and switching still need Terminal (section 2); automatic backend management is the next slice.
+- The bundled backend is signed ad hoc for this Mac only (integrity, not publisher identity); other Macs need Developer ID signing and
+  notarization (`DESKTOP-SELF-CONTAINED-001`). Choosing an operator override still needs Terminal (section 2); the app can only clear one.
+- The bundle carries the whole lock, dev tools included (`BUNDLE-RUNTIME-TRIM-001`).
 - Terminal `kriya generate` in a folder without configuration, or a minimal `kriya.yaml` without a runtime profile, still runs the
   unqualified built-in defaults (`QUAL-POLICY-UNCONFIGURED-BYPASS-001`); use the app or a project configured by it.
 - The one repair after a refused final verification has no reserved time budget (`CLI-LIVE2-FINAL-REPAIR-RESERVE-001`).
