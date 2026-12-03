@@ -17,7 +17,7 @@ from __future__ import annotations
 import copy
 import os
 import uuid
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
@@ -65,12 +65,74 @@ def recommended_profile() -> Dict[str, Any]:
     return profile
 
 
-def _assess_qualification(profile: Dict[str, Any], workspace: str) -> Tuple[set, Dict[str, Any]]:
-    """Every role binding of ``profile``, assessed on this host by the one assessment production admission and the doctor use."""
-    from kriya.qualification.service import assess_role_bindings
+def _assess_qualification(profile: Dict[str, Any], workspace: Optional[str]) -> Tuple[set, Dict[str, Any], List[Dict[str, Any]]]:
+    """Every role binding of ``profile``, assessed on this host by the one assessment production admission and the doctor use, fresh
+    (never a cached answer), plus whether the model server answered for each model."""
+    from kriya.qualification.service import assess_with_probe
 
-    roles, statuses = assess_role_bindings(_effective(profile), workspace_root=workspace, fresh=True)
-    return statuses, roles
+    roles, statuses, probes = assess_with_probe(_effective(profile), workspace_root=workspace)
+    return statuses, roles, probes
+
+
+def _document(profile: Dict[str, Any]) -> str:
+    """The exact text Project Setup writes (the preview shows this same text)."""
+    return HEADER + yaml.safe_dump(profile, sort_keys=False, default_flow_style=False, allow_unicode=True)
+
+
+def _summary(profile: Dict[str, Any], qualification: str) -> Dict[str, Any]:
+    llm = profile["llm"]
+    return {"model": llm.get("model"), "fallback_models": [str(item.get("model")) for item in profile.get("llm_chain", [])],
+            "workflow": "enforce", "changes": "held for your approval", "web_lookup": "off",
+            "runtime_profile": profile.get("runtime_profile"), "qualification": qualification}
+
+
+def assess_recommendation(workspace: Optional[str]) -> Dict[str, Any]:
+    """THE one source of truth for Project Setup (DESKTOP-ONBOARDING-001): the recommended profile, the exact document it becomes, and its
+    fresh qualification on this host. ``project.recommendation`` reports it; ``initialize_project`` calls it again at creation time and
+    writes only what it says, so a preview can never stand in for the check made when the file is written."""
+    profile = recommended_profile()
+    try:
+        statuses, roles, probes = _assess_qualification(profile, workspace)
+    except Exception as error:  # an assessment that cannot run establishes nothing
+        statuses, roles, probes = {"UNDETERMINED"}, {"error": f"{type(error).__name__}: {error}"}, []
+    problems = sorted({f"{entry.get('model')}={entry.get('status')}" for entries in roles.values() if isinstance(entries, list)
+                       for entry in entries if entry.get("status") != "QUALIFIED"})
+    if statuses != {"QUALIFIED"} and not problems:
+        problems = [str(roles.get("error") or "no binding assessed")]
+    return {"profile": profile, "document": _document(profile), "qualified": statuses == {"QUALIFIED"}, "statuses": statuses,
+            "roles": roles, "probes": probes, "problems": problems}
+
+
+def _bindings(roles: Dict[str, Any]) -> List[Dict[str, Any]]:
+    return [{"role": role, "model": entry.get("model"), "identity": entry.get("identity"), "status": entry.get("status"),
+             "reasons": [str(reason) for reason in (entry.get("reasons") or ())][:5]}
+            for role, entries in roles.items() if isinstance(entries, list) for entry in entries]
+
+
+def recommend_project(workspace: Optional[str]) -> Dict[str, Any]:
+    """``project.recommendation``: what Project Setup would write and whether it may (read-only: nothing is written, approved or started).
+    ``workspace`` is optional: without one this is the host-level answer (which models the recommended profile names and whether they are
+    qualified here); with one it also says whether that folder already has a configuration (which Setup never overwrites)."""
+    assessed = assess_recommendation(workspace)
+    profile = assessed["profile"]
+    existing = next((name for name in CONFIG_FILENAMES if workspace and os.path.lexists(os.path.join(workspace, name))), None)
+    answered = [probe for probe in assessed["probes"] if probe["answered"]]
+    base_url = (profile.get("llm") or {}).get("base_url")
+    return {
+        "workspace": workspace, "existing_configuration": existing, "file": CONFIG_FILENAMES[0], "profile": PROFILE_NAME,
+        "summary": {**_summary(profile, "QUALIFIED" if assessed["qualified"] else "NOT_QUALIFIED"),
+                    "embedding_model": (profile.get("embedding") or {}).get("model"),
+                    "context_window": ((profile.get("llm") or {}).get("context_policy") or {}).get("max_context_tokens"),
+                    "time_budget_seconds": (profile.get("autonomy") or {}).get("generation_time_budget_seconds"),
+                    "contained_execution": (profile.get("autonomy") or {}).get("containment_backend")},
+        "qualified": assessed["qualified"], "problems": assessed["problems"], "bindings": _bindings(assessed["roles"]),
+        "model_server": {"base_url": base_url, "answered": bool(answered),
+                         "probes": [{"model": probe["model"], "answered": probe["answered"], "problem": probe["problem"]} for probe in assessed["probes"]]},
+        "document": assessed["document"],
+        "can_initialize": assessed["qualified"] and existing is None,
+        "note": "A preview. Create Project Configuration assesses the models again and writes only if they are still qualified; the "
+                "configuration then needs your approval before a run.",
+    }
 
 
 def _refuse(message: str, reason: str) -> ApplicationRefusal:
@@ -82,20 +144,15 @@ def initialize_project(workspace: str) -> Dict[str, Any]:
     for name in CONFIG_FILENAMES:
         if os.path.lexists(os.path.join(workspace, name)):  # lexists: a dangling symlink named kriya.yaml is "there" too
             raise _refuse(f"this folder already has {name}; Project Setup never overwrites a configuration", "already_configured")
-    profile = recommended_profile()
     # Fail closed: a profile whose models are not QUALIFIED here (missing, unreachable, stale or never qualified with these exact settings)
-    # is not written; the refusal names each binding and its status. Nothing is written, nothing is approved.
-    try:
-        statuses, roles = _assess_qualification(profile, workspace)
-    except Exception as error:  # an assessment that cannot run establishes nothing
-        statuses, roles = {"UNDETERMINED"}, {"error": f"{type(error).__name__}: {error}"}
-    if statuses != {"QUALIFIED"}:
-        problems = sorted({f"{entry.get('model')}={entry.get('status')}" for entries in roles.values() if isinstance(entries, list)
-                           for entry in entries if entry.get("status") != "QUALIFIED"}) or [str(roles.get("error") or "no binding assessed")]
-        raise _refuse("the recommended profile's models are not qualified on this machine (" + "; ".join(problems) + "); "
+    # is not written; the refusal names each binding and its status. Nothing is written, nothing is approved. Assessed NOW, never taken from a preview.
+    assessed = assess_recommendation(workspace)
+    if not assessed["qualified"]:
+        raise _refuse("the recommended profile's models are not qualified on this machine (" + "; ".join(assessed["problems"]) + "); "
                       "nothing was written - start the model server, or qualify each model with `kriya model qualify --model <model>`",
                       MODEL_NOT_QUALIFIED)
-    text = HEADER + yaml.safe_dump(profile, sort_keys=False, default_flow_style=False, allow_unicode=True)
+    profile = assessed["profile"]
+    text = assessed["document"]
     target = os.path.join(workspace, CONFIG_FILENAMES[0])
     staging = f"{target}.staging-{os.getpid()}-{uuid.uuid4().hex[:8]}"
     try:
@@ -112,15 +169,13 @@ def initialize_project(workspace: str) -> Dict[str, Any]:
             os.unlink(staging)
         except FileNotFoundError:
             pass
-    llm = profile["llm"]
     data = {
         "workspace": workspace, "outcome": "created", "file": CONFIG_FILENAMES[0], "profile": PROFILE_NAME,
-        "summary": {"model": llm.get("model"), "fallback_models": [str(item.get("model")) for item in profile.get("llm_chain", [])],
-                    "workflow": "enforce", "changes": "held for your approval", "web_lookup": "off",
-                    "runtime_profile": profile.get("runtime_profile"), "qualification": "QUALIFIED"},
+        "summary": _summary(profile, "QUALIFIED"),
         "next": "configuration approval is required before a run: review it with configuration.approval_status",
     }
     return data
 
 
-__all__ = ["CONFIG_FILENAMES", "HEADER", "MODEL_NOT_QUALIFIED", "PROFILE_NAME", "QUALIFIED_PROFILE_FILE", "initialize_project", "recommended_profile"]
+__all__ = ["CONFIG_FILENAMES", "HEADER", "MODEL_NOT_QUALIFIED", "PROFILE_NAME", "QUALIFIED_PROFILE_FILE", "assess_recommendation", "initialize_project",
+           "recommend_project", "recommended_profile"]

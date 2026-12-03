@@ -73,10 +73,10 @@ def run_kup_operation(cfg, request: Dict[str, Any], request_id: str = "cli", cli
             from kriya.kup import run_log_ops
 
             return run_log_ops.run_log(cfg, request, request_id, client)
-        if operation == "project.initialize":
+        if operation in ("project.initialize", "project.recommendation"):
             from kriya.kup import project_init_ops
 
-            return project_init_ops.initialize(cfg, request, request_id, client)
+            return (project_init_ops.initialize if operation == "project.initialize" else project_init_ops.recommendation)(cfg, request, request_id, client)
         if operation == "change_approval.review":
             from kriya.kup import review_ops
 

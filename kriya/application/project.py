@@ -151,5 +151,11 @@ class ProjectService:
 
         return initialize_project(workspace)
 
+    def recommendation(self, ctx: RequestContext, workspace: Optional[str]) -> Dict[str, Any]:
+        """Project Setup's preview (DESKTOP-ONBOARDING-001), read-only: the same source ``initialize`` writes from, assessed fresh."""
+        from kriya.application.project_init import recommend_project
+
+        return recommend_project(workspace)
+
 
 __all__ = ["CONFIG_FILE_NAMES", "CONFIG_NOT_APPLIED", "NAME_MAX", "ProjectService", "validate_project_name"]

@@ -81,7 +81,7 @@ def scenario(tmp_path, monkeypatch):
     monkeypatch.delenv("KRIYA_TRUST_FILE", raising=False)
     monkeypatch.setattr("kriya.kup.execution.tool_visibility", lambda: [dict(t) for t in TOOLS])
     # Project Setup assesses its qualified profile on the host (DESKTOP-PROJECT-SETUP-UNQUALIFIED-PROFILE-001); tests never probe a model server
-    monkeypatch.setattr("kriya.application.project_init._assess_qualification", lambda profile, workspace: ({"QUALIFIED"}, {}))
+    monkeypatch.setattr("kriya.application.project_init._assess_qualification", lambda profile, workspace: ({"QUALIFIED"}, {}, []))
     ws = tmp_path / "Work Space"
     ws.mkdir()
     canonical = canonical_workspace(str(ws))

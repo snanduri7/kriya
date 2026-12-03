@@ -55,6 +55,7 @@ OPERATIONS = (
     "tools.approval_state",  # what the durable invocation-approval store can say about one tool without starting it (never APPROVED)
     "configuration.approval_status",  # which operator-controlled settings of a folder need approval, and whether a current approval covers them; names only, never values
     "configuration.approve",  # record the approval for exactly the configuration the person reviewed (a typed {workspace, fingerprint}); the same write the CLI makes
+    "project.recommendation",  # Project Setup preview (DESKTOP-ONBOARDING-001): the recommended profile, its exact document and its fresh qualification here; optional {workspace}; read-only
     "project.initialize",  # Project Setup: create the recommended kriya.yaml in a folder that has none (a typed {workspace}; approves nothing, never overwrites)
     "change_approval.review",  # the EXACT proposed change a pending (or decided) review asks the person to approve, verified against the review's digests; approval-scoped
     "runtime_command.review",  # the EXACT commands a pending (or decided) runtime-command review asks the person to allow, re-proved against the command fingerprint; approval-scoped

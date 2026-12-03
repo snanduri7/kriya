@@ -193,6 +193,7 @@
    "tools.approval_state",
    "configuration.approval_status",
    "configuration.approve",
+   "project.recommendation",
    "project.initialize",
    "change_approval.review",
    "runtime_command.review",

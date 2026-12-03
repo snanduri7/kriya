@@ -42,7 +42,8 @@ def _qualified_host(monkeypatch):
 
     def qualified(profile, workspace):
         ASSESSED.append((profile, workspace))
-        return {"QUALIFIED"}, {"developer": [{"model": profile["llm"]["model"], "status": "QUALIFIED"}]}
+        return ({"QUALIFIED"}, {"developer": [{"model": profile["llm"]["model"], "status": "QUALIFIED"}]},
+                [{"model": profile["llm"]["model"], "answered": True, "problem": None}])
     monkeypatch.setattr(project_init_ops, "_assess_qualification", qualified)
 
 
@@ -181,7 +182,7 @@ def test_a_profile_the_schema_rejects_is_never_written(folder, monkeypatch):
 ])
 def test_a_profile_whose_models_are_not_all_qualified_here_is_refused_and_nothing_is_written(folder, monkeypatch, statuses, roles):
     """DESKTOP-PROJECT-SETUP-UNQUALIFIED-PROFILE-001: fail closed - a missing, unreachable, stale or unqualified binding is never written."""
-    monkeypatch.setattr(project_init_ops, "_assess_qualification", lambda profile, workspace: (statuses, roles))
+    monkeypatch.setattr(project_init_ops, "_assess_qualification", lambda profile, workspace: (statuses, roles, []))
     env = _init(folder)
     assert env["data"] is None and env["error"]["code"] == policy.INVALID_REQUEST
     assert env["error"]["reason"] == project_init_ops.MODEL_NOT_QUALIFIED
@@ -209,21 +210,34 @@ def test_an_existing_configuration_is_never_assessed_or_changed(folder):
 def test_the_real_assessment_is_the_production_admission_one_over_the_expanded_profile(folder, monkeypatch):
     """The default assessor calls model_qualification.assess_role_bindings (the doctor's and admission's) with the profile as load_config
     expands it (production sealed fields included), fresh, bound to the folder."""
-    import kriya.qualification.service as mq
+    import kriya.core.model_qualification as mq  # the facade (kriya.qualification.service) re-exports its assess_with_probe
+    import kriya.core.model_runtime as model_runtime
     seen = {}
+    resolved = []
+
+    def fake_resolve(config, model, *, fresh=False):
+        resolved.append((model, fresh))
+        if model.startswith("qwen3.6"):
+            raise ConnectionError("connection refused")
+        return f"runtime-of-{model}"
 
     def fake_assess(config, *, workspace_root=None, runtimes=None, fresh=False):
         seen.update(model=config.llm.model, runtime_profile=config.runtime_profile, workspace=workspace_root, fresh=fresh,
-                    shell_network=config.autonomy.shell_network)
+                    shell_network=config.autonomy.shell_network, runtimes=dict(runtimes or {}))
         return {}, {"QUALIFIED"}
-    monkeypatch.setattr(mq, "assess_role_bindings", fake_assess)
     monkeypatch.undo()  # drop the autouse answer: exercise the real _assess_qualification
     monkeypatch.setenv("KRIYA_AUTHORITY_HOME", str(folder.parent / "authority"))
     monkeypatch.setattr(mq, "assess_role_bindings", fake_assess)
-    statuses, _roles = project_init_ops._assess_qualification(recommended_profile(), str(folder))
+    monkeypatch.setattr(model_runtime, "resolve_configured_model_runtime", fake_resolve)
+    statuses, _roles, probes = project_init_ops._assess_qualification(recommended_profile(), str(folder))
     assert statuses == {"QUALIFIED"}
-    assert seen == {"model": "qwen3-coder:30b-kriya-60a16193a400", "runtime_profile": "production", "workspace": str(folder), "fresh": True,
-                    "shell_network": "denied"}
+    primary, fallback = "qwen3-coder:30b-kriya-60a16193a400", "qwen3.6:35b-a3b-q4_K_M-kriya-4c0c096ae6eb"
+    assert resolved == [(primary, True), (fallback, True)]  # each distinct model once, fresh
+    # the resolved runtimes seed the one assessment; an unresolvable one is seeded None (the assessment's "not exact", never qualified)
+    assert seen == {"model": primary, "runtime_profile": "production", "workspace": str(folder), "fresh": True, "shell_network": "denied",
+                    "runtimes": {primary.casefold(): f"runtime-of-{primary}", fallback.casefold(): None}}
+    assert probes == [{"model": primary, "answered": True, "problem": None},
+                      {"model": fallback, "answered": False, "problem": "ConnectionError: connection refused"}]
 
 
 def test_the_documented_template_is_the_packaged_profile():
@@ -231,3 +245,87 @@ def test_the_documented_template_is_the_packaged_profile():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     documented = yaml.safe_load(open(os.path.join(root, "docs", "templates", "kriya.local-qualified.yaml"), encoding="utf-8"))
     assert documented == recommended_profile()
+
+
+# ------------------------------------------------------------------ project.recommendation (DESKTOP-ONBOARDING-001)
+def _recommend(ws=None):
+    request = {"operation": "project.recommendation"}
+    if ws is not None:
+        request["workspace"] = str(ws)
+    return run_kup_operation(AppConfig(), request)
+
+
+def test_the_preview_is_exactly_what_setup_then_writes(folder):
+    """One source of truth: the previewed document is byte-for-byte the file Create Project Configuration writes, and the preview writes nothing."""
+    preview = _recommend(folder)
+    assert preview["error"] is None, preview["error"]
+    data = preview["data"]
+    assert os.listdir(folder) == []  # read-only
+    assert data["qualified"] is True and data["can_initialize"] is True and data["existing_configuration"] is None and data["problems"] == []
+    assert yaml.safe_load(data["document"]) == recommended_profile()
+    assert data["summary"]["model"] == "qwen3-coder:30b-kriya-60a16193a400" and data["summary"]["qualification"] == "QUALIFIED"
+    assert data["summary"]["time_budget_seconds"] == 2400 and data["summary"]["contained_execution"] == "oci" and data["summary"]["context_window"] == 65536
+    assert data["model_server"] == {"base_url": "http://localhost:11434/v1", "answered": True,
+                                    "probes": [{"model": "qwen3-coder:30b-kriya-60a16193a400", "answered": True, "problem": None}]}
+    assert data["bindings"] == [{"role": "developer", "model": "qwen3-coder:30b-kriya-60a16193a400", "identity": None, "status": "QUALIFIED", "reasons": []}]
+    created = _init(folder)
+    assert created["error"] is None
+    assert (folder / "kriya.yaml").read_text(encoding="utf-8") == data["document"]
+    assert {k: v for k, v in data["summary"].items() if k in created["data"]["summary"]} == created["data"]["summary"]
+
+
+def test_without_a_folder_it_is_the_host_level_answer():
+    data = _recommend()["data"]
+    assert data["workspace"] is None and data["existing_configuration"] is None and data["qualified"] is True
+    assert ASSESSED[-1][1] is None  # assessed with no workspace binding
+
+
+def test_qualification_that_changes_after_the_preview_is_rechecked_at_creation(folder, monkeypatch):
+    assert _recommend(folder)["data"]["can_initialize"] is True
+    monkeypatch.setattr(project_init_ops, "_assess_qualification", lambda profile, workspace: (
+        {"STALE"}, {"developer": [{"model": profile["llm"]["model"], "status": "STALE"}]}, []))
+    env = _init(folder)
+    assert env["error"]["reason"] == project_init_ops.MODEL_NOT_QUALIFIED and "STALE" in env["error"]["message"]
+    assert os.listdir(folder) == []
+
+
+@pytest.mark.parametrize("statuses", [{"STALE"}, {"MISSING"}, {"QUALIFIED", "NOT_EXACT"}])
+def test_an_unqualified_preview_says_so_and_setup_refuses_on_the_same_answer(folder, monkeypatch, statuses):
+    roles = {"developer": [{"model": f"m-{status}", "status": status} for status in sorted(statuses)]}
+    monkeypatch.setattr(project_init_ops, "_assess_qualification", lambda profile, workspace: (statuses, roles, []))
+    data = _recommend(folder)["data"]
+    assert data["qualified"] is False and data["can_initialize"] is False and data["summary"]["qualification"] == "NOT_QUALIFIED"
+    bad = sorted(f"m-{s}={s}" for s in statuses if s != "QUALIFIED")
+    assert data["problems"] == bad
+    env = _init(folder)
+    assert env["error"]["reason"] == project_init_ops.MODEL_NOT_QUALIFIED and all(item in env["error"]["message"] for item in bad)
+    assert os.listdir(folder) == []
+
+
+def test_an_assessment_that_cannot_run_previews_as_not_qualified(folder, monkeypatch):
+    def broken(profile, workspace):
+        raise ConnectionError("model server unreachable")
+    monkeypatch.setattr(project_init_ops, "_assess_qualification", broken)
+    data = _recommend(folder)["data"]
+    assert data["qualified"] is False and data["can_initialize"] is False
+    assert data["problems"] == ["ConnectionError: model server unreachable"] and data["model_server"]["answered"] is False
+
+
+def test_a_folder_with_a_configuration_is_reported_and_left_byte_for_byte(folder):
+    original = b"llm:\n  model: my-own-model\n# keep me\r\n"
+    (folder / "kriya.yml").write_bytes(original)
+    data = _recommend(folder)["data"]
+    assert data["existing_configuration"] == "kriya.yml" and data["can_initialize"] is False
+    assert _init(folder)["error"]["reason"] == "already_configured"
+    assert (folder / "kriya.yml").read_bytes() == original and sorted(os.listdir(folder)) == ["kriya.yml"]
+
+
+def test_the_recommendation_takes_at_most_a_workspace_and_loads_no_service_configuration(folder):
+    assert "project.recommendation" in policy.OPERATIONS and serve.ARGUMENTS["project.recommendation"] == frozenset({"workspace"})
+    assert "project.recommendation" in serve.NO_CONFIGURATION_OPERATIONS
+    for extra in ({"workspace": str(folder), "model": "evil"}, {"profile": "x"}):
+        line = json.dumps({"id": "t1", "schema_version": 1, "operation": "project.recommendation", "arguments": extra}).encode()
+        assert "refusal" in serve.parse_request(line), extra
+    assert _recommend(folder.parent / "missing")["error"]["code"] == policy.WORKSPACE_UNAVAILABLE
+    caps = run_kup_operation(AppConfig(), {"operation": "capabilities"})["data"]
+    assert "project.recommendation" in caps["operations"]

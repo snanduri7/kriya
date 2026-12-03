@@ -750,6 +750,27 @@ def assess_role_bindings(config: Any, *, workspace_root: Optional[str] = None,
     return roles, statuses
 
 
+def assess_with_probe(config: Any, *, workspace_root: Optional[str] = None
+                      ) -> Tuple[Dict[str, List[Dict[str, Any]]], set, List[Dict[str, Any]]]:
+    """(entries per role, statuses, probes): ``assess_role_bindings`` with every runtime resolved fresh first, once per distinct model, so
+    the answer also says whether the model server answered the runtime probe for each model (MEASURED 2026-12-03: an absent model on a
+    running server still answers - its binding status, RUNTIME_NOT_EXACT, says it is not there). A model whose runtime cannot be resolved
+    at all is seeded as unresolvable, which the assessment reports as not exact (never qualified) - the same outcome as its own failure."""
+    from kriya.core import model_runtime
+
+    runtimes: Dict[str, Any] = {}
+    probes: List[Dict[str, Any]] = []
+    for model in dict.fromkeys(model for models in role_models(config).values() for model in models):
+        try:
+            runtimes[model.casefold()] = model_runtime.resolve_configured_model_runtime(config, model, fresh=True)
+            probes.append({"model": model, "answered": True, "problem": None})
+        except Exception as error:  # the server did not answer: reported, and the binding cannot qualify
+            runtimes[model.casefold()] = None
+            probes.append({"model": model, "answered": False, "problem": f"{type(error).__name__}: {error}"})
+    roles, statuses = assess_role_bindings(config, workspace_root=workspace_root, runtimes=runtimes, fresh=True)
+    return roles, statuses, probes
+
+
 def run_admission(config: Any, *, workspace_root: Optional[str] = None) -> Dict[str, Any]:
     """The admission decision of a run under ``config`` (never raises for an
     unqualified binding; ``admit_run`` does). ``admitted`` is False only when
