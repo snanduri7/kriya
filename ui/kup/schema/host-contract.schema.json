@@ -255,6 +255,12 @@
         },
         {
           "type": "object",
+          "required": ["operation"],
+          "properties": { "operation": { "const": "project.recommendation" }, "workspace": { "type": "string", "minLength": 1, "maxLength": 4096, "pattern": "^/[^\\u0000-\\u001F]*$", "description": "Optional. Absolute path without control characters; absent = the host-level answer." } },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
           "required": ["operation", "workspace"],
           "properties": { "operation": { "const": "project.initialize" }, "workspace": { "type": "string", "minLength": 1, "maxLength": 4096, "pattern": "^/[^\\u0000-\\u001F]*$", "description": "Absolute path without control characters." } },
           "additionalProperties": false

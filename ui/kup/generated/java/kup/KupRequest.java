@@ -48,6 +48,8 @@ public class KupRequest {
      *
      * Only the runs whose evidence manifest records this workspace (Kriya decides; the scope is
      * reported in the result).
+     *
+     * Optional. Absolute path without control characters; absent = the host-level answer.
      */
     @JsonProperty("workspace")
     public String getWorkspace() { return workspace; }

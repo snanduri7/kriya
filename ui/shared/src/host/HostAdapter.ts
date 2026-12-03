@@ -53,7 +53,7 @@ export interface ProjectCreateResult { created: boolean; path: string | null; co
 export type NotifyKind = 'approval_required' | 'runtime_approval_required' | 'run_completed_verified' | 'run_completed_resolved' | 'run_completed_unverified' | 'run_completed_contradicted' | 'run_completed' | 'run_unsuccessful';
 export interface NotifyRequest { kind: NotifyKind; launch_id: string }
 export interface NotifyResult { shown: boolean; reason: string }
-export type MenuCommand = 'openFolder' | 'newProject' | 'showRun';
+export type MenuCommand = 'openFolder' | 'newProject' | 'showRun' | 'openSettings';
 /** Cancel Run: whether the host stopped a process. NOT a claim about the folder: whether it is clean afterwards is Kriya's own answer (`workspace.status`). */
 export interface CancelRunResult { cancelled: boolean; reason: string | null }
 /** Recover Project: Kriya's own recovery status after `runs recover`, or a closed refusal code when nothing was attempted. `recovered` is true only when Kriya itself reports CLEAN. */

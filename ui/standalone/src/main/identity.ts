@@ -25,14 +25,18 @@ export function aboutPanelOptions(version: string): { applicationName: string; a
 }
 
 /** The macOS application menu. Labels are explicit (`About Kriya`, `Hide Kriya`, `Quit Kriya`), never derived from the Electron binary's name. */
-export interface MenuCommands { openFolder(): void; newProject(): void }
-const NO_COMMANDS: MenuCommands = { openFolder: () => undefined, newProject: () => undefined };
+export interface MenuCommands { openFolder(): void; newProject(): void; openSettings(): void }
+const NO_COMMANDS: MenuCommands = { openFolder: () => undefined, newProject: () => undefined, openSettings: () => undefined };
 
 export function applicationMenuTemplate(isMac: boolean, name: string = PRODUCT_NAME, commands: MenuCommands = NO_COMMANDS): MenuItemConstructorOptions[] {
+  // Settings… (Cmd+, / Ctrl+,): available with or without an open project (DESKTOP-ONBOARDING-001). It only asks the renderer to show Settings.
+  const settings: MenuItemConstructorOptions = { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: () => commands.openSettings() };
   const appMenu: MenuItemConstructorOptions = {
     label: name,
     submenu: [
       { role: 'about', label: `About ${name}` },
+      { type: 'separator' },
+      settings,
       { type: 'separator' },
       { role: 'services', label: 'Services' },
       { type: 'separator' },
@@ -48,7 +52,7 @@ export function applicationMenuTemplate(isMac: boolean, name: string = PRODUCT_N
   const openFolder: MenuItemConstructorOptions = { label: 'Open Folder…', accelerator: 'CmdOrCtrl+O', click: () => commands.openFolder() };
   const file: MenuItemConstructorOptions = isMac
     ? { label: 'File', submenu: [newProject, openFolder, { type: 'separator' }, { role: 'close', label: 'Close Window' }] }
-    : { label: 'File', submenu: [newProject, openFolder, { type: 'separator' }, { role: 'quit', label: `Quit ${name}` }] };
+    : { label: 'File', submenu: [newProject, openFolder, { type: 'separator' }, settings, { type: 'separator' }, { role: 'quit', label: `Quit ${name}` }] };
   const edit: MenuItemConstructorOptions = { label: 'Edit', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] };
   const view: MenuItemConstructorOptions = { label: 'View', submenu: [{ role: 'togglefullscreen' }] };
   const windowMenu: MenuItemConstructorOptions = { label: 'Window', role: 'windowMenu' };

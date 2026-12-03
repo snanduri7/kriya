@@ -490,7 +490,7 @@ app.whenReady().then(async () => {
   });
   workspaces.close(); // a launch starts at the welcome screen: no folder is open until the person opens one
   const command = (name: MenuCommand) => { if (ownedWindow && !ownedWindow.isDestroyed()) ownedWindow.webContents.send(MENU_CHANNEL, name); };
-  Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenuTemplate(process.platform === 'darwin', PRODUCT_NAME, { openFolder: () => command('openFolder'), newProject: () => command('newProject') })));
+  Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenuTemplate(process.platform === 'darwin', PRODUCT_NAME, { openFolder: () => command('openFolder'), newProject: () => command('newProject'), openSettings: () => command('openSettings') })));
   hardenSession();
   registerIpc();
   const win = createWindow();

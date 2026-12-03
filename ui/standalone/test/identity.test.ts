@@ -28,10 +28,22 @@ describe('main-process identity', () => {
     expect(labels(applicationMenuTemplate(true, 'Other'))).toContain('Quit Other'); // derived from the name, not from the binary
   });
 
+  it('Settings… (Cmd/Ctrl+,) exists with or without a project: in the Kriya menu on macOS, in File elsewhere; it calls only the injected command', () => {
+    for (const mac of [true, false]) {
+      const calls: string[] = [];
+      const template = applicationMenuTemplate(mac, 'Kriya', { openFolder: () => calls.push('openFolder'), newProject: () => calls.push('newProject'), openSettings: () => calls.push('openSettings') });
+      const menu = template.find((m) => m.label === (mac ? 'Kriya' : 'File'));
+      const item = (menu?.submenu as Array<{ label?: string; accelerator?: string; click?: () => void }>).find((i) => i.label === 'Settings…');
+      expect(item?.accelerator, `mac=${mac}`).toBe('CmdOrCtrl+,');
+      item?.click?.();
+      expect(calls).toEqual(['openSettings']);
+    }
+  });
+
   it('File > Open Folder... exists on every platform with Cmd/Ctrl+O, calls only the injected command, and the word Electron appears nowhere', () => {
     for (const mac of [true, false]) {
       const calls: string[] = [];
-      const template = applicationMenuTemplate(mac, 'Kriya', { openFolder: () => calls.push('openFolder'), newProject: () => calls.push('newProject') });
+      const template = applicationMenuTemplate(mac, 'Kriya', { openFolder: () => calls.push('openFolder'), newProject: () => calls.push('newProject'), openSettings: () => calls.push('openSettings') });
       const file = template.find((m) => m.label === 'File');
       const item = (file?.submenu as Array<{ label?: string; accelerator?: string; click?: () => void }>).find((i) => i.label === 'Open Folder…');
       expect(item?.accelerator, `mac=${mac}`).toBe('CmdOrCtrl+O');
@@ -64,7 +76,7 @@ describe('main-process identity', () => {
     expect(main).toContain('title: WINDOW_TITLE');
     expect(main).toContain("win.on('page-title-updated', (e) => e.preventDefault())");
     expect(main).toContain('Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenuTemplate(');
-    expect(main).toContain("{ openFolder: () => command('openFolder'), newProject: () => command('newProject') }");
+    expect(main).toContain("{ openFolder: () => command('openFolder'), newProject: () => command('newProject'), openSettings: () => command('openSettings') }");
     expect(main).toContain('app.setAboutPanelOptions(aboutPanelOptions(');
     expect(main).not.toMatch(/run inspector/);
   });

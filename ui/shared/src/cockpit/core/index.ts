@@ -1,6 +1,7 @@
 /** The public surface of UI Core: the only thing feature modules import (from '../../core'). */
 export * from './async';
 export * from './catalogView';
+export { ModelServerLine, QualificationTable, modelStatuses } from './qualificationView';
 export { localClock, shouldStickToBottom } from './activity';
 export { CopyText } from './CopyText';
 export { HowToRun } from './HowToRun';
@@ -41,7 +42,7 @@ export * from './runContext';
 export * from './selectors';
 export * from './selectionStore';
 export { WorkspaceProvider, useWorkspace, useWorkspacePath, type NewProjectDraft, type OpenWorkspace, type WorkspaceApi, type WorkspaceNotice, type WorkspaceState } from './workspace';
-export { CockpitProviders, ModuleScope, useCapabilities, useDispatch, useModuleSelection, useProvider, useRunContext, useRunDetail, useRunEvidence, useServices, useSession, useShellSelection, type Services, type Session } from './context';
+export { CockpitProviders, ModuleScope, useCapabilities, useCapabilitiesState, useDispatch, useModuleSelection, useProvider, useRunContext, useRunDetail, useRunEvidence, useServices, useSession, useShellSelection, type Services, type Session } from './context';
 export * from '../design';
 export * from './deep';
 export * from './describe';

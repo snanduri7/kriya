@@ -4,7 +4,7 @@
  * which one it holds, and never contains separate "real" and "fake" logic.
  */
 import type {
-  Capabilities, EvidenceCallContent, EvidenceChangeContent, EvidenceManifest, EvidenceRecords, EvidenceVerify, HistoryList, RunDetail, SnapshotAcquireResult, SnapshotList, SnapshotVerify, WorkspaceDescribe, WorkspaceStatus, ExecutionPreflight, LaunchStatus, RunLog, ExecutionContext, ExecutionModelProbe, ConfigurationApprovalStatus, ChangeApprovalReview, RuntimeCommandReview, SkillsList, SkillsDescribe, ToolsList, ToolsDescribe, ToolsApprovalState, MrList, MrStatus,
+  Capabilities, EvidenceCallContent, EvidenceChangeContent, EvidenceManifest, EvidenceRecords, EvidenceVerify, HistoryList, RunDetail, SnapshotAcquireResult, SnapshotList, SnapshotVerify, WorkspaceDescribe, WorkspaceStatus, ExecutionPreflight, LaunchStatus, RunLog, ExecutionContext, ExecutionModelProbe, ConfigurationApprovalStatus, ChangeApprovalReview, RuntimeCommandReview, SkillsList, SkillsDescribe, ToolsList, ToolsDescribe, ToolsApprovalState, MrList, MrStatus, ProjectRecommendation,
 } from '../../model/kup';
 import type { ExecutionHostPort, HostSettings, OpenInIdeResult, WorkspaceHost } from '../../host/HostAdapter';
 import type { Provenance } from './evidence';
@@ -64,6 +64,9 @@ export interface UIProvider {
   toolsDescribe(workspace: string, toolId: string, signal?: AbortSignal): Promise<ProviderResult<ToolsDescribe>>;
   /** What the durable approval store can say about one tool without starting it: NOT_APPROVED or UNKNOWN, never approved. */
   toolsApprovalState(workspace: string, toolId: string, signal?: AbortSignal): Promise<ProviderResult<ToolsApprovalState>>;
+  /** DESKTOP-ONBOARDING-001: what Project Setup would write (Kriya's qualified profile, the exact document) and whether its models are qualified on this host NOW.
+   * Read-only; `workspace` optional (absent = the host-level answer). Only offered when `capabilities.operations` lists `project.recommendation`. */
+  projectRecommendation(workspace?: string, signal?: AbortSignal): Promise<ProviderResult<ProjectRecommendation>>;
   /** The recorded multi-repository changes (the MR coordinator's durable records), most recent first. Read-only; no folder needed. */
   mrList(signal?: AbortSignal): Promise<ProviderResult<MrList>>;
   /** One change: per-repository states, digests and results, the approval store's verdict, events, and the next actions the backend allows. */

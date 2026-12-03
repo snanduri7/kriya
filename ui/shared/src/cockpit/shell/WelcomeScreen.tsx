@@ -16,9 +16,10 @@ export function folderLabels(paths: readonly string[]): Map<string, string> {
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 export const OPEN_FOLDER_SHORTCUT = MAC ? '⌘O' : 'Ctrl+O';
 export const NEW_PROJECT_SHORTCUT = MAC ? '⌘N' : 'Ctrl+N';
+export const SETTINGS_SHORTCUT = MAC ? '⌘,' : 'Ctrl+,';
 
-/** What the person sees before any folder is open: the product name, Open Folder, and the folders they opened before. No runs, no fixtures, no assumptions. */
-export function WelcomeScreen() {
+/** What the person sees before any folder is open: the product name, New Project, Open Folder, Settings, and the folders they opened before. No runs, no fixtures, no assumptions. */
+export function WelcomeScreen({ onOpenSettings }: { onOpenSettings?: () => void } = {}) {
   const ws = useWorkspace();
   const stale = ws.notice ? ws.recent.includes(ws.notice.path) : false;
   return (
@@ -32,6 +33,12 @@ export function WelcomeScreen() {
           <span className="muted small">{OPEN_FOLDER_SHORTCUT}</span>
         </p>
       ) : <p className="ck-state" role="status">This host cannot choose a folder.</p>}
+      {onOpenSettings ? (
+        <p className="ck-welcome-actions">
+          <button type="button" onClick={onOpenSettings}>Settings…</button>{' '}<span className="muted small">{SETTINGS_SHORTCUT}</span>
+          <span className="muted small"> The backend Kriya uses, the model server and the qualified models; no project needed.</span>
+        </p>
+      ) : null}
       {ws.busy ? <p className="muted" role="status">Asking Kriya about the folder…</p> : null}
       {ws.notice ? (
         <div className="ck-state" role="alert">

@@ -2,7 +2,7 @@
   "name": "@kriya-ui/standalone",
   "productName": "Kriya",
   "private": true,
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "Electron standalone shell (gate A-1 hardening). Only the main process spawns processes, and only the allowlisted kriya command grammar.",
   "main": "dist/main/main.js",
   "scripts": {

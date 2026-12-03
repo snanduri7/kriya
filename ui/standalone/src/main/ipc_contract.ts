@@ -57,7 +57,7 @@ export const IPC_CHANNELS = {
 } as const;
 /** Main -> renderer notifications (one-way; the preload exposes a subscription, never a send). */
 export const MENU_CHANNEL = 'kriya:host:menu';
-export const MENU_COMMANDS = ['openFolder', 'newProject', 'showRun'] as const;
+export const MENU_COMMANDS = ['openFolder', 'newProject', 'showRun', 'openSettings'] as const;
 export type MenuCommand = (typeof MENU_COMMANDS)[number];
 export const RECENT_WORKSPACES_MAX = 10;
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
@@ -109,6 +109,7 @@ export type KupRequest =
   | { operation: 'workspace.create'; parent: string; name: string }
   | { operation: 'configuration.approval_status'; workspace: string }
   | { operation: 'configuration.approve'; workspace: string; fingerprint: string }
+  | { operation: 'project.recommendation'; workspace?: string }
   | { operation: 'project.initialize'; workspace: string }
   | { operation: 'change_approval.review'; workspace: string; launch_id: string; review_id: string }
   | { operation: 'runtime_command.review'; workspace: string; launch_id: string; review_id: string }
@@ -237,6 +238,13 @@ export function validateKupRequest(v: unknown): ValidationResult<KupRequest> {
     case 'project.initialize':
       // Never reachable from the renderer's generic query channel: creating a configuration file is a mutation with its own typed channel (project_setup_host.ts).
       return { ok: false, message: 'project.initialize is not available through the query channel' };
+    case 'project.recommendation': {
+      // DESKTOP-ONBOARDING-001: read-only (what Project Setup would write and whether its models are qualified here). The folder is optional:
+      // without one it is the host-level answer the welcome screen's Settings shows; with one it passes the same chosen-folder gate as every read.
+      if (!keys.every((k) => ['operation', 'workspace'].includes(k))) return { ok: false, message: 'project.recommendation accepts only workspace' };
+      if ('workspace' in v && v.workspace !== undefined) { const w = validateWorkspacePath(v.workspace); if (!w.ok) return w; return { ok: true, value: { operation: 'project.recommendation', workspace: w.value } }; }
+      return { ok: true, value: { operation: 'project.recommendation' } };
+    }
     case 'configuration.approval_status':
     case 'workspace.status':
     case 'workspace.describe':

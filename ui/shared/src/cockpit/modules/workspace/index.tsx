@@ -56,7 +56,7 @@ function ProjectHome() {
       <div className="ck-ws-body">
         <main className="ck-ws-main" aria-label="Current task">
           {ex.run ? <CurrentRun /> : ex.available ? <GoalComposer summary={summary} onDetails={showDetails} onRecheck={recheck} /> : <section aria-label="Start a run"><h2>Enter a goal</h2><p className="muted" role="status">This host cannot start a run.</p></section>}
-          {unconfigured ? <ProjectSetupCard model={pre.model?.model ?? null} fallbacks={pre.model?.fallback_chain ?? []} onCreated={recheck} /> : null}
+          {unconfigured ? <ProjectSetupCard workspace={open.path} onCreated={recheck} /> : null}
         </main>
         {inspectorOpen ? (
           <div className={`ck-ws-inspector${drawer ? ' overlay' : ''}`}>

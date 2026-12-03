@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CockpitProviders, NavigationContext, PROJECT_PAGE, ViewportWidthContext, WorkspaceUiContext, useWorkspaceUiState, createSelectionStore, useCapabilities, useShellSelection, useWorkspace, type ModuleRegistry, type PollIntervals, type SelectionStore, type UIProvider } from '../core';
+import { CockpitProviders, NavigationContext, PROJECT_PAGE, SETTINGS_PAGE, ViewportWidthContext, WorkspaceUiContext, useWorkspaceUiState, createSelectionStore, useCapabilities, useProvider, useShellSelection, useWorkspace, type ModuleRegistry, type PollIntervals, type SelectionStore, type UIProvider } from '../core';
 import type { Selection } from '../../state/selection';
 import { EvidenceDrawer } from './EvidenceDrawer';
 import { ExecutionInspector } from './ExecutionInspector';
@@ -101,6 +101,16 @@ function Shell({ registry, viewportWidth, initialPage, initialInspectorOpen }: {
   if (workspace && !(hasInspector && showInspector)) classes.push('no-inspector');
 
   const navigate = useCallback((id: string) => { if (pages.some((p) => p.id === id)) setPageId(id); }, [pages, setPageId]);
+  // DESKTOP-ONBOARDING-001: Settings is reachable before any project is open (the welcome screen's Settings button, Kriya > Settings… / Cmd+,).
+  // With a project open the same command opens the Settings page; without one, the same Settings modules render on the welcome surface.
+  const [globalSettings, setGlobalSettings] = useState(false);
+  // Opening a folder leaves the welcome-surface Settings (so closing it later lands on the welcome screen, not on Settings).
+  const [wasOpen, setWasOpen] = useState(folderOpen);
+  if (wasOpen !== folderOpen) { setWasOpen(folderOpen); if (folderOpen) setGlobalSettings(false); }
+  const openSettings = useCallback(() => { if (folderOpen) navigate(SETTINGS_PAGE); else setGlobalSettings(true); }, [folderOpen, navigate]);
+  const desktop = useProvider().desktop;
+  useEffect(() => (desktop ? desktop.onMenuCommand((command) => { if (command === 'openSettings') openSettings(); }) : undefined), [desktop, openSettings]);
+  const settingsModules = registry.resolve(SETTINGS_PAGE, 'page', caps);
   const workspaceUi = useWorkspaceUiState();
   return (
     <NavigationContext.Provider value={navigate}>
@@ -112,7 +122,12 @@ function Shell({ registry, viewportWidth, initialPage, initialInspectorOpen }: {
         if (which === 'inspector') setInspectorOpen(!showInspector);
       }} />
       {/* No folder open: the welcome surface and nothing else - never runs, never fixture content. The toolbar above is the same element either way. */}
-      {!folderOpen ? (folder.ready ? <WelcomeScreen /> : <div className="ck-state muted" role="status">Loading…</div>) : (
+      {!folderOpen ? (!folder.ready ? <div className="ck-state muted" role="status">Loading…</div> : globalSettings ? (
+        <main className="ck-welcome ck-global-settings" aria-label="Settings" data-testid="global-settings">
+          <p><button type="button" onClick={() => setGlobalSettings(false)}>← Back</button></p>
+          {settingsModules.map((m) => <ModuleHost key={m.def.id} resolved={m} />)}
+        </main>
+      ) : <WelcomeScreen onOpenSettings={settingsModules.length ? openSettings : undefined} />) : (
       <div className={classes.join(' ')} style={{ '--ck-secondary': `${secondaryW}px`, '--ck-inspector': `${inspectorW}px` } as React.CSSProperties}>
         <NavigationRail pages={pages} active={page?.id ?? ''} onSelect={setPageId} />
         {workspace ? (

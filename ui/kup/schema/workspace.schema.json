@@ -578,6 +578,20 @@
       },
       "additionalProperties": true
     },
+    "ProjectRecommendation": {
+      "description": "data of `project.recommendation` (read-only): what Project Setup would write - Kriya's qualified profile, the exact document, each role binding's fresh qualification status on this host and whether the model server answered. A preview only: project.initialize assesses again and writes only if still qualified.",
+      "type": "object",
+      "required": ["workspace", "existing_configuration", "file", "profile", "summary", "qualified", "problems", "bindings", "model_server", "document", "can_initialize", "note"],
+      "properties": {
+        "workspace": { "type": ["string", "null"] }, "existing_configuration": { "type": ["string", "null"] }, "file": { "type": "string" }, "profile": { "type": "string" },
+        "summary": { "type": "object", "additionalProperties": true },
+        "qualified": { "type": "boolean" }, "problems": { "type": "array", "items": { "type": "string" } },
+        "bindings": { "type": "array", "items": { "type": "object", "required": ["role", "model", "status"], "properties": { "role": { "type": "string" }, "model": { "type": ["string", "null"] }, "identity": { "type": ["string", "null"] }, "status": { "type": ["string", "null"] }, "reasons": { "type": "array", "items": { "type": "string" } } }, "additionalProperties": true } },
+        "model_server": { "type": "object", "required": ["base_url", "answered", "probes"], "properties": { "base_url": { "type": ["string", "null"] }, "answered": { "type": "boolean" }, "probes": { "type": "array", "items": { "type": "object", "required": ["model", "answered"], "properties": { "model": { "type": "string" }, "answered": { "type": "boolean" }, "problem": { "type": ["string", "null"] } }, "additionalProperties": true } } }, "additionalProperties": true },
+        "document": { "type": "string" }, "can_initialize": { "type": "boolean" }, "note": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
     "ProjectInitialize": {
       "description": "data of `project.initialize`: Kriya created its recommended configuration file in a folder that had none. It approves nothing: the protected settings it introduces need the ordinary configuration approval.",
       "type": "object",

@@ -13,6 +13,10 @@ export function whyNot<T>(a: Availability<T>, what: string): string | null {
 
 /** The envelope's own "this folder's configuration could not be resolved" answer, shown instead of an empty list so it is never mistaken for "none". */
 export function UnavailableConfiguration({ reason }: { reason: { code: string; message: string } | null }) {
+  // DESKTOP-ONBOARDING-001: a configuration waiting for the person's approval is not a broken one and not an empty library - say which it is.
+  if (reason?.code === 'CONFIG_AUTHORITY_REFUSED') {
+    return <p className="muted" role="status" data-testid="awaiting-approval">This folder&apos;s configuration is waiting for your approval (Project → Configuration approval). Kriya lists nothing here until it is approved, so an empty list does not mean there is none. <span className="small">({reason.code}: {reason.message})</span></p>;
+  }
   return <p className="muted" role="status">Kriya could not resolve this folder&apos;s configuration{reason ? `: ${reason.message} (${reason.code})` : ''}. Nothing is listed until it loads.</p>;
 }
 

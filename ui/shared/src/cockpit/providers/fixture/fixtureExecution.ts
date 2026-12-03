@@ -319,6 +319,8 @@ export class FixtureExecution {
 
   /** `execution.preflight` for a folder: ready unless the folder is scripted with a blocker. */
   /** A folder has a configuration file once its protected settings come from one (a scripted world with fields) or Project Setup created it. */
+  /** Whether the scripted folder has a configuration file now (project.recommendation reports it as existing_configuration). */
+  hasConfiguration(): boolean { return this.hasConfigFile(); }
   private hasConfigFile(): boolean { return this.setupDone || (this.configScripted() && this.options.configuration?.unconfigured === undefined && this.configFields.length > 0); }
   preflight(workspace: string, stateDirectory: string, blocked: { code: string; message: string } | null): Json {
     const facts = this.options.facts ?? {};

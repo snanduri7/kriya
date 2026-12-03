@@ -37,6 +37,7 @@
 //     ConfigurationApprove data = Converter.ConfigurationApproveFromJsonString(jsonString);
 //     ChangeApprovalReview data = Converter.ChangeApprovalReviewFromJsonString(jsonString);
 //     RuntimeCommandReview data = Converter.RuntimeCommandReviewFromJsonString(jsonString);
+//     ProjectRecommendation data = Converter.ProjectRecommendationFromJsonString(jsonString);
 //     ProjectInitialize data = Converter.ProjectInitializeFromJsonString(jsonString);
 //     InitializeProjectRequest data = Converter.InitializeProjectRequestFromJsonString(jsonString);
 //     InitializeProjectResult data = Converter.InitializeProjectResultFromJsonString(jsonString);
@@ -334,6 +335,14 @@ public class Converter {
 
     public static String RuntimeCommandReviewToJsonString(RuntimeCommandReview obj) throws JsonProcessingException {
         return getRuntimeCommandReviewObjectWriter().writeValueAsString(obj);
+    }
+
+    public static ProjectRecommendation ProjectRecommendationFromJsonString(String json) throws IOException {
+        return getProjectRecommendationObjectReader().readValue(json);
+    }
+
+    public static String ProjectRecommendationToJsonString(ProjectRecommendation obj) throws JsonProcessingException {
+        return getProjectRecommendationObjectWriter().writeValueAsString(obj);
     }
 
     public static ProjectInitialize ProjectInitializeFromJsonString(String json) throws IOException {
@@ -1437,6 +1446,37 @@ public class Converter {
     private static ObjectWriter getRuntimeCommandReviewObjectWriter() {
         if (RuntimeCommandReviewWriter == null) instantiateRuntimeCommandReviewMapper();
         return RuntimeCommandReviewWriter;
+    }
+
+    private static ObjectReader ProjectRecommendationReader;
+    private static ObjectWriter ProjectRecommendationWriter;
+
+    private static void instantiateProjectRecommendationMapper() {
+        ObjectMapper mapper = new ObjectMapper();
+        mapper.findAndRegisterModules();
+        mapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+        mapper.configure(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS, false);
+        SimpleModule module = new SimpleModule();
+        module.addDeserializer(OffsetDateTime.class, new JsonDeserializer<OffsetDateTime>() {
+            @Override
+            public OffsetDateTime deserialize(JsonParser jsonParser, DeserializationContext deserializationContext) throws IOException, JsonProcessingException {
+                String value = jsonParser.getText();
+                return Converter.parseDateTimeString(value);
+            }
+        });
+        mapper.registerModule(module);
+        ProjectRecommendationReader = mapper.readerFor(ProjectRecommendation.class);
+        ProjectRecommendationWriter = mapper.writerFor(ProjectRecommendation.class);
+    }
+
+    private static ObjectReader getProjectRecommendationObjectReader() {
+        if (ProjectRecommendationReader == null) instantiateProjectRecommendationMapper();
+        return ProjectRecommendationReader;
+    }
+
+    private static ObjectWriter getProjectRecommendationObjectWriter() {
+        if (ProjectRecommendationWriter == null) instantiateProjectRecommendationMapper();
+        return ProjectRecommendationWriter;
     }
 
     private static ObjectReader ProjectInitializeReader;

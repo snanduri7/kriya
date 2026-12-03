@@ -69,6 +69,7 @@ export interface Envelope {
     | 'tools.approval_state'
     | 'configuration.approval_status'
     | 'configuration.approve'
+    | 'project.recommendation'
     | 'project.initialize'
     | 'change_approval.review'
     | 'runtime_command.review'
@@ -1360,6 +1361,45 @@ export interface RuntimeCommandReview {
   expires_at: string;
 }
 
+// ---- ProjectRecommendation (workspace.schema.json#/$defs/ProjectRecommendation) ----
+/**
+ * data of `project.recommendation` (read-only): what Project Setup would write - Kriya's qualified profile, the exact document, each role binding's fresh qualification status on this host and whether the model server answered. A preview only: project.initialize assesses again and writes only if still qualified.
+ */
+export interface ProjectRecommendation {
+  workspace: string | null;
+  existing_configuration: string | null;
+  file: string;
+  profile: string;
+  summary: {
+    [k: string]: unknown;
+  };
+  qualified: boolean;
+  problems: string[];
+  bindings: {
+    role: string;
+    model: string | null;
+    identity?: string | null;
+    status: string | null;
+    reasons?: string[];
+    [k: string]: unknown;
+  }[];
+  model_server: {
+    base_url: string | null;
+    answered: boolean;
+    probes: {
+      model: string;
+      answered: boolean;
+      problem?: string | null;
+      [k: string]: unknown;
+    }[];
+    [k: string]: unknown;
+  };
+  document: string;
+  can_initialize: boolean;
+  note: string;
+  [k: string]: unknown;
+}
+
 // ---- ProjectInitialize (workspace.schema.json#/$defs/ProjectInitialize) ----
 /**
  * data of `project.initialize`: Kriya created its recommended configuration file in a folder that had none. It approves nothing: the protected settings it introduces need the ordinary configuration approval.
@@ -2164,6 +2204,13 @@ export type KupRequest =
        * Absolute path without control characters.
        */
       workspace: string;
+    }
+  | {
+      operation: 'project.recommendation';
+      /**
+       * Optional. Absolute path without control characters; absent = the host-level answer.
+       */
+      workspace?: string;
     }
   | {
       operation: 'project.initialize';

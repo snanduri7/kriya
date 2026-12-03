@@ -51,6 +51,7 @@ export const SERVICE_ARGUMENTS: Readonly<Record<KupRequest['operation'], readonl
   'workspace.create': ['parent', 'name'],
   'configuration.approval_status': ['workspace'],
   'configuration.approve': ['workspace', 'fingerprint'],
+  'project.recommendation': ['workspace'],
   'project.initialize': ['workspace'],
   'change_approval.review': ['workspace', 'launch_id', 'review_id'],
   'runtime_command.review': ['workspace', 'launch_id', 'review_id'],

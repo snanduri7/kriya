@@ -53,6 +53,7 @@ const TYPES = [
   ['ConfigurationApprove', 'workspace.schema.json', '#/$defs/ConfigurationApprove'],
   ['ChangeApprovalReview', 'workspace.schema.json', '#/$defs/ChangeApprovalReview'],
   ['RuntimeCommandReview', 'workspace.schema.json', '#/$defs/RuntimeCommandReview'],
+  ['ProjectRecommendation', 'workspace.schema.json', '#/$defs/ProjectRecommendation'],
   ['ProjectInitialize', 'workspace.schema.json', '#/$defs/ProjectInitialize'],
   ['InitializeProjectRequest', 'host-contract.schema.json', '#/$defs/InitializeProjectRequest'],
   ['InitializeProjectResult', 'host-contract.schema.json', '#/$defs/InitializeProjectResult'],

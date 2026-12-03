@@ -13,3 +13,5 @@ export const RUN_DOCUMENTS_PAGE = 'runs';
 
 /** The page the person works from: the open folder's Project Home (goal entry, the current run, recent runs). Shell and modules navigate to it by this id. */
 export const PROJECT_PAGE = 'project';
+/** The Settings page id (DESKTOP-ONBOARDING-001): the shell opens it from the welcome screen and Kriya > Settings… without naming a module. */
+export const SETTINGS_PAGE = 'settings';

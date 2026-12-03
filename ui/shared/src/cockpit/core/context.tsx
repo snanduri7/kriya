@@ -31,6 +31,8 @@ function need<T>(value: T | null, name: string): T {
 export const useServices = () => need(useContext(ServicesContext), 'useServices');
 export const useProvider = () => useServices().provider;
 export const useCapabilities = () => useContext(CapabilitiesContext).registry;
+/** The capabilities answer itself (backend identity: version, commit), as loaded at startup - before any folder is open. */
+export const useCapabilitiesState = () => useContext(CapabilitiesContext).state;
 export const useSession = () => need(useContext(SessionContext), 'useSession');
 export const useRunEvidence = () => useContext(RunEvidenceContext);
 export const useRunContext = () => useContext(RunContextContext);

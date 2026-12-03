@@ -94,3 +94,15 @@ describe('structure (main process)', () => {
     expect(host).not.toMatch(/configuration\.approve|approve\(|grant/);
   });
 });
+
+describe('project.recommendation on the query channel (DESKTOP-ONBOARDING-001)', () => {
+  it('is a read: optional workspace only, the same path rule, nothing else; service-only (no one-shot argv)', () => {
+    expect(validateKupRequest({ operation: 'project.recommendation' })).toEqual({ ok: true, value: { operation: 'project.recommendation' } });
+    expect(validateKupRequest({ operation: 'project.recommendation', workspace: '/tmp/p' })).toEqual({ ok: true, value: { operation: 'project.recommendation', workspace: '/tmp/p' } });
+    for (const bad of [{ operation: 'project.recommendation', workspace: 'relative' }, { operation: 'project.recommendation', model: 'evil' }, { operation: 'project.recommendation', workspace: '/tmp/p', document: 'x: 1' }]) {
+      expect(validateKupRequest(bad).ok, JSON.stringify(bad)).toBe(false);
+    }
+    expect(() => buildKriyaArgv({ operation: 'project.recommendation' })).toThrow();
+    expect(toServiceRequest('r1', { operation: 'project.recommendation', workspace: '/tmp/p' })).toMatchObject({ operation: 'project.recommendation', arguments: { workspace: '/tmp/p' } });
+  });
+});

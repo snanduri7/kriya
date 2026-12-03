@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { KeyValue, Panel, useCapabilities, useExecution, useProvider, useWorkspace, type ModuleDefinition } from '../../core';
 import { ConfigurationOverview } from './ConfigurationOverview';
+import { HostStatus } from './HostStatus';
 
 // The workspace is not a setting: it is chosen with Open Folder (the host only accepts folders the person chose).
 const FIELDS = [['configDirectory', 'Configuration directory'], ['kriyaExecutable', 'Kriya executable']] as const;
@@ -24,6 +25,7 @@ function Settings() {
   const pre = execution.preflight.state === 'ready' ? execution.preflight.data : null;
   return (
     <div style={{ display: 'grid', gap: 8 }}>
+    <HostStatus />
     {pre ? <ConfigurationOverview pre={pre} /> : null}
     <Panel title="Settings">
       <KeyValue items={FIELDS.map(([key, label]) => [label, (

@@ -329,3 +329,12 @@ def test_the_recommendation_takes_at_most_a_workspace_and_loads_no_service_confi
     assert _recommend(folder.parent / "missing")["error"]["code"] == policy.WORKSPACE_UNAVAILABLE
     caps = run_kup_operation(AppConfig(), {"operation": "capabilities"})["data"]
     assert "project.recommendation" in caps["operations"]
+
+
+def test_the_profile_leaves_skills_to_the_defaults_so_the_folder_preview_is_what_setup_yields():
+    """DESKTOP-ONBOARDING-001: the Configure Project card previews Skills with skills.list on the still-unconfigured folder (the defaults). That is
+    truthful only while the written profile carries no skills setting of its own."""
+    assert "skills" not in recommended_profile()
+    defaults = AppConfig().skills
+    effective = project_init_ops._effective(recommended_profile()).skills
+    assert (effective.load_global, effective.load_cwd) == (defaults.load_global, defaults.load_cwd)

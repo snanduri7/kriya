@@ -112,6 +112,8 @@ export interface FixtureHostOptions {
   execution?: FixtureExecutionOptions | false;
   /** What `mr.list` / `mr.status` report (default 'mixed': a change awaiting approval, run 9's APPLIED change, one needing recovery). */
   mrMode?: FixtureMrMode;
+  /** `project.recommendation` (DESKTOP-ONBOARDING-001). Omitted = the operation is not offered (an older backend); 'qualified' / 'unqualified' / 'server_down' = what it reports. */
+  recommendation?: 'qualified' | 'unqualified' | 'server_down';
 }
 
 type Json = Record<string, unknown>;
@@ -170,6 +172,7 @@ export class FixtureHost implements HostAdapter {
     this.projectParents = [...(options.projectParents ?? [])];
     this.projectRefusals = [...(options.projectRefusals ?? [])];
     this.contextMode = options.contextMode ?? 'full';
+    this.recommendation = options.recommendation ?? null;
     this.probeMode = options.probeMode ?? 'present';
     this.mrMode = options.mrMode ?? 'mixed';
     this.contextModeByWorkspace = options.contextModeByWorkspace ?? {};
@@ -231,6 +234,30 @@ export class FixtureHost implements HostAdapter {
   menu(command: MenuCommand): void { for (const l of [...this.menuListeners]) l(command); }
 
   /** A known fixture folder, or a project created in this session (an empty plain folder). */
+  private readonly recommendation: 'qualified' | 'unqualified' | 'server_down' | null;
+
+  /** FIXTURE DATA: the shape kriya/application/project_init.py::recommend_project returns. */
+  private recommend(workspace: string | undefined): KupEnvelope {
+    if (workspace !== undefined && !this.folder(workspace)) return this.err('project.recommendation', 'WORKSPACE_UNAVAILABLE', `no such folder: ${workspace}`, { reason: 'not_found' });
+    const mode = this.recommendation ?? 'qualified';
+    const qualified = mode === 'qualified';
+    const status = mode === 'qualified' ? 'QUALIFIED' : mode === 'unqualified' ? 'STALE' : 'RUNTIME_NOT_EXACT';
+    const primary = 'fixture-coder:30b-kriya-0001';
+    const fallback = 'fixture-fallback:35b-kriya-0002';
+    const configured = workspace !== undefined && this.exec !== null && this.exec.hasConfiguration() ? 'kriya.yaml' : null;
+    return this.env('project.recommendation', {
+      workspace: workspace ?? null, existing_configuration: configured, file: 'kriya.yaml', profile: 'local-models-governed',
+      summary: { model: primary, fallback_models: [fallback], workflow: 'enforce', changes: 'held for your approval', web_lookup: 'off', runtime_profile: 'production',
+        qualification: qualified ? 'QUALIFIED' : 'NOT_QUALIFIED', embedding_model: 'fixture-embed:latest', context_window: 65536, time_budget_seconds: 2400, contained_execution: 'oci' },
+      qualified, problems: qualified ? [] : [`${fallback}=${status}`],
+      bindings: [{ role: 'developer', model: primary, identity: null, status: 'QUALIFIED', reasons: [] }, { role: 'developer', model: fallback, identity: null, status: qualified ? 'QUALIFIED' : status, reasons: [] }],
+      model_server: { base_url: 'http://localhost:11434/v1', answered: mode !== 'server_down', probes: [{ model: primary, answered: mode !== 'server_down', problem: mode === 'server_down' ? 'ConnectionError: connection refused' : null }, { model: fallback, answered: mode !== 'server_down', problem: mode === 'server_down' ? 'ConnectionError: connection refused' : null }] },
+      document: `# Kriya project configuration - created by Project Setup.\nruntime_profile: production\nllm:\n  model: "${primary}"\n`,
+      can_initialize: qualified && configured === null,
+      note: 'A preview. Create Project Configuration assesses the models again and writes only if they are still qualified; the configuration then needs your approval before a run.',
+    }, this.live, null);
+  }
+
   private folder(workspace: string) {
     return FIXTURE_FOLDERS[workspace] ?? (this.createdFolders.has(workspace) ? FIXTURE_FOLDERS['/fixture/empty'] : undefined);
   }
@@ -260,7 +287,7 @@ export class FixtureHost implements HostAdapter {
   private capabilities(): Json {
     return {
       kup_versions: [1],
-      operations: ['capabilities', 'history.list', 'history.detail', 'history.prompt', 'workspace.status', 'snapshot.acquire', 'snapshot.list', 'snapshot.prune', 'snapshot.verify', 'workspace.describe', 'execution.preflight', 'launch.status', 'evidence.manifest', 'evidence.verify', 'evidence.records', 'evidence.change_content', 'evidence.call_content', 'skills.list', 'skills.describe', 'tools.list', 'tools.describe', 'tools.approval_state', 'configuration.approval_status', 'configuration.approve', 'change_approval.review', 'mr.list', 'mr.status'],
+      operations: ['capabilities', 'history.list', 'history.detail', 'history.prompt', 'workspace.status', 'snapshot.acquire', 'snapshot.list', 'snapshot.prune', 'snapshot.verify', 'workspace.describe', 'execution.preflight', 'launch.status', 'evidence.manifest', 'evidence.verify', 'evidence.records', 'evidence.change_content', 'evidence.call_content', 'skills.list', 'skills.describe', 'tools.list', 'tools.describe', 'tools.approval_state', 'configuration.approval_status', 'configuration.approve', 'change_approval.review', 'mr.list', 'mr.status', ...(this.recommendation ? ['project.recommendation'] : [])],
       identity: { kriya_version: 'fixture', commit: null, build_provenance: 'fixture' },
       limits: { list_default: 50, list_max: 200, max_response_bytes: 8388608, evidence_page_default: 200, evidence_page_max: 1000, evidence_page_max_bytes: 4194304, evidence_content_max_bytes: 1048576 },
       features: {
@@ -432,6 +459,7 @@ export class FixtureHost implements HostAdapter {
         const answer = this.exec.changeReview(request);
         return 'data' in answer ? this.env('change_approval.review', answer.data, this.live, null) : this.err('change_approval.review', answer.code, answer.message, answer.extra);
       }
+      case 'project.recommendation': return this.recommendation ? this.recommend(request.workspace) : this.err('project.recommendation', 'INVALID_REQUEST', "unknown operation 'project.recommendation'");
       case 'project.initialize': return this.err('project.initialize', 'INVALID_REQUEST', 'project.initialize is not available through the query channel');
       case 'configuration.approve': return this.err('configuration.approve', 'INVALID_REQUEST', 'configuration.approve is not available through the query channel');
       case 'execution.context': {

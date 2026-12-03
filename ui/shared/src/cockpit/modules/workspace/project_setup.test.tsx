@@ -16,7 +16,8 @@ const AFTER = ['autonomy.mode', 'llm.base_url', 'llm_chain', 'workflow_controlle
 
 type Config = NonNullable<FixtureExecutionOptions['configuration']>;
 async function open(configuration: Config | undefined, extra: Partial<FixtureExecutionOptions> = {}) {
-  const mounted = renderWorkspaceShell({ fixture: { workspace: WS, execution: { outcome: 'success', ...(configuration ? { configuration } : {}), ...extra } } });
+  // DESKTOP-ONBOARDING-001: the backend offers project.recommendation (the card shows Kriya's qualified profile; onboarding.test.tsx covers an older backend).
+  const mounted = renderWorkspaceShell({ fixture: { workspace: WS, recommendation: 'qualified', execution: { outcome: 'success', ...(configuration ? { configuration } : {}), ...extra } } });
   await screen.findByRole('navigation', { name: 'Destinations' });
   await screen.findByText('What do you want Kriya to do?');
   return mounted.host;
@@ -28,17 +29,19 @@ const startButton = () => screen.getByRole('button', { name: /^Start Run$|^Start
 const typeGoal = () => fireEvent.change(goalBox(), { target: { value: GOAL } });
 
 describe('1. a new folder with no configuration is offered Project Setup', () => {
-  it('shows the card with what setup applies - from what Kriya reports, no raw setting names - and says it is recommended, not required', async () => {
+  it('shows the card with what setup applies - Kriya\'s project.recommendation answer, never the built-in defaults, no raw setting names - and says it is recommended', async () => {
     await open(unconfigured());
     const c = await card();
-    expect(c).toHaveTextContent('Set up this project');
+    expect(c).toHaveTextContent('Configure this project');
     expect(c).toHaveTextContent('Recommended');
-    expect(c).toHaveTextContent('fixture-model:7b'); // the model Kriya reports it would use
-    expect(c).toHaveTextContent('fixture-fallback:3b');
+    await within(c).findByTestId('setup-qualification'); expect(c).toHaveTextContent('fixture-coder:30b-kriya-0001'); // the qualified model setup writes (DESKTOP-ONBOARDING-001)
+    expect(c).toHaveTextContent('fixture-fallback:35b-kriya-0002');
+    expect(c.textContent).not.toContain('fixture-model:7b'); // the default model the folder would otherwise run on is not presented as what setup applies
     expect(c).toHaveTextContent('Require your approval');
     expect(within(c).getByTestId('setup-changes-help')).toHaveTextContent('You review the proposed diff before they are accepted into the project.');
     expect(c).toHaveTextContent('Local only; live web lookup off');
-    for (const jargon of ['autonomy.mode', 'llm_chain', 'paths.memory', 'paths.skills', 'workflow_controller']) expect(c.textContent).not.toContain(jargon);
+    const summaryText = within(c).getByLabelText('What setup applies').textContent;
+    for (const jargon of ['autonomy.mode', 'llm_chain', 'paths.memory', 'paths.skills', 'workflow_controller']) expect(summaryText).not.toContain(jargon);
     expect(within(c).getByRole('button', { name: 'Create Project Configuration' })).toBeEnabled();
   });
   it('is never a gate: the goal box and Start Run are already usable (the folder runs on the defaults)', async () => {
@@ -47,13 +50,14 @@ describe('1. a new folder with no configuration is offered Project Setup', () =>
     typeGoal();
     await waitFor(() => expect(startButton()).toBeEnabled());
   });
-  it('the advanced disclosure explains what is written without values or paths', async () => {
+  it('the disclosure shows the exact document that will be written and says it is approved before use', async () => {
     await open(unconfigured());
     const c = await card();
-    const adv = within(c).getByText('Advanced configuration').closest('details')!;
+    const adv = (await within(c).findByText('Model qualification and the exact settings that will be written')).closest('details')!;
     expect(adv.open).toBe(false);
     expect(within(c).getByTestId('setup-advanced')).toHaveTextContent(/kriya\.yaml/);
     expect(within(c).getByTestId('setup-advanced')).toHaveTextContent(/approve them before Kriya uses them/);
+    expect(within(c).getByTestId('setup-document')).toHaveTextContent('# Kriya project configuration - created by Project Setup.');
   });
 });
 
