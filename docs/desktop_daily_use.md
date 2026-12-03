@@ -1,8 +1,10 @@
-# Kriya Desktop - daily use (installed app 0.0.2, backend c4cca05)
+# Kriya Desktop - daily use (app 0.0.3, backend e754519)
 
-Checked on 2026-12-03 against the installed `/Applications/Kriya.app` 0.0.2 (its source `src-ui-0.0.2`, UI b19c37c), the backend
-`~/kriya-backend-c4cca05` (`Kriya 0.1.0 (commit c4cca05, tree 9d500462c95a)`) and the Scenario C live run that this setup passed
-(`~/kriya-scenario-c/runs/live-20261203T113250Z`, Kriya run `20261203T171451-9a2a4f8a`, independent acceptance ACCEPTED).
+Checked on 2026-12-03 against the app 0.0.3 staged at `~/Applications/Kriya-0.0.3.app` (source 4906d74; `/Applications/Kriya.app` 0.0.2
+stays installed and untouched), the backend `~/kriya-backend-e754519` (`Kriya 0.1.0 (commit e754519, tree 8ebc623b6c46)`) and the
+owner's packaged onboarding smoke (DESKTOP-ONBOARDING-001, all five checks PASS). The models and containment are those the Scenario C
+live run qualified (`~/kriya-scenario-c/runs/live-20261203T113250Z`, Kriya run `20261203T171451-9a2a4f8a`, independent acceptance
+ACCEPTED, on backend c4cca05).
 Anything the app cannot do is said so; nothing here describes UI that does not exist.
 
 ## 1. Before you start
@@ -12,7 +14,7 @@ Anything the app cannot do is said so; nothing here describes UI that does not e
 | Ollama 0.40.19 running, with `qwen3-coder:30b-kriya-60a16193a400` (Developer/Planner), `qwen3.6:35b-a3b-q4_K_M-kriya-4c0c096ae6eb` (fallback), `nomic-embed-text:latest` | `ollama --version`, `ollama list` |
 | Docker running (builds, tests and the app run in containers: contained execution is required) | `docker info` |
 | Java 17 and Maven on the PATH (for running the result yourself) | `java -version`, `mvn -v` |
-| The app points at the c4cca05 backend | section 2 |
+| The app points at the e754519 backend | section 2 (Settings shows it) |
 
 ## 2. Which backend the app runs, and switching it
 
@@ -21,26 +23,28 @@ The app does not contain Kriya: it runs the `kriya` command named in its setting
 read-only** ("Managed by the host / operator; not editable here") - change it only with the script below, with Kriya quit:
 
 ```bash
-bash ~/kriya-scenario-c/kit/c_backend_switch.sh candidate   # -> ~/kriya-backend-c4cca05/venv/bin/kriya        (qualified, current)
-bash ~/kriya-scenario-c/kit/c_backend_switch.sh release     # -> ~/kriya-desktop-release-0.1.0-local.1/venv/bin/kriya (rollback, d3b2b7b)
+bash ~/kriya-backends/switch_backend.sh e754519   # current: onboarding + qualified-default admission
+bash ~/kriya-backends/switch_backend.sh c4cca05   # the Scenario C backend (no project.recommendation)
+bash ~/kriya-backends/switch_backend.sh release   # rollback: ~/kriya-desktop-release-0.1.0-local.1 (d3b2b7b)
 ```
 
 The script refuses while Kriya runs, checks the file's shape, the current path and the target's commit/tree, keeps a timestamped
-backup next to the file, changes only that one key and verifies the result. Identity at any time:
-`~/kriya-backend-c4cca05/venv/bin/kriya --version`.
+backup next to the file, changes only that one key and verifies the result. Identity at any time: **Settings -> This computer**
+(open it from the welcome screen or Kriya > Settings, Cmd+,, with no project open), or `~/kriya-backend-e754519/venv/bin/kriya --version`.
+Automatic backend installation (no Terminal) is the next product slice; until then this script is the only switch.
 
 ## 3. Open Kriya and a Maven project
 
-1. Open Kriya from Finder: **Applications -> Kriya** (not from a terminal: a terminal launch inherits that shell's environment).
+1. Open Kriya 0.0.3 by its path: `open ~/Applications/Kriya-0.0.3.app` (Finder: Cmd-Shift-G `~/Applications`). Not from the Dock or
+   Spotlight: both apps share one bundle id and may start 0.0.2. Only one Kriya runs at a time. **Settings -> This computer** shows the
+   backend, whether the model server answers and whether the recommended models are qualified here.
 2. **Open Folder...** and choose the Maven project (the folder with `pom.xml`), or **New Project** to have Kriya create an empty folder.
-3. **Configuration.** Put the qualified profile in the project BEFORE opening it:
-   ```bash
-   cp ~/WorkingDirectory/AI/ClaudeCode/Kriya-implementation/docs/templates/kriya.local-qualified.yaml <project>/kriya.yaml
-   ```
-   Why: the app's **Create Project Configuration** writes Kriya's packaged defaults, whose model `qwen3-coder:30b` is not installed
-   here and whose budget (900 s) and context window (32768) are not what was qualified. The template is the Scenario C live
-   configuration minus its hidden oracle and run-specific paths (validated with the real loader and a configuration approval).
-   Kriya never overwrites an existing `kriya.yaml`.
+3. **Configuration.** A folder without a `kriya.yaml` shows the **Configure this project** card: the model, fallback, qualification on
+   this computer, containment, time budget, Skills and (under the disclosure) the exact file Kriya will write. **Create Project
+   Configuration** writes Kriya's qualified local profile, and only when its models are QUALIFIED on this computer now (otherwise the
+   button is disabled with the reason and **Check again**). Kriya never overwrites an existing `kriya.yaml`.
+   Until then the folder reads **Cannot start** (`MODELS_NOT_QUALIFIED`) whenever the built-in default models (`qwen3-coder:30b`, not
+   installed here) are not qualified; with qualified defaults it would be Ready without setup.
 4. **Project -> Configuration approval -> Review & Approve**: read the protected settings (model servers, workflow mode,
    containment, network), **Continue to Approval...**, then the macOS **Approve Configuration** prompt. Any later edit of those
    settings asks again.
@@ -51,14 +55,15 @@ backup next to the file, changes only that one key and verifies the result. Iden
 
 - **Where they come from.** The backend ships a verified library (in its venv `site-packages/skills`): `ignite-java17`
   (verified, Ignite 2.18.0), `qpid` (verified, Qpid Broker-J embedded + qpid-jms), `binary-wire-protocol` (verified),
-  `activemq-artemis` (UNVERIFIED). With the template (default `skills.load_global: true`) every project sees them, plus the
+  `activemq-artemis` (UNVERIFIED). With the qualified profile (it has no `skills` section, so `skills.load_global: true`) every project sees them, plus the
   project's own skills. The shipped `ignite-java17` is byte-identical to the one Scenario C qualified (digest 41221613...).
 - **How one is chosen.** Automatically, per run: a skill applies when the goal names it or one of its tags (for example
   "Apache Ignite 2.18.0", "Qpid"), or when one of its tags names a dependency or framework found in the project (for example
   `ignite-core` in `pom.xml`). Its rules then go into every Developer request (Scenario C: 6/6 requests, all 44 rules).
 - **In the app.** The **Skills** page lists the skills this project resolves, with provenance and digest, **read-only**. A run's
   **Overview** capability strip shows which skills were actually used (Skills: USED ...). There is **no** way in the app to add, remove, enable, disable or pin
-  a skill for a project, or to see before Start Run which skills will apply.
+  a skill for a project (`DESKTOP-SKILL-SELECTION-001`). The **Configure this project** card lists the installed Skills the folder
+  would see; which of them apply is decided per run.
 - **Adding or changing skills** is terminal-only: `kriya skills list | show | readiness | gaps | create | approve | promote |
   unverify` (run in the project folder).
 
@@ -95,11 +100,11 @@ project (owner policy: no automatic commit). Review with `git status` / `git dif
 
 | Situation | Do |
 |---|---|
-| Start Run refused, folder not clean after a crash or power loss | Use **Recover Project** if offered; otherwise in the folder `~/kriya-backend-c4cca05/venv/bin/kriya runs recover` |
+| Start Run refused, folder not clean after a crash or power loss | Use **Recover Project** if offered; otherwise in the folder `~/kriya-backend-e754519/venv/bin/kriya runs recover` |
 | `STATE_DIRECTORY_NOT_OBSERVABLE` or no run history shown | The app must run with the default state: `launchctl getenv KRIYA_STATE_DIR` must print nothing; quit and reopen from Finder |
-| Readiness not Ready | Start Ollama / Docker, check `ollama list` has the models above, **Check again** |
+| Readiness not Ready | Start Ollama / Docker, check `ollama list` has the models above, **Check again**. `MODELS_NOT_QUALIFIED` on a folder without configuration: **Create Project Configuration** |
 | App points at the wrong backend | Section 2 |
-| Normal restart | Quit with Cmd-Q (leaves the folder clean), reopen from Finder |
+| Normal restart | Quit with Cmd-Q (leaves the folder clean), reopen with `open ~/Applications/Kriya-0.0.3.app` |
 
 - Run state and evidence: `~/.kriya/state` (per run: `attempt-evidence/<run_id>`); configuration approvals: `~/.kriya/authority`;
   logs: `~/.kriya/logs`; app settings: the file in section 2.
@@ -108,7 +113,9 @@ project (owner policy: no automatic commit). Review with `git status` / `git dif
 ## 9. Known limits (open production items)
 
 - No in-app skill selection, pinning or pre-run preview (section 4).
-- Create Project Configuration writes an unqualified profile (section 3).
+- Backend installation and switching still need Terminal (section 2); automatic backend management is the next slice.
+- Terminal `kriya generate` in a folder without configuration, or a minimal `kriya.yaml` without a runtime profile, still runs the
+  unqualified built-in defaults (`QUAL-POLICY-UNCONFIGURED-BYPASS-001`); use the app or a project configured by it.
 - The one repair after a refused final verification has no reserved time budget (`CLI-LIVE2-FINAL-REPAIR-RESERVE-001`).
 - Multi-repo build-definition policy is undecided (`MR-PROTECTED-BUILD-DEFINITION-001`): do not use **Multi-repo** for production.
 - Without a hidden oracle (your own projects), acceptance is Kriya's gates plus your reviews; read the runtime expectation
