@@ -1,0 +1,66 @@
+# Kriya project configuration - the profile qualified by the Scenario C live desktop run (2026-12-03, backend c4cca05,
+# run 20261203T171451-9a2a4f8a: independent acceptance ACCEPTED). Copy it into your project as kriya.yaml BEFORE opening the
+# folder in Kriya (Project Setup would instead write the packaged defaults, whose model qwen3-coder:30b is not installed here).
+# Differences from the qualified run, on purpose: no verification_authority (that was Scenario C's sealed hidden oracle - your
+# own projects have none, so Kriya's own gates and your reviews are the acceptance), no paths.skills/paths.memory (per-project
+# defaults under ~/.kriya/state), and skills use the defaults: the backend's shipped library (ignite-java17, qpid,
+# binary-wire-protocol, activemq-artemis) plus the project's own skills.
+# Requires: Ollama 0.40.19 with qwen3-coder:30b-kriya-60a16193a400, qwen3.6:35b-a3b-q4_K_M-kriya-4c0c096ae6eb, nomic-embed-text:latest;
+# Docker running (contained execution is required); Java 17 + Maven for Java projects.
+runtime_profile: production
+workflow_controller:
+  enabled: true
+  mode: enforce
+autonomy:
+  developer_investigation_enabled: true
+  sandbox_env_allowlist: ["HOME", "LANG", "LC_ALL", "USER", "SHELL", "TMPDIR", "TEMP", "TMP", "JAVA_HOME", "M2_HOME", "GRADLE_HOME", "VIRTUAL_ENV", "PYTHONPATH", "CI"]
+  mode: "human-in-the-loop"
+  containment_backend: "oci"
+  contained_execution_required: true
+  web_lookup_enabled: false
+  web_lookup_auto_approve: false
+  run_verification_enabled: true
+  spec_compliance_enabled: false
+  self_correction_loop_enabled: true
+  developer_edit_repair_turns: 2
+  generation_time_budget_seconds: 2400
+search:
+  base_url: ""
+knowledge:
+  offline_mode: true
+llm:
+  provider: "openai"
+  model: "qwen3-coder:30b-kriya-60a16193a400"
+  api_key: "local-key"
+  base_url: "http://localhost:11434/v1"
+  inference_runtime: "ollama_native"
+  temperature: 0.7
+  reviewer_temperature: 0.7
+  max_tokens: 16384
+  capabilities:
+    native_tool_calls: true
+    json_mode: true
+    reliable_multiline_json: false
+    streaming: true
+    max_tool_argument_chars: 8192
+    preferred_edit_protocol: "small_native_tools"
+  extra_body:
+    options:
+      num_ctx: 65536
+      top_p: 0.8
+      top_k: 20
+  context_policy:
+    max_context_tokens: 65536
+llm_chain:
+  - model: "qwen3.6:35b-a3b-q4_K_M-kriya-4c0c096ae6eb"
+    base_url: "http://localhost:11434/v1"
+    api_key: "local-key"
+    inference_runtime: "ollama_native"
+    reasoning: false
+    context_window: 65536
+    temperature: 0.2
+    context_policy:
+      max_context_tokens: 65536
+embedding:
+  model: "nomic-embed-text:latest"
+  base_url: "http://localhost:11434/v1"
