@@ -170,3 +170,12 @@ describe('M1 compatibility: the inspector build\'s typed workspace setting', () 
     expect(reg.refuseSetting(null)).toMatch(/run is in progress/);
   });
 });
+
+describe('project.recommendation and the chosen-folder gate (DESKTOP-ONBOARDING-001)', () => {
+  it('a named folder must have been chosen; the host-level form (no folder) passes', () => {
+    const reg = new WorkspaceRegistry(memory(['/remembered']).store);
+    expect(reg.refuse({ operation: 'project.recommendation' })).toBeNull();
+    expect(reg.refuse({ operation: 'project.recommendation', workspace: '/remembered' })).toBeNull();
+    expect(reg.refuse({ operation: 'project.recommendation', workspace: '/elsewhere' })).toMatch(/was not chosen with Open Folder/);
+  });
+});

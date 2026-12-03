@@ -753,18 +753,24 @@ def assess_role_bindings(config: Any, *, workspace_root: Optional[str] = None,
 def assess_with_probe(config: Any, *, workspace_root: Optional[str] = None
                       ) -> Tuple[Dict[str, List[Dict[str, Any]]], set, List[Dict[str, Any]]]:
     """(entries per role, statuses, probes): ``assess_role_bindings`` with every runtime resolved fresh first, once per distinct model, so
-    the answer also says whether the model server answered the runtime probe for each model (MEASURED 2026-12-03: an absent model on a
-    running server still answers - its binding status, RUNTIME_NOT_EXACT, says it is not there). A model whose runtime cannot be resolved
-    at all is seeded as unresolvable, which the assessment reports as not exact (never qualified) - the same outcome as its own failure."""
+    the answer also says whether the model server answered for each model. MEASURED 2026-12-03: resolution does not raise for an
+    unreachable server - it returns a fingerprint whose provider_version is model_runtime.UNAVAILABLE (the documented "not reported"
+    value; /api/version is the first probe and failing it ends the probe) with the error in probe_errors; an absent model on a running
+    server reports its version and a "/api/tags: not served" probe error (its binding status, RUNTIME_NOT_EXACT, says it is not there).
+    So ``answered`` is "the server reported its version" and ``problem`` carries the probe errors verbatim. A resolution that raises is
+    seeded as unresolvable, which the assessment reports as not exact (never qualified)."""
     from kriya.core import model_runtime
 
     runtimes: Dict[str, Any] = {}
     probes: List[Dict[str, Any]] = []
     for model in dict.fromkeys(model for models in role_models(config).values() for model in models):
         try:
-            runtimes[model.casefold()] = model_runtime.resolve_configured_model_runtime(config, model, fresh=True)
-            probes.append({"model": model, "answered": True, "problem": None})
-        except Exception as error:  # the server did not answer: reported, and the binding cannot qualify
+            runtime = model_runtime.resolve_configured_model_runtime(config, model, fresh=True)
+            runtimes[model.casefold()] = runtime
+            errors = [str(item) for item in (getattr(runtime, "probe_errors", ()) or ())]
+            probes.append({"model": model, "answered": getattr(runtime, "provider_version", model_runtime.UNAVAILABLE) != model_runtime.UNAVAILABLE,
+                           "problem": "; ".join(errors) or None})
+        except Exception as error:  # resolution itself failed: reported, and the binding cannot qualify
             runtimes[model.casefold()] = None
             probes.append({"model": model, "answered": False, "problem": f"{type(error).__name__}: {error}"})
     roles, statuses = assess_role_bindings(config, workspace_root=workspace_root, runtimes=runtimes, fresh=True)

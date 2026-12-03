@@ -215,11 +215,14 @@ def test_the_real_assessment_is_the_production_admission_one_over_the_expanded_p
     seen = {}
     resolved = []
 
+    from types import SimpleNamespace
+    runtime = SimpleNamespace(provider_version="0.40.19", probe_errors=())
+
     def fake_resolve(config, model, *, fresh=False):
         resolved.append((model, fresh))
         if model.startswith("qwen3.6"):
             raise ConnectionError("connection refused")
-        return f"runtime-of-{model}"
+        return runtime
 
     def fake_assess(config, *, workspace_root=None, runtimes=None, fresh=False):
         seen.update(model=config.llm.model, runtime_profile=config.runtime_profile, workspace=workspace_root, fresh=fresh,
@@ -235,7 +238,7 @@ def test_the_real_assessment_is_the_production_admission_one_over_the_expanded_p
     assert resolved == [(primary, True), (fallback, True)]  # each distinct model once, fresh
     # the resolved runtimes seed the one assessment; an unresolvable one is seeded None (the assessment's "not exact", never qualified)
     assert seen == {"model": primary, "runtime_profile": "production", "workspace": str(folder), "fresh": True, "shell_network": "denied",
-                    "runtimes": {primary.casefold(): f"runtime-of-{primary}", fallback.casefold(): None}}
+                    "runtimes": {primary.casefold(): runtime, fallback.casefold(): None}}
     assert probes == [{"model": primary, "answered": True, "problem": None},
                       {"model": fallback, "answered": False, "problem": "ConnectionError: connection refused"}]
 
@@ -338,3 +341,23 @@ def test_the_profile_leaves_skills_to_the_defaults_so_the_folder_preview_is_what
     defaults = AppConfig().skills
     effective = project_init_ops._effective(recommended_profile()).skills
     assert (effective.load_global, effective.load_cwd) == (defaults.load_global, defaults.load_cwd)
+
+
+@pytest.mark.parametrize("label,provider_version,probe_errors,answered,problem", [
+    ("server down", "unavailable", ("/api/version: <urlopen error [Errno 61] Connection refused>",), False,
+     "/api/version: <urlopen error [Errno 61] Connection refused>"),
+    ("model absent, server up", "0.40.19", ("/api/tags: model 'm' is not served by this endpoint",), True, "/api/tags: model 'm' is not served by this endpoint"),
+    ("served", "0.40.19", (), True, None),
+])
+def test_the_probe_reports_the_server_as_answering_only_when_it_reported_its_version(monkeypatch, label, provider_version, probe_errors, answered, problem):
+    """MEASURED 2026-12-03 against the real host: resolution does not raise for an unreachable server; it returns a fingerprint with
+    provider_version "unavailable" and the /api/version error (the fixture-only UI tests could not see this)."""
+    from types import SimpleNamespace
+
+    import kriya.core.model_qualification as mq
+    import kriya.core.model_runtime as model_runtime
+    monkeypatch.setattr(model_runtime, "resolve_configured_model_runtime",
+                        lambda config, model, *, fresh=False: SimpleNamespace(provider_version=provider_version, probe_errors=probe_errors))
+    monkeypatch.setattr(mq, "assess_role_bindings", lambda config, **_k: ({}, {"RUNTIME_NOT_EXACT"}))
+    _roles, _statuses, probes = mq.assess_with_probe(project_init_ops._effective(recommended_profile()))
+    assert probes[0] == {"model": "qwen3-coder:30b-kriya-60a16193a400", "answered": answered, "problem": problem}, label
