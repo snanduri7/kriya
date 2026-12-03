@@ -509,3 +509,52 @@ def test_the_recovery_context_without_the_new_arguments_is_byte_identical_to_the
 def test_the_dispositions_are_three_distinct_codes():
     assert {ADVISORY_REVIEW_INCLUDED, ADVISORY_REVIEW_ABSENT, ADVISORY_REVIEW_STALE} == {
         "ADVISORY_REVIEW_INCLUDED", "ADVISORY_REVIEW_ABSENT", "ADVISORY_REVIEW_STALE"}
+
+
+# ============================================================================ ATTRIBUTED-OWNER-CORROBORATION-001: the attributed owner first
+
+def _verification_failed_naming(files, tier="triage"):
+    """The verification unit's failure with ITS OWN attribution exported (outcome.last_failure_export) - here an advisory triage answer."""
+    failed = _verification_failed()
+    failed["last_failure"] = {**failed["last_failure"], "attribution_tier": tier, "likely_files": list(files)}
+    return failed
+
+
+@pytest.mark.asyncio
+async def test_a_corroborated_attributed_file_puts_its_owner_first_and_changes_nothing_else(tmp_path):
+    """Scenario C rehearsal 20261203T073103Z shape on the run-6 graph: the faulty line is in ignite-config.xml (s4). Without the
+    attribution the resolver asks s5, s3 first; with it s4 is asked first, then the resolver's own order, each owner once."""
+    plan = _run6_plan()
+    result, calls = await _run(tmp_path, plan, _planned({**_all_unchanged(), ("s7", "planned"): [_verification_failed_naming(["ignite-config.xml"])]}))
+    canonical = _canonical_owner_order(plan, "s7")
+    assert _reopened_owners(calls) == ["s4"] + [sid for sid in canonical if sid != "s4"] == ["s4", "s5", "s3", "s2", "s1"]
+    assert result.legacy_result["status"] == "failed"
+    assert _episode(result)["attributed_owner"] == {"files": ["ignite-config.xml"], "tier": "triage", "owner": "s4",
+                                                    "reason_code": "ATTRIBUTED_OWNER_CORROBORATED"}
+    assert _episode(result)["reason_codes"] == [VERIFICATION_OWNER_EPISODE_ALL_OWNERS_UNCHANGED]
+
+
+@pytest.mark.asyncio
+async def test_the_corroborated_owner_repairs_and_goes_through_r4_like_any_owner(tmp_path):
+    script = _planned({("s4", REOPEN): [{"_content": "<beans><bean/></beans>\n"}],
+                       ("s7", "planned"): [_verification_failed_naming(["ignite-config.xml"])]})
+    result, calls = await _run(tmp_path, _run6_plan(), script)
+    assert _reopened_owners(calls) == ["s4"] and _ran(calls, "s5")[-1] == REVERIFY          # s4's completed dependent is reverified
+    assert _episode(result)["accepted_owner"] == "s4"
+    assert (tmp_path / "ignite-config.xml").read_text() == "<beans><bean/></beans>\n"
+    _assert_converged(tmp_path, result, (*RUN6, "s7"))
+
+
+@pytest.mark.parametrize("files, reason", [
+    (["ProtocolParserTest.java"], "ATTRIBUTED_OWNER_INELIGIBLE"),          # s6 is planned and in the candidate, but not upstream of s7
+    (["missing.xml"], "ATTRIBUTED_OWNER_FILE_NOT_CANONICAL"),             # no such file
+    (["../ignite-config.xml"], "ATTRIBUTED_OWNER_FILE_NOT_CANONICAL"),
+    (["ignite-config.xml", "Protocol.java"], "ATTRIBUTED_OWNER_AMBIGUOUS"),   # two owners named
+], ids=["not_upstream", "nonexistent", "escaping", "two_owners"])
+@pytest.mark.asyncio
+async def test_an_uncorroborated_attribution_never_redirects_the_order(tmp_path, files, reason):
+    plan = _run6_plan()
+    result, calls = await _run(tmp_path, plan, _planned({**_all_unchanged(), ("s7", "planned"): [_verification_failed_naming(files)]}))
+    assert _reopened_owners(calls) == _canonical_owner_order(plan, "s7") == ["s5", "s3", "s4", "s2", "s1"]
+    assert _ran(calls, "s6") == ["planned"], "a named owner outside the resolver's set is never invoked"
+    assert _episode(result)["attributed_owner"]["owner"] is None and _episode(result)["attributed_owner"]["reason_code"] == reason

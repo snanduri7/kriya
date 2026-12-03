@@ -142,7 +142,7 @@ from kriya.workflow import owner_recovery, plan_revision, planning_request, resu
 from kriya.workflow.acceptance import goal_requires_runtime_behavior
 from kriya.workflow.acceptance_approval import bound_approval
 from kriya.workflow.acceptance_oracle import bound_acceptance
-from kriya.workflow.attribution import DETERMINISTIC_ATTRIBUTION_TIERS
+from kriya.workflow.attribution import DETERMINISTIC_ATTRIBUTION_TIERS, attribute_failure, read_worktree_file
 from kriya.workflow.authority_bundle import actionable_authority_failures, membership_authority_unavailable_result
 from kriya.workflow.checkpoint import (
     ResumeStatus,
@@ -628,6 +628,7 @@ def _enforce_deps(controller: WorkflowController) -> Any:
         reconcile_invariant_scope=reconcile_invariant_scope, goal_authorized_callers=_goal_authorized_callers,
         normalize_integration_decision_participants=normalize_integration_decision_participants,
         request_capacity=request_capacity, actionable_authority_failures=actionable_authority_failures,
+        attribute_failure=attribute_failure, read_worktree_file=read_worktree_file,
         final_regression_runner=FinalRegressionRunner,
         build_structured_plan_repair_prompt=build_structured_plan_repair_prompt,
         classify_planner_outcome=classify_planner_outcome,

@@ -6038,6 +6038,10 @@
      }
     },
     "last_failure": {
+     "attribution_tier": "judge",
+     "likely_files": [
+      "calc.py"
+     ],
      "message": {
       "chars": 144,
       "text": "sha256:9aa37522697bcfac"

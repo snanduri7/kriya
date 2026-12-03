@@ -63,6 +63,7 @@ from kriya.workflow import mr_prepare
 from kriya.workflow.accepted_candidate import capture_unit, replayable_units, snapshot_document
 from kriya.workflow.control_context import WorkflowControlContext
 from kriya.workflow.execution_units import select_execution_units
+from kriya.workflow.failure import Failure
 from kriya.workflow.outcome import workspace_commit_failure_fields
 from kriya.workflow.plan_schema import EngineeringPlan, Subtask, VerificationMethodType, planner_output_json_schema
 from kriya.workflow.recovery_plan import (
@@ -315,6 +316,9 @@ class EnforceDeps:
     goal_authorized_callers: Callable[..., Any]
     # kriya.workflow.authority_bundle (non-public AUTHORITY): FINAL-AUTHORITY-REPAIR-001's split of the final gate's authority attempts
     actionable_authority_failures: Callable[..., Any]
+    # kriya.workflow.attribution (import cycle through workflow_controller): ATTRIBUTED-OWNER-CORROBORATION-001's one attribution owner
+    attribute_failure: Callable[..., Any]
+    read_worktree_file: Callable[..., Any]
     final_regression_runner: Callable[..., Any]   # SO-A: kriya.workflow.final_regression_runner.FinalRegressionRunner (bound by the controller)
     # kriya.workflow.planner_repair (all-import cycle)
     STRUCTURED_PLAN_REPAIR_MAX_ATTEMPTS: Any
@@ -2664,6 +2668,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
 
         def _next_eligible_reopen_owner(
             verification_unit: Subtask, completed_ids: Sequence[str], considered: List[str], blocked: Dict[str, List[str]],
+            prioritized: Optional[str] = None,
         ) -> Optional[Subtask]:
             """K-B: the next owner of one verification-failure episode - the EXISTING canonical resolver
             (nearest_mutating_upstream_owner: breadth-first over the plan's declared depends_on, completed file-owning
@@ -2671,10 +2676,15 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
             resolver's own nearest-to-farthest order and no second traversal exists. An owner whose change would
             invalidate a COMPLETED TOOL execution (the R4 preflight) is ineligible: it is recorded in ``blocked``,
             never invoked, and the next one is asked for. Every returned or blocked owner is added to ``considered``,
-            so no owner is considered twice. None when no eligible owner is left."""
+            so no owner is considered twice. None when no eligible owner is left.
+            ATTRIBUTED-OWNER-CORROBORATION-001: ``prioritized`` (an owner of the resolver's own eligible set, corroborated from the failure's
+            attributed files by final_authority_repair.corroborated_owner) is asked first; the order of the others is unchanged."""
             while True:
-                candidate = deps.nearest_mutating_upstream_owner(
-                    plan, verification_unit, [stage_id for stage_id in completed_ids if stage_id not in considered])
+                if prioritized is not None and prioritized not in considered:
+                    candidate = plan.subtask_by_id(prioritized)
+                else:
+                    candidate = deps.nearest_mutating_upstream_owner(
+                        plan, verification_unit, [stage_id for stage_id in completed_ids if stage_id not in considered])
                 if candidate is None:
                     return None
                 considered.append(candidate.id)
@@ -2751,6 +2761,24 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                     authority=EventAuthority.AUTHORITATIVE, message=f"final-authority recovery: {stop}", details=entry,
                 ))
 
+            async def _final_authority_attributed_owner(actionable: Mapping[str, str], eligible_ids: Sequence[str]) -> Dict[str, Any]:
+                """The attribution owner's advisory triage over the sealed authority's output and the plan's candidate files, corroborated
+                by final_authority_repair.corroborated_owner. Names only; the record of what was named and why it was (not) accepted."""
+                text = "\n".join(dict.fromkeys(str(value) for value in actionable.values()))
+                known = [path for path in far.mutating_unit_files(plan) if os.path.isfile(os.path.join(plan_workspace_path, path))]
+                llm = getattr(getattr(deps.workflow_engine, "developer", None), "llm", None)
+                if llm is None:
+                    return {"files": [], "tier": "unavailable", "owner": None, "reason_code": far.ATTRIBUTED_OWNER_NO_FILES}
+                result = await deps.attribute_failure(
+                    Failure(type=far.EARLY_ACCEPTANCE_FAILURE_TYPE, message=text, raw_output=text, source="final_authority"),
+                    known, 0, [], llm, lambda path: deps.read_worktree_file(plan_workspace_path, path),
+                    deterministic_tiers_silent=True,
+                )
+                owner, reason = far.corroborated_owner(plan, result.files, eligible_ids, plan_workspace_path)
+                hint = {"files": list(result.files), "tier": result.tier, "owner": owner, "reason_code": reason}
+                deps.logger.warning("FINAL_AUTHORITY_RECOVERY_ATTRIBUTED_OWNER %s", json.dumps(hint))
+                return hint
+
             while not report.commit_eligible:
                 attempts = list(report.requirement_closure_attempts)
                 actionable, blocking = deps.actionable_authority_failures(attempts)
@@ -2762,9 +2790,23 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                         record(far.FINAL_AUTHORITY_REPAIR_INELIGIBLE, [], "", [], why, actionable, digests)
                     return report
                 attributed, basis = far.attribute_owners(plan, actionable)
+                attributed_hint: Dict[str, Any] = {}
+                if not attributed:
+                    # ATTRIBUTED-OWNER-CORROBORATION-001 (Scenario C rehearsal 20261203T073103Z; owner ruling 2026-12-03): the deterministic
+                    # rule is silent (several units, no requirement claims, no planned path in the output). The ONE attribution owner's
+                    # advisory triage may name files; they select an owner only when they corroborate exactly one owner that is eligible
+                    # here now (completed, not yet reopened, no completed TOOL dependent). Otherwise the typed owner-unknown stop stands.
+                    eligible_now = [unit_id for unit_id in far.mutating_unit_ids(plan)
+                                    if unit_id not in reopened and not _completed_tool_dependents(unit_id)
+                                    and approved_stage_states.get(unit_id) == deps.SubtaskStatus.COMPLETED.value]
+                    attributed_hint = await _final_authority_attributed_owner(actionable, eligible_now)
+                    if attributed_hint.get("owner"):
+                        attributed, basis = [attributed_hint["owner"]], far.ATTRIBUTION_BASIS_CORROBORATED
                 if not attributed:
                     record(far.FINAL_AUTHORITY_OWNER_UNKNOWN, [], "", [],
-                           "the authority's output names no planned file and no single unit claims the refused requirement(s)",
+                           "the authority's output names no planned file and no single unit claims the refused requirement(s)"
+                           + (f"; the attributed files did not corroborate one eligible owner ({attributed_hint.get('reason_code')}: "
+                              f"{json.dumps(attributed_hint.get('files') or [])})" if attributed_hint else ""),
                            actionable, digests)
                     return report
                 owners = [plan.subtask_by_id(unit_id) for unit_id in attributed
@@ -4856,7 +4898,24 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                 episode_stop = VERIFICATION_OWNER_EPISODE_NO_ELIGIBLE_OWNER
                 # the ORIGINAL authoritative failure, read once: every owner of the episode receives exactly this
                 evidence = deps.verification_failure_evidence(call_result)
-                owner = _next_eligible_reopen_owner(subtask, reopen_completed, episode_considered, episode_blocked)
+                # ATTRIBUTED-OWNER-CORROBORATION-001 (Scenario C rehearsal 20261203T073103Z): the verification unit's own attribution
+                # (attribute_failure, exported on last_failure) may move ONE owner to the front - only an owner the resolver itself would
+                # reach (its eligible set, enumerated by the same resolver), and only when the named files corroborate exactly that owner.
+                # It adds no owner, no file and no attempt: the set and each owner's once-only budget are the resolver's.
+                episode_hint: Dict[str, Any] = {}
+                prioritized_owner: Optional[str] = None
+                attributed = call_result.get("last_failure") or {}
+                if attributed.get("likely_files"):
+                    resolver_eligible: List[str] = []
+                    while (reachable := deps.nearest_mutating_upstream_owner(
+                            plan, subtask, [sid for sid in reopen_completed if sid not in resolver_eligible])) is not None:
+                        resolver_eligible.append(reachable.id)
+                    prioritized_owner, hint_reason = far.corroborated_owner(
+                        plan, attributed.get("likely_files") or [], resolver_eligible, plan_workspace_path)
+                    episode_hint = {"files": list(attributed.get("likely_files") or []), "tier": attributed.get("attribution_tier"),
+                                    "owner": prioritized_owner, "reason_code": hint_reason}
+                    deps.logger.warning("VERIFICATION_OWNER_RECOVERY_ATTRIBUTED_OWNER verification=%s %s", subtask.id, json.dumps(episode_hint))
+                owner = _next_eligible_reopen_owner(subtask, reopen_completed, episode_considered, episode_blocked, prioritized_owner)
                 while owner is not None:
                     owner_files = sorted(pf.path for pf in owner.planned_files if pf.action != deps.FileAction.DELETE)
                     owner_position = order.index(owner.id) + 1 if owner.id in order else position
@@ -5031,6 +5090,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                     "accepted_owner": episode_accepted,
                     **({"blocked_owners": dict(episode_blocked)} if episode_blocked else {}),
                     **({"changed_failure_owners": episode_changed_failure_owners} if episode_changed_failure_owners else {}),
+                    **({"attributed_owner": episode_hint} if episode_hint else {}),
                     "owner_recovery_passed": episode_accepted is not None,
                 })
             subtask_call_results.append(call_result)

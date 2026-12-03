@@ -1170,6 +1170,7 @@ async def attribute_failure(
     original_contents: Optional[Dict[str, str]] = None,
     skip_fallbacks: Collection[str] = (),
     workspace_root: Optional[str] = None,
+    deterministic_tiers_silent: bool = False,
 ) -> AttributionResult:
     """The one entry point every retry site should call instead of
     independently re-deriving "which file". Always returns a result - the
@@ -1217,6 +1218,19 @@ async def attribute_failure(
     # 4 consecutive attempts, none of which could ever satisfy
     # SOURCE_DEPENDENCY_REMAINS since the file that actually needed
     # changing was never retried again.
+    # ATTRIBUTED-OWNER-CORROBORATION-001: the caller's OWN deterministic attribution already ran and named nothing (the final gate's
+    # sealed-authority refusal: final_authority_repair.attribute_owners, exact planned paths only). That output is a multi-requirement
+    # transcript whose PASSING lines name files too, so the filename-substring tiers here would read a passing line as evidence; only the
+    # advisory triage tier is asked, and its answer stays a set of names the caller must corroborate (final_authority_repair.corroborated_owner).
+    if deterministic_tiers_silent:
+        if len(known_files) > 1:
+            result = await _tier_triage(failure, known_files, retry_count, chain, llm, file_content_provider, skip_fallbacks)
+            if result:
+                return result
+        return AttributionResult(
+            tier="full_set", files=[], confidence="low",
+            reasoning="The caller's deterministic attribution named no owner and triage named no file.",
+        )
     if failure.authoritative_files:
         return AttributionResult(
             tier="authoritative_deterministic", files=list(failure.authoritative_files), confidence="high",

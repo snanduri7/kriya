@@ -11,7 +11,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 import pytest
 from _enforce_unit_harness import PASSING, run_enforce
@@ -586,6 +586,7 @@ class LivePathRunner(Runner):
         self.goal, self.operator = goal, {}
         self.b_source: Any = B_SOURCE          # B's scripted Developer (a callable reads each request)
         self.b_extra: Optional[Tuple[str, Any]] = None   # a second, independent B unit s2: (path, source)
+        self.b_triage: Optional[Callable[[str], str]] = None   # B's scripted attribution-triage model (None: the harness default)
         self.developer_calls: list = []        # (repository, mode, Developer requests of that run)
         self.gate_outcomes: list = []          # (repository, mode, the gate outcome types the run's units recorded)
 
@@ -640,7 +641,8 @@ class LivePathRunner(Runner):
         run = await asyncio.to_thread(
             run_enforce, self.tmp / name, plan=plan, goal=goal, mode="guardrails", units=units,
             existing_workspace=self.roots[name], execute_kwargs=kwargs, configure=production, bind_engine=self._bind(name),
-            on_tests=None if name == "a" else self._b_tests, planner_text=_planner_text(path, rid, plan))
+            on_tests=None if name == "a" else self._b_tests, planner_text=_planner_text(path, rid, plan),
+            triage_reply=self.b_triage if name == "b" else None)
         self.developer_calls.append((name, mr_mode, list(run.developer_calls)))
         self.gate_outcomes.append((name, mr_mode, [outcome.get("type") for outcome in run.gate_outcomes]))
         return run.result.legacy_result
@@ -820,6 +822,104 @@ def test_a_final_authority_refusal_in_prepare_reopens_the_owner_on_the_current_c
     assert far.FINAL_AUTHORITY_REPAIR_ACCEPTED not in b_prepare
     b_judged = [verdict for authority, mode, verdict in judged if authority == "mr-b" and mode == "prepare" and verdict != "unavailable"]
     assert b_judged == ["FAIL", "FAIL"], f"admission, then ONE early verdict for the one refused candidate: {judged}"
+
+
+# ----------------------------------------------------------------------------- ATTRIBUTED-OWNER-CORROBORATION-001: a refusal naming no file
+
+B_UNNAMED_OUTPUT = "ORACLE FAIL [MIGRATION] use() does not call helper()"   # the sealed authority's output names no planned file
+
+
+@pytest.mark.parametrize("case", ["corroborated", "corroborated_unchanged", "eligible_but_wrong", "unknown_file", "ambiguous", "unparsable"])
+def test_a_final_authority_refusal_naming_no_file_reopens_only_a_corroborated_attributed_owner(tmp_path, monkeypatch, case):
+    """Scenario C rehearsal 20261203T073103Z (owner ruling 2026-12-03), on the whole live path: B has two units both claiming REQ-2 and its
+    sealed authority refuses the integrated candidate with an output that names no file, so the deterministic rule is silent
+    (FINAL_AUTHORITY_OWNER_UNKNOWN before this slice). The one attribution owner's advisory triage is asked; its answer selects an owner
+    only when it corroborates exactly one eligible owner, and the sealed authority judges the repaired candidate again:
+      corroborated           - triage names s1's file: s1 (only) is reopened with the authority's output, repairs, the authority PASSes;
+      corroborated_unchanged - triage names s1's file, s1 returns the same bytes: no repair, the refusal stands, nothing applied;
+      eligible_but_wrong     - triage names s2's file (wrong but a real eligible owner): s2 is reopened once, cannot satisfy the authority,
+                               the refusal stands - a wrong advisory answer costs one bounded reopen, never a success;
+      unknown_file / ambiguous / unparsable - no owner is corroborated: nobody is reopened, the typed FINAL_AUTHORITY_OWNER_UNKNOWN stands."""
+    from kriya.workflow import authority_bundle as ab
+    from kriya.workflow import final_authority_repair as far
+
+    manifest, runner, a_root, b_root = _full_live_path(tmp_path)
+    recovery_requests: List[str] = []
+    triage_prompts: List[str] = []
+
+    def b_source(request: str):
+        if RECOVERY_HEADER in request or EARLY_HEADER in request:
+            recovery_requests.append(request)
+            return B_SOURCE if case == "corroborated" else B_PARTIAL
+        return B_PARTIAL
+
+    def extra_source(request: str):
+        if RECOVERY_HEADER in request:
+            recovery_requests.append(request)
+        return B_EXTRA_SOURCE
+
+    answers = {"corroborated": [B_FILE], "corroborated_unchanged": [B_FILE], "eligible_but_wrong": [B_EXTRA_FILE],
+               "unknown_file": ["libb/other.py"], "ambiguous": [B_FILE, B_EXTRA_FILE]}
+
+    def triage(user_prompt: str) -> str:
+        triage_prompts.append(user_prompt)
+        return "not json" if case == "unparsable" else json.dumps({"files": answers[case], "confidence": "medium", "reasoning": "scripted"})
+
+    runner.b_source, runner.b_extra, runner.b_triage = b_source, (B_EXTRA_FILE, extra_source), triage
+    judged: List[Tuple[str, str]] = []
+
+    def executor(bundle, candidate_root, *, state_root, validator_factory):
+        del state_root, validator_factory
+        path, expected = (A_FILE, A_SOURCE) if bundle.authority_id == "mr-a" else (B_FILE, B_SOURCE)
+        target = Path(candidate_root) / path
+        content = target.read_text() if target.exists() else ""
+        ok = content == expected
+        judged.append((bundle.authority_id, "PASS" if ok else "FAIL"))
+        return ab.AuthorityRun(verdict=ab.VERDICT_PASS if ok else ab.VERDICT_FAIL, reason_code=ab.AUTHORITY_PASSED if ok else ab.AUTHORITY_FAILED,
+                               reason="recorded", candidate_digest="sha256:" + hashlib.sha256(content.encode()).hexdigest(),
+                               verify_result={"returncode": 0 if ok else 1, "timeout": False,
+                                              "stdout": "ORACLE PASS\n" if ok else B_UNNAMED_OUTPUT + "\n", "stderr": ""})
+
+    monkeypatch.setattr(ab, "run_authority_bundle", executor)
+    coordinator = mc.MRCoordinator(manifest, runner, Builder())
+    if case == "corroborated":
+        state = asyncio.run(coordinator.prepare())
+        assert state["global_state"] == mc.READY_FOR_APPROVAL, state["events"][-1]
+    else:
+        with pytest.raises(mc.MRCoordinatorRefused):
+            asyncio.run(coordinator.prepare())
+        state = coordinator.state()
+    events = (coordinator.state()["repositories"]["libb"].get("prepare_result") or {}).get("plan_recovery_events") or []
+    final = [event for event in events if event.get("classification") == "FINAL_AUTHORITY_RECOVERY"]
+    assert triage_prompts and all(B_UNNAMED_OUTPUT in prompt for prompt in triage_prompts), "the attribution owner's triage saw the refusal"
+    assert all(RECOVERY_HEADER not in r or B_UNNAMED_OUTPUT in r for r in recovery_requests)
+    reopened = [r for r in recovery_requests if RECOVERY_HEADER in r]
+    b_judged = [verdict for authority, verdict in judged if authority == "mr-b"]
+    if case == "corroborated":
+        assert len(reopened) == 1 and "Reopened owner: s1" in reopened[0], reopened
+        assert final[0]["reason_codes"] == [far.FINAL_AUTHORITY_REPAIR_ACCEPTED] and final[0]["owners_invoked"] == ["s1"]
+        assert final[0]["attribution_basis"] == far.ATTRIBUTION_BASIS_CORROBORATED
+        assert "PASS" in b_judged and b_judged.index("PASS") > b_judged.index("FAIL"), \
+            f"refused, then the repaired candidate judged again and PASSED: {judged}"
+        applied = asyncio.run(coordinator.apply(_approve(state, coordinator)))
+        assert applied["global_state"] == mc.APPLIED and (b_root / B_FILE).read_text() == B_SOURCE
+        assert (b_root / B_EXTRA_FILE).read_text() == B_EXTRA_SOURCE, "the other unit's accepted work is untouched"
+        return
+    assert state["global_state"] != mc.READY_FOR_APPROVAL and not (b_root / B_FILE).exists(), "nothing refused reaches B's workspace"
+    assert "PASS" not in b_judged, judged
+    if case in ("corroborated_unchanged", "eligible_but_wrong"):
+        owner = "s1" if case == "corroborated_unchanged" else "s2"
+        assert len(reopened) == 1 and f"Reopened owner: {owner}" in reopened[0], reopened
+        assert final[0]["owners_invoked"] == [owner] and final[0]["attribution_basis"] == far.ATTRIBUTION_BASIS_CORROBORATED
+        assert [event["reason_codes"] for event in final] == [[far.FINAL_AUTHORITY_REPAIR_NO_PROGRESS]] and final[0]["accepted_owners"] == [], final
+        return
+    assert not reopened, "an uncorroborated answer reopens nobody"
+    assert [event["reason_codes"] for event in final] == [[far.FINAL_AUTHORITY_OWNER_UNKNOWN]], final
+    # unknown_file: the attribution owner itself keeps only names of the candidate's planned files, so the answer names nothing
+    expected = {"unknown_file": far.ATTRIBUTED_OWNER_NO_FILES, "ambiguous": far.ATTRIBUTED_OWNER_AMBIGUOUS,
+                "unparsable": far.ATTRIBUTED_OWNER_NO_FILES}[case]
+    assert expected in final[0]["detail"], final[0]["detail"]
+
 
 
 REGRESSION_HEADER = "--- FINAL REGRESSION FAILURE RECOVERY ---"

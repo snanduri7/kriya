@@ -5486,6 +5486,10 @@
      }
     },
     "last_failure": {
+     "attribution_tier": "judge",
+     "likely_files": [
+      "calc.py"
+     ],
      "message": {
       "chars": 144,
       "text": "sha256:de63d45820acf7aa"

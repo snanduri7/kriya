@@ -324,6 +324,35 @@ never generates - the invocation choke point refuses it too), `enforce_loop._rep
 Tests: `tests/test_mr2_coordinator.py` (`test_a_final_authority_refusal_in_prepare_reopens_the_owner_on_the_current_candidate[repaired|
 no_progress|unauthorized|unavailable|apply_fail]` on the whole live path; `test_run7_authority_attempts_are_actionable_and_attributed_...`).
 
+### Corroborated attributed owner (ATTRIBUTED-OWNER-CORROBORATION-001, owner ruling 2026-12-03)
+
+Measured (Scenario C rehearsal 20261203T073103Z negative): eight units, no requirement claims, the sealed REQ-3 refusal names no planned
+file (the defect is one line of `ignite-config.xml`, owned by s4) -> `attribute_owners` = `([], "")`; the s8 verification-owner reopen asked
+s1, s6, s7 (dependency order) and never s4. Now:
+
+- **One decision** (`final_authority_repair.corroborated_owner(plan, files, eligible_ids, candidate_root)`): files named by the ONE
+  attribution owner become an owner only when every name is an exact relative path of a regular file inside the candidate (no `..`, no
+  absolute path, no link leaving it), planned (not deleted) by exactly ONE unit, all by the same unit, and that unit is in the caller's own
+  eligible set. Otherwise `(None, reason)`: `ATTRIBUTED_OWNER_{NO_FILES,FILE_NOT_CANONICAL,FILE_UNPLANNED,AMBIGUOUS,INELIGIBLE}`
+  (`ATTRIBUTED_OWNER_REASON_CODES`). A file planned twice (s5 creates `Main.java`, s7 modifies it) is ambiguous.
+- **Final gate**: only when `attribute_owners` is silent, `attribution.attribute_failure(..., deterministic_tiers_silent=True)` asks the
+  triage tier alone (the authority's output is a transcript whose PASSING lines name files; MEASURED: the default substring tier names
+  `Protocol.java` and `ignite-config.xml` from two passing lines), over the plan's existing mutating-unit files, with the Developer's LLM.
+  Eligible = completed mutating units not yet reopened, no completed TOOL dependent. A corroborated owner is reopened with basis
+  `attributed_file_corroborated` (same reopen, acceptance, fold and once-per-run budget as above); otherwise `FINAL_AUTHORITY_OWNER_UNKNOWN`
+  stands, its detail naming the reason code and the files. Log: `FINAL_AUTHORITY_RECOVERY_ATTRIBUTED_OWNER`.
+- **Verification-owner reopen** (K-B): `outcome.last_failure_export` now carries the unit's own `attribution_tier` + `likely_files` when the
+  attribution narrowed (never `full_set`). The episode enumerates the resolver's eligible set (`nearest_mutating_upstream_owner`, repeated),
+  and a corroborated owner of THAT set is asked first; the others keep the resolver order, each once. Episode event key `attributed_owner`
+  (files, tier, owner, reason_code) only when the failure carried attributed files. Log: `VERIFICATION_OWNER_RECOVERY_ATTRIBUTED_OWNER`.
+- **Limits, stated**: a wrong advisory answer naming a real eligible owner's file costs that owner one bounded reopen (an unchanged answer is
+  `FINAL_AUTHORITY_REPAIR_NO_PROGRESS`); it can never close a requirement, widen a scope or turn a refusal into success - the sealed authority
+  judges every repaired candidate again. The early s7 check (`attribute_owners` only) is unchanged.
+
+Tests: `tests/test_attributed_owner_corroboration_001.py` (pure decision, triage-only mode, export);
+`tests/test_verification_owner_reopen_review_and_owner_search_001.py` (attributed owner first, R4, uncorroborated never redirects);
+`tests/test_mr2_coordinator.py::test_a_final_authority_refusal_naming_no_file_reopens_only_a_corroborated_attributed_owner[...]`.
+
 
 ## SO-A: one full suite on the final candidate of a multi-unit MR run (owner ruling E, 2026-11-26)
 

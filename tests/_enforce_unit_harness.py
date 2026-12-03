@@ -72,11 +72,13 @@ def run_enforce(tmp_path, *, plan: EngineeringPlan, units: Dict[str, Tuple[str, 
                 execute_kwargs: Optional[Dict[str, Any]] = None, configure: Optional[Callable[[Any], None]] = None,
                 protocol_faithful: bool = False, on_run: Optional[Callable[[Any, Any], Optional[Dict[str, Any]]]] = None,
                 parse_result: Any = None, bind_engine: Optional[Callable[[Any, Any], None]] = None,
-                planner_text: Optional[str] = None) -> Run:
+                planner_text: Optional[str] = None, triage_reply: Optional[Callable[[str], str]] = None) -> Run:
     """``units``: a source may be a callable (called once per Developer request of that unit; given the request text when it takes a parameter). ``on_tests(validator)``: the tests gate's answer for that
     validator's tree (default: PASSING). ``existing_workspace``: run again in the workspace an earlier call created (a later run of the same work: nothing is
     created or committed), with ``execute_kwargs`` passed to the controller (``resume=True``). ``configure(cfg)``: adjust the run's configuration.
-    ``on_run(validator, commands)``: the runtime executor's result for that validator's tree (a failing or hung application); None = the default success."""
+    ``on_run(validator, commands)``: the runtime executor's result for that validator's tree (a failing or hung application); None = the default success.
+    ``triage_reply(user_prompt)``: the scripted answer of the attribution triage model (attribution._TRIAGE_SYSTEM_PROMPT); None = the default
+    non-JSON answer every unscripted role gets (an unparsable triage answer names nothing)."""
     from kriya.workflow.workflow_controller import WorkflowController
 
     model_runtime.clear_model_runtime_cache()
@@ -154,6 +156,8 @@ def run_enforce(tmp_path, *, plan: EngineeringPlan, units: Dict[str, Tuple[str, 
             run.judge_calls.append(active.get("id"))
             content = json.dumps(judge_reply or {"should_run": False, "execution_mode": "finite_command", "run_commands": None, "managed_service": None,
                                                  "command_source": "goal_explicit", "input_channel": "none", "success_criteria": "", "reasoning": "none"})
+        elif triage_reply is not None and first.startswith("You are triaging a build/test/runtime failure"):
+            content = triage_reply(user_prompt or "")
         elif "Run Verification Grader" in first:
             run.grader_prompts.append(user_prompt or "")
             seen = app_output.strip() in (user_prompt or "")       # PASS only on evidence actually present in the captured output it was shown

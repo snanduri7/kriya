@@ -45,6 +45,12 @@ def last_failure_export(failure: Any) -> Optional[Dict[str, Any]]:
     identity = (getattr(failure, "diagnostics", None) or {}).get(RUNTIME_FAILURE_IDENTITY_KEY)
     if identity:
         exported[RUNTIME_FAILURE_IDENTITY_KEY] = identity
+    # ATTRIBUTED-OWNER-CORROBORATION-001: the unit's own final attribution (attribution.attribute_failure's tier and files), only when it
+    # narrowed the failure - names for the enforce loop's owner-reopen order to corroborate, never an owner or a scope by themselves.
+    tier = getattr(failure, "attribution_tier", None)
+    files = [path for path in (getattr(failure, "likely_files", None) or []) if isinstance(path, str)]
+    if tier and tier != "full_set" and files:
+        exported["attribution_tier"], exported["likely_files"] = str(tier), files
     return exported
 
 # PRD-032: the environment_failure prefix of a terminal commit that did not
