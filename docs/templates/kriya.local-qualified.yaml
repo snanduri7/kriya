@@ -24,8 +24,6 @@ autonomy:
   self_correction_loop_enabled: true
   developer_edit_repair_turns: 2
   generation_time_budget_seconds: 2400
-search:
-  base_url: ""
 knowledge:
   offline_mode: true
 llm:

@@ -2,8 +2,8 @@
 a Kriya configuration for a folder that has no configuration yet (PRODUCT-UX-COMPLETION).
 
 The desktop renderer never writes ``kriya.yaml``. This is the ONE place it can ask Kriya to create one, and what it creates is not renderer text: the request carries
-only the folder, and the file is Kriya's own recommended profile, built from the packaged defaults (models, endpoints) plus a small, fixed set of settings, then
-validated by the real ``AppConfig`` schema before a byte is written.
+only the folder, and the file is Kriya's own qualified local profile (kriya/config/qualified_local_profile.yaml), validated by the real ``AppConfig``
+schema, and written only when every model binding it names is QUALIFIED on this host (DESKTOP-PROJECT-SETUP-UNQUALIFIED-PROFILE-001).
 
 Why a profile at all (MEASURED against the packaged defaults): the defaults leave the governed workflow in shadow mode (``workflow_controller.enabled: false``); this
 profile turns the enforced workflow on and pins the local-model settings the demo was validated with. A folder with no ``kriya.yaml`` is already runnable on the
@@ -14,48 +14,63 @@ outside the folder, follow a symlink, start a process, or write a partial file (
 """
 from __future__ import annotations
 
+import copy
 import os
 import uuid
-from typing import Any, Dict
+from typing import Any, Dict, Tuple
 
 import yaml
 
 import kriya.config.config as config_module
 from kriya.application.services import INVALID_REQUEST, WORKSPACE_UNAVAILABLE, ApplicationRefusal
 from kriya.config.config import AppConfig
-from kriya.core import model_runtime
+from kriya.config.resolution import runtime_profile_preset_fields
 
 CONFIG_FILENAMES = ("kriya.yaml", "kriya.yml")
 PROFILE_NAME = "local-models-governed"
 HEADER = ("# Kriya project configuration - created by Project Setup.\n"
-          "# Recommended profile for local models: the governed (enforced) workflow, changes held for your approval, no live web lookup.\n"
+          "# Recommended profile for local models: Kriya's qualified local profile (production runtime profile, qualified models), the governed\n"
+          "# (enforced) workflow, changes held for your approval, contained execution, no live web lookup.\n"
           "# Settings Kriya treats as operator-controlled (model server addresses, the workflow mode) need your approval before a run; change this file and it will ask again.\n")
 
-# Fixed settings of the profile (everything else - models, endpoints, token limits - comes from the packaged defaults, never from the request).
-_AUTONOMY = {"mode": "human-in-the-loop", "web_lookup_enabled": False, "web_lookup_auto_approve": False, "run_verification_enabled": True,
-             "self_correction_loop_enabled": False, "generation_time_budget_seconds": 900}
-_WORKFLOW = {"enabled": True, "mode": "enforce"}
-_CONTEXT_WINDOW_TOKENS = 32768
+QUALIFIED_PROFILE_FILE = "qualified_local_profile.yaml"
+# DESKTOP-PROJECT-SETUP-UNQUALIFIED-PROFILE-001: the reason Project Setup refuses when the profile's models are not all qualified here.
+MODEL_NOT_QUALIFIED = "model_not_qualified"
 
 
-def _packaged_defaults() -> Dict[str, Any]:
-    with open(os.path.join(os.path.dirname(os.path.abspath(config_module.__file__)), "default_config.yaml"), "r", encoding="utf-8") as handle:
+def _packaged_profile() -> Dict[str, Any]:
+    with open(os.path.join(os.path.dirname(os.path.abspath(config_module.__file__)), QUALIFIED_PROFILE_FILE), "r", encoding="utf-8") as handle:
         return yaml.safe_load(handle)
 
 
+def _effective(profile: Dict[str, Any]) -> AppConfig:
+    """The configuration the profile becomes once ``load_config`` expands its runtime profile (production's sealed fields fill what the
+    profile leaves unset, exactly as at run time), validated by the real schema."""
+    expanded = copy.deepcopy(profile)
+    for (top, leaf), value in runtime_profile_preset_fields(profile.get("runtime_profile")).items():
+        section = expanded.setdefault(top, {})
+        if isinstance(section, dict) and leaf not in section:
+            section[leaf] = value
+    return AppConfig.model_validate(expanded)
+
+
 def recommended_profile() -> Dict[str, Any]:
-    """The profile as a plain dict, validated by the real schema. Pure: reads the packaged defaults only."""
-    defaults = _packaged_defaults()
-    llm = dict(defaults["llm"])
-    # the per-request context window is a provider's request field: the runtime adapter writes it (INF-001), generic setup never names it
-    llm["extra_body"] = model_runtime.with_context_window(llm.get("extra_body"), _CONTEXT_WINDOW_TOKENS)
-    profile: Dict[str, Any] = {"workflow_controller": dict(_WORKFLOW), "autonomy": dict(_AUTONOMY), "llm": llm}
-    if defaults.get("llm_chain"):
-        profile["llm_chain"] = [dict(item) for item in defaults["llm_chain"]]
-    if defaults.get("embedding"):
-        profile["embedding"] = dict(defaults["embedding"])
-    AppConfig.model_validate(profile)  # a profile the schema rejects is a defect here, never a file on disk
+    """The profile as a plain dict, validated by the real schema. Pure: reads the packaged qualified profile only.
+
+    DESKTOP-PROJECT-SETUP-UNQUALIFIED-PROFILE-001 (TRACED 2026-12-03): this used to be the packaged defaults (model qwen3-coder:30b, not
+    installed on the production host; context 32768; 900 s; no runtime profile, so production admission never refused an unqualified
+    model). It is now the operating profile the Scenario C live desktop run qualified (kriya/config/qualified_local_profile.yaml)."""
+    profile = _packaged_profile()
+    _effective(profile)  # a profile the schema rejects is a defect here, never a file on disk
     return profile
+
+
+def _assess_qualification(profile: Dict[str, Any], workspace: str) -> Tuple[set, Dict[str, Any]]:
+    """Every role binding of ``profile``, assessed on this host by the one assessment production admission and the doctor use."""
+    from kriya.qualification.service import assess_role_bindings
+
+    roles, statuses = assess_role_bindings(_effective(profile), workspace_root=workspace, fresh=True)
+    return statuses, roles
 
 
 def _refuse(message: str, reason: str) -> ApplicationRefusal:
@@ -68,6 +83,18 @@ def initialize_project(workspace: str) -> Dict[str, Any]:
         if os.path.lexists(os.path.join(workspace, name)):  # lexists: a dangling symlink named kriya.yaml is "there" too
             raise _refuse(f"this folder already has {name}; Project Setup never overwrites a configuration", "already_configured")
     profile = recommended_profile()
+    # Fail closed: a profile whose models are not QUALIFIED here (missing, unreachable, stale or never qualified with these exact settings)
+    # is not written; the refusal names each binding and its status. Nothing is written, nothing is approved.
+    try:
+        statuses, roles = _assess_qualification(profile, workspace)
+    except Exception as error:  # an assessment that cannot run establishes nothing
+        statuses, roles = {"UNDETERMINED"}, {"error": f"{type(error).__name__}: {error}"}
+    if statuses != {"QUALIFIED"}:
+        problems = sorted({f"{entry.get('model')}={entry.get('status')}" for entries in roles.values() if isinstance(entries, list)
+                           for entry in entries if entry.get("status") != "QUALIFIED"}) or [str(roles.get("error") or "no binding assessed")]
+        raise _refuse("the recommended profile's models are not qualified on this machine (" + "; ".join(problems) + "); "
+                      "nothing was written - start the model server, or qualify each model with `kriya model qualify --model <model>`",
+                      MODEL_NOT_QUALIFIED)
     text = HEADER + yaml.safe_dump(profile, sort_keys=False, default_flow_style=False, allow_unicode=True)
     target = os.path.join(workspace, CONFIG_FILENAMES[0])
     staging = f"{target}.staging-{os.getpid()}-{uuid.uuid4().hex[:8]}"
@@ -89,10 +116,11 @@ def initialize_project(workspace: str) -> Dict[str, Any]:
     data = {
         "workspace": workspace, "outcome": "created", "file": CONFIG_FILENAMES[0], "profile": PROFILE_NAME,
         "summary": {"model": llm.get("model"), "fallback_models": [str(item.get("model")) for item in profile.get("llm_chain", [])],
-                    "workflow": "enforce", "changes": "held for your approval", "web_lookup": "off"},
+                    "workflow": "enforce", "changes": "held for your approval", "web_lookup": "off",
+                    "runtime_profile": profile.get("runtime_profile"), "qualification": "QUALIFIED"},
         "next": "configuration approval is required before a run: review it with configuration.approval_status",
     }
     return data
 
 
-__all__ = ["CONFIG_FILENAMES", "HEADER", "PROFILE_NAME", "initialize_project", "recommended_profile"]
+__all__ = ["CONFIG_FILENAMES", "HEADER", "MODEL_NOT_QUALIFIED", "PROFILE_NAME", "QUALIFIED_PROFILE_FILE", "initialize_project", "recommended_profile"]

@@ -31,22 +31,44 @@ def _own_authority_store(tmp_path, monkeypatch):
     monkeypatch.setenv("KRIYA_AUTHORITY_HOME", str(tmp_path / "authority"))
 
 
+ASSESSED = []
+
+
+@pytest.fixture(autouse=True)
+def _qualified_host(monkeypatch):
+    """The host assessment is the production admission's own (model_qualification.assess_role_bindings, which probes the model server);
+    tests answer it. Default: every binding QUALIFIED. Records each assessed profile so a test can see what was assessed."""
+    ASSESSED.clear()
+
+    def qualified(profile, workspace):
+        ASSESSED.append((profile, workspace))
+        return {"QUALIFIED"}, {"developer": [{"model": profile["llm"]["model"], "status": "QUALIFIED"}]}
+    monkeypatch.setattr(project_init_ops, "_assess_qualification", qualified)
+
+
 def _init(ws):
     return run_kup_operation(AppConfig(), {"operation": "project.initialize", "workspace": str(ws)})
 
 
-def test_creates_a_schema_valid_profile_built_from_the_packaged_defaults(folder):
+def test_creates_the_qualified_local_profile_after_assessing_it_on_this_host(folder):
     env = _init(folder)
     assert env["error"] is None, env["error"]
     data = env["data"]
     assert data["outcome"] == "created" and data["file"] == "kriya.yaml" and data["profile"] == project_init_ops.PROFILE_NAME
     text = (folder / "kriya.yaml").read_text(encoding="utf-8")
     parsed = yaml.safe_load(text)
-    AppConfig.model_validate(parsed)  # the real schema accepts exactly what was written
+    project_init_ops._effective(parsed)  # the real schema accepts exactly what was written, as load_config expands it
+    assert parsed == recommended_profile() and parsed["runtime_profile"] == "production"  # production: admission refuses unqualified models
     assert parsed["workflow_controller"] == {"enabled": True, "mode": "enforce"}
     assert parsed["autonomy"]["mode"] == "human-in-the-loop" and parsed["autonomy"]["web_lookup_enabled"] is False
-    assert parsed["llm"]["model"] == "qwen3-coder:30b" and parsed["llm_chain"][0]["model"] == "qwen3.6:35b-a3b-q4_K_M"
-    assert data["summary"] == {"model": "qwen3-coder:30b", "fallback_models": ["qwen3.6:35b-a3b-q4_K_M"], "workflow": "enforce", "changes": "held for your approval", "web_lookup": "off"}
+    assert parsed["autonomy"]["generation_time_budget_seconds"] == 2400 and parsed["autonomy"]["containment_backend"] == "oci"
+    assert parsed["llm"]["model"] == "qwen3-coder:30b-kriya-60a16193a400"
+    assert parsed["llm_chain"][0]["model"] == "qwen3.6:35b-a3b-q4_K_M-kriya-4c0c096ae6eb"
+    assert parsed["llm"]["context_policy"] == {"max_context_tokens": 65536}
+    assert data["summary"] == {"model": "qwen3-coder:30b-kriya-60a16193a400", "fallback_models": ["qwen3.6:35b-a3b-q4_K_M-kriya-4c0c096ae6eb"],
+                               "workflow": "enforce", "changes": "held for your approval", "web_lookup": "off", "runtime_profile": "production",
+                               "qualification": "QUALIFIED"}
+    assert len(ASSESSED) == 1 and ASSESSED[0][0] == parsed and ASSESSED[0][1] == str(folder)  # exactly what is written was assessed
     # nothing outside the folder's configuration path, and no staging file left behind
     assert sorted(os.listdir(folder)) == ["kriya.yaml"]
     assert text.startswith("# Kriya project configuration - created by Project Setup.")
@@ -128,7 +150,7 @@ def test_the_request_takes_exactly_a_workspace(folder):
 
 def test_the_profile_is_pure_and_matches_the_schema():
     assert recommended_profile() == recommended_profile()
-    AppConfig.model_validate(recommended_profile())
+    project_init_ops._effective(recommended_profile())  # the schema, after load_config's runtime-profile expansion
 
 
 def test_the_module_writes_one_file_and_starts_no_process():
@@ -141,9 +163,71 @@ def test_the_module_writes_one_file_and_starts_no_process():
 
 
 def test_a_profile_the_schema_rejects_is_never_written(folder, monkeypatch):
-    monkeypatch.setitem(project_init_ops._WORKFLOW, "mode", "bogus")  # a defect in the fixed settings must fail BEFORE any byte is written
+    bogus = recommended_profile()
+    bogus["workflow_controller"]["mode"] = "bogus"
+    monkeypatch.setattr(project_init_ops, "_packaged_profile", lambda: bogus)  # a defect in the packaged profile fails BEFORE any byte is written
     with pytest.raises(Exception):  # noqa: B017 - pydantic's ValidationError (or a typed refusal): either way, not a file
         env = _init(folder)
         assert env["error"] is not None
         raise RuntimeError("typed refusal")
     assert os.listdir(folder) == []
+
+
+@pytest.mark.parametrize("statuses,roles", [
+    ({"NOT_EXACT"}, {"developer": [{"model": "qwen3-coder:30b-kriya-60a16193a400", "status": "NOT_EXACT"}]}),   # model missing / server down
+    ({"QUALIFIED", "MISSING"}, {"developer": [{"model": "qwen3-coder:30b-kriya-60a16193a400", "status": "QUALIFIED"},
+                                              {"model": "qwen3.6:35b-a3b-q4_K_M-kriya-4c0c096ae6eb", "status": "MISSING"}]}),  # one unqualified
+    ({"STALE"}, {"planner": [{"model": "qwen3-coder:30b-kriya-60a16193a400", "status": "STALE"}]}),
+])
+def test_a_profile_whose_models_are_not_all_qualified_here_is_refused_and_nothing_is_written(folder, monkeypatch, statuses, roles):
+    """DESKTOP-PROJECT-SETUP-UNQUALIFIED-PROFILE-001: fail closed - a missing, unreachable, stale or unqualified binding is never written."""
+    monkeypatch.setattr(project_init_ops, "_assess_qualification", lambda profile, workspace: (statuses, roles))
+    env = _init(folder)
+    assert env["data"] is None and env["error"]["code"] == policy.INVALID_REQUEST
+    assert env["error"]["reason"] == project_init_ops.MODEL_NOT_QUALIFIED
+    bad = sorted({e["model"] + "=" + e["status"] for entries in roles.values() for e in entries if e["status"] != "QUALIFIED"})
+    assert all(item in env["error"]["message"] for item in bad) and "nothing was written" in env["error"]["message"]
+    assert os.listdir(folder) == []
+
+
+def test_an_assessment_that_cannot_run_is_a_refusal_not_a_qualification(folder, monkeypatch):
+    def broken(profile, workspace):
+        raise ConnectionError("model server unreachable")
+    monkeypatch.setattr(project_init_ops, "_assess_qualification", broken)
+    env = _init(folder)
+    assert env["error"]["reason"] == project_init_ops.MODEL_NOT_QUALIFIED and "model server unreachable" in env["error"]["message"]
+    assert os.listdir(folder) == []
+
+
+def test_an_existing_configuration_is_never_assessed_or_changed(folder):
+    (folder / "kriya.yaml").write_text("llm:\n  model: my-own-model\n", encoding="utf-8")
+    env = _init(folder)
+    assert env["error"]["reason"] == "already_configured" and ASSESSED == []
+    assert (folder / "kriya.yaml").read_text(encoding="utf-8") == "llm:\n  model: my-own-model\n"
+
+
+def test_the_real_assessment_is_the_production_admission_one_over_the_expanded_profile(folder, monkeypatch):
+    """The default assessor calls model_qualification.assess_role_bindings (the doctor's and admission's) with the profile as load_config
+    expands it (production sealed fields included), fresh, bound to the folder."""
+    import kriya.qualification.service as mq
+    seen = {}
+
+    def fake_assess(config, *, workspace_root=None, runtimes=None, fresh=False):
+        seen.update(model=config.llm.model, runtime_profile=config.runtime_profile, workspace=workspace_root, fresh=fresh,
+                    shell_network=config.autonomy.shell_network)
+        return {}, {"QUALIFIED"}
+    monkeypatch.setattr(mq, "assess_role_bindings", fake_assess)
+    monkeypatch.undo()  # drop the autouse answer: exercise the real _assess_qualification
+    monkeypatch.setenv("KRIYA_AUTHORITY_HOME", str(folder.parent / "authority"))
+    monkeypatch.setattr(mq, "assess_role_bindings", fake_assess)
+    statuses, _roles = project_init_ops._assess_qualification(recommended_profile(), str(folder))
+    assert statuses == {"QUALIFIED"}
+    assert seen == {"model": "qwen3-coder:30b-kriya-60a16193a400", "runtime_profile": "production", "workspace": str(folder), "fresh": True,
+                    "shell_network": "denied"}
+
+
+def test_the_documented_template_is_the_packaged_profile():
+    """docs/templates/kriya.local-qualified.yaml (the daily-use guide) and the packaged profile cannot drift apart."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    documented = yaml.safe_load(open(os.path.join(root, "docs", "templates", "kriya.local-qualified.yaml"), encoding="utf-8"))
+    assert documented == recommended_profile()

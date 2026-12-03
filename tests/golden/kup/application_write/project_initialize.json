@@ -11,9 +11,11 @@
   "summary": {
    "changes": "held for your approval",
    "fallback_models": [
-    "qwen3.6:35b-a3b-q4_K_M"
+    "qwen3.6:35b-a3b-q4_K_M-kriya-4c0c096ae6eb"
    ],
-   "model": "qwen3-coder:30b",
+   "model": "qwen3-coder:30b-kriya-60a16193a400",
+   "qualification": "QUALIFIED",
+   "runtime_profile": "production",
    "web_lookup": "off",
    "workflow": "enforce"
   },

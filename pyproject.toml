@@ -54,7 +54,7 @@ kriya-mcp = "kriya.mcp.server:main"
 include = ["kriya*", "plugins.core_tools*", "skills"]
 
 [tool.setuptools.package-data]
-"kriya.config" = ["default_config.yaml"]
+"kriya.config" = ["default_config.yaml", "qualified_local_profile.yaml"]
 # Explicit shapes, never "*/*": a runtime-generated skill (auto-<repo>/,
 # staged_rules.txt, .skill_conflicts.json) or OS clutter in a working tree
 # must not ship. kriya.distribution --source-root additionally fails a

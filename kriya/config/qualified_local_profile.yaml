@@ -1,0 +1,60 @@
+# Kriya's qualified local profile (DESKTOP-PROJECT-SETUP-UNQUALIFIED-PROFILE-001): what Project Setup writes into a new project.
+# The operating settings of the Scenario C live desktop run (2026-12-03, run 20261203T171451-9a2a4f8a, independent acceptance ACCEPTED),
+# without its hidden oracle, run-specific paths or skills section. Qualification identity is model runtime + these exact inference
+# settings + policy, so Project Setup writes this file only when every role binding it names is QUALIFIED on this host
+# (model_qualification.assess_role_bindings, the assessment production admission uses) and refuses otherwise.
+runtime_profile: production
+workflow_controller:
+  enabled: true
+  mode: enforce
+autonomy:
+  developer_investigation_enabled: true
+  sandbox_env_allowlist: ["HOME", "LANG", "LC_ALL", "USER", "SHELL", "TMPDIR", "TEMP", "TMP", "JAVA_HOME", "M2_HOME", "GRADLE_HOME", "VIRTUAL_ENV", "PYTHONPATH", "CI"]
+  mode: "human-in-the-loop"
+  containment_backend: "oci"
+  contained_execution_required: true
+  web_lookup_enabled: false
+  web_lookup_auto_approve: false
+  run_verification_enabled: true
+  spec_compliance_enabled: false
+  self_correction_loop_enabled: true
+  developer_edit_repair_turns: 2
+  generation_time_budget_seconds: 2400
+knowledge:
+  offline_mode: true
+llm:
+  provider: "openai"
+  model: "qwen3-coder:30b-kriya-60a16193a400"
+  api_key: "local-key"
+  base_url: "http://localhost:11434/v1"
+  inference_runtime: "ollama_native"
+  temperature: 0.7
+  reviewer_temperature: 0.7
+  max_tokens: 16384
+  capabilities:
+    native_tool_calls: true
+    json_mode: true
+    reliable_multiline_json: false
+    streaming: true
+    max_tool_argument_chars: 8192
+    preferred_edit_protocol: "small_native_tools"
+  extra_body:
+    options:
+      num_ctx: 65536
+      top_p: 0.8
+      top_k: 20
+  context_policy:
+    max_context_tokens: 65536
+llm_chain:
+  - model: "qwen3.6:35b-a3b-q4_K_M-kriya-4c0c096ae6eb"
+    base_url: "http://localhost:11434/v1"
+    api_key: "local-key"
+    inference_runtime: "ollama_native"
+    reasoning: false
+    context_window: 65536
+    temperature: 0.2
+    context_policy:
+      max_context_tokens: 65536
+embedding:
+  model: "nomic-embed-text:latest"
+  base_url: "http://localhost:11434/v1"
