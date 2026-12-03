@@ -53,16 +53,25 @@ describe.skipIf(!available)('Project Setup against real Kriya', () => {
   }, 120_000);
   afterAll(async () => { await service?.stop(); if (base) rmSync(base, { recursive: true, force: true }); });
 
-  it('the whole journey: empty folder is runnable -> Setup creates a schema-valid kriya.yaml -> it is NOT approved -> the GUI approval makes it ready -> a second setup never overwrites', async () => {
+  it('the whole journey: empty folder is runnable -> the preview names the qualified profile -> Setup REFUSES unqualified models and writes nothing -> the profile is NOT approved -> the GUI approval makes it ready -> a second setup never overwrites', async () => {
     const ws = folder('journey'); open = ws;
     // 1. a brand-new empty folder: ready on the packaged defaults, nothing to approve
     expect(await blockers(ws)).toEqual([]);
     expect(((await send({ operation: 'configuration.approval_status', workspace: ws })).data as Json)).toMatchObject({ status: 'not_required', protected_fields: [] });
-    // 2. Project Setup
-    const created = await setup.initialize({ workspace: ws });
-    expect(created).toMatchObject({ initialized: true, outcome: 'created', code: null });
-    expect(created.summary).toMatchObject({ model: 'qwen3-coder:30b', workflow: 'enforce', changes: 'held for your approval', web_lookup: 'off' });
-    expect(readdirSync(ws)).toEqual(['kriya.yaml']);
+    // 2. DESKTOP-ONBOARDING-001: the real project.recommendation. This HOME is temporary, so no model is qualified here (stale since 3a9f158: the
+    //    journey used to expect the unqualified defaults to be written). The preview says so and names the qualified profile, not the defaults.
+    const preview = (await send({ operation: 'project.recommendation', workspace: ws })).data as Json;
+    expect(preview).toMatchObject({ workspace: ws, existing_configuration: null, file: 'kriya.yaml', qualified: false, can_initialize: false });
+    expect(preview.summary).toMatchObject({ model: 'qwen3-coder:30b-kriya-60a16193a400', workflow: 'enforce', runtime_profile: 'production', qualification: 'NOT_QUALIFIED' });
+    expect(preview.problems.length).toBeGreaterThan(0);
+    expect(readdirSync(ws)).toEqual([]); // the preview wrote nothing
+    // 3. the refusal control: Setup assesses again, refuses, and writes nothing
+    const refused = await setup.initialize({ workspace: ws });
+    expect(refused).toMatchObject({ initialized: false, code: 'INVALID_REQUEST', reason: 'model_not_qualified' });
+    expect(readdirSync(ws)).toEqual([]);
+    // 4. what a qualified host's Setup writes is the previewed document byte for byte (tests/test_kup_project_init.py::test_the_preview_is_exactly_what_setup_then_writes);
+    //    the rest of the journey continues on exactly that document.
+    writeFileSync(join(ws, 'kriya.yaml'), preview.document);
     const yaml = readFileSync(join(ws, 'kriya.yaml'), 'utf8');
     expect(yaml).toMatch(/^# Kriya project configuration - created by Project Setup\./);
     expect(yaml).toMatch(/workflow_controller:\n {2}enabled: true\n {2}mode: enforce/);
