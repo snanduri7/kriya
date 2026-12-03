@@ -1,8 +1,8 @@
 # Kriya Desktop - daily use (app 0.0.4, bundled backend e754519)
 
-Checked on 2026-12-03 against the app 0.0.3 staged at `~/Applications/Kriya-0.0.3.app` (source 4906d74; `/Applications/Kriya.app` 0.0.2
-stays installed and untouched), the backend `~/kriya-backend-e754519` (`Kriya 0.1.0 (commit e754519, tree 8ebc623b6c46)`) and the
-owner's packaged onboarding smoke (DESKTOP-ONBOARDING-001, all five checks PASS). The models and containment are those the Scenario C
+Checked on 2026-12-03 against **Kriya 0.0.4 installed as `/Applications/Kriya.app`** (source 4bf3a58, CDHash e41e5d1c; its bundled
+backend `Kriya 0.1.0 (commit e754519, tree 8ebc623b6c46)`), the owner's GUI acceptance of 0.0.4 (DESKTOP-SELF-CONTAINED-001, all PASS)
+and the earlier onboarding smoke (DESKTOP-ONBOARDING-001). The models and containment are those the Scenario C
 live run qualified (`~/kriya-scenario-c/runs/live-20261203T113250Z`, Kriya run `20261203T171451-9a2a4f8a`, independent acceptance
 ACCEPTED, on backend c4cca05).
 Anything the app cannot do is said so; nothing here describes UI that does not exist.
@@ -28,8 +28,13 @@ refuses with the reason if anything differs. **Settings -> This computer** shows
   **Use the Bundled Backend** clears it: macOS asks you to confirm, the settings file is backed up next to itself
   (`kriya-ui-settings.json.before-bundled-<time>`), and Kriya restarts on the bundled backend. Refused while a run is in progress.
 
-The three apps (0.0.2, 0.0.3, 0.0.4) share one settings file; 0.0.2/0.0.3 have no bundled backend and show "no Kriya executable" while
-the bundled backend is selected. Rollback / operator override (Kriya quit) - still a Terminal script, now accepting the bundled state:
+**Rollback to the previous app** (exceptional; Kriya quit): `bash ~/kriya-backends/install_desktop.sh rollback` moves 0.0.4 aside, puts
+the preserved 0.0.2 (`~/kriya-desktop-rollback/Kriya-0.0.2.app`, verified by its code signature) back as `/Applications/Kriya.app`, and
+- because 0.0.2 has no bundled backend - points the setting back at the e754519 venv. `install_desktop.sh status` shows what is installed;
+`install_desktop.sh install` re-installs the accepted 0.0.4 (and nothing else). An app without a bundled backend (0.0.2, the staged 0.0.3)
+shows "no Kriya executable" while the bundled backend is selected.
+
+Operator override (Kriya quit) - a Terminal script that also accepts the bundled state:
 
 ```bash
 bash ~/kriya-backends/switch_backend.sh e754519   # override: the e754519 venv (same Kriya as bundled in 0.0.4)
@@ -39,8 +44,8 @@ bash ~/kriya-backends/switch_backend.sh release   # rollback: ~/kriya-desktop-re
 
 ## 3. Open Kriya and a Maven project
 
-1. Open Kriya 0.0.3 by its path: `open ~/Applications/Kriya-0.0.3.app` (Finder: Cmd-Shift-G `~/Applications`). Not from the Dock or
-   Spotlight: both apps share one bundle id and may start 0.0.2. Only one Kriya runs at a time. **Settings -> This computer** shows the
+1. Open **Kriya** from Applications (Finder, Launchpad or Spotlight). Older copies kept for comparison (`~/Applications/Kriya-0.0.4.app`
+   = the same accepted artifact, `Kriya-0.0.3.app`) share the bundle id; open those only by path. Only one Kriya runs at a time. **Settings -> This computer** shows the
    backend, whether the model server answers and whether the recommended models are qualified here.
 2. **Open Folder...** and choose the Maven project (the folder with `pom.xml`), or **New Project** to have Kriya create an empty folder.
 3. **Configuration.** A folder without a `kriya.yaml` shows the **Configure this project** card: the model, fallback, qualification on
@@ -108,7 +113,7 @@ project (owner policy: no automatic commit). Review with `git status` / `git dif
 | `STATE_DIRECTORY_NOT_OBSERVABLE` or no run history shown | The app must run with the default state: `launchctl getenv KRIYA_STATE_DIR` must print nothing; quit and reopen from Finder |
 | Readiness not Ready | Start Ollama / Docker, check `ollama list` has the models above, **Check again**. `MODELS_NOT_QUALIFIED` on a folder without configuration: **Create Project Configuration** |
 | App points at the wrong backend | Section 2 |
-| Normal restart | Quit with Cmd-Q (leaves the folder clean), reopen with `open ~/Applications/Kriya-0.0.3.app` |
+| Normal restart | Quit with Cmd-Q (leaves the folder clean), reopen Kriya from Applications |
 
 - Run state and evidence: `~/.kriya/state` (per run: `attempt-evidence/<run_id>`); configuration approvals: `~/.kriya/authority`;
   logs: `~/.kriya/logs`; app settings: the file in section 2.
@@ -118,8 +123,8 @@ project (owner policy: no automatic commit). Review with `git status` / `git dif
 
 - No in-app skill selection, pinning or pre-run preview (section 4).
 - The bundled backend is signed ad hoc for this Mac only (integrity, not publisher identity); other Macs need Developer ID signing and
-  notarization (`DESKTOP-SELF-CONTAINED-001`). Choosing an operator override still needs Terminal (section 2); the app can only clear one.
-- The bundle carries the whole lock, dev tools included (`BUNDLE-RUNTIME-TRIM-001`).
+  notarization and the licence notices in `DESKTOP-DISTRIBUTION-LICENSING-001` (owner deferred). Choosing an operator override still needs Terminal (section 2); the app can only clear one.
+- The bundle carries the whole lock, dev tools included (`BUNDLE-RUNTIME-TRIM-001`, deferred by the owner).
 - Terminal `kriya generate` in a folder without configuration, or a minimal `kriya.yaml` without a runtime profile, still runs the
   unqualified built-in defaults (`QUAL-POLICY-UNCONFIGURED-BYPASS-001`); use the app or a project configured by it.
 - The one repair after a refused final verification has no reserved time budget (`CLI-LIVE2-FINAL-REPAIR-RESERVE-001`).
