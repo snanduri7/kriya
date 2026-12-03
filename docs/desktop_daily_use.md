@@ -44,8 +44,10 @@ bash ~/kriya-backends/switch_backend.sh release   # rollback: ~/kriya-desktop-re
 
 ## 3. Open Kriya and a Maven project
 
-1. Open **Kriya** from Applications (Finder, Launchpad or Spotlight). Older copies kept for comparison (`~/Applications/Kriya-0.0.4.app`
-   = the same accepted artifact, `Kriya-0.0.3.app`) share the bundle id; open those only by path. Only one Kriya runs at a time. **Settings -> This computer** shows the
+1. Open **Kriya** by double-clicking it in the Applications folder (Finder). Spotlight and Launchpad may pick another copy: many kept
+   builds share the bundle id (`~/Applications/Kriya-0.0.4.app` is the same accepted artifact; `Kriya-0.0.3.app`, the preserved 0.0.2 and
+   evidence builds are not). The installed app shows **Backend source: bundled with Kriya** in Settings. Nothing is pinned in the Dock; if
+   you pin Kriya, do it from the running app opened in Applications. Only one Kriya runs at a time. **Settings -> This computer** shows the
    backend, whether the model server answers and whether the recommended models are qualified here.
 2. **Open Folder...** and choose the Maven project (the folder with `pom.xml`), or **New Project** to have Kriya create an empty folder.
 3. **Configuration.** A folder without a `kriya.yaml` shows the **Configure this project** card: the model, fallback, qualification on
