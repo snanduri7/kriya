@@ -475,10 +475,19 @@ def _scope_requirement(result):
     return rid, requirements["outcomes"][rid], (requirements.get("evidence") or {}).get(rid) or {}
 
 
-def test_e2e_control_a_clean_run_passes(tmp_path, monkeypatch):
+def test_e2e_control_a_clean_run_passes(tmp_path, monkeypatch, requirements_closed):
+    """The control of the e2e tests below. Its goal's general statement (REQ-1) is one nothing in the script can close, so the run's
+    outcomes are closed at the owner (``requirements_closed``) and the run can reach the gate. The fixture stands in for the OUTCOME
+    only: the recorded evidence below is the product's own reading of the run's ledger, the record that would carry the counter-evidence
+    (``requirement_evidence``: counter-evidence first, then closure), so a planted or recorded violation still fails this control."""
+    del requirements_closed
     result, _injected, _calls = _direct_run(tmp_path, monkeypatch, violation=False)
     assert result["quality_gates_passed"] is True
-    assert _scope_requirement(result)[1] == RequirementOutcome.CLOSED_BY_EVIDENCE.value
+    _rid, outcome, evidence = _scope_requirement(result)
+    assert outcome == RequirementOutcome.CLOSED_BY_EVIDENCE.value
+    assert (evidence["method"], evidence["kind"]) == ("mutation_scope", "MUTATION_SCOPE")
+    assert evidence["evidence_complete"] is True and "evidence_unavailable" not in evidence
+    assert evidence["actual_paths"] == ["calc.py"] and evidence["out_of_scope_paths"] == [] and evidence["committed_history"] == []
 
 
 def test_e2e_a_deterministic_violation_alone_fails_the_gate(tmp_path, monkeypatch):

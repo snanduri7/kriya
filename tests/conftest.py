@@ -452,7 +452,7 @@ PRE_S6_S7_SCRIPTED_RUN_FILES = frozenset({
     # never state a requirement outcome or an approval of their own. The two large mixed files are listed too: their own S6 tests assert
     # `applied_requirements_open` through a contract the fixture does not close, and stay green with it.
     "test_attempt_lifecycle.py", "test_authority_invariants.py", "test_backend_readiness_v2_exception_masking.py",
-    "test_backend_readiness_v2_terminal_masking_gate.py", "test_context_edit_protocol_001.py", "test_counter_evidence_monotonic.py",
+    "test_backend_readiness_v2_terminal_masking_gate.py", "test_context_edit_protocol_001.py",
     "test_e11_milestones_real_engine.py", "test_enforce_exception_finalization.py", "test_enforce_terminal_nested_recovery_stop_001.py",
     "test_greenfield_direct_plan_runtime.py", "test_greenfield_runtime_end_to_end.py", "test_greenfield_runtime_verification_dropped.py",
     "test_kernel_seams.py", "test_lr_r1_m1_t6_fixes.py", "test_lr_r1_m1_t6_paths.py", "test_midrun_workspace_mutations.py",
