@@ -347,3 +347,23 @@ def test_feedback_on_the_last_answer_is_recorded_beside_the_unresolved_failure_n
     assert (state.last_failure, state.latest_attempt_feedback) == (runtime, no_op)          # a request not sent is no new feedback
     settle_active_failure(state, runtime, runtime)
     assert state.latest_attempt_feedback is None                                             # a new active failure clears the old feedback
+
+
+def test_whole_file_authority_of_a_permitted_file_lives_only_as_long_as_the_request_that_showed_it(tmp_path):
+    """Shown in attempt 1, not carried by the next request: the next invocation withdraws the record, so a whole-file answer for the
+    permitted file is refused by D1 there. A target's record (any other reason) is never withdrawn."""
+    from types import SimpleNamespace
+
+    from kriya.workflow.context_package import make_context_item
+    from kriya.workflow.generation_service import _record_permitted_sources_shown
+
+    state, ctx, authoritative = _shown_record_case(tmp_path, mandatory="=== context ===\n" + RECORDED_XML)
+    assert authoritative()
+    target = make_context_item(path=MAIN, content="x", reason="all_files_written_current_source", source_type="named_in_request",
+                               trust_level="repository", tier="full", is_exact=True, revision="r")
+    state.known_target_context_items[MAIN] = target
+    _record_permitted_sources_shown(state, ctx, {"optional_files": [XML], "existing_code_context": "=== context without the XML ===\n"})
+    assert XML not in state.known_target_context_items and not authoritative()
+    assert state.known_target_context_items[MAIN] is target
+    _record_permitted_sources_shown(state, SimpleNamespace(worktree_path=ctx.worktree_path), {"existing_code_context": RECORDED_XML})
+    assert XML not in state.known_target_context_items                  # an invocation with no permitted file never records one

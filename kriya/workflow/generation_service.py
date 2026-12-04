@@ -630,13 +630,22 @@ OWNER_RECOVERY_SCOPE_SUFFIX = "role=owner_recovery"
 REPAIR_REQUEST_UNCHANGED_TYPE = "repair_request_unchanged"
 
 
+PERMITTED_SOURCE_SHOWN_REASON = "permitted_file_current_source_shown"
+
+
 def _record_permitted_sources_shown(state: RunState, ctx: AttemptCtx, kwargs: Dict[str, Any]) -> None:
     """OWNER-RECOVERY-PERMITTED-SCOPE-001: a permitted (unrequested) file whose COMPLETE current source is in this request's mandatory text is
     recorded as shown whole and exact, at its current revision - the same record the retry prompt builders make for the files they render in
     full (attempt._record_all_files_written_as_exact_context). Whole-file replacement authority stays D1's
     (candidate_transaction._validate_actual_mutation_authority): it reads this record and the file's current revision. A permitted file not
     shown whole gets no record, so a whole-file answer for it is refused there and only an anchored edit can apply.
-    MEASURED, D live-4: applicationContext.xml's exact current bytes were in the s6 recovery request (the established-file block)."""
+    MEASURED, D live-4: applicationContext.xml's exact current bytes were in the s6 recovery request (the established-file block).
+    The record lives only as long as the invocation that showed the source: every record this function made earlier is withdrawn first, so
+    a later request that does not carry the file (a retry, a trimmed context, another invocation) never inherits whole-file authority for it.
+    A target's record (any other reason) is never touched."""
+    for path in [path for path, item in state.known_target_context_items.items()
+                 if getattr(item, "reason", None) == PERMITTED_SOURCE_SHOWN_REASON]:
+        del state.known_target_context_items[path]
     optional = kwargs.get("optional_files") or ()
     if not optional:
         return
@@ -654,7 +663,7 @@ def _record_permitted_sources_shown(state: RunState, ctx: AttemptCtx, kwargs: Di
             continue
         if content.strip() and content in mandatory:
             state.known_target_context_items[path] = make_context_item(
-                path=path, content=content, reason="permitted_file_current_source_shown", source_type="named_in_request",
+                path=path, content=content, reason=PERMITTED_SOURCE_SHOWN_REASON, source_type="named_in_request",
                 trust_level="repository", tier="full", is_exact=True, revision=revision,
             )
 
