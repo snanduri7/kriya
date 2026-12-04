@@ -14,10 +14,10 @@
   },
   "kriya_wheel": {
     "file": "kriya-0.1.0-py3-none-any.whl",
-    "sha256": "570e417e36f7026bdedf95cf1c0716e4b6d89ac5932b0c8b119f47577f0e0558",
-    "commit": "e754519",
-    "tree": "8ebc623b6c46",
-    "accepted": "owner packaged smoke 2026-12-03 (DESKTOP-ONBOARDING-001 closed in 967e09c)"
+    "sha256": "556f065a5453eaa2dc53ff816728c969cf948aecaf5080d653fe211994108f59",
+    "commit": "f14fb15",
+    "tree": "bbb057deafff",
+    "accepted": "CANDIDATE (owner ruling 2026-12-04: one corrected backend candidate - KRIYA-CONFIG-RAT-INDETERMINATE-001 17ddb56 + MAVEN-SEED-GREENFIELD-001 f14fb15); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous accepted wheel: e754519 tree 8ebc623b6c46 sha256 570e417e..."
   },
   "requirements": {
     "file": "tests/certification/requirements.release.hashes.txt",

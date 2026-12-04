@@ -17,6 +17,8 @@ import { KriyaService } from '../src/main/kriya_service';
 import { buildKriyaChildEnv } from '../src/main/child_env';
 
 const APP = process.env.KRIYA_BUNDLED_APP ?? '';
+// The identity the packaged app must carry is the pinned wheel's (backend/runtime.lock.json): one source, so a new backend candidate needs no test edit.
+const LOCK = JSON.parse(readFileSync(join(__dirname, '..', 'backend', 'runtime.lock.json'), 'utf8')) as { kriya_wheel: { commit: string; tree: string } };
 const available = APP !== '' && existsSync(join(APP, 'Contents', 'Resources', 'kriya-backend', 'BACKEND_MANIFEST.json'));
 if (!available) console.warn('[bundled_backend_packaged] SKIPPED: set KRIYA_BUNDLED_APP to a packaged Kriya.app with a bundled backend');
 
@@ -52,7 +54,7 @@ describe.skipIf(!available)('the bundled backend in a real packaged Kriya.app', 
   it('the packaged app verifies: real signature (ad hoc, com.kriya.app), signed manifest, every file, then its own identity', async () => {
     const verdict = await verifyBundledBackend(deps(APP));
     expect(verdict.ok, verdict.ok ? '' : verdict.message).toBe(true);
-    expect(verdict.ok && verdict.identity).toMatchObject({ commit: 'e754519', tree: '8ebc623b6c46', python: '3.14.10', signature: 'ad hoc (this Mac)' });
+    expect(verdict.ok && verdict.identity).toMatchObject({ commit: LOCK.kriya_wheel.commit, tree: LOCK.kriya_wheel.tree, python: '3.14.10', signature: 'ad hoc (this Mac)' });
     codesign(['--verify', '--deep', '--strict', APP]); // nested code too
   }, 120_000);
 
@@ -90,7 +92,7 @@ describe.skipIf(!available)('the bundled backend in a real packaged Kriya.app', 
   it('the manifest rewritten and re-signed: refused against the digest in the signed Info.plist', async () => {
     const app = clone('manifest');
     const path = backendFile(app, 'BACKEND_MANIFEST.json');
-    writeFileSync(path, readFileSync(path, 'utf8').replace('"e754519"', '"c4cca05"'));
+    writeFileSync(path, readFileSync(path, 'utf8').replace(`"${LOCK.kriya_wheel.commit}"`, '"c4cca05"'));
     resign(app);
     const verdict = await verifyBundledBackend(deps(app));
     expect(verdict.ok === false && verdict.message).toMatch(/does not match the digest the signed Info\.plist names/);
