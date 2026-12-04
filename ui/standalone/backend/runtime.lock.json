@@ -14,10 +14,10 @@
   },
   "kriya_wheel": {
     "file": "kriya-0.1.0-py3-none-any.whl",
-    "sha256": "556f065a5453eaa2dc53ff816728c969cf948aecaf5080d653fe211994108f59",
-    "commit": "f14fb15",
-    "tree": "bbb057deafff",
-    "accepted": "CANDIDATE (owner ruling 2026-12-04: one corrected backend candidate - KRIYA-CONFIG-RAT-INDETERMINATE-001 17ddb56 + MAVEN-SEED-GREENFIELD-001 f14fb15); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous accepted wheel: e754519 tree 8ebc623b6c46 sha256 570e417e..."
+    "sha256": "79cf1ec3a31cee32785ede79eab3eeb09669ea64c5035fa9d686744baf80f914",
+    "commit": "ef56ad2",
+    "tree": "be250c6e1be4",
+    "accepted": "CANDIDATE (owner ruling 2026-12-04 s8: one corrected backend after the B2 gate corrections - MAVEN-GATE-FORMATTER-APPLY-MODE-001 + MAVEN-CHECKSTYLE-PARSE-NO-DIAGNOSTICS-001 ef56ad2, on top of the 0.0.5 backend f14fb15); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: f14fb15 tree bbb057deafff sha256 556f065a...; previous accepted wheel: e754519 tree 8ebc623b6c46 sha256 570e417e..."
   },
   "requirements": {
     "file": "tests/certification/requirements.release.hashes.txt",
