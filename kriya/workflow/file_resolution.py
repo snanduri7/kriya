@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Tuple
 
 from kriya.repository.bound_tree import GIT_BACKED, bound_tree_paths, workspace_root_class
+from kriya.repository.bound_tree import JAVA_MAIN_ENTRYPOINT_RE as _JAVA_MAIN_ENTRYPOINT_RE
 from kriya.workflow.failure import Failure, FileLocation
 from kriya.workflow.worktree import candidate_member_declaration
 
@@ -1094,11 +1095,6 @@ def find_brownfield_public_api_changes(
     return violations
 
 
-_JAVA_MAIN_ENTRYPOINT_RE = re.compile(
-    r"\bpublic\s+static\s+void\s+main\s*\(\s*String\s*(?:\[\s*\]|\.\.\.)\s*\w+\s*\)"
-)
-
-
 def _goal_explicitly_requests_new_entrypoint(goal: str) -> bool:
     """Mirrors _goal_explicitly_requests_api_change's own narrow, high-
     precision-only convention (see that function) - a false negative here
@@ -1111,6 +1107,48 @@ def _goal_explicitly_requests_new_entrypoint(goal: str) -> bool:
         r"cli\s+command|application\s+entrypoint)\b",
         goal or "", re.IGNORECASE,
     ))
+
+
+# ENTRYPOINT-BASELINE-RUN-START-001 (owner option (b), 2026-12-04): a test-source main() is authorized only by a goal that asks for one IN TEST SOURCE - a request for an
+# application entrypoint never covers it. Narrow and high-precision like the detector above: a false negative costs one retry, a false positive would let
+# verification scaffolding grow a test entrypoint. Matches a creation verb, then either "<entrypoint> in/into/to/for/inside [the|a|an] <test source>" or
+# "<test source> [with a|an|its own] <entrypoint>" or "test main|entrypoint|entry point", within one sentence. <test source>: "test class|classes|source|sources|file|files", "src/test", or a
+# CamelCase name ending in Test/Tests (case-sensitive); <entrypoint>: "main(...)", "main method", "entry point", "entrypoint".
+_TEST_SOURCE_PHRASE = r"(?:\btest[-\s]+(?:class|classes|source|sources|file|files)\b|\bsrc/test\b|\b(?-i:[A-Z]\w*Tests?)\b)"
+_ENTRYPOINT_PHRASE = r"(?:\bmain\s*\([^)]*\)|\bmain\s+method\b|\bentry\s*point\b|\bentrypoint\b)"
+_TEST_ENTRYPOINT_REQUEST_RE = re.compile(
+    r"\b(?:add|create|introduce|give|write|put)\b[^.\n]{0,60}?"
+    rf"(?:{_ENTRYPOINT_PHRASE}[^.\n]{{0,40}}?\b(?:in|into|to|for|inside)\s+(?:(?:the|a|an|its|each)\s+)?{_TEST_SOURCE_PHRASE}"
+    rf"|{_TEST_SOURCE_PHRASE}\s+(?:with\s+(?:a|an|its\s+own)\s+)?{_ENTRYPOINT_PHRASE}"
+    r"|\btest[-\s]+(?:main\b|entry\s*point\b|entrypoint\b))",
+    re.IGNORECASE,
+)
+
+
+def _goal_explicitly_requests_test_entrypoint(goal: str) -> bool:
+    return bool(_TEST_ENTRYPOINT_REQUEST_RE.search(goal or ""))
+
+
+def _is_java_test_source(path: str) -> bool:
+    """A Java test source: a runnable test file name (``is_runnable_test_file``: Test*/..Test/..Tests/..TestCase) or anything under a ``src/test/`` source root."""
+    normalized = (path or "").replace("\\", "/")
+    return is_runnable_test_file(normalized) or normalized.startswith("src/test/") or "/src/test/" in normalized
+
+
+def _working_copy_entrypoints(workspace_path: str) -> List[str]:
+    """The strict UNKNOWN-baseline answer: every Java member of the working copy that declares a main, whoever wrote it."""
+    found = []
+    for path in _bound_workspace_files(workspace_path):
+        if not path.endswith(".java"):
+            continue
+        try:
+            with open(os.path.join(workspace_path, path), encoding="utf-8", errors="replace") as fh:
+                content = fh.read()
+        except OSError:
+            continue
+        if _JAVA_MAIN_ENTRYPOINT_RE.search(content):
+            found.append(path)
+    return sorted(found)
 
 
 def find_unrequested_architectural_surfaces(
@@ -1161,49 +1199,54 @@ def find_unrequested_architectural_surfaces(
     two genuinely separate concerns needing two prompts. Here the whole fix
     is one concern ("remove the unrequested surface"), so a plain typed
     Failure with likely_files set is sufficient to ground a normal targeted
-    retry at this file - see this function's call site in attempt.py."""
-    if _goal_explicitly_requests_new_entrypoint(goal):
+    retry at this file - see this function's call site in attempt.py.
+
+    ENTRYPOINT-BASELINE-RUN-START-001 (owner GO 2026-12-04; found live, Scenario D
+    live-3, run 20261204T142312-bde80b56): the "established" entrypoints were the
+    working copy's, so in a greenfield enforce run the main() unit s3 had just
+    created (BrokerServer) became the baseline that refused s5's planned
+    MainApp.main four times. The baseline is now the USER's: the active run's
+    run-start baseline (``run_coordinator.run_entrypoint_baseline``), captured
+    before the run's first write and carried by its resumes; UNKNOWN keeps the
+    strict working-copy answer. And a test-source main() (``_is_java_test_source``)
+    is refused in every mode, greenfield included, unless the goal asks for one
+    in test source (``_goal_explicitly_requests_test_entrypoint``) - a request
+    for an application entrypoint does not cover it. Each violation names its
+    ``rule``: TEST_SOURCE_ENTRYPOINT or SECOND_ENTRYPOINT."""
+    # ENTRYPOINT-BASELINE-RUN-START-001 (owner GO 2026-12-04). Which mains the candidate INTRODUCES (a file whose current content had none) is unchanged.
+    introduced = [
+        path for path, final_content in sorted(final_contents.items())
+        if path.endswith(".java") and _JAVA_MAIN_ENTRYPOINT_RE.search(final_content)
+        and not _JAVA_MAIN_ENTRYPOINT_RE.search(original_contents.get(path, ""))
+    ]
+    if not introduced:
         return []
+    test_mains = [path for path in introduced if _is_java_test_source(path)]
+    production_mains = [path for path in introduced if path not in test_mains]
+    violations: List[Dict[str, Any]] = []
+    baseline_entrypoints: Optional[List[str]] = None
 
-    # Baseline = every REAL entrypoint already on disk in the workspace,
-    # independent of whether this candidate batch touches that file at all -
-    # mirrors find_brownfield_public_api_changes's own full-repo evidence
-    # walk immediately above, for the same reason: a candidate's own
-    # `original_contents` only covers files THIS batch is about to write,
-    # but "is there already an established entrypoint ANYWHERE in this
-    # repo" must be answered against the whole workspace.
-    baseline_entrypoints: set = set()
-    for path in _bound_workspace_files(workspace_path):
-        if not path.endswith(".java"):
-            continue
-        try:
-            with open(os.path.join(workspace_path, path), encoding="utf-8", errors="replace") as fh:
-                content = fh.read()
-        except OSError:
-            continue
-        if _JAVA_MAIN_ENTRYPOINT_RE.search(content):
-            baseline_entrypoints.add(path)
+    def baseline() -> List[str]:
+        # The USER's established entrypoints: the run-start baseline of the active run (captured under the run lock before the run's first write, carried by
+        # its resumes), so an entrypoint an earlier unit or milestone of the SAME run created is never promoted into one. UNKNOWN (no active run, a schema-3
+        # record, a capture or a resume adoption that failed, a path that is not the run's) is the strict working-copy answer - never empty.
+        nonlocal baseline_entrypoints
+        if baseline_entrypoints is None:
+            from kriya.control.run_coordinator import run_entrypoint_baseline
+            run_start = run_entrypoint_baseline(workspace_path)
+            baseline_entrypoints = list(run_start) if run_start is not None else _working_copy_entrypoints(workspace_path)
+        return baseline_entrypoints
 
-    if not baseline_entrypoints:
-        # Nothing established yet (a genuinely first-ever entrypoint, e.g. a
-        # brand-new greenfield project) - no baseline to protect, matching
-        # find_established_stack_drift's own "nothing established" no-op.
-        return []
-
-    violations = []
-    for path, final_content in sorted(final_contents.items()):
-        if not path.endswith(".java"):
-            continue
-        original_content = original_contents.get(path, "")
-        already_had_entrypoint = bool(_JAVA_MAIN_ENTRYPOINT_RE.search(original_content))
-        introduces_entrypoint = bool(_JAVA_MAIN_ENTRYPOINT_RE.search(final_content))
-        if introduces_entrypoint and not already_had_entrypoint:
-            violations.append({
-                "file": path,
-                "baseline_entrypoints": sorted(baseline_entrypoints),
-                "reason_code": "UNREQUESTED_ARCHITECTURAL_SURFACE",
-            })
-    return violations
+    # Option (b): a test-source main() is refused in EVERY mode - greenfield included, whatever the baseline - unless the goal asks for one in test source.
+    if test_mains and not _goal_explicitly_requests_test_entrypoint(goal):
+        violations.extend({"file": path, "baseline_entrypoints": sorted(baseline()), "reason_code": "UNREQUESTED_ARCHITECTURAL_SURFACE",
+                           "rule": "TEST_SOURCE_ENTRYPOINT"} for path in test_mains)
+    # A second production entrypoint: refused when the user's baseline already has one and the goal never asked for a new one. Nothing established (a
+    # greenfield whose run started empty) is no baseline to protect, matching find_established_stack_drift's own "nothing established" no-op.
+    if production_mains and not _goal_explicitly_requests_new_entrypoint(goal) and baseline():
+        violations.extend({"file": path, "baseline_entrypoints": sorted(baseline()), "reason_code": "UNREQUESTED_ARCHITECTURAL_SURFACE",
+                           "rule": "SECOND_ENTRYPOINT"} for path in production_mains)
+    return sorted(violations, key=lambda violation: violation["file"])
 
 
 def find_unrestored_public_api_contracts(

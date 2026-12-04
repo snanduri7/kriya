@@ -4039,18 +4039,30 @@ async def run_attempt(state: GenerationState, ctx: AttemptContext) -> None:
             ctx.workspace_path, surface_original_contents, surface_candidate_contents, ctx.goal,
         )
         if surface_violations:
-            failure = Failure(
-                type="unrequested_architectural_surface",
-                message=(
-                    "UNREQUESTED ARCHITECTURAL SURFACE REJECTED BEFORE WRITE: the candidate "
-                    "introduces a new executable entrypoint (public static void main(...)) "
+            # ENTRYPOINT-BASELINE-RUN-START-001: each rule names its own remediation - a test-source main() has no baseline to cite (it is refused in every mode).
+            surface_messages = []
+            test_mains = sorted(v["file"] for v in surface_violations if v.get("rule") == "TEST_SOURCE_ENTRYPOINT")
+            second_mains = [v for v in surface_violations if v.get("rule") != "TEST_SOURCE_ENTRYPOINT"]
+            if test_mains:
+                surface_messages.append(
+                    f"the candidate gives test source ({', '.join(test_mains)}) its own executable entrypoint "
+                    "(public static void main(...)), and the goal never asked for one in test source. Tests are run "
+                    "by the test runner, never as programs - remove this main(); if runtime verification needs to run "
+                    "something, invoke the application's entrypoint, an existing test, or a harness-level command instead."
+                )
+            if second_mains:
+                surface_messages.append(
+                    "the candidate introduces a new executable entrypoint (public static void main(...)) "
                     "that this repository's existing baseline entrypoint(s) "
-                    f"({', '.join(sorted({e for v in surface_violations for e in v['baseline_entrypoints']}))}) "
+                    f"({', '.join(sorted({e for v in second_mains for e in v['baseline_entrypoints']}))}) "
                     "did not have, and the goal never asked for a second one. Verification "
                     "strategy must not alter persistent application architecture - remove this "
                     "entrypoint; if runtime verification needs to run something, invoke the "
                     "existing entrypoint, an existing test, or a harness-level command instead."
-                ),
+                )
+            failure = Failure(
+                type="unrequested_architectural_surface",
+                message="UNREQUESTED ARCHITECTURAL SURFACE REJECTED BEFORE WRITE: " + " Also, ".join(surface_messages),
                 raw_output=str(surface_violations),
                 source="ownership_gate", authority="deterministic",
                 file_locations=[

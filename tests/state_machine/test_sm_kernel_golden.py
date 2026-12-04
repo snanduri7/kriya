@@ -32,6 +32,11 @@ REVIEWER_ESTABLISHED_DELTA's new hashes moved to the new contract's. No status, 
 
 HX1 (OI-41) made them portable: they pass at any absolute checkout path, under load and without the checkout's untracked
 ``./memory`` (the controls at the end of this file pin each normalization and the isolation).
+
+ENTRYPOINT-BASELINE-RUN-START-001 (owner GO 2026-12-04): RunRecord schema 4 records the run-start architectural baseline. All 41 goldens were regenerated
+ONCE; 40 equal their earlier form exactly once each RunRecord's ``architectural_baseline`` is removed and its ``schema_version`` read as 3 (MEASURED), and
+legacy_resume_after_failure additionally shows the resumed run's ONE baseline replacement (ADOPTED): its record revision +1 and the two event digests that
+carry it (run.closed, result.reconciled). The three files later delta tests chain through are kept in kernel_pre_entrypoint_baseline; the delta is pinned below.
 """
 import contextlib
 import json
@@ -532,7 +537,7 @@ def test_a_kept_pre_s6_golden_differs_from_the_current_one_only_where_s6_writes(
         # S8 (C-08; the one authorized additive migration, 2026-11-17): every RunRecord also gains the ``work_ledger`` reference (null when the run
         # granted no work) - a leaf-only update of 39 goldens, guarded by ~/kriya-evidence/s8-b6ac020/golden_leaf_update_s8.py (section 20.5 of
         # docs/architecture/12-D0-CLOSURE-HARDENING.md).
-        assert set(record_after) - set(record_before) <= {"requirement_truth", "model_admission", "work_ledger"}
+        assert set(record_after) - set(record_before) <= {"requirement_truth", "model_admission", "work_ledger", "architectural_baseline"}  # + schema 4
         assert record_after.get("model_admission") is not None or name == "enforce_plan_invalid" or record_after.get("model_admission") is None
         assert (record_before["lifecycle_state"] == "SUCCESS") <= (record_after["terminal_status"] in ("SUCCESS", "APPLIED_REQUIREMENTS_OPEN"))
 
@@ -720,7 +725,7 @@ REVIEWER_ESTABLISHED_DELTA = {
 def test_the_reviewer_established_context_goldens_differ_only_in_the_review_prompt_fit(name, tmp_path):
     assert sorted(path.stem for path in PRE_REVIEWER_ESTABLISHED_DIR.glob("*.json")) == sorted(REVIEWER_ESTABLISHED_DELTA)
     before = (PRE_REVIEWER_ESTABLISHED_DIR / f"{name}.json").read_text(encoding="utf-8").splitlines()
-    after = _golden(name).splitlines()
+    after = _before_entrypoint_baseline(name).read_text(encoding="utf-8").splitlines()   # ... -> reviewer-established -> entrypoint baseline -> current
     assert len(before) == len(after)
     changed = [index for index, (old, new) in enumerate(zip(before, after, strict=True)) if old != new]
     assert [(before[i].strip().rstrip(","), after[i].strip().rstrip(",")) for i in changed] == [
@@ -729,3 +734,61 @@ def test_the_reviewer_established_context_goldens_differ_only_in_the_review_prom
     # negative control: the kept form is not a second accepted golden - the kernel no longer produces it
     form = _form(name, tmp_path)
     assert form == _golden(name) and form != (PRE_REVIEWER_ESTABLISHED_DIR / f"{name}.json").read_text(encoding="utf-8")
+
+
+# --- ENTRYPOINT-BASELINE-RUN-START-001 (owner GO 2026-12-04) ---------------------------------------------------------------------------------------------
+PRE_ENTRYPOINT_BASELINE_DIR = kg.GOLDEN_DIR.parent / "kernel_pre_entrypoint_baseline"
+ENTRYPOINT_BASELINE_KEPT = ("enforce_success_with_verification_unit", "enforce_verification_only_failed", "legacy_resume_after_failure")
+# The resumed run's one baseline replacement: its record revision and the two event digests that carry that revision.
+ENTRYPOINT_BASELINE_RESUME_DELTA = {"revision": (16, 17), "run.closed": ("sha256:32783f28c4492e17", "sha256:e596ab636f9a492c"),
+                                    "result.reconciled": ("sha256:d4e42ec567bac560", "sha256:d20299cbf36235fe")}
+
+
+def _before_entrypoint_baseline(name: str) -> Path:
+    """The golden as it stood before ENTRYPOINT-BASELINE-RUN-START-001: the kept file, or the current one for a scenario whose reference was not kept."""
+    kept = PRE_ENTRYPOINT_BASELINE_DIR / f"{name}.json"
+    return kept if kept.is_file() else kg.GOLDEN_DIR / f"{name}.json"
+
+
+@pytest.mark.parametrize("name", ENTRYPOINT_BASELINE_KEPT)
+def test_the_entrypoint_baseline_goldens_differ_only_in_the_recorded_baseline(name, tmp_path):
+    assert sorted(path.stem for path in PRE_ENTRYPOINT_BASELINE_DIR.glob("*.json")) == sorted(ENTRYPOINT_BASELINE_KEPT)
+    before = json.loads((PRE_ENTRYPOINT_BASELINE_DIR / f"{name}.json").read_text(encoding="utf-8"))
+    after = json.loads(_golden(name))
+    baselines = []
+    for record in after["run_records"]:
+        assert record["schema_version"] == 4
+        baselines.append(record.pop("architectural_baseline"))
+        record["schema_version"] = 3
+        if record["revision"] == ENTRYPOINT_BASELINE_RESUME_DELTA["revision"][1] and baselines[-1]["status"] == "ADOPTED":
+            record["revision"] = ENTRYPOINT_BASELINE_RESUME_DELTA["revision"][0]
+    replaced = []
+
+    def restore(item):   # the two event digests, wherever the form carries them (the evidence store and the run events), back to their earlier value
+        if isinstance(item, dict):
+            old_new = ENTRYPOINT_BASELINE_RESUME_DELTA.get(item.get("kind"))
+            for key in ("payload", "details"):
+                if old_new and item.get(key) == old_new[1]:
+                    item[key] = old_new[0]
+                    replaced.append(item["kind"])
+            for value in item.values():
+                restore(value)
+        elif isinstance(item, list):
+            for value in item:
+                restore(value)
+
+    restore(after)
+    assert sorted(replaced) == (["result.reconciled", "run.closed"] if name == "legacy_resume_after_failure" else [])
+    assert after == before
+    # every run of the scenario records a sealed run-start baseline; a resume ADOPTS the one its logical run captured, never a fresh capture
+    assert all(b["schema"] == 1 and b["status"] in ("CAPTURED", "ADOPTED") and b["seal"] == "<vdigest>" for b in baselines)
+    adopted = [b for b in baselines if b["status"] == "ADOPTED"]
+    assert len(adopted) == (1 if name == "legacy_resume_after_failure" else 0)
+    for b in adopted:
+        assert b["adopted_from_run"] == b["captured_by_run"] != b["adopted_by_run"] and b["replaced"] is True
+        captured = [c for c in baselines if c["status"] == "CAPTURED" and c["captured_by_run"] == b["captured_by_run"]]
+        assert len(captured) == 1 and {k: v for k, v in captured[0].items() if k not in ("seal", "status")} == {
+            k: v for k, v in b.items() if k not in ("seal", "status", "adopted_from_run", "adopted_by_run", "replaced")}
+    # negative control: the kept form is not a second accepted golden - the kernel no longer produces it
+    form = _form(name, tmp_path)
+    assert form == _golden(name) and form != (PRE_ENTRYPOINT_BASELINE_DIR / f"{name}.json").read_text(encoding="utf-8")

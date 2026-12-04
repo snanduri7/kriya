@@ -1837,6 +1837,19 @@
   {
    "active_work_unit": null,
    "approved_plan_hash": null,
+   "architectural_baseline": {
+    "base_source_revision": "8cbaf223b56502224788ff90b18262130ca53ebc",
+    "base_tree_hash": "9805afc31ed2dc0dd48bd9cf8eb585340b2f0b28",
+    "captured_by_run": "<run:1>",
+    "content_identity": "sha256:101530d664ef4490e382862a2e182933ad568ebe23c7274cbaa6fa5fbe36bffe",
+    "entrypoints": [],
+    "java_files": 0,
+    "origin": "git_run_start",
+    "schema": 1,
+    "seal": "<vdigest>",
+    "status": "CAPTURED",
+    "workspace_identity": "<workspace_id:1>"
+   },
    "base_source_revision": "8cbaf223b56502224788ff90b18262130ca53ebc",
    "base_tree_hash": "9805afc31ed2dc0dd48bd9cf8eb585340b2f0b28",
    "candidate_hash": "9987cc6688f4582ce0d15fdfb6c35c62faa317671d7a8d8d4774964d2151b054",
@@ -1927,7 +1940,7 @@
    "retry_state_reference": "checkpoint:<run:2>",
    "revision": 15,
    "run_id": "<run:1>",
-   "schema_version": 3,
+   "schema_version": 4,
    "terminal_status": "APPLIED_REQUIREMENTS_OPEN",
    "tool_execution": null,
    "updated_at": "<time>",

@@ -6674,6 +6674,7 @@ def test_unrequested_architectural_surface_rejects_second_entrypoint_in_test_fil
         "file": new_file,
         "baseline_entrypoints": [owner],
         "reason_code": "UNREQUESTED_ARCHITECTURAL_SURFACE",
+        "rule": "TEST_SOURCE_ENTRYPOINT",
     }]
 
 
@@ -6694,6 +6695,7 @@ def test_unrequested_architectural_surface_rejects_second_entrypoint_in_producti
         "file": new_file,
         "baseline_entrypoints": [owner],
         "reason_code": "UNREQUESTED_ARCHITECTURAL_SURFACE",
+        "rule": "SECOND_ENTRYPOINT",
     }]
 
 

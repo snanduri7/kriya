@@ -17,16 +17,29 @@ provenance. RECOVERED says only HOW the record ended - explicit, evidence-based
 ``kriya runs recover`` - never that the run succeeded: ``commit_result`` still
 says what reached the workspace and ``terminal_status`` is NEEDS_REVIEW or
 FAILURE, because the run's post-commit steps never ran.
+
+Schema 4 (ENTRYPOINT-BASELINE-RUN-START-001, owner GO 2026-12-04) adds ``architectural_baseline``: the Java entrypoints (paths and byte digests, never content)
+the project held when the LOGICAL run started, captured under the run lock before the run's first workspace mutation and carried, unchanged, by every resume
+that continues the run's work ledger. A schema-3 record has none: UNKNOWN, never empty.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
-RUN_RECORD_SCHEMA_VERSION = 3
+RUN_RECORD_SCHEMA_VERSION = 4
+
+# ENTRYPOINT-BASELINE-RUN-START-001: the run-start architectural baseline (``RunRecord.architectural_baseline``). CAPTURED by the run that started the logical run,
+# ADOPTED by a run that continues its work ledger (a resume), UNKNOWN when neither could be established - the guard then keeps its strict working-copy check.
+ARCHITECTURAL_BASELINE_SCHEMA = 1
+BASELINE_CAPTURED = "CAPTURED"
+BASELINE_ADOPTED = "ADOPTED"
+BASELINE_UNKNOWN = "UNKNOWN"
 
 
 def _now() -> str:
@@ -277,6 +290,9 @@ class RunRecord:
     # S8 (C-08): {"ledger_id", "resumed_from", "unit_invocations", "developer_attempts"} of the work ledger this run worked under, written with the terminal
     # transition. Derived: the ledger document is the authority. Optional (earlier records load unchanged; a run that granted no work has none).
     work_ledger: Optional[Dict[str, Any]] = None
+    # Schema 4 (ENTRYPOINT-BASELINE-RUN-START-001): the sealed run-start architectural baseline (see ``verified_architectural_baseline``). Set by ``new`` and
+    # replaced at most once, by ``replace_architectural_baseline`` (a resume's adoption or its UNKNOWN); never annotatable. None (a schema-3 record): UNKNOWN.
+    architectural_baseline: Optional[Dict[str, Any]] = None
     commits: List[Dict[str, Any]] = field(default_factory=list)
     # The CURRENT commit cycle (reset by each begin_commit); run-level
     # commit_result is the summary over ``commits`` once terminal.
@@ -291,6 +307,7 @@ class RunRecord:
     def new(
         cls, run_id: str, workspace_identity: str,
         base_source_revision: Optional[str], base_tree_hash: Optional[str],
+        architectural_baseline: Optional[Dict[str, Any]] = None,
     ) -> "RunRecord":
         return cls(
             schema_version=RUN_RECORD_SCHEMA_VERSION,
@@ -300,7 +317,23 @@ class RunRecord:
             base_source_revision=base_source_revision,
             base_tree_hash=base_tree_hash,
             lifecycle_state=RunLifecycle.NEW,
+            architectural_baseline=architectural_baseline,
         )
+
+    def replace_architectural_baseline(self, baseline: Dict[str, Any]) -> "RunRecord":
+        """The run's ONE baseline replacement: a resume adopts the logical run's baseline (ADOPTED, sealed, this workspace) or, when it cannot, records UNKNOWN. It never
+        replaces an adopted baseline and is never available to ``annotate``: the baseline a run works under cannot drift after its resume decision."""
+        if self.terminal:
+            raise IllegalRunTransitionError("cannot replace the architectural baseline of a terminal record")
+        current = self.architectural_baseline or {}
+        if current.get("status") == BASELINE_ADOPTED or current.get("replaced"):
+            raise IllegalRunTransitionError("the architectural baseline was already replaced once")
+        status = baseline.get("status") if isinstance(baseline, dict) else None
+        if status == BASELINE_ADOPTED and verified_architectural_baseline(baseline, workspace_identity=self.workspace_identity) is None:
+            raise IllegalRunTransitionError("an adopted architectural baseline must be sealed and belong to this workspace")
+        if status not in (BASELINE_ADOPTED, BASELINE_UNKNOWN):
+            raise IllegalRunTransitionError(f"a replaced architectural baseline is ADOPTED or UNKNOWN, not {status!r}")
+        return replace(self, revision=self.revision + 1, updated_at=_now(), architectural_baseline={**baseline, "replaced": True})
 
     @property
     def terminal(self) -> bool:
@@ -592,8 +625,10 @@ class RunRecord:
         version = data.get("schema_version")
         if version == 1:
             data = _migrate_v1(data)
-        if data.get("schema_version") == 2:
-            # v2 -> v3 only adds the optional recovery field.
+        if data.get("schema_version") in (2, 3):
+            # v2 -> v3 only adds the optional recovery field; v3 -> v4 only adds architectural_baseline, absent (UNKNOWN) on every earlier record.
+            if data.get("architectural_baseline") is not None:
+                raise UnsupportedRunRecordError(f"a schema {version} RunRecord cannot carry an architectural_baseline")
             data["schema_version"] = RUN_RECORD_SCHEMA_VERSION
         elif data.get("schema_version") != RUN_RECORD_SCHEMA_VERSION:
             raise UnsupportedRunRecordError(f"unsupported RunRecord schema_version {version!r}")
@@ -609,6 +644,51 @@ class RunRecord:
         if not isinstance(record.revision, int) or record.revision < 1:
             raise UnsupportedRunRecordError(f"malformed RunRecord revision {record.revision!r}")
         return record
+
+
+def _baseline_seal(baseline: Mapping[str, Any]) -> str:
+    body = {key: value for key, value in baseline.items() if key not in ("seal", "replaced")}
+    return "sha256:" + hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def sealed_architectural_baseline(baseline: Mapping[str, Any]) -> Dict[str, Any]:
+    """``baseline`` with its seal: the digest of every other field, so a record whose baseline was edited, truncated or mixed from two captures is refused."""
+    body = {key: value for key, value in baseline.items() if key not in ("seal", "replaced")}
+    return {**body, "seal": _baseline_seal(body)}
+
+
+def unknown_architectural_baseline(run_id: str, workspace_identity: str, reason: str) -> Dict[str, Any]:
+    """The UNKNOWN baseline: no run-start baseline could be established (``reason``); the guard keeps its strict working-copy check."""
+    return sealed_architectural_baseline({"schema": ARCHITECTURAL_BASELINE_SCHEMA, "status": BASELINE_UNKNOWN, "recorded_by_run": run_id,
+                                          "workspace_identity": workspace_identity, "reason": reason})
+
+
+def verified_architectural_baseline(value: Any, *, workspace_identity: str) -> Optional[Dict[str, Any]]:
+    """``value`` when it is a usable run-start baseline of ``workspace_identity``: schema 1, CAPTURED or ADOPTED, sealed, an origin and the run that captured it,
+    and well-formed entrypoints (relative paths with a SHA-256 each). Anything else - absent (a schema-3 record), UNKNOWN, unsealed, another workspace's, malformed - is
+    None: the caller must treat the baseline as UNKNOWN, never as empty."""
+    if not isinstance(value, dict) or value.get("schema") != ARCHITECTURAL_BASELINE_SCHEMA:
+        return None
+    if value.get("status") not in (BASELINE_CAPTURED, BASELINE_ADOPTED) or value.get("workspace_identity") != workspace_identity:
+        return None
+    if not isinstance(value.get("seal"), str) or value["seal"] != _baseline_seal(value):
+        return None
+    if not isinstance(value.get("origin"), str) or not isinstance(value.get("captured_by_run"), str) or not isinstance(value.get("content_identity"), str):
+        return None
+    if value["status"] == BASELINE_ADOPTED and not isinstance(value.get("adopted_from_run"), str):
+        return None
+    entrypoints = value.get("entrypoints")
+    if not isinstance(entrypoints, list):
+        return None
+    for entry in entrypoints:
+        if not isinstance(entry, dict) or set(entry) != {"path", "sha256"}:
+            return None
+        path, digest = entry["path"], entry["sha256"]
+        if not isinstance(path, str) or not path or path.startswith("/") or ".." in path.split("/"):
+            return None
+        if not isinstance(digest, str) or len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest):
+            return None
+    return value
 
 
 def _migrate_v1(data: Dict[str, Any]) -> Dict[str, Any]:

@@ -78,6 +78,7 @@
   {
    "active_work_unit": null,
    "approved_plan_hash": null,
+   "architectural_baseline": null,
    "base_source_revision": null,
    "base_tree_hash": null,
    "candidate_hash": null,
@@ -109,7 +110,7 @@
    "retry_state_reference": null,
    "revision": 3,
    "run_id": "prior",
-   "schema_version": 3,
+   "schema_version": 4,
    "terminal_status": null,
    "tool_execution": null,
    "updated_at": "<time>",

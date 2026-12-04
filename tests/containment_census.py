@@ -223,6 +223,7 @@ FILE_RULES: Dict[str, Tuple[str, str]] = {'tests/architecture/test_containment_d
  'tests/test_mr2_coordinator.py': ('S', 'M'),  # MR-2 steps E/F: the coordinator drives the real enforce controller per repository, gates scripted per tree
  'tests/test_mr2_prepared_apply.py': ('S', 'M'),  # MR-2 step C: the real enforce controller, a prepare run and its model-free apply (accepted-candidate replay), gates scripted per tree
  'tests/test_s8_accepted_work_resume.py': ('S', 'M'),  # S8: the real enforce controller, a stopped three-unit plan and its resume (accepted-candidate replay), gates scripted per tree
+ 'tests/test_entrypoint_baseline_run_start.py': ('S', 'M'),  # ENTRYPOINT-BASELINE-RUN-START-001: the real enforce controller (live-3's s3 -> s5 replay and its controls), gates scripted per tree
  'tests/test_s8_work_ledger.py': ('S', 'M'),  # S8: the work ledger on the real direct and enforce pipelines (grant before work, the unit ceiling, resume continuity), gates scripted
  'tests/test_s7_approval_subject.py': ('S', 'M'),  # S7: the real enforce controller through the scripted unit harness (the stale-approval reproducer, one-unit reuse)
  'tests/test_s6_result_contract.py': ('S', 'M'),  # S6: P8 inverted on the real direct and enforce pipelines, the graded runtime check (gates scripted)

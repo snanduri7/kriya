@@ -23,7 +23,7 @@ from dataclasses import dataclass, field, replace
 from functools import wraps
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, TypeVar, cast
 
-from kriya.config.environment import child_environment
+from kriya.config.environment import KRIYA_DIRECTORY_NAME, child_environment
 from kriya.config.resolution import ProjectStateError, require_run_project
 from kriya.context.workspace_identity import authority_root, workspace_identity
 from kriya.control.commit_state import (
@@ -44,6 +44,9 @@ from kriya.control.persistence import (
 )
 from kriya.control.run_ownership import acquire_run_lock
 from kriya.control.run_record import (
+    ARCHITECTURAL_BASELINE_SCHEMA,
+    BASELINE_ADOPTED,
+    BASELINE_CAPTURED,
     COMMIT_COMMITTED,
     REQUIREMENT_TRUTH_NO_REQUIREMENT_SET,
     TERMINAL_STATUS_APPLIED_REQUIREMENTS_OPEN,
@@ -52,7 +55,10 @@ from kriya.control.run_record import (
     RunRecord,
     normalized_requirement_truth,
     requirement_truth_gap,
+    sealed_architectural_baseline,
     summarize_commit_result,
+    unknown_architectural_baseline,
+    verified_architectural_baseline,
 )
 from kriya.control.source_identity import SourceIdentity, run_source_identity
 from kriya.control.work_ledger import (
@@ -89,6 +95,7 @@ from kriya.platform import git_argv, git_environment
 from kriya.repository.atomic_write import (
     DurableWriteError as DurableWriteError,  # re-exported: what a durable transition raises (kriya.cli handles it without importing the repository layer)
 )
+from kriya.repository.bound_tree import BoundTreeError, capture_entrypoint_baseline
 from kriya.repository.carried_state import refuse_repository_carried_control_state
 from kriya.repository.git import refuse_repository_content_filters
 
@@ -133,6 +140,9 @@ class _RunLease:
     resume_refusal: Optional[str] = None
     prior_consumed_seconds: float = 0.0
     work_unit: Optional[str] = None
+    # ENTRYPOINT-BASELINE-RUN-START-001: set when the run's baseline replacement (a resume's adoption or UNKNOWN) could not be persisted - the record's run-start
+    # capture is then no longer this run's baseline, and ``run_entrypoint_baseline`` answers UNKNOWN for the rest of the run.
+    baseline_withdrawn: bool = False
 
 
 @dataclass(frozen=True)
@@ -457,6 +467,7 @@ def _resume_refused(context: RunContext, reason: str) -> str:
         current.runs = [run for run in current.runs if run != context.run_id]
         _save_work_ledger(context)
     logger.error("Run %s: resume refused - the work ledger cannot be continued (%s). Nothing is granted to this run.", context.run_id, reason)
+    _replace_architectural_baseline(context, unknown_architectural_baseline(context.run_id, context.workspace_id, BASELINE_RESUME_REFUSED))
     return reason
 
 
@@ -532,6 +543,7 @@ def resume_work_ledger(prior_run_id: Optional[str], *, parent_found: bool = True
                     follower.budget_started_monotonic = lease.generation_clock
         return _resume_refused(context, WORK_LEDGER_UNREADABLE)
     lease.resume_adopted = True
+    _adopt_architectural_baseline(context, list(earlier.runs))
     logger.info("Run %s: continuing work ledger %s (%.1fs consumed, %d Developer attempt(s), unit invocations %s).",
                 context.run_id, adopted.ledger_id, adopted.consumed_seconds, adopted.developer_attempts, dict(sorted(adopted.unit_invocations.items())))
     return None
@@ -1000,6 +1012,94 @@ def candidate_workspace_root(path: str) -> Optional[str]:
     return None
 
 
+BASELINE_CAPTURE_FAILED = "ARCHITECTURAL_BASELINE_CAPTURE_FAILED"          # the run-start capture raised: the workspace could not be read as a baseline
+BASELINE_RESUME_SOURCE_MISSING = "ARCHITECTURAL_BASELINE_RESUME_SOURCE_MISSING"    # the resumed logical run names no earlier run, or its record is gone
+BASELINE_RESUME_SOURCE_UNREADABLE = "ARCHITECTURAL_BASELINE_RESUME_SOURCE_UNREADABLE"
+BASELINE_RESUME_SOURCE_UNVERIFIED = "ARCHITECTURAL_BASELINE_RESUME_SOURCE_UNVERIFIED"  # absent (schema 3), UNKNOWN, unsealed, malformed or another workspace's
+BASELINE_RESUME_REFUSED = "ARCHITECTURAL_BASELINE_RESUME_REFUSED"                # the resume itself was refused: the run continues no logical run
+
+
+def _capture_architectural_baseline(context: RunContext) -> Dict[str, Any]:
+    """ENTRYPOINT-BASELINE-RUN-START-001 (owner GO 2026-12-04): the run-start architectural baseline, captured under the run lock and before the run's first workspace
+    mutation (``begin_mutating_run`` calls this before the record exists). The capture reads the canonical membership once and each Java member once
+    (``bound_tree.capture_entrypoint_baseline``), and is bound to this run, this workspace identity and the HEAD/tree read under the same lock. It never refuses the run:
+    a capture that fails is the UNKNOWN baseline (the guard keeps its strict working-copy check), and a populated non-Git folder is still refused, typed, by the
+    greenfield bootstrap exactly as before."""
+    try:
+        captured = capture_entrypoint_baseline(context.workspace_path, base_tree_hash=context.base_tree_hash)
+    except (BoundTreeError, OSError, RuntimeError) as error:
+        reason = getattr(error, "reason_code", None) or type(error).__name__
+        logger.warning("Run %s: no run-start architectural baseline (%s: %s); the entrypoint guard keeps its strict working-copy check.", context.run_id, reason, error)
+        return unknown_architectural_baseline(context.run_id, context.workspace_id, f"{BASELINE_CAPTURE_FAILED}:{reason}")
+    return sealed_architectural_baseline({
+        "schema": ARCHITECTURAL_BASELINE_SCHEMA, "status": BASELINE_CAPTURED, "origin": captured.origin,
+        "captured_by_run": context.run_id, "workspace_identity": context.workspace_id,
+        "base_source_revision": context.base_revision, "base_tree_hash": context.base_tree_hash,
+        "entrypoints": [{"path": path, "sha256": digest} for path, digest in captured.entrypoints],
+        "java_files": captured.java_files, "content_identity": captured.content_identity,
+    })
+
+
+def _replace_architectural_baseline(context: RunContext, baseline: Dict[str, Any]) -> None:
+    """Persist the run's one baseline replacement; a run whose record already holds a replaced baseline keeps it (the decision is made once per run)."""
+    record = context._lease.record
+    if record is not None and (record.architectural_baseline or {}).get("replaced"):
+        return
+    try:
+        _persist(context, lambda current: current.replace_architectural_baseline(baseline))
+    except Exception as error:
+        context._lease.baseline_withdrawn = True
+        logger.error("Run %s: the architectural baseline replacement was not persisted (%s); the entrypoint guard keeps its strict working-copy check.",
+                     context.run_id, error)
+
+
+def _adopt_architectural_baseline(context: RunContext, earlier_runs: List[str]) -> None:
+    """A resume continues the LOGICAL run, so it works under that run's baseline, never one recomputed from the resumed workspace (which holds the earlier runs'
+    output). The source is the most recent earlier run of the continued ledger: each continuing run carries the baseline forward, so its record holds the logical run's
+    baseline. Adopted only when that record is readable and its baseline is sealed, well-formed and of this workspace; anything else is UNKNOWN (strict check) - the
+    run's own fresh capture is never kept, and the original content is never compared with the run-produced changes."""
+    source = next((run for run in reversed(earlier_runs) if run != context.run_id), None)
+    if source is None:
+        _replace_architectural_baseline(context, unknown_architectural_baseline(context.run_id, context.workspace_id, BASELINE_RESUME_SOURCE_MISSING))
+        return
+    try:
+        prior = load_run_record(context.workspace_path, source)
+    except Exception as error:
+        logger.warning("Run %s: the run record of %s cannot be read (%s); the architectural baseline is UNKNOWN.", context.run_id, source, error)
+        _replace_architectural_baseline(context, unknown_architectural_baseline(context.run_id, context.workspace_id, BASELINE_RESUME_SOURCE_UNREADABLE))
+        return
+    if prior is None:
+        _replace_architectural_baseline(context, unknown_architectural_baseline(context.run_id, context.workspace_id, BASELINE_RESUME_SOURCE_MISSING))
+        return
+    verified = verified_architectural_baseline(prior.architectural_baseline, workspace_identity=context.workspace_id) if prior.workspace_identity == context.workspace_id else None
+    if verified is None:
+        _replace_architectural_baseline(context, unknown_architectural_baseline(context.run_id, context.workspace_id, BASELINE_RESUME_SOURCE_UNVERIFIED))
+        return
+    adopted = {key: value for key, value in verified.items() if key not in ("seal", "replaced", "adopted_from_run", "adopted_by_run")}
+    _replace_architectural_baseline(context, sealed_architectural_baseline({**adopted, "status": BASELINE_ADOPTED, "adopted_from_run": source,
+                                                                              "adopted_by_run": context.run_id}))
+    logger.info("Run %s: continuing the architectural baseline captured by run %s (%d entrypoint(s)).", context.run_id, verified["captured_by_run"],
+                len(verified["entrypoints"]))
+
+
+def run_entrypoint_baseline(path: str) -> Optional[Tuple[str, ...]]:
+    """ENTRYPOINT-BASELINE-RUN-START-001: the entrypoint paths of the active run's verified run-start baseline, when ``path`` is that run's workspace, a candidate
+    workspace it authorized, or a Kriya-managed location inside its workspace's ``.kriya`` (every managed worktree is rooted there, WORKTREE-CANONICAL-ROOT-001). None -
+    UNKNOWN, never empty - when no run is active, ``path`` belongs to no such place, or the record's baseline is absent, UNKNOWN, unsealed or another workspace's."""
+    context = current_run_context()
+    if context is None or context._lease.record is None or context._lease.baseline_withdrawn:
+        return None
+    canonical = _canonical_workspace(path)
+    managed_root = os.path.join(context.workspace_path, KRIYA_DIRECTORY_NAME) + os.sep
+    if not (canonical == context.workspace_path or canonical.startswith(managed_root)
+            or workspace_identity(canonical) in context._lease.candidate_workspace_ids):
+        return None
+    verified = verified_architectural_baseline(context._lease.record.architectural_baseline, workspace_identity=context.workspace_id)
+    if verified is None:
+        return None
+    return tuple(sorted(entry["path"] for entry in verified["entrypoints"]))
+
+
 @contextmanager
 def begin_mutating_run(
     workspace_path: str, *, run_id: Optional[str] = None
@@ -1052,6 +1152,7 @@ def begin_mutating_run(
         )
         record = RunRecord.new(
             acquired_run_id, context.workspace_id, base_revision, base_tree_hash,
+            architectural_baseline=_capture_architectural_baseline(context),
         )
         save_run_record(canonical, record, expected_revision=None)
         lease.record = record

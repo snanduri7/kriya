@@ -645,7 +645,7 @@ def test_v2_record_loads_as_v3_and_an_unknown_schema_fails_closed():
     payload["schema_version"] = 2
     payload.pop("recovery")
     record = RunRecord.from_dict(payload)
-    assert record.schema_version == 3 and record.recovery is None
+    assert record.schema_version == 4 and record.recovery is None and record.architectural_baseline is None  # v2 -> v4: no baseline is UNKNOWN
     assert RunRecord.from_dict(record.to_dict()) == record
     with pytest.raises(UnsupportedRunRecordError):
-        RunRecord.from_dict(dict(payload, schema_version=4))
+        RunRecord.from_dict(dict(payload, schema_version=5))

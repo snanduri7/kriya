@@ -12,11 +12,13 @@ root names: ``<repo>/sub`` gets exactly the files under ``sub`` (relative to it,
 
 from __future__ import annotations
 
+import hashlib
 import os
+import re
 import shutil
 import stat
 import subprocess
-from typing import Dict, Optional, Set, Tuple
+from typing import Dict, List, NamedTuple, Optional, Set, Tuple
 
 from kriya.config.environment import KRIYA_DIRECTORY_NAME
 from kriya.context.workspace_identity import authority_root
@@ -25,6 +27,7 @@ from kriya.repository.git import RepositoryContentFilterRefused, is_plainly_not_
 from kriya.repository.snapshot import (
     _content_identity,
     ignored_repository_paths,
+    raw_digest,
     repository_paths_by_declaration,
     visible_repository_paths,
 )
@@ -257,3 +260,58 @@ def operating_root_excluded_by_authority(root: str) -> bool:
         return bool(ignored_repository_paths(authority, [relative.replace(os.sep, "/")]))
     except (RuntimeError, OSError, ValueError) as error:
         raise BoundTreeError(BOUND_TREE_UNAVAILABLE, f"Git could not say whether {root} is excluded by its repository: {error}") from error
+
+
+# ENTRYPOINT-BASELINE-RUN-START-001 (owner GO 2026-12-04): the ONE definition of a Java executable entrypoint. The workflow's UNREQUESTED_ARCHITECTURAL_SURFACE guard
+# (``kriya.workflow.file_resolution``) and the run-start capture below read it from here, so the baseline and the guard can never disagree about what "a main" is.
+JAVA_MAIN_ENTRYPOINT_RE = re.compile(
+    r"\bpublic\s+static\s+void\s+main\s*\(\s*String\s*(?:\[\s*\]|\.\.\.)\s*\w+\s*\)"
+)
+ENTRYPOINT_BASELINE_ORIGIN_GIT = "git_run_start"                    # the operating root's bound tree (committed, staged, modified, untracked non-ignored)
+ENTRYPOINT_BASELINE_ORIGIN_NON_GIT_EMPTY = "non_git_empty_run_start"  # a non-Git folder the greenfield admission proved empty
+_ENTRYPOINT_BASELINE_FORMAT = "java-entrypoint-baseline/1"
+
+
+class EntrypointBaseline(NamedTuple):
+    """What the operating root held at one moment, for the entrypoint guard: ``entrypoints`` ((path, sha256), sorted) are the Java files declaring a ``main`` and
+    ``content_identity`` digests EVERY Java member (path and byte digest) they were derived from - one listing, one read per file, so both describe the same bytes."""
+    origin: str
+    entrypoints: Tuple[Tuple[str, str], ...]
+    java_files: int
+    content_identity: str
+
+
+def capture_entrypoint_baseline(root: str, *, base_tree_hash: Optional[str] = None) -> EntrypointBaseline:
+    """ENTRYPOINT-BASELINE-RUN-START-001: the Java entrypoints of the operating root ``root`` as it stands NOW (the run coordinator calls this under the run lock, before
+    the run's first workspace mutation). Git-backed: the canonical bound tree's membership (``bound_tree_paths``: tracked, staged, modified and untracked non-ignored;
+    ``.git``/``.kriya`` never), each ``.java`` member read ONCE - its raw-byte digest and its ``main`` scan come from the same bytes. A member gone from disk (a tracked
+    file the person deleted, a dangling link) or a directory entry is not run-start content: it is digested as absent, never read. A non-Git folder is the greenfield
+    admission's question (``admit_workspace_for_mutation``): an EMPTY one is the authoritative empty baseline; a populated one is its typed refusal, raised here.
+    Every failure is the typed ``BoundTreeError`` - never an empty baseline: "could not read" is not "nothing there"."""
+    digest = hashlib.sha256(f"{_ENTRYPOINT_BASELINE_FORMAT}\n".encode("utf-8"))
+    if _root_class(root) == NO_GIT_REPOSITORY:
+        admit_workspace_for_mutation(root)
+        digest.update(b"non-git-empty\n")
+        return EntrypointBaseline(ENTRYPOINT_BASELINE_ORIGIN_NON_GIT_EMPTY, (), 0, "sha256:" + digest.hexdigest())
+    digest.update(f"tree {base_tree_hash or '-'}\n".encode("utf-8"))
+    entrypoints: List[Tuple[str, str]] = []
+    java_files = 0
+    for path in sorted(member for member in bound_tree_paths(root) if member.endswith(".java")):
+        full_path = os.path.join(root, path)
+        try:
+            if os.path.isdir(full_path):
+                digest.update(f"{path}\0dir\n".encode("utf-8"))
+                continue
+            with open(full_path, "rb") as handle:
+                data = handle.read()
+        except FileNotFoundError:
+            digest.update(f"{path}\0absent\n".encode("utf-8"))
+            continue
+        except OSError as error:
+            raise BoundTreeError(BOUND_TREE_UNAVAILABLE, f"the Java member {path} of {root} could not be read: {error}") from error
+        java_files += 1
+        file_digest = raw_digest(data)
+        digest.update(f"{path}\0{file_digest}\n".encode("utf-8"))
+        if JAVA_MAIN_ENTRYPOINT_RE.search(data.decode("utf-8", errors="replace")):
+            entrypoints.append((path, file_digest))
+    return EntrypointBaseline(ENTRYPOINT_BASELINE_ORIGIN_GIT, tuple(entrypoints), java_files, "sha256:" + digest.hexdigest())

@@ -100,7 +100,9 @@ _TRANSACTION = re.compile(r"(<run:\d+>-)([0-9a-f]{12})(?![0-9a-f])")
 # Digests MEASURED to vary because Kriya computes them over gate output that embeds the toolchain's timings (the
 # evidence fingerprint, the retry progress vector, the junit report file, a prompt segment): replaced by "<vdigest>".
 # Not numbered: even their equality pattern is MEASURED to vary (two attempts' pytest timings sometimes coincide).
-VOLATILE_DIGEST_KEYS = frozenset({"fingerprint_hash", "last_vector_digest"})
+# ENTRYPOINT-BASELINE-RUN-START-001: the RunRecord architectural baseline's ``seal`` digests the RAW run id and workspace identity (both normalized away above), so it
+# varies per run; every field it seals is itself pinned in the golden.
+VOLATILE_DIGEST_KEYS = frozenset({"fingerprint_hash", "last_vector_digest", "seal"})
 # HX1 (OI-41) - two TYPED fields, canonicalized at this representation boundary only (production evidence unchanged;
 # handover/MODULARIZATION/HX1-CHARACTERIZATION.md has the measurements):
 # - run.opened payload -> kriya_build -> install_path is the imported kriya package directory (build_info.PACKAGE_DIR),
