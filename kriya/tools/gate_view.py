@@ -32,8 +32,13 @@ from typing import Dict, Iterable, List, Mapping, Optional, Set, Tuple
 
 from kriya.context.workspace_identity import find_repository_root
 from kriya.platform.filesystem_semantics import PathRelation, path_relation
-from kriya.repository.bound_tree import BOUND_TREE_IDENTITY_MISMATCH, BoundTreeError, copy_and_prove
-from kriya.repository.snapshot import _content_identity, _stat_identity, visible_repository_paths
+from kriya.repository.bound_tree import (
+    BOUND_TREE_IDENTITY_MISMATCH,
+    BoundTreeError,
+    copy_and_prove,
+    execution_untracked,
+)
+from kriya.repository.snapshot import _content_identity, _stat_identity, repository_paths_by_declaration
 from kriya.tools.containment import ContainmentSetupError
 from kriya.tools.dependency_cache import _process_alive
 
@@ -185,14 +190,15 @@ def build_gate_view(origin: str, *, state_root: str, manifest: Optional[Mapping[
     the retry loop compares between attempts is the failure, not the directory.
 
     ``manifest`` (relpath -> the content identity the path was bound to) comes from the tree binding; every manifest path is
-    verified against it after the copy. Without a binding the set is Git's own view of ``origin`` and each path is verified
-    against the identity it had in ``origin`` immediately before it was copied. ``extra_paths`` are bound-but-unidentified
-    paths (untracked non-ignored content that existed at binding time)."""
+    verified against it after the copy. Without a binding the set is Git's own view of ``origin`` (minus Kriya's untracked operator configuration,
+    ``bound_tree.execution_untracked``) and each path is verified against the identity it had in ``origin`` immediately before it was copied. ``extra_paths``
+    are bound-but-unidentified paths (untracked non-ignored content that existed at binding time; the binding already leaves the operator configuration out)."""
     expected: dict = dict(manifest) if manifest is not None else {}
     paths = set(expected) | set(extra_paths)
     if manifest is None:
         try:
-            paths |= set(visible_repository_paths(origin))
+            tracked, untracked = repository_paths_by_declaration(origin)
+            paths |= set(tracked) | set(execution_untracked(origin, untracked))   # KRIYA-CONFIG-RAT-INDETERMINATE-001: never Kriya's operator configuration
         except RuntimeError as error:
             raise GateViewError(GATE_VIEW_UNAVAILABLE, str(error)) from error
     base = views_directory(state_root)

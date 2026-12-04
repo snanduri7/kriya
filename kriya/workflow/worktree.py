@@ -33,6 +33,8 @@ from kriya.repository.bound_tree import (
     bound_tree_declaration,
     bound_tree_paths,
     copy_bound_paths,
+    execution_untracked,
+    is_kriya_operator_config,
     operating_root_excluded_by_authority,
     workspace_root_class,
 )
@@ -267,9 +269,9 @@ def _sync_uncommitted_changes_into_worktree(repo_path: str, worktree_path: str) 
                                                 if not (_not_synced(rel) or names_trusted_control_path(rel))))
     synced: List[str] = []
     try:
-        for _code, rel, original in entries:
-            if _not_synced(rel):
-                continue
+        for code, rel, original in entries:
+            if _not_synced(rel) or (code == "??" and is_kriya_operator_config(repo_path, rel)):
+                continue  # KRIYA-CONFIG-RAT-INDETERMINATE-001: Kriya's untracked operator configuration is control-plane state, never sandbox content
             if original and not os.path.lexists(os.path.join(repo_path, original)):
                 _remove_path(os.path.join(worktree_path, original))
                 synced.append(original)
@@ -633,6 +635,7 @@ def _create_scoped_snapshot_sandbox(workspace_path: str, sandbox_path: str) -> s
     not a greenfield workspace). The apply-back contract is unchanged.
     """
     tracked, untracked = bound_tree_declaration(workspace_path)
+    untracked = execution_untracked(workspace_path, untracked)   # KRIYA-CONFIG-RAT-INDETERMINATE-001: never Kriya's operator configuration
     members = set(tracked | untracked)
     if not members and operating_root_excluded_by_authority(workspace_path):
         raise BoundTreeError(

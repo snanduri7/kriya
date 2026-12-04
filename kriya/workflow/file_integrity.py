@@ -479,8 +479,11 @@ class VerificationTreeBinding:
 
     def view_untracked(self) -> Tuple[str, ...]:
         """The untracked, non-ignored paths that already existed when the tree was bound: repository content by Git's own
-        semantics, so a view of the tree holds them too (they carry no bound identity)."""
-        return tuple(sorted(self._untracked_before))
+        semantics, so a view of the tree holds them too (they carry no bound identity). Kriya's untracked operator configuration is control-plane state, never
+        part of a tree a build executes on (KRIYA-CONFIG-RAT-INDETERMINATE-001, ``bound_tree.execution_untracked``); it stays known, so ``check_view`` never reads it as created."""
+        from kriya.repository.bound_tree import execution_untracked
+
+        return tuple(sorted(execution_untracked(self.root, self._untracked_before)))
 
     def check_view(self, view_root: str, gate: str, *, output_roots: Iterable[str], ephemeral_untracked: bool = False) -> List[str]:
         """The ``check`` of a gate that ran in a view of this tree instead of in ``self.root``: a bound path whose view content

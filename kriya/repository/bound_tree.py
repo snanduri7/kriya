@@ -214,11 +214,33 @@ def copy_bound_paths(origin: str, destination: str, paths: Set[str]) -> frozense
     return frozenset(path for path in paths if os.path.lexists(os.path.join(destination, path)))
 
 
+def is_kriya_operator_config(root: str, relpath: str) -> bool:
+    """KRIYA-CONFIG-RAT-INDETERMINATE-001 (owner ruling 2026-12-04): whether the UNTRACKED path ``relpath`` of the operating root ``root`` is Kriya's own operator
+    configuration - exactly the canonical root ``kriya.yaml`` and a regular file (``_is_canonical_kriya_config``, the same rule the greenfield admission uses). It is
+    control-plane state, never project content, so it is not part of any tree a project BUILD executes on (a gate view, a sandbox, an authority or baseline copy):
+    MEASURED (B2 live-4, run 20261204T095427-9ce88a92), carried into the build tree it failed Apache RAT at the root module and stopped the run. Callers pass only
+    untracked paths: a ``kriya.yaml`` the project tracks, a candidate-written one, a ``kriya.yml``, a nested or a symlinked one stay project content, never hidden."""
+    return relpath == KRIYA_CONFIG_FILE_NAME and _is_canonical_kriya_config(root, relpath)
+
+
+def execution_untracked(root: str, untracked) -> frozenset:
+    """The untracked bound paths of ``root`` a project build executes on: all of them except Kriya's operator configuration (``is_kriya_operator_config``)."""
+    return frozenset(path for path in untracked if not is_kriya_operator_config(root, path))
+
+
+def execution_tree_paths(root: str) -> frozenset:
+    """The bound tree of ``root`` as a project build executes it: every tracked path and every untracked non-ignored one except Kriya's operator configuration.
+    Same listing, D-001 proof and typed ``BoundTreeError`` as ``bound_tree_declaration``."""
+    tracked, untracked = bound_tree_declaration(root)
+    return tracked | execution_untracked(root, untracked)
+
+
 def copy_bound_tree(origin: str, destination: str) -> frozenset:
-    """Copy the canonical bound tree of ``origin`` into ``destination`` (created if absent) and prove it. Membership is the repository's, never a directory name.
+    """Copy the canonical bound tree of ``origin`` into ``destination`` (created if absent) and prove it. Membership is the repository's, never a directory name;
+    Kriya's untracked operator configuration is not copied (``execution_tree_paths``): every caller builds a tree a project build runs on.
     An origin Git cannot list (not a work tree) or a destination that cannot be written is a typed ``BoundTreeError``.
     Returns the relative paths now present in ``destination`` (a tracked path deleted in ``origin`` is not among them)."""
-    return copy_bound_paths(origin, destination, set(bound_tree_paths(origin)))
+    return copy_bound_paths(origin, destination, set(execution_tree_paths(origin)))
 
 
 def operating_root_excluded_by_authority(root: str) -> bool:

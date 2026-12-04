@@ -156,7 +156,7 @@ def test_an_execution_copy_stays_non_git_after_containment_prepared_its_git_targ
     assert (copy / ".git").is_dir() and os.listdir(copy / ".git") == [], "the mount target exists, empty, created by Kriya"
     assert is_git_work_tree(str(copy)), "premise: the filesystem now reads the copy as a work tree"
 
-    monkeypatch.setattr(gate_view, "visible_repository_paths", lambda *_a, **_k: pytest.fail("a non-git execution copy was asked for its Git bound set"))
+    monkeypatch.setattr(gate_view, "repository_paths_by_declaration", lambda *_a, **_k: pytest.fail("a non-git execution copy was asked for its Git bound set"))
     assert validator._open_gate_view() is None                                  # the second gate: classification did not change
     assert validator._enter_gate_scope("tests") is None and validator.workspace_path == str(copy)
     again, _backend = validator.build_containment_profile_and_backend()        # and a third gate can still build its profile
@@ -307,7 +307,7 @@ def test_real_oci_two_gates_on_an_execution_copy_and_a_gate_in_a_view_never_put_
     origin_before = _snapshot(origin)
     copy = _copy_without_git(tmp_path, origin)
     with monkeypatch.context() as scoped:  # only the copy: the origin's own view legitimately asks Git for its bound set
-        scoped.setattr(gate_view, "visible_repository_paths", lambda *_a, **_k: pytest.fail("the execution copy was asked for its Git bound set"))
+        scoped.setattr(gate_view, "repository_paths_by_declaration", lambda *_a, **_k: pytest.fail("the execution copy was asked for its Git bound set"))
         on_copy = PolymorphicValidator(str(copy), original_workspace_path=str(origin), autonomy_cfg=_contained())
         on_copy.declare_execution_copy(str(copy))
         answers = []
