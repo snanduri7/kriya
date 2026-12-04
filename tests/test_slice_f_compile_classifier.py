@@ -647,3 +647,164 @@ def test_every_formatter_outcome_is_one_closed_code():
         de.MAVEN_FORMATTER_APPLIED, de.MAVEN_FORMATTER_NO_CHANGE, de.MAVEN_FORMATTER_UNBOUND, de.MAVEN_FORMATTER_COPY_UNPROVEN,
         de.MAVEN_FORMATTER_OFFLINE_UNAVAILABLE, de.MAVEN_FORMATTER_RUN_FAILED, de.MAVEN_FORMATTER_UNAUTHORIZED_CHANGE, de.MAVEN_FORMATTER_STAGING_REFUSED}
     assert not de.MAVEN_FORMATTER_REASON_CODES & COMPILE_NO_VERDICT_CODES                            # a formatter outcome is never a compile verdict
+
+
+# -- MAVEN-CHECKSTYLE-PARSE-NO-DIAGNOSTICS-001 (owner ruling 2026-12-04 s8, item 3): Brownfield B2 ---------------------------------------------------------------
+# MEASURED (maven-resolver ef1d769, maven-checkstyle-plugin 3.6.0, offline, JDK 21, Kriya's gate view): checkstyle-check runs in process-sources BEFORE javac, so a
+# candidate syntax error fails the build on checkstyle's parser with no `File.java:[l,c]` line; before the fix the gate stopped MAVEN_COMPILE_NO_DIAGNOSTICS.
+CHECKSTYLE = json.loads((Path(__file__).parent / "fixtures" / "maven_compile" / "b2_s8_checkstyle_parse.json").read_text(encoding="utf-8"))
+API = "maven-resolver-api"
+CS_PATH = CHECKSTYLE["module_path"]
+CS_FILE = f"{API}/{CS_PATH}"
+
+
+def _cs_output(root, text=None):
+    """The recorded output with its measured view root replaced by ``root`` (the tree Maven built: a gate tree, or the container's workspace mount)."""
+    text = CHECKSTYLE["output"] if text is None else text
+    assert text.count(CHECKSTYLE["view_root"]) == 2                 # the two path occurrences of the one failed-goal line, replaced exactly
+    return text.replace(CHECKSTYLE["view_root"], str(root))
+
+
+def _cs_trees(tmp_path, *, candidate_text="public class RepositoryException BROKEN extends Exception {}\n"):
+    return _trees(tmp_path, baseline={CS_FILE: "public class RepositoryException extends Exception {}\n", OTHER_FILE: "class Other {}\n"},
+                  candidate={CS_FILE: candidate_text, OTHER_FILE: "class Other {}\n"})
+
+
+def test_the_recorded_b2_checkstyle_output_is_the_measured_parse_failure():
+    import hashlib
+    out = CHECKSTYLE["output"]
+    assert hashlib.sha256(out.encode("utf-8")).hexdigest() == CHECKSTYLE["output_sha256"]
+    assert not de._MAVEN_LOCATED_SOURCE_ERROR_RE.search(out)                                  # noqa: SLF001 - why the gate had no located evidence
+    assert _maven(out) == MAVEN_COMPILE_NO_DIAGNOSTICS                                          # the pre-fix verdict, still the verdict without provenance
+    assert de.maven_checkstyle_parse_failure(out) == de.MavenCheckstyleParseFailure(
+        API, f"{CHECKSTYLE['view_root']}/{API}/{CS_PATH}", 25, 33)
+
+
+@pytest.mark.parametrize("built_root", ["gate_tree", "container_mount"])
+def test_a_candidate_syntax_error_reported_by_checkstyle_is_a_repairable_candidate_failure(tmp_path, built_root):
+    """FIRST RED at c37aaf4 (MAVEN_COMPILE_NO_DIAGNOSTICS through the real adapter). Contained, checkstyle prints the container's workspace mount."""
+    base, cand = _cs_trees(tmp_path)
+    output = _cs_output(cand if built_root == "gate_tree" else de.CONTAINER_WORKSPACE_MOUNT)
+    context = _context(base, cand, files=(CS_FILE,), written=(CS_FILE,))
+    assert classify_compile_failure("maven", 1, False, output, candidate_context=context) is None
+    assert de.maven_candidate_formatter_rejection(1, False, output, model_text_untrustworthy=None, candidate_context=context) is None   # never the formatter's
+    got = _spotless_gate(base, cand, output, files=(CS_FILE,), written=(CS_FILE,))
+    assert got["success"] is False and "environment_reason_code" not in got                     # a failure the Developer repairs, not an infrastructure stop
+    assert got["output"].startswith("Maven compilation failed:")
+    assert "25:33: mismatched input 'BROKEN' expecting '{'" in got["output"]                    # the parser's located message reaches the repair request
+
+
+def _cs_not_written(tmp_path):
+    base, cand = _cs_trees(tmp_path)
+    return base, cand, _cs_output(cand), _context(base, cand, files=(CS_FILE, OTHER_FILE), written=(OTHER_FILE,))
+
+
+def _cs_project_owned_file(tmp_path):
+    base, cand = _cs_trees(tmp_path)              # the candidate wrote CS_FILE; checkstyle names a file the project owns and the candidate never wrote
+    out = _cs_output(cand).replace(f"{API}/{CS_PATH}", OTHER_FILE).replace(f"project {API}:", f"project {UTIL}:")
+    assert out.count(OTHER_FILE) == 2
+    return base, cand, out, _context(base, cand, files=(CS_FILE, OTHER_FILE), written=(CS_FILE,))
+
+
+def _cs_same_bytes(tmp_path):
+    base, cand = _cs_trees(tmp_path, candidate_text="public class RepositoryException extends Exception {}\n")
+    return base, cand, _cs_output(cand), _context(base, cand, files=(CS_FILE,), written=(CS_FILE,))
+
+
+def _cs_outside_the_built_tree(tmp_path):
+    base, cand = _cs_trees(tmp_path)
+    return base, cand, _cs_output(tmp_path / "elsewhere"), _context(base, cand, files=(CS_FILE,), written=(CS_FILE,))
+
+
+def _cs_wrong_module(tmp_path):
+    base, cand = _cs_trees(tmp_path)
+    return base, cand, _cs_output(cand).replace(f"project {API}:", f"project {UTIL}:"), _context(base, cand, files=(CS_FILE,), written=(CS_FILE,))
+
+
+def _cs_two_paths(tmp_path):
+    base, cand = _cs_trees(tmp_path)
+    out = _cs_output(cand)
+    second = out.index(str(cand), out.index(str(cand)) + 1)        # the processed file is the candidate's; the PARSER names another one
+    return base, cand, out[:second] + str(cand) + "/x" + out[second + len(str(cand)):], _context(base, cand, files=(CS_FILE,), written=(CS_FILE,))
+
+
+def _cs_second_failed_goal(tmp_path):
+    base, cand = _cs_trees(tmp_path)
+    return (base, cand, _cs_output(cand) + "\n[ERROR] Failed to execute goal org.apache.rat:apache-rat-plugin:0.18:check (rat-check) on project x: boom\n",
+            _context(base, cand, files=(CS_FILE,), written=(CS_FILE,)))
+
+
+def _cs_no_provenance(tmp_path):
+    base, cand = _cs_trees(tmp_path)
+    return base, cand, _cs_output(cand), _context(base, cand, files=(CS_FILE,), written=None)
+
+
+@pytest.mark.parametrize("name, build", [
+    ("not_written_by_this_unit", _cs_not_written), ("project_owned_file", _cs_project_owned_file), ("same_bytes_as_baseline", _cs_same_bytes),
+    ("path_outside_the_built_tree", _cs_outside_the_built_tree), ("named_project_is_not_the_files_module", _cs_wrong_module),
+    ("the_two_paths_differ", _cs_two_paths), ("a_second_failed_goal", _cs_second_failed_goal), ("no_provenance", _cs_no_provenance),
+])
+def test_a_checkstyle_parse_failure_not_provably_the_candidates_stays_a_no_verdict(tmp_path, name, build):
+    base, cand, output, context = build(tmp_path)
+    assert classify_compile_failure("maven", 1, False, output, candidate_context=context) == MAVEN_COMPILE_NO_DIAGNOSTICS, name
+
+
+def test_the_checkstyle_case_keeps_every_earlier_decision_and_javac_evidence(tmp_path):
+    base, cand = _cs_trees(tmp_path)
+    output, context = _cs_output(cand), _context(base, cand, files=(CS_FILE,), written=(CS_FILE,))
+    assert classify_compile_failure("gradle", 1, False, output, candidate_context=context) == GRADLE_COMPILE_NO_DIAGNOSTICS
+    assert classify_compile_failure("maven", 1, True, output, candidate_context=context) == MAVEN_COMPILE_TIMED_OUT
+    assert classify_compile_failure("maven", 137, False, output, candidate_context=context) == MAVEN_COMPILE_TERMINATED
+    assert classify_compile_failure("maven", 0, False, output, candidate_context=context) == MAVEN_COMPILE_NO_DIAGNOSTICS   # no positive exit, no conviction
+    assert classify_compile_failure("maven", 1, False, output, model_text_untrustworthy="x", candidate_context=context) == de.MAVEN_COMPILE_MODEL_TEXT_CONTAMINATED
+    for javac in (LOCATED_MAVEN, RECORDED["compile_error_located"]["output"]):               # javac's own located diagnostics: unchanged, with or without context
+        assert _maven(javac) is None and classify_compile_failure("maven", 1, False, javac, candidate_context=context) is None
+
+
+def test_the_checkstyle_parse_location_grounds_the_repair():
+    from kriya.workflow.failure_grounding import extract_error_source_locations
+    assert extract_error_source_locations(CHECKSTYLE["output"]) == [("RepositoryException.java", 25)]
+
+
+# -- MAVEN-GATE-FORMATTER-APPLY-MODE-001 (owner ruling 2026-12-04 s8, item 2): every validator Maven command verifies formatting, never rewrites --------------------
+def test_the_gate_verification_property_is_added_once_and_only_to_maven():
+    assert de.MAVEN_GATE_VERIFICATION_PROPERTIES == ("-Dspotless.action=check",)
+    assert de.maven_verification_argv(["mvn", "-B", "compile"]) == ["mvn", "-Dspotless.action=check", "-B", "compile"]
+    once = de.maven_verification_argv(["mvn", "-B", "compile"])
+    assert de.maven_verification_argv(once) == once                                             # idempotent
+    for other in (["gradle", "build"], ["java", "-jar", "x.jar"], ["./mvnw", "compile"], []):
+        assert de.maven_verification_argv(other) == other
+
+
+def test_every_validator_maven_spawn_carries_the_verification_property(tmp_path):
+    """The offline attempt, the acquisition and the spawn point itself (the idempotent backstop for any other construction site)."""
+    validator = _validator(tmp_path / "ws", "maven")
+    seen = []
+
+    def spawn(_self, cmd, cwd=None, **kwargs):
+        seen.append((list(cmd), kwargs.get("network")))
+        offline = "-o" in cmd
+        first = offline and len(seen) == 1
+        return {"returncode": 1 if first else 0, "timeout": False, "stderr": "",
+                "stdout": RECORDED["real_dependency_uncached_offline"]["output"] if first else "[INFO] BUILD SUCCESS"}
+
+    validator.dependency_seed_allowed = False
+    with patch.object(PolymorphicValidator, "_run_cmd_with_timeout", new=spawn), validator.verification_session("gate_mode_argv"):
+        validator._run_maven_cmd(["compile"], cwd=str(tmp_path / "ws"))
+    assert len(seen) == 3, seen                                                                  # offline, the one acquisition, the offline retry
+    assert all(argv[:2] == ["mvn", "-Dspotless.action=check"] for argv, _ in seen), seen
+
+    captured = []
+    with patch.object(PolymorphicValidator, "guard_command_against_view", side_effect=lambda cmd, cwd: captured.append(list(cmd)) or (_ for _ in ()).throw(RuntimeError("stop"))):
+        with pytest.raises(RuntimeError, match="stop"):
+            validator._run_cmd_with_timeout(["mvn", "-B", "validate"], cwd=str(tmp_path / "ws"))
+    assert captured == [["mvn", "-Dspotless.action=check", "-B", "validate"]]
+
+
+def test_b1_check_mode_and_the_desktop_launch_now_meet_the_same_spotless_verdict():
+    """MEASURED (s8): the [ERROR] block of a CI=true build (B1's launch) and of a no-CI build with the property (the desktop launch now) are byte-identical once the
+    view directory is normalized, and both name the candidate file - the formatter correction's one trigger."""
+    rec = json.loads((Path(__file__).parent / "fixtures" / "maven_compile" / "b2_s8_spotless_ci_vs_property.json").read_text(encoding="utf-8"))
+    assert rec["ci_true_errors"] == rec["property_no_ci_errors"]
+    expected = de.MavenFormatterRejection(API, (CS_PATH,))
+    assert de.maven_spotless_check_rejection(rec["ci_true_errors"]) == expected == de.maven_spotless_check_rejection(rec["property_no_ci_errors"])

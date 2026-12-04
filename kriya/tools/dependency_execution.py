@@ -44,6 +44,7 @@ from kriya.config.environment import KRIYA_DIRECTORY_NAME, toolchain, user_home
 from kriya.platform.filesystem_semantics import PathRelation, path_relation
 from kriya.tools.containment import ContainmentBackend, ContainmentProfile, NetworkAuthority, TrustClass
 from kriya.tools.containment_oci import (
+    CONTAINER_WORKSPACE_MOUNT,
     MAVEN_CACHE_MOUNT,
     PIP_CACHE_MOUNT,
     finalize_registry_acquisition_result,
@@ -410,6 +411,27 @@ def _has_resolution_failure(build_system: str, output: str) -> bool:
                if line.startswith("[ERROR]") and not _MAVEN_LOCATED_SOURCE_ERROR_RE.match(line))
 
 
+# MAVEN-GATE-FORMATTER-APPLY-MODE-001 (owner ruling 2026-12-04 s8, item 2: "narrow correction ... preserve non-mutating verification", global CI=true REJECTED).
+# MEASURED (B2 live-4 records + s8 host characterization on maven-resolver ef1d769, ~/kriya-brownfield/b2-desktop/evidence/maven-gate-s8/): Apache maven-parent
+# binds Spotless to process-sources with ``<goal>${spotless.action}</goal>`` and sets that property from two env-activated profiles (env.CI -> check, !env.CI ->
+# apply). The B1 CLI scripts exported CI=true (passed into the container by sandbox_env_allowlist), so B1's gates ran ``check`` and an unformatted candidate reached
+# the formatter correction; the desktop launch has no CI, so the same gate ran ``apply``, rewrote the candidate inside the gate tree and stopped the run
+# (VERIFICATION_GATE_MUTATED_TRACKED_FILES). A command-line user property outranks a profile property in Maven's model interpolation, so every Maven command a
+# validator runs carries ``-Dspotless.action=check``: the gate verifies formatting exactly as B1 did, with or without CI (MEASURED: identical [ERROR] blocks), and
+# the formatter correction's explicit ``spotless:apply`` goal is unaffected (MEASURED: it still formats its copy). Nothing else changes: no environment variable,
+# no profile selection, and in a build that never reads ``spotless.action`` the property is inert. A project that binds a mutating goal by any other means still
+# meets the gate-tree check (fail closed).
+MAVEN_GATE_VERIFICATION_PROPERTIES: Tuple[str, ...] = ("-Dspotless.action=check",)
+
+
+def maven_verification_argv(argv: Sequence[str]) -> List[str]:
+    """``argv`` with the gate's verification-mode properties right after ``mvn`` (idempotent; any other command unchanged). A property the command itself
+    declares later still wins, as Maven reads the last one - a mutating value then meets the gate-tree check, never a silent rewrite."""
+    if not argv or argv[0] != "mvn":
+        return list(argv)
+    return [argv[0], *[prop for prop in MAVEN_GATE_VERIFICATION_PROPERTIES if prop not in argv[1:]], *argv[1:]]
+
+
 # MAVEN-SPOTLESS-CHECK-ATTRIBUTION-001 (owner GO 2026-11-20). MEASURED in Brownfield B1 run 2 (run 20261120T211853-8ccffd1d, recorded verbatim in
 # tests/fixtures/maven_compile/b1_run2_spotless_check.json): `mvn clean compile` ran Spotless 3.10.2 `check`, which rejected the one file the candidate had written, and the
 # build failed with NO `File.java:[l,c]` line, so the rejection was reported as MAVEN_COMPILE_NO_DIAGNOSTICS (infrastructure, terminal) and the Developer never saw it.
@@ -532,6 +554,12 @@ def maven_formatter_rejection_is_candidate_owned(rejection: MavenFormatterReject
       equal the baseline contradicts the write set, so nothing is attributed).
 
     Anything else - including any filesystem error - is False: the rejection is not attributed and the caller keeps its no-verdict."""
+    return _module_paths_are_candidate_owned(rejection.project, rejection.paths, context)
+
+
+def _module_paths_are_candidate_owned(project: str, module_paths: Sequence[str], context: MavenCandidateContext) -> bool:
+    """The provenance rule above, for ``module_paths`` relative to the reactor module declaring ``project``; shared by the Spotless and the checkstyle-parse
+    convictions so the two can never drift apart."""
     try:
         if not context.baseline_root or context.candidate_write_paths is None:
             return False
@@ -540,12 +568,12 @@ def maven_formatter_rejection_is_candidate_owned(rejection: MavenFormatterReject
         if root == baseline:
             return False
         modules = _maven_reactor_module_dirs(root)
-        declaring = (modules or {}).get(rejection.project, [])
-        if len(declaring) != 1 or not rejection.paths:
+        declaring = (modules or {}).get(project, [])
+        if len(declaring) != 1 or not module_paths:
             return False
         module_rel = os.path.relpath(declaring[0], root)
         gate_files = {os.path.normpath(path) for path in context.gate_files if not os.path.isabs(path)}
-        for path in rejection.paths:
+        for path in module_paths:
             if not _plain_relative_path(path):
                 return False
             rel = os.path.normpath(os.path.join(module_rel, *path.split("/")))
@@ -559,6 +587,78 @@ def maven_formatter_rejection_is_candidate_owned(rejection: MavenFormatterReject
         return True
     except (OSError, ValueError):
         return False
+
+
+# MAVEN-CHECKSTYLE-PARSE-NO-DIAGNOSTICS-001 (owner ruling 2026-12-04 s8, item 3). MEASURED (B2: maven-resolver ef1d769, maven-checkstyle-plugin 3.6.0 from
+# maven-parent 50, offline, JDK 21, in Kriya's own gate view; ~/kriya-brownfield/b2-desktop/evidence/maven-gate-s8/): maven-parent binds checkstyle-check to
+# process-sources BEFORE Spotless and javac, so a candidate Java SYNTAX error never reaches javac. Checkstyle's own parser fails the build with exactly one
+# failed-goal line and no ``File.java:[l,c]`` line (a checkstyle RULE violation prints a located ``[l,c]`` line and is convicted by the located check):
+#   [ERROR] Failed to execute goal org.apache.maven.plugins:maven-checkstyle-plugin:<version>:check (<execution>) on project <artifactId>: Failed during checkstyle
+#   configuration: Exception was thrown while processing <abs>: IllegalStateException occurred while parsing file <abs>. <line>:<col>: <parser message> -> [Help 1]
+# <abs> is the file's absolute path in the tree Maven built: the gate tree itself, or the container's workspace mount for a contained gate. Same rule as Spotless: the
+# text only NAMES the file; conviction needs the same provenance facts (_module_paths_are_candidate_owned), so a parse failure of a file the candidate did not write
+# (project-owned, an earlier unit's) stays MAVEN_COMPILE_NO_DIAGNOSTICS. Any other wording, a second failed goal, two different paths or a path outside the built
+# tree is not this case and stays a no-verdict.
+_CHECKSTYLE_PARSE_FAILED_GOAL_RE = re.compile(
+    r"\[ERROR\] Failed to execute goal org\.apache\.maven\.plugins:maven-checkstyle-plugin:[0-9][0-9A-Za-z.\-]{0,40}:check \([A-Za-z0-9_.\-]{1,80}\) on project "
+    r"([A-Za-z0-9_.\-]{1,200}): Failed during checkstyle configuration: Exception was thrown while processing (/[^\n]{1,4096}?\.java): "
+    r"IllegalStateException occurred while parsing file \2\. (\d{1,9}):(\d{1,9}): [^\n]{1,4000}? -> \[Help 1\]")
+
+
+@dataclass(frozen=True)
+class MavenCheckstyleParseFailure:
+    """What one checkstyle parse failure NAMES: the reactor project, the absolute path as printed, and the parser's line and column. A claim, not a fact."""
+    project: str
+    path: str
+    line: int
+    column: int
+
+
+def maven_checkstyle_parse_failure(combined_output: str) -> Optional[MavenCheckstyleParseFailure]:
+    """The file one checkstyle parse failure names, or None for anything but exactly the measured line (see the comment above). Split on ``\\n`` only."""
+    failed_goals = [line for line in combined_output.split("\n") if line.startswith(_MAVEN_FAILED_GOAL_PREFIX)]
+    if len(failed_goals) != 1:
+        return None
+    match = _CHECKSTYLE_PARSE_FAILED_GOAL_RE.fullmatch(failed_goals[0])
+    if match is None:
+        return None
+    return MavenCheckstyleParseFailure(match.group(1), match.group(2), int(match.group(3)), int(match.group(4)))
+
+
+def _built_tree_relative_path(absolute: str, workspace_root: str) -> Optional[str]:
+    """``absolute`` (as a tool printed it) relative to the tree Maven built: under the gate tree's own path (either spelling) or the container's workspace mount.
+    None for any other location; never a filesystem lookup through the printed path."""
+    for prefix in dict.fromkeys((workspace_root, os.path.realpath(workspace_root), CONTAINER_WORKSPACE_MOUNT)):
+        prefix = prefix.rstrip("/")
+        if prefix and absolute.startswith(prefix + "/"):
+            rel = absolute[len(prefix) + 1:]
+            return rel if _plain_relative_path(rel) else None
+    return None
+
+
+def _owned_checkstyle_parse_failure(returncode: int, combined_output: str,
+                                    candidate_context: Optional[MavenCandidateContext]) -> Optional[MavenCheckstyleParseFailure]:
+    """The checkstyle-parse conviction (MAVEN-CHECKSTYLE-PARSE-NO-DIAGNOSTICS-001): the failure a positive exit's output names, when the named file is provably the
+    current work unit's own; None otherwise."""
+    if returncode <= 0 or candidate_context is None:
+        return None
+    failure = maven_checkstyle_parse_failure(combined_output)
+    if failure is None:
+        return None
+    rel = _built_tree_relative_path(failure.path, candidate_context.workspace_root)
+    if rel is None:
+        return None
+    try:
+        modules = _maven_reactor_module_dirs(os.path.realpath(candidate_context.workspace_root))
+        declaring = (modules or {}).get(failure.project, [])
+        if len(declaring) != 1:
+            return None
+        module_rel = os.path.relpath(declaring[0], os.path.realpath(candidate_context.workspace_root))
+        module_path = rel if module_rel == os.curdir else os.path.relpath(rel, module_rel)
+    except (OSError, ValueError):
+        return None
+    # a path outside the named project's module comes back with a ``..`` part, which _module_paths_are_candidate_owned refuses (_plain_relative_path)
+    return failure if _module_paths_are_candidate_owned(failure.project, (module_path.replace(os.sep, "/"),), candidate_context) else None
 
 
 def classify_compile_failure(build_system: str, returncode: int, timed_out: bool, combined_output: str, *, model_text_untrustworthy: Optional[str] = None,
@@ -598,6 +698,8 @@ def classify_compile_failure(build_system: str, returncode: int, timed_out: bool
         return GRADLE_COMPILE_TERMINATED if gradle else MAVEN_COMPILE_TERMINATED
     if not gradle and _owned_spotless_rejection(returncode, combined_output, candidate_context) is not None:
         return None
+    if not gradle and _owned_checkstyle_parse_failure(returncode, combined_output, candidate_context) is not None:
+        return None   # MAVEN-CHECKSTYLE-PARSE-NO-DIAGNOSTICS-001: the candidate's own file does not parse; the Developer reads checkstyle's located parser message
     return GRADLE_COMPILE_NO_DIAGNOSTICS if gradle else MAVEN_COMPILE_NO_DIAGNOSTICS
 
 

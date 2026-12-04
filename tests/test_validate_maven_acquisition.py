@@ -15,13 +15,15 @@ from _dependency_scope import hold_dependency_scope
 from kriya.config.config import AutonomyConfig
 from kriya.tools.containment import NetworkAuthority
 from kriya.tools.containment_oci import MAVEN_CACHE_MOUNT
+from kriya.tools.dependency_execution import MAVEN_GATE_VERIFICATION_PROPERTIES
 from kriya.tools.validate import PolymorphicValidator
 
+GATE_MODE, = MAVEN_GATE_VERIFICATION_PROPERTIES   # MAVEN-GATE-FORMATTER-APPLY-MODE-001: every validator Maven command carries it
 _ZERO_TEST = ["-Dtest=*#kriyaAcquisitionNoSuchMethod", "-Dsurefire.failIfNoSpecifiedTests=false", "-DfailIfNoTests=false"]
 
 
 def _acquisition_argv(goals):
-    return ["mvn", "-B", f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}", *goals]
+    return ["mvn", GATE_MODE, "-B", f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}", *goals]
 
 _MISSING_DEP_STDERR = (
     "[ERROR] Failed to execute goal: Could not resolve dependencies\n"
@@ -100,7 +102,7 @@ def test_run_maven_cmd_bounded_reacquisition_then_offline_success(tmp_path):
     ]
     # Same real lifecycle for acquisition as for the authoritative attempts - never a static plugin list. A supported Surefire `test`
     # command acquires with the zero-test selector (MAVEN-TEST-ACQUISITION-NO-TESTS-001); both offline attempts run the exact goals.
-    offline_argv = ["mvn", "-B", "-o", f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}", "test"]
+    offline_argv = ["mvn", GATE_MODE, "-B", "-o", f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}", "test"]
     assert [c.args[0] for c in mock_run.call_args_list] == [offline_argv, _acquisition_argv(["test", *_ZERO_TEST]), offline_argv]
 
 
@@ -147,7 +149,7 @@ def test_run_maven_cmd_repeated_identical_missing_artifact_terminates_determinis
     # GRADLE-ACQUISITION-EVIDENCE-001 (Maven too): the acquisition's own record, under its own key, never as output
     evidence = result["acquisition_evidence"]
     assert evidence["invoked"] is True and evidence["returncode"] == 0 and evidence["stdout_tail"] == "BUILD SUCCESS (acquisition)"
-    assert evidence["argv"][:2] == ["mvn", "-B"] and "-o" not in evidence["argv"] and "acquisition" not in result["stdout"]
+    assert evidence["argv"][:3] == ["mvn", GATE_MODE, "-B"] and "-o" not in evidence["argv"] and "acquisition" not in result["stdout"]
 
 
 def test_run_maven_cmd_different_missing_artifact_after_reacquisition_not_flagged_incomplete(tmp_path):
@@ -301,7 +303,7 @@ def _three_calls(tmp_path, goals, retry=None):
 ])
 def test_a_surefire_test_command_acquires_with_the_zero_test_selector_and_the_offline_runs_keep_the_exact_goals(tmp_path, goals, acquired):
     argvs, result = _three_calls(tmp_path, goals)
-    offline = ["mvn", "-B", "-o", f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}", *goals]
+    offline = ["mvn", GATE_MODE, "-B", "-o", f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}", *goals]
     assert argvs[0] == offline and argvs[2] == offline          # the caller's selection, byte for byte; no synthetic selector leaks
     assert argvs[1] == _acquisition_argv(acquired)
     assert result["stdout"] == "BUILD SUCCESS"                   # the offline retry's verdict, never the acquisition's
@@ -319,7 +321,7 @@ def test_a_surefire_test_command_acquires_with_the_zero_test_selector_and_the_of
 def test_every_other_maven_command_keeps_the_same_goals_acquisition(tmp_path, goals):
     argvs, _result = _three_calls(tmp_path, goals)
     assert argvs[1] == _acquisition_argv(goals)
-    assert argvs[0] == argvs[2] == ["mvn", "-B", "-o", f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}", *goals]
+    assert argvs[0] == argvs[2] == ["mvn", GATE_MODE, "-B", "-o", f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}", *goals]
 
 
 def test_a_provider_the_zero_test_acquisition_did_not_fetch_stays_a_typed_acquisition_gap_never_a_verdict(tmp_path):
@@ -353,7 +355,7 @@ def test_the_maven_test_adapter_targeted_module_command_reaches_the_offline_run_
         result = MAVEN.run_tests(validator, "com.acme.FooTest", module="core")
     goals = ["test", "-pl", "core", "-am", "-Dsurefire.failIfNoSpecifiedTests=false", "-DfailIfNoTests=false", "-Dtest=com.acme.FooTest"]
     argvs = [c.args[0] for c in mock_run.call_args_list]
-    assert argvs[2] == ["mvn", "-B", "-o", f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}", *goals]
+    assert argvs[2] == ["mvn", GATE_MODE, "-B", "-o", f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}", *goals]
     assert argvs[1] == _acquisition_argv(["test", "-pl", "core", "-am", *_ZERO_TEST])
     assert result["success"] is True
 

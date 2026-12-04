@@ -385,7 +385,8 @@ FILE_RULES: Dict[str, Tuple[str, str]] = {'tests/architecture/test_containment_d
  'tests/test_worktree_pollution_001.py': ('N', 'C')}
 
 # exact node id -> (seam, class)
-EXCEPTIONS: Dict[str, Tuple[str, str]] = {'tests/test_kriya_config_rat_001.py::test_an_enforce_run_beside_an_untracked_operator_config_delivers_its_work_and_never_touches_the_config': ('S', 'M'),  # KRIYA-CONFIG-RAT-INDETERMINATE-001: the real enforce controller, three units, gates scripted per tree (as test_s8_accepted_work_resume)
+EXCEPTIONS: Dict[str, Tuple[str, str]] = {'tests/test_slice_f_compile_classifier.py::test_every_validator_maven_spawn_carries_the_verification_property': ('N', 'C'),  # MAVEN-GATE-FORMATTER-APPLY-MODE-001: the contained Maven command flow's argv (spawn seam recorded, never launched)
+ 'tests/test_kriya_config_rat_001.py::test_an_enforce_run_beside_an_untracked_operator_config_delivers_its_work_and_never_touches_the_config': ('S', 'M'),  # KRIYA-CONFIG-RAT-INDETERMINATE-001: the real enforce controller, three units, gates scripted per tree (as test_s8_accepted_work_resume)
  'tests/state_machine/test_sm_attempt_metrics.py::test_a_failure_before_the_mode_is_chosen_is_a_failed_full_set_attempt': ('F2', 'F'),
  'tests/test_w36_terminal_result_truth.py::test_a_stage_stop_result_carries_the_category_its_trace_row_records[legacy_knowledge_gap]': ('N', 'F'),
  'tests/test_w36_terminal_result_truth.py::test_a_stage_stop_result_carries_the_category_its_trace_row_records[legacy_planner_output_incomplete]': ('F2', 'F'),

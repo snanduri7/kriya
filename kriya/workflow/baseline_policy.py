@@ -176,9 +176,14 @@ def baseline_environment_identity(
                                         candidate_files=declarations or None, declaration_mutable=True)
     mode = ("contained" if decide_external_execution(autonomy_cfg, subject="baseline environment identity").contained
             else "sandbox" if getattr(autonomy_cfg, "sandbox_execution", False) else "host")
-    return json.dumps({"execution": mode, "toolchain": fingerprint.value, "basis": fingerprint.basis,
-                       "verification_policy": verification_policy_identity(autonomy_cfg)},
-                      sort_keys=True, default=str)
+    identity: Dict[str, Any] = {"execution": mode, "toolchain": fingerprint.value, "basis": fingerprint.basis,
+                                "verification_policy": verification_policy_identity(autonomy_cfg)}
+    if os.path.isfile(os.path.join(workspace_path, "pom.xml")):
+        # MAVEN-GATE-FORMATTER-APPLY-MODE-001: every validator Maven command carries these properties (they decide whether the project's formatter checks or
+        # rewrites), so a Maven result recorded without them is a different command and is never reused or compared as this one. Maven workspaces only.
+        from kriya.tools.validate import MAVEN_GATE_VERIFICATION_PROPERTIES
+        identity["maven_gate_properties"] = list(MAVEN_GATE_VERIFICATION_PROPERTIES)
+    return json.dumps(identity, sort_keys=True, default=str)
 
 
 def baseline_validator(workspace_path: str, autonomy_cfg: Any, *, goal: Optional[str] = None) -> Any:

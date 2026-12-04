@@ -147,6 +147,48 @@ def test_a_spotless_rejection_of_a_file_this_candidate_did_not_write_stays_an_in
     assert f"({MAVEN_COMPILE_NO_DIAGNOSTICS})" in legacy["environment_failure"]
 
 
+# -- MAVEN-CHECKSTYLE-PARSE-NO-DIAGNOSTICS-001 (owner ruling 2026-12-04 s8): checkstyle's parse failure of the candidate's own file reaches the Developer ------------
+def _checkstyle_parse_failure(cwd: str, path: str) -> dict:
+    """The line measured on B2 (tests/fixtures/maven_compile/b2_s8_checkstyle_parse.json) for ``path`` of this one-module project, printed under ``cwd``: the
+    tree Maven built (the gate's own view)."""
+    return {"returncode": 1, "timeout": False, "stderr": "", "stdout": (
+        "[INFO] --- checkstyle:3.6.0:check (checkstyle-check) @ app ---\n[INFO] BUILD FAILURE\n"
+        "[ERROR] Failed to execute goal org.apache.maven.plugins:maven-checkstyle-plugin:3.6.0:check (checkstyle-check) on project app: Failed during checkstyle "
+        f"configuration: Exception was thrown while processing {cwd}/{path}: IllegalStateException occurred while parsing file {cwd}/{path}. 3:17: "
+        "mismatched input 'BROKEN' expecting '{': InputMismatchException -> [Help 1]\n[ERROR] \n")}
+
+
+class _CheckstyleScripted(tg._MavenOracle):
+    """The default oracle, except that the first ``n`` ``clean``/``compile`` calls answer with checkstyle's parse failure of ``path`` under the gate's own cwd."""
+
+    def __init__(self, path: str, n: int):
+        super().__init__()
+        self.path, self.remaining = path, n
+
+    def __call__(self, validator, goals, cwd, *args, **kwargs):
+        default = super().__call__(validator, goals, cwd, *args, **kwargs)
+        if goals and goals[0] in ("clean", "compile") and self.remaining:
+            self.remaining -= 1
+            return _checkstyle_parse_failure(str(cwd), self.path)
+        return default
+
+
+def test_a_checkstyle_parse_failure_of_a_file_this_candidate_wrote_reaches_the_developer_through_the_real_gate(tmp_path, monkeypatch):
+    """FIRST RED at c37aaf4 (stopped as MAVEN_COMPILE_NO_DIAGNOSTICS with one Developer call)."""
+    run, legacy = _app_run(tmp_path, monkeypatch, _CheckstyleScripted(tg.APP, 1))
+    assert run["developer_calls"] > 1                                                   # the Developer was asked to repair (a no-verdict leaves exactly 1)
+    assert [call["goals"][0] for call in run["maven"]].count("clean") >= 2               # ... and the repaired candidate was built again
+    assert legacy.get("failure_category") != "environment_failure" and legacy.get("environment_failure") in (None, "")
+    assert legacy["quality_gates_passed"] is True
+
+
+def test_a_checkstyle_parse_failure_of_a_file_this_candidate_did_not_write_stays_an_infrastructure_stop(tmp_path, monkeypatch):
+    run, legacy = _app_run(tmp_path, monkeypatch, _CheckstyleScripted(tg.APP_TEST, 3))
+    assert run["developer_calls"] == 1
+    assert legacy["quality_gates_passed"] is False and legacy["failure_category"] == "environment_failure"
+    assert f"({MAVEN_COMPILE_NO_DIAGNOSTICS})" in legacy["environment_failure"]
+
+
 # -- MAVEN-SPOTLESS-FORMATTER-CORRECTION-001 (owner GO 2026-11-24): the project's own formatter as a deterministic candidate transformation -------------------
 # The candidate is pom.xml (``_engine``): its only defect is formatting - Spotless's ``sortPom`` step rejects it - so the formatted candidate is what passes and
 # what is delivered. The ``mvn`` process seam stands in for Maven: the gate's ``spotless:apply`` reaches it with the formatter's OWN copy as cwd.

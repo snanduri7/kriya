@@ -795,7 +795,7 @@ def test_java_run_tests_no_target_test_omits_dtest_flag(tmp_path, monkeypatch):
 
     assert res["success"] is True
     # S7: Maven runs offline against the contained dependency cache; no target means no ``-Dtest`` selector at all.
-    assert runner.commands[0] == ["mvn", "-B", "-o", "-Dmaven.repo.local=/kriya/cache/m2", "test"]
+    assert runner.commands[0] == ["mvn", "-Dspotless.action=check", "-B", "-o", "-Dmaven.repo.local=/kriya/cache/m2", "test"]   # MAVEN-GATE-FORMATTER-APPLY-MODE-001
 
 
 # ---------------------------------------------------------------------------

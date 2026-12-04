@@ -106,6 +106,9 @@ from kriya.tools.toolchain_identity import ToolchainIdentity, ToolchainMismatchE
 logger = logging.getLogger(__name__)
 
 _CONTAINER_WORKSPACE = "/kriya/workspace"
+# The path every contained command sees its workspace at: a tool that prints absolute paths (checkstyle's parser) names files under it
+# (MAVEN-CHECKSTYLE-PARSE-NO-DIAGNOSTICS-001, kriya/tools/dependency_execution.py maps it back to the gate tree).
+CONTAINER_WORKSPACE_MOUNT = _CONTAINER_WORKSPACE
 # PRD-031A: a pinned tool image reference - repository@sha256:<64 hex>.
 _PINNED_IMAGE_RE = re.compile(r"[a-z0-9][a-z0-9._/:-]*@sha256:[0-9a-f]{64}")
 _CONTAINER_TEMP = "/kriya/tmp"

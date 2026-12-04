@@ -165,6 +165,31 @@ def test_under_contained_execution_only_a_real_toolchain_change_alters_the_envir
     assert pre != migrated
 
 
+def test_a_maven_identity_names_the_gate_verification_properties_and_a_python_one_does_not(tmp_path):
+    """MAVEN-GATE-FORMATTER-APPLY-MODE-001: every validator Maven command now carries -Dspotless.action=check, so a Maven result recorded without it (the
+    formatter in apply mode) is a different command: never reused or compared. A workspace with no pom.xml keeps its identity unchanged."""
+    from kriya.tools.containment_oci import ImageInspection, ImageInspectStatus
+    from kriya.tools.dependency_execution import MAVEN_GATE_VERIFICATION_PROPERTIES
+    from kriya.workflow.baseline_policy import baseline_environment_identity
+
+    maven, python = tmp_path / "maven", tmp_path / "python"
+    maven.mkdir()
+    python.mkdir()
+    (maven / "pom.xml").write_text(POM.format(release=17, deps=""))
+    (python / "pyproject.toml").write_text("[project]\nname = 'x'\nversion = '1'\n")
+    cfg = AppConfig()
+    cfg.autonomy.contained_execution_required = True
+    present = ImageInspection("image", ImageInspectStatus.PRESENT, digest="sha256:image")
+    with patch("kriya.tools.containment_oci.local_image_inspection", return_value=present):
+        maven_identity = json.loads(baseline_environment_identity(str(maven), cfg.autonomy))
+        python_identity = json.loads(baseline_environment_identity(str(python), cfg.autonomy))
+    assert maven_identity["maven_gate_properties"] == list(MAVEN_GATE_VERIFICATION_PROPERTIES) == ["-Dspotless.action=check"]
+    assert "maven_gate_properties" not in python_identity
+    recorded_before = dict(maven_identity)
+    del recorded_before["maven_gate_properties"]                    # what a pre-fix Maven baseline recorded
+    assert json.dumps(recorded_before, sort_keys=True, default=str) != json.dumps(maven_identity, sort_keys=True, default=str)
+
+
 def test_a_toolchain_migration_excuses_no_failure_but_a_green_suite_passes():
     green = classify_baseline_delta(_baseline(FAILING), build_validation_outcome(
         {"success": True, "output": "========== 4 passed in 0.10s ==========\n"}), post_environment="env-B")

@@ -63,6 +63,7 @@
   {
    "argv": [
     "mvn",
+    "-Dspotless.action=check",
     "-B",
     "-o",
     "-Dmaven.repo.local=/kriya/cache/m2",

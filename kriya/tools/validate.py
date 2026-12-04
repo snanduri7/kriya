@@ -76,6 +76,9 @@ from kriya.tools.dependency_execution import (
     MAVEN_FORMATTER_STAGING_REFUSED as MAVEN_FORMATTER_STAGING_REFUSED,
 )
 from kriya.tools.dependency_execution import (
+    MAVEN_GATE_VERIFICATION_PROPERTIES as MAVEN_GATE_VERIFICATION_PROPERTIES,  # re-exported: the baseline identity binds them (MAVEN-GATE-FORMATTER-APPLY-MODE-001)
+)
+from kriya.tools.dependency_execution import (
     MAVEN_INVOCATION_FAILED,
     PYTHON_ENVIRONMENT_UNAVAILABLE,
     MavenFormatterCorrection,
@@ -85,6 +88,7 @@ from kriya.tools.dependency_execution import (
     log_acquisition_outcome,
     maven_missing_artifact_signature,
     maven_model_text_assessment,
+    maven_verification_argv,
 )
 from kriya.tools.dependency_execution import (
     MAVEN_VALIDATE_NO_VERDICT_CODES as MAVEN_VALIDATE_NO_VERDICT_CODES,  # re-exported: the gate words these codes (kriya/workflow imports this module, not dependency_execution)
@@ -1650,7 +1654,7 @@ class PolymorphicValidator:
                 cache = seeder._maven_cache_dir()
 
                 def run(goals: Sequence[str], acquire: bool) -> Dict[str, Any]:
-                    argv = ["mvn", "-B"] + ([] if acquire else ["-o"]) + [f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}"] + list(goals)
+                    argv = maven_verification_argv(["mvn", "-B"] + ([] if acquire else ["-o"]) + [f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}"] + list(goals))
                     result = seeder._run_cmd_with_timeout(
                         argv, cwd=export, timeout=self._SEED_ACQUISITION_SECONDS, network=NetworkAuthority.DEPENDENCY_REGISTRY_ONLY if acquire
                         else NetworkAuthority.DENIED, acquisition=acquire, dependency_cache_path=cache, dependency_cache_writable=True, workspace_path=export)
@@ -1819,6 +1823,7 @@ class PolymorphicValidator:
         dependency_cache_path: Optional[str] = None, dependency_cache_writable: bool = False,
         acquisition: bool = False, workspace_path: Optional[str] = None, venv_writable: bool = False,
     ) -> Dict[str, Any]:
+        cmd = maven_verification_argv(cmd)   # MAVEN-GATE-FORMATTER-APPLY-MODE-001: the one spawn point every validator Maven command passes (idempotent backstop)
         self.guard_command_against_view(cmd, cwd)
         self._audit_run_command(cmd, cwd)
         self._register_gate_output(cmd, cwd)
@@ -2188,7 +2193,7 @@ class PolymorphicValidator:
 
         def _offline_attempt() -> Dict[str, Any]:
             return self._run_cmd_with_timeout(
-                ["mvn", "-B", "-o", f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}"] + goals,
+                maven_verification_argv(["mvn", "-B", "-o", f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}"] + goals),
                 cwd=cwd, timeout=_bounded(timeout), network=NetworkAuthority.DENIED,
                 dependency_cache_path=cache_dir, dependency_cache_writable=True,
                 **({"stdin_payload": stdin_payload} if stdin_payload is not None else {}),
@@ -2213,7 +2218,7 @@ class PolymorphicValidator:
                     return tooling
                 resolved = self._acquire_maven_project_dependencies(cwd, cache_dir, _bounded(max(timeout, self._RUNTIME_DEPENDENCY_ACQUISITION_SECONDS)))
                 return {**tooling, "dependency_resolution": resolved}
-            argv = ["mvn", "-B", f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}"] + (surefire_prepared if surefire_prepared is not None else goals)
+            argv = maven_verification_argv(["mvn", "-B", f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}"] + (surefire_prepared if surefire_prepared is not None else goals))
             # PREPARATION/ACQUISITION ONLY - network=DEPENDENCY_REGISTRY_ONLY
             # (SEC-006: registry-scoped, not unrestricted), same goals as
             # the authoritative offline run, result discarded. Never
@@ -2470,7 +2475,7 @@ class PolymorphicValidator:
             if coordinate not in coordinates:
                 coordinates.append(coordinate)
         desc = f"mvn {' '.join(c + ':help' for c in coordinates)} (tooling only)"
-        argv = ["mvn", "-B", f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}", *(c + ":help" for c in coordinates)]
+        argv = maven_verification_argv(["mvn", "-B", f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}", *(c + ":help" for c in coordinates)])
         # MAVEN-TOOLING-SCRATCH-CLEANUP-001: the empty working directory is an explicitly owned, unique scratch unit (the ephemeral-unit primitive: pid marker, under the
         # state root, swept by a later scope once its owner process is dead), NOT a ``TemporaryDirectory``. Its removal happens after the last use and can never change the
         # outcome: MEASURED on Docker Desktop (macOS), the host could not delete the directory for 0.5-2.3 s after a container with read-only mask mounts exited, and the
@@ -2506,7 +2511,7 @@ class PolymorphicValidator:
         application nor its tests (so a defect in the candidate's sources is never an acquisition failure), and its outcome is never a verdict: the
         exact offline run that follows decides, and a dependency that is still missing is the ``MAVEN_ACQUISITION_INCOMPLETE:`` no-verdict. ``-fae``:
         in a reactor every module's own dependencies are fetched even when a reactor-internal one cannot be resolved without a build."""
-        argv = ["mvn", "-B", "-fae", f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}", "dependency:resolve"]
+        argv = maven_verification_argv(["mvn", "-B", "-fae", f"-Dmaven.repo.local={MAVEN_CACHE_MOUNT}", "dependency:resolve"])
         desc = "mvn dependency:resolve (runtime dependencies)"
         try:
             result = self._run_cmd_with_timeout(

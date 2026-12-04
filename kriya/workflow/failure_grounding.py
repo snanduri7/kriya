@@ -461,6 +461,9 @@ _ERROR_LOCATION_PATTERN = re.compile(
     # the LAST parenthesised `(x.py, line N)`, which must end the line - never a `line N` inside the message.
     r"|Sorry: (?:Syntax|Indentation|Tab)Error: [^\r\n]*\((?P<ps_file>[^()\r\n\"]+\.py), line (?P<ps_line>\d+)\)"
     r"(?=[ \t]*(?:\r?\n|\Z))"
+    # MAVEN-CHECKSTYLE-PARSE-NO-DIAGNOSTICS-001: checkstyle's parser report of a Java syntax error (it runs before javac, so javac never locates it):
+    # `IllegalStateException occurred while parsing file <path>.java. <line>:<col>: <parser message>` - measured with maven-checkstyle-plugin 3.6.0.
+    r"|IllegalStateException occurred while parsing file (?P<cs_file>[^\r\n]+?\.java)\. (?P<cs_line>\d+):\d+: "
 )
 
 
@@ -546,9 +549,9 @@ def error_source_location_matches(error_text: str) -> List[Tuple[str, int, int]]
     matches: List[Tuple[str, int, int]] = []
     for m in _ERROR_LOCATION_PATTERN.finditer(error_text):
         filepath = (m.group("jc_file") or m.group("jt_file") or m.group("py_file") or m.group("pc_file")
-                    or m.group("ps_file"))
+                    or m.group("ps_file") or m.group("cs_file"))
         line = (m.group("jc_line") or m.group("jt_line") or m.group("py_line") or m.group("pc_line")
-                or m.group("ps_line"))
+                or m.group("ps_line") or m.group("cs_line"))
         matches.append((os.path.basename(filepath), int(line), m.start()))
     return matches
 
@@ -1336,7 +1339,8 @@ def resolve_unique_locator_artifacts(error_text: str, workspace_path: str, *, ma
     A tree too large to scan within the bound resolves nothing and reports the bound as ambiguity."""
     raw_locators: List[str] = []
     for match in _ERROR_LOCATION_PATTERN.finditer(error_text or ""):
-        raw = (match.group("jc_file") or match.group("jt_file") or match.group("py_file") or match.group("pc_file") or match.group("ps_file"))
+        raw = (match.group("jc_file") or match.group("jt_file") or match.group("py_file") or match.group("pc_file") or match.group("ps_file")
+               or match.group("cs_file"))
         raw = raw.replace("\\", "/")
         if raw not in raw_locators:
             raw_locators.append(raw)
