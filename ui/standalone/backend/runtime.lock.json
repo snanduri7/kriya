@@ -14,10 +14,10 @@
   },
   "kriya_wheel": {
     "file": "kriya-0.1.0-py3-none-any.whl",
-    "sha256": "44553de6ffaa19913672aa476c3ae4d1b72c44bc504b12098d9c9965d526b7a5",
-    "commit": "e841b97",
-    "tree": "78853c90db14",
-    "accepted": "CANDIDATE (owner GO 2026-12-04 RUN-START BASELINE AUTHORITY: ENTRYPOINT-BASELINE-RUN-START-001 e841b97 on top of the B2 gate corrections ef56ad2); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: ef56ad2 tree be250c6e1be4 sha256 79cf1ec3...; previous accepted wheel: e754519 tree 8ebc623b6c46 sha256 570e417e..."
+    "sha256": "50a7214e0e01bd2718dbfd04eb118dbf3eb5c084f9c439ed67c84140cca34975",
+    "commit": "1ecbe4a",
+    "tree": "9f4414b52430",
+    "accepted": "CANDIDATE (owner GO 2026-12-04 CORRECT D LIVE-4 OWNER-RECOVERY CONTRACT: OWNER-RECOVERY-PERMITTED-SCOPE-001 1ecbe4a on top of e841b97); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: e841b97 tree 78853c90db14 sha256 44553de6...; previous accepted wheel: e754519 tree 8ebc623b6c46 sha256 570e417e..."
   },
   "requirements": {
     "file": "tests/certification/requirements.release.hashes.txt",
