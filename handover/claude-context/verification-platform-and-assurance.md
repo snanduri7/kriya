@@ -131,6 +131,14 @@ the candidate promotion get the same private populated head; what the seed lacks
   identity, the goal sets (`clean package -DskipTests`; `test` with Surefire's zero-test selector), the registry authority id and the protected
   binding identity - never a path or pid. Built over `snapshot.export_committed_tree` (git archive of HEAD; content filters refused), never the
   work tree; the origin is the canonical workspace of the validator's original workspace or `seed_origin_workspace` (the promotion's export).
+- **Greenfield** (MAVEN-SEED-GREENFIELD-001, owner ruling 4 2026-12-04): when the committed base has NO root pom.xml
+  (`snapshot.committed_path_exists`; Kriya's empty bootstrap stays the committed base for the whole run), the key adds the BUILD DEFINITION of the
+  tree the gate verifies (`dependency_cache.maven_build_definition`: every `pom.xml` outside `.git`/`.kriya`/`target`/`node_modules` + root `.mvn/**`,
+  content identities, recipe `kriya.greenfield_build_definition/1`) and the seeder exports ONLY those files (proven copy) plus a Kriya placeholder
+  `src/test/java/KriyaSeedProbe.java` per POM directory (without it Surefire never resolves its provider - MEASURED) - never candidate source. A
+  changed POM is a new key (a failed key never disables a later POM); no root pom.xml in the tree either = no seed and no failure record. The
+  seeder carries the requesting gate's `toolchain_declaration_mutable` (never more): without it the candidate POM over an empty base was refused
+  TOOLCHAIN_REQUIREMENT_CONFLICT (MEASURED, real container). Brownfield keys are byte-identical to before.
 - **Completeness**: an offline probe of every goal set judged by the missing-dependency classification (an expected non-zero test exit is not a
   missing artifact); one more acquisition and probe; a goal set still missing an artifact is EXCLUDED (`excluded_goal_sets` in the attempt record
   and the seal's provenance; a gate running it acquires for itself) and the seed seals on the complete ones; none complete = SEED_INCOMPLETE.

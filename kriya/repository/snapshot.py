@@ -256,6 +256,14 @@ def committed_head(root: str) -> Optional[Tuple[str, str]]:
     return lines[0], lines[1]
 
 
+def committed_path_exists(root: str, commit: str, relpath: str) -> bool:
+    """Whether ``commit`` holds ``relpath`` (relative to ``root``, the operating root) - Git's own object lookup, never the work tree. SO-1R greenfield
+    (owner ruling 2026-12-04, ruling 4): whether the committed base has a build definition a dependency seed can be derived from. False also when Git cannot
+    answer: the caller then derives nothing from the committed base."""
+    done = subprocess.run(git_argv(["git", "cat-file", "-e", f"{commit}:./{relpath}"]), cwd=root, capture_output=True, env=git_environment(child_environment()))
+    return done.returncode == 0
+
+
 def export_committed_tree(root: str, commit: str, destination: str) -> None:
     """SO-1R: ``commit``'s tracked tree, written by ``git archive`` | ``tar`` into the Kriya-owned ``destination`` - never a checkout, never the
     work tree. ``git archive`` can run repository-defined filters: refused (S19 P1d) exactly as the acceptance oracle's base export refuses them.

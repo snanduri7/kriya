@@ -51,13 +51,16 @@ from kriya.tools.containment_oci import (
     finalize_registry_acquisition_result,
 )
 from kriya.tools.dependency_cache import (
+    GREENFIELD_BUILD_DEFINITION_RECIPE,
     SEED_REPOSITORY,
     SEED_SCHEMA,
     SeedIntegrityError,
     create_ephemeral_cache,
     discard_project_venv,
     discard_staging,
+    export_build_definition,
     is_ephemeral_cache,
+    maven_build_definition,
     populate_from_seed,
     record_seed_attempt,
     remove_ephemeral_cache,
@@ -1565,7 +1568,7 @@ class PolymorphicValidator:
         promotion), else the canonical workspace of this validator's origin. Keyed by the committed TREE, the toolchain/image identity, the seed
         goal sets, the registry authority and the protected upstream binding - never by a path or a process. Seeding never decides a verdict."""
         from kriya.control.run_coordinator import candidate_workspace_root
-        from kriya.repository.snapshot import committed_head
+        from kriya.repository.snapshot import committed_head, committed_path_exists
 
         identity, decision = self.toolchain_identity, self.external_execution()
         if not self.dependency_seed_allowed or identity is None or not decision.contained or decision.refusal() is not None or not backend_provides_isolation(decision.backend()):
@@ -1580,13 +1583,24 @@ class PolymorphicValidator:
         if committed is None:
             return None
         commit, tree = committed
-        key = hashlib.sha256(json.dumps({
+        # SO-1R GREENFIELD (owner ruling 4, 2026-12-04; kriya/tools/dependency_cache.py): a committed base with no root pom.xml (Kriya's empty greenfield
+        # bootstrap) has nothing to seed from for the whole run; the seed then derives from the build definition of the tree this gate verifies, keyed by
+        # its exact bytes. A committed base WITH a root pom.xml keeps the committed-tree seed and its key byte for byte (no existing seed goes stale).
+        build_definition: Optional[Dict[str, Optional[str]]] = None
+        if not committed_path_exists(canonical, commit, "pom.xml"):
+            build_definition = maven_build_definition(self.workspace_path)
+            if build_definition is None:
+                return None   # no Maven build definition in the tree either: nothing to seed, nothing recorded as failed
+        material: Dict[str, Any] = {
             "schema": SEED_SCHEMA, "tree": tree, "toolchain": [identity.language, identity.runtime, identity.runtime_version,
                                                                identity.containment_image, identity.image_digest],
             "goal_sets": [list(goals) for goals in self._SEED_GOAL_SETS],
             "registry": compute_authority_id(tuple(self.autonomy_cfg.acquisition_registry_hosts), self.autonomy_cfg.acquisition_registry_mirror),
             "protected": binding_identity(protected),
-        }, sort_keys=True).encode()).hexdigest()
+        }
+        if build_definition is not None:
+            material["build_definition"] = {"recipe": GREENFIELD_BUILD_DEFINITION_RECIPE, "files": build_definition}
+        key = hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest()
         state_root = self._state_root()
         seed = sealed_seed(state_root, key)
         if seed is not None:
@@ -1594,9 +1608,11 @@ class PolymorphicValidator:
         if key in PolymorphicValidator._failed_seed_keys:
             return None
         sweep_legacy_seeds(state_root)
-        return self._build_seed(state_root, key, canonical=canonical, commit=commit, tree=tree, identity=identity, protected=protected)
+        return self._build_seed(state_root, key, canonical=canonical, commit=commit, tree=tree, identity=identity, protected=protected,
+                                build_definition=build_definition, definition_root=self.workspace_path)
 
-    def _build_seed(self, state_root: str, key: str, *, canonical: str, commit: str, tree: str, identity: Any, protected: Sequence[Any]) -> Optional[str]:
+    def _build_seed(self, state_root: str, key: str, *, canonical: str, commit: str, tree: str, identity: Any, protected: Sequence[Any],
+                    build_definition: Optional[Dict[str, Optional[str]]] = None, definition_root: Optional[str] = None) -> Optional[str]:
         """One contained registry-scoped acquisition per goal set over an EXPORT of ``commit``'s tracked tree (never the work tree), then an OFFLINE
         completeness probe of every goal set judged by the missing-dependency classification (an expected non-zero test exit is not a missing
         artifact: MEASURED, commons-lang 1880038c's zero-test selector exits 1 after everything resolved); a goal set still missing an artifact gets
@@ -1606,15 +1622,25 @@ class PolymorphicValidator:
 
         started = time.monotonic()
         record: Dict[str, Any] = {"canonical_workspace": canonical, "commit": commit, "tree": tree, "acquisitions": [], "probes": [],
-                                  "outcome": None, "reason": None}
+                                  "outcome": None, "reason": None,
+                                  "source": "committed_tree" if build_definition is None else "build_definition"}
+        if build_definition is not None:
+            record["build_definition"] = dict(sorted(build_definition.items()))
         staging = staging_directory(state_root)
         published: Optional[str] = None
         try:
             export = os.path.join(staging, "workspace")
             os.mkdir(export, 0o700)
-            export_committed_tree(canonical, commit, export)
+            if build_definition is None:
+                export_committed_tree(canonical, commit, export)
+            else:   # SO-1R GREENFIELD: only the keyed build-definition bytes (proven) and Kriya's placeholder test classes - never candidate source
+                export_build_definition(definition_root or self.workspace_path, build_definition, export)
             def validator_factory(root: str) -> "PolymorphicValidator":
-                return PolymorphicValidator(root, original_workspace_path=canonical, autonomy_cfg=self.autonomy_cfg)
+                # SO-1R GREENFIELD: the seeder acts for the gate that asked for the seed and carries exactly that gate's toolchain-declaration
+                # authority (never more). MEASURED (real container): without it a greenfield build-definition export - the candidate's own pom.xml over an
+                # empty committed base - was refused TOOLCHAIN_REQUIREMENT_CONFLICT and the seed stayed UNAVAILABLE although the gate itself was admitted.
+                return PolymorphicValidator(root, original_workspace_path=canonical, autonomy_cfg=self.autonomy_cfg,
+                                            toolchain_declaration_mutable=self._toolchain_declaration_mutable)
 
             seeder = validator_factory(export)
             seeder.dependency_seed_allowed = False
@@ -1656,7 +1682,8 @@ class PolymorphicValidator:
             shutil.rmtree(export, ignore_errors=True)
             record["seconds"] = round(time.monotonic() - started, 1)
             published = seal_seed(staging, state_root=state_root, key=key, protected_relpaths=[a.repository_relpath for a in protected],
-                                  provenance={k: record[k] for k in ("commit", "tree", "acquisitions", "probes", "seconds", "excluded_goal_sets")})
+                                  provenance={k: record[k] for k in ("commit", "tree", "acquisitions", "probes", "seconds", "excluded_goal_sets", "source",
+                                                                     *(("build_definition",) if build_definition is not None else ()))})
             record["outcome"] = "SEALED"
         except Exception as error:  # an optimization: any failure leaves every gate exactly as it was (its own acquisition), recorded durably
             record["outcome"], record["reason"] = "UNAVAILABLE", f"{type(error).__name__}: {error}"

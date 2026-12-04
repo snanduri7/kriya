@@ -94,6 +94,7 @@ def _sites() -> Dict[str, Callable[[Path], object]]:
         "snapshot.untracked_repository_paths": lambda o: snapshot.untracked_repository_paths(str(o)),
         "snapshot.committed_head": lambda o: snapshot.committed_head(str(o)),   # SO-1R (MAVEN-DEPENDENCY-SEED-002)
         "snapshot.export_committed_tree": lambda o: snapshot.export_committed_tree(str(o), "HEAD", tempfile.mkdtemp()),   # SO-1R: the seed export
+        "snapshot.committed_path_exists": lambda o: snapshot.committed_path_exists(str(o), "HEAD", "a.py"),   # SO-1R greenfield: the committed build definition
         "worktree.repository_content_paths": lambda o: worktree.repository_content_paths(str(o)),
         "worktree.git_status_entries": lambda o: worktree.git_status_entries(str(o)),
         "worktree.git_read_lines": lambda o: worktree.git_read_lines(str(o), "ls-files"),
@@ -114,7 +115,8 @@ def _sites() -> Dict[str, Callable[[Path], object]]:
 
 
 SITE_OWNERS = {
-    "snapshot.untracked_repository_paths": "REPOSITORY", "snapshot.committed_head": "REPOSITORY", "snapshot.export_committed_tree": "REPOSITORY", "worktree.repository_content_paths": "KERNEL",
+    "snapshot.untracked_repository_paths": "REPOSITORY", "snapshot.committed_head": "REPOSITORY", "snapshot.export_committed_tree": "REPOSITORY", "snapshot.committed_path_exists": "REPOSITORY",
+    "worktree.repository_content_paths": "KERNEL",
     "worktree.git_status_entries": "KERNEL", "worktree.git_read_lines": "KERNEL", "worktree.create_git_worktree": "KERNEL",
     "checkpoint.compute_workspace_fingerprint": "KERNEL", "checkpoint.compute_workspace_content_hash": "KERNEL",
     "milestone_completion.workspace_evidence_hash": "KERNEL", "skill.git_commit_if_tracked": "SKILLS",

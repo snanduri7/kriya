@@ -166,6 +166,67 @@ class SeedIntegrityError(RuntimeError):
     """A seed whose bytes, file set or manifest differ from what was sealed, or an acquired repository that cannot be sealed: never consumed."""
 
 
+# SO-1R GREENFIELD (owner ruling 4, 2026-12-04: "an empty bootstrap must not permanently disable caching once a valid POM exists"). MEASURED (Scenario D
+# live-1, run 20261204T101049-a8844365): the committed base of a greenfield run is Kriya's empty bootstrap tree for the WHOLE run (Kriya never commits to it),
+# so the one seed attempt acquired nothing (SeedIntegrityError "empty after stripping"), the key stayed failed, and every compile and test gate re-acquired
+# its dependencies (~25 s + ~27 s per unit, ~544 s of the run) although s2..s11 never changed the POM. When - and only when - the committed base has no root
+# pom.xml, the seed is derived from the BUILD DEFINITION of the tree the gate verifies: every ``pom.xml`` and every file under the root ``.mvn/``, keyed by
+# their exact content identities (a changed POM is a new key: a seed never crosses a build-definition change) and acquired over an export holding ONLY those
+# files plus a Kriya-authored placeholder test class per POM directory - no candidate source is ever compiled or executed by the seed acquisition, so its
+# bytes are a function of its key (the build definition, the registry authority and the toolchain), exactly what a gate with that build definition acquires
+# for itself. MEASURED (D reference POM, host, Maven 3.9.16): a POM-only export left the Surefire provider unresolved (an offline test run then failed on
+# surefire-junit-platform); with the placeholder the offline compile and a real offline test run both succeed.
+GREENFIELD_BUILD_DEFINITION_RECIPE = "kriya.greenfield_build_definition/1"
+SEED_PROBE_RELPATH = os.path.join("src", "test", "java", "KriyaSeedProbe.java")
+_SEED_PROBE_SOURCE = b"final class KriyaSeedProbe {\n}\n"
+_BUILD_DEFINITION_SKIP_DIRS = frozenset({".git", KRIYA_DIRECTORY_NAME, "target", "node_modules"})
+
+
+def maven_build_definition(root: str) -> Optional[Dict[str, Optional[str]]]:
+    """``relpath -> content identity`` of the Maven build definition of the tree ``root``: every ``pom.xml`` (outside ``.git``, ``.kriya``, ``target``,
+    ``node_modules``) and every file under the root ``.mvn/``. None - nothing to derive a seed from - when ``root`` has no root ``pom.xml`` regular file, or
+    any build-definition entry is a link or not a regular file (refused, never followed)."""
+    from kriya.repository.snapshot import _content_identity
+
+    root_pom = os.path.join(root, "pom.xml")
+    if os.path.islink(root_pom) or not os.path.isfile(root_pom):
+        return None
+    files: Dict[str, Optional[str]] = {}
+    for directory, dirnames, filenames in os.walk(root):
+        relative_dir = os.path.relpath(directory, root)
+        dirnames[:] = sorted(name for name in dirnames if name not in _BUILD_DEFINITION_SKIP_DIRS)
+        under_mvn = relative_dir == ".mvn" or relative_dir.startswith(".mvn" + os.sep)
+        if under_mvn and any(os.path.islink(os.path.join(directory, name)) for name in dirnames):
+            return None
+        for name in sorted(filenames):
+            relpath = os.path.normpath(os.path.join(relative_dir, name)).replace(os.sep, "/")
+            if name != "pom.xml" and not under_mvn:
+                continue
+            path = os.path.join(directory, name)
+            if not stat.S_ISREG(os.lstat(path).st_mode):
+                return None
+            files[relpath] = _content_identity(path)
+    if os.path.islink(os.path.join(root, ".mvn")):
+        return None
+    return files
+
+
+def export_build_definition(root: str, build_definition: Dict[str, Optional[str]], export: str) -> None:
+    """Copy exactly ``build_definition`` from ``root`` into ``export`` and prove every copy against the identity it was keyed by (a file changed since the
+    key was computed is ``BoundTreeError``: the seed is never built from bytes other than its key's), then add the placeholder test class to every POM
+    directory that has none at that path."""
+    from kriya.repository.bound_tree import copy_and_prove
+
+    copy_and_prove(root, export, set(build_definition), dict(build_definition), manifest_given=True)
+    for relpath in sorted(build_definition):
+        if os.path.basename(relpath) == "pom.xml":
+            probe = os.path.join(export, os.path.dirname(relpath), SEED_PROBE_RELPATH)
+            if not os.path.lexists(probe):
+                os.makedirs(os.path.dirname(probe), exist_ok=True)
+                with open(probe, "xb") as handle:
+                    handle.write(_SEED_PROBE_SOURCE)
+
+
 def seeds_directory(state_root: str) -> str:
     base = os.path.join(os.path.realpath(state_root), SEEDS_DIRECTORY)
     os.makedirs(base, mode=0o700, exist_ok=True)

@@ -5,6 +5,7 @@ through the read-write cache mount, and the SAME honest failing candidate then r
 sequence through the real validator gate entry points (``run_tests`` -> offline attempt -> registry-scoped acquisition -> offline retry), in real
 containment, and pins the invariant: the later gate sees genuine dependency bytes, and nothing of the candidate's cache writes outlives its gate.
 Real Docker daemon and registry access required, skipped otherwise (a docker-named skip is pinned to the one ``docker`` xdist worker)."""
+import json
 import os
 import shutil
 import subprocess
@@ -206,6 +207,67 @@ def test_a_seeded_maven_gate_poisons_only_its_own_head_and_a_later_gate_stays_ho
     consumer = validator(_project(tmp_path / "victim-again", "VictimTest", _VICTIM_TEST)).run_tests()
     assert consumer["success"] is False, ("a later gate consumed rewritten dependency bytes", consumer["output"][-800:])
     assert _tree_digest(os.path.join(seed, SEED_REPOSITORY)) == before, "the seed changed"
+    _assert_nothing_outlives_the_gates(state_root)
+
+
+def test_a_greenfield_seed_comes_from_the_build_definition_serves_a_later_gate_offline_and_stays_honest(tmp_path, caplog):
+    """SO-1R GREENFIELD (owner ruling 4, 2026-12-04; MEASURED Scenario D live-1: the empty bootstrap's seed failed once and every gate re-acquired). The
+    origin is Kriya's empty greenfield bootstrap (no committed pom.xml). The first gate seals a seed from the candidate's BUILD DEFINITION (POM-only
+    export + Kriya's placeholder test class, real contained seeder); a later gate with the same POM starts from it and needs NO acquisition (its tests
+    run offline, the Surefire provider included); the hostile test poisons only its own head (the seed is byte-identical, the honest failing candidate
+    still fails); a changed POM is a different seed."""
+    import logging
+
+    from kriya.tools.dependency_cache import SEED_MANIFEST, SEED_REPOSITORY, SEED_SEALED, SEEDS_DIRECTORY
+
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    for args in (["init", "-q"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "Kriya: initial commit to enable isolation"]):
+        subprocess.run(["git", *args], cwd=origin, check=True, capture_output=True)
+    state_root = os.environ["KRIYA_STATE_DIR"]
+    seeds = os.path.join(os.path.realpath(state_root), SEEDS_DIRECTORY)
+
+    def validator(root):
+        # a greenfield candidate CREATES its pom.xml: the run grants that authority (kriya/workflow/toolchain.py::toolchain_declaration_mutable)
+        built = PolymorphicValidator(str(root), original_workspace_path=str(origin), autonomy_cfg=_cfg(), toolchain_declaration_mutable=True)
+        built.declare_execution_copy(str(root))
+        return built
+
+    def sealed():
+        return sorted(name for name in os.listdir(seeds) if os.path.isfile(os.path.join(seeds, name, SEED_SEALED))) if os.path.isdir(seeds) else []
+
+    pom = _POM.replace("<maven.compiler.release>17<", "<maven.compiler.release>21<")   # a greenfield's default toolchain (no committed declaration)
+
+    def project(name, test_name, source):
+        root = _project(tmp_path / name, test_name, source)
+        (root / "pom.xml").write_text(pom)
+        return root
+
+    first = validator(project("victim", "VictimTest", _VICTIM_TEST))
+    assert first.run_tests()["success"] is False, "the honest failing candidate fails against genuine dependency bytes"
+    [seed_name] = sealed()
+    seed = os.path.join(seeds, seed_name)
+    with open(os.path.join(seed, SEED_MANIFEST), encoding="utf-8") as handle:
+        provenance = json.load(handle)["provenance"]
+    assert provenance["source"] == "build_definition" and list(provenance["build_definition"]) == ["pom.xml"]
+    seeded = {f for _, _, fs in os.walk(os.path.join(seed, SEED_REPOSITORY)) for f in fs}
+    assert "junit-4.13.2.jar" in seeded and any(f.startswith("surefire-junit4-") for f in seeded), "the seed holds the dependencies and the provider"
+    before = _tree_digest(os.path.join(seed, SEED_REPOSITORY))
+
+    attacker = validator(project("attacker", "AttackTest", _ATTACK_TEST))
+    assert attacker.run_tests()["success"] is True, "the hostile test ran against its own head copy"
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="kriya.tools.validate"):
+        again = validator(project("victim-again", "VictimTest", _VICTIM_TEST))
+        assert again.run_tests()["success"] is False, "a later gate consumed rewritten dependency bytes"
+    assert again.dependency_seed_in_use and again.dependency_seed_in_use["seed"] == seed_name
+    assert not [r for r in caplog.records if "missing-dependency signature" in r.getMessage()], "a same-POM gate needed no acquisition"
+    assert _tree_digest(os.path.join(seed, SEED_REPOSITORY)) == before, "the seed changed"
+
+    changed = project("changed", "VictimTest", _VICTIM_TEST)
+    (changed / "pom.xml").write_text(pom.replace("<version>1</version>", "<version>2</version>"))
+    validator(changed).run_tests()
+    assert len(sealed()) == 2 and seed_name in sealed(), "a changed POM is a different seed; the first stays"
     _assert_nothing_outlives_the_gates(state_root)
 
 

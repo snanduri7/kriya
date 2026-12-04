@@ -911,7 +911,8 @@ _AUDITED_WRITE_SITES = {
     # a scope's layer and of a crashed process's) and the removal of the project venv under a worktree's own .kriya/ - Kriya's scratch, never tracked content.
     # SO-1R (MAVEN-DEPENDENCY-SEED-002): the sealed seed under <state root>/seeds - the staging strip (protected GAV, SNAPSHOT, failed-lookup markers), the
     # manifest and sealed marker, the atomic publish rename, the verified copy into a private head (and its clean-up on refusal), the durable attempt record.
-    "kriya/tools/dependency_cache.py": 8,
+    # SO-1R GREENFIELD (owner ruling 4, 2026-12-04): Kriya's placeholder test class into a seed staging export under the state root (never a source tree).
+    "kriya/tools/dependency_cache.py": 9,
     # MAVEN-PACKAGE-PROTECTED-GAV-001 / MR-PROTECTED-GAV-IN-COMMAND-RENAME-001: protected_artifacts._remove_entry resets a protected GAV directory INSIDE the
     # scope's ephemeral Maven repository before each command (lstat, a link is unlinked never followed) - Kriya's scratch under the state root, never tracked content.
     "kriya/tools/protected_artifacts.py": 2,
