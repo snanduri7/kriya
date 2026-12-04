@@ -128,7 +128,9 @@ async def test_run9_shape_the_reopened_owner_is_generated_over_the_implicated_ar
     block = str(recovery["recovery_contract_block"])
     assert PARSER in block and PROTOCOL not in block                               # the requirement names the parser only
     assert recovery["predetermined_architect_files"] == [PARSER]                   # generation targets AND completeness requirement
-    assert recovery["allowed_write_relpaths"] == [PARSER]                          # write scope
+    # OWNER-RECOVERY-PERMITTED-SCOPE-001 (owner ruling 2026-12-04): the write scope is every file the approved plan gives the owner;
+    # only the implicated parser is generated and required (the assertion above)
+    assert recovery["allowed_write_relpaths"] == [PROTOCOL, PARSER]
     assert shape.sibling_in_tree_at_recovery == [True]                             # the sibling is in the base tree ...
     assert PROTOCOL in recovery["established_files"] and PARSER in recovery["established_files"]   # ... and is context
     assert result.legacy_result["status"] == "success"
@@ -161,13 +163,15 @@ async def test_a_requirement_that_implicates_both_files_requires_both(tmp_path):
 
 @pytest.mark.asyncio
 async def test_every_reopen_of_the_same_requirement_keeps_the_implicated_scope(tmp_path):
-    """The cap's three owner recoveries are each scoped: the second and third are not widened back to the owner."""
+    """The cap's three owner recoveries are each scoped: the second and third do not widen the REQUIRED targets back to the owner. The
+    write scope is the owner's approved files every time (OWNER-RECOVERY-PERMITTED-SCOPE-001, owner ruling 2026-12-04)."""
     shape = Run9Shape(list(r7.NEVER_FIXED), lambda text, replayed: ("owner", r7.OVERFLOW))
     await r7._run(tmp_path, shape, run9_plan())
 
     recoveries = [call for call, role in zip(shape.calls, shape.roles(), strict=True) if role == "s3:owner_recovery"]
     assert len(recoveries) == 3
-    assert all(call["predetermined_architect_files"] == [PARSER] == call["allowed_write_relpaths"] for call in recoveries)
+    assert all(call["predetermined_architect_files"] == [PARSER] for call in recoveries)
+    assert all(call["allowed_write_relpaths"] == [PROTOCOL, PARSER] for call in recoveries)
 
 
 def test_the_scope_is_the_implicated_artifacts_the_owner_plans_in_plan_order():
@@ -245,8 +249,9 @@ def test_real_owner_recovery_generates_only_the_implicated_file_and_reports_no_m
 
 
 def test_real_owner_recovery_refuses_an_answer_for_the_sibling_it_was_not_asked_for(tmp_path):
-    """A write outside the recovery's scope: the scripted model answers the Lib.java request with a new Proto.java. Nothing of it is staged or
-    written; the next answer repairs Lib.java."""
+    """The scripted model answers the Lib.java request with a new Proto.java ONLY. Proto.java is a permitted file of the owner
+    (OWNER-RECOVERY-PERMITTED-SCOPE-001), but an answer that leaves out the required target's own outcome is refused as a whole: nothing of
+    it is staged or written, Proto.java is never requested, and the next answer repairs Lib.java."""
     run = _real_run(tmp_path, [real.BROKEN, (PROTO, "package com.example;\n\npublic class Proto { /* TAMPERED */ }\n"), real.FIXED])
     legacy = run.result.legacy_result
 
@@ -254,5 +259,5 @@ def test_real_owner_recovery_refuses_an_answer_for_the_sibling_it_was_not_asked_
     assert (run.workspace / PROTO).read_text() == PROTO_SOURCE                    # the sibling's bytes never changed
     assert len(run.proto_requests) == 1                                           # and it was never requested again
     refused = [event for event in run.events if event.kind == "failure.recorded" and event.failure_type == "operation_contract"]
-    assert len(refused) == 1 and "INVALID_EDIT_PROTOCOL" in str(refused[0].message) and "Proto.java" in str(refused[0].message)
+    assert len(refused) == 1 and "MODEL_EDIT_PROTOCOL_INVALID" in str(refused[0].message) and "Lib.java" in str(refused[0].message)
     assert [(unit, sorted(Path(p).name for p in paths)) for unit, paths, _ in run.approvals if unit == "s3"][-1] == ("s3", ["Lib.java"])

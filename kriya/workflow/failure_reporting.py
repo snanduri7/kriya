@@ -144,6 +144,8 @@ _FAILURE_TYPE_TO_CATEGORY: Dict[str, FailureCategory] = {
     "diagnosis_mismatch": FailureCategory.EDIT_TARGETING,
     "misdirected_edit": FailureCategory.EDIT_TARGETING,
     "no_op_edit": FailureCategory.EDIT_TARGETING,
+    # OWNER-RECOVERY-PERMITTED-SCOPE-001: the request would have repeated an earlier attempt's byte for byte - not sent
+    "repair_request_unchanged": FailureCategory.EDIT_TARGETING,
 
     # RESOURCE - operational constraint, not a code defect
     "time_budget_exhausted": FailureCategory.RESOURCE,

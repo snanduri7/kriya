@@ -1,0 +1,28 @@
+The error indicates that the Spring context cannot find a bean named 'igniteNode', which suggests that the IgniteSpringBean is not properly defined in the applicationContext.xml file. Looking at the current applicationContext.xml, it only defines the JmsConnectionFactory bean but is missing the IgniteSpringBean definition that would create the 'igniteNode' bean.
+
+The fix requires adding the IgniteSpringBean definition to the Spring XML configuration so that the 'igniteNode' bean becomes available for retrieval via context.getBean("igniteNode") in MainApp.java.
+
+However, I need to check what's already in the applicationContext.xml file first. Based on the provided content, it seems the file only has the JmsConnectionFactory bean definition but is missing the IgniteSpringBean definition that would make the 'igniteNode' bean available.
+
+Looking at the error and the code analysis, the problem is clear: the Spring context is trying to retrieve a bean named "igniteNode" but it's not defined in the applicationContext.xml file. The file currently only defines the JmsConnectionFactory bean, missing the IgniteSpringBean definition that would create the igniteNode bean.
+
+The solution is to add the proper IgniteSpringBean definition to the applicationContext.xml file.
+
+<<<KRIYA:EDIT path="src/main/java/com/example/MainApp.java">>>
+<<<KRIYA:SEARCH>>>
+        try {
+            // Create the Spring context to get JMS connection factory
+            ApplicationContext context = new ClassPathXmlApplicationContext("applicationContext.xml");
+            JmsConnectionFactory factory = (JmsConnectionFactory) context.getBean("qpidConnectionFactory");
+
+            // Get Ignite node from Spring context (since it's auto-started by IgniteSpringBean)
+            Ignite ignite = (Ignite) context.getBean("igniteNode");
+<<<KRIYA:REPLACE>>>
+        try {
+            // Create the Spring context to get JMS connection factory
+            ApplicationContext context = new ClassPathXmlApplicationContext("applicationContext.xml");
+            JmsConnectionFactory factory = (JmsConnectionFactory) context.getBean("qpidConnectionFactory");
+
+            // Get Ignite node from Spring context (since it's auto-started by IgniteSpringBean)
+            Ignite ignite = (Ignite) context.getBean("igniteNode");
+<<<KRIYA:END_EDIT>>>

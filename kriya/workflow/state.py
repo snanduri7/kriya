@@ -380,6 +380,11 @@ class GenerationState:
     # into bounded, revision-labelled evidence instead of relying on an
     # unbounded string concatenation of errors and complete files.
     last_failure: Optional[Any] = None
+    # OWNER-RECOVERY-PERMITTED-SCOPE-001: the latest attempt's failure when it did not become last_failure (advisory feedback),
+    # else None - rendered beside the unresolved failure in the next repair request (retry_package.RetryPackage.latest_feedback).
+    latest_attempt_feedback: Optional[Any] = None
+    # OWNER-RECOVERY-PERMITTED-SCOPE-001 (owner ruling 3): (attempt number, {file: request digest}) of the Developer requests last sent
+    developer_request_digests: Optional[Any] = None
     # D1: validator findings about the candidate that are still unresolved (kriya/workflow/open_findings.py). Unlike
     # last_failure, a response-shape failure never replaces them.
     open_findings: List[Any] = field(default_factory=list)

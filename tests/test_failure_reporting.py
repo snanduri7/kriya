@@ -43,6 +43,7 @@ _REAL_FAILURE_TYPES = {
     "diagnosis_mismatch": FailureCategory.EDIT_TARGETING,
     "misdirected_edit": FailureCategory.EDIT_TARGETING,
     "no_op_edit": FailureCategory.EDIT_TARGETING,
+    "repair_request_unchanged": FailureCategory.EDIT_TARGETING,   # OWNER-RECOVERY-PERMITTED-SCOPE-001: an identical repair request, not sent
     "time_budget_exhausted": FailureCategory.RESOURCE,
     "work_ceiling_exhausted": FailureCategory.RESOURCE,   # S8 (C-07/C-08): the work ledger's refusal (attempt.py, enforce_loop.py)
     "context_budget_unsatisfiable": FailureCategory.RESOURCE,

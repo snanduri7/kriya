@@ -35,6 +35,10 @@ class RetryPackage:
     source_context: Dict[str, str]
     omitted_files: tuple[str, ...]
     open_findings: tuple[OpenFinding, ...] = ()
+    # OWNER-RECOVERY-PERMITTED-SCOPE-001 (owner ruling 2): the latest attempt's own failure when it did not become the active failure
+    # above (advisory Developer feedback: a no-op edit, a rejected attribution, ...). A separate fact, never a replacement of the
+    # unresolved failure. MEASURED, D live-4: without it three repair requests were byte-identical (the no-op was never shown).
+    latest_feedback: str = ""
 
     def render_error(self) -> str:
         rendered = (
@@ -44,7 +48,13 @@ class RetryPackage:
         unresolved = self._unresolved_block()
         if unresolved:
             rendered += "\n\n" + unresolved
+        if self.latest_feedback:
+            rendered += "\n\n" + self._latest_feedback_block()
         return rendered
+
+    def _latest_feedback_block(self) -> str:
+        return ("Feedback on your previous response (the failure above is still unresolved; this is why your last answer "
+                f"did not resolve it):\n{self.latest_feedback}")
 
     def _unresolved_block(self) -> str:
         """The open candidate findings other than the failure already rendered above (D1)."""
@@ -52,8 +62,13 @@ class RetryPackage:
 
     def prior_error_text(self) -> str:
         """The authoritative error plus any still-open finding, for the Developer agent's ``prior_error_context``."""
+        text = self.authoritative_error
         unresolved = self._unresolved_block()
-        return f"{self.authoritative_error}\n\n{unresolved}" if unresolved else self.authoritative_error
+        if unresolved:
+            text = f"{text}\n\n{unresolved}"
+        if self.latest_feedback:
+            text = f"{text}\n\n{self._latest_feedback_block()}"
+        return text
 
     def render_context(self) -> str:
         blocks: List[str] = []
@@ -91,6 +106,7 @@ def build_retry_package(
     max_error_chars: int = 6000,
     known_revisions: Optional[Dict[str, str]] = None,
     open_findings: Sequence[OpenFinding] = (),
+    latest_feedback: Optional[Failure] = None,
 ) -> RetryPackage:
     """Build a deterministic package without sending or resolving data remotely.
 
@@ -169,4 +185,6 @@ def build_retry_package(
         },
         omitted_files=tuple(omitted),
         open_findings=tuple(open_findings),
+        latest_feedback=(_bounded_text(f"[{latest_feedback.type}] {latest_feedback.message}", max_error_chars)
+                         if latest_feedback is not None and latest_feedback is not failure else ""),
     )

@@ -1,0 +1,105 @@
+package com.example;
+
+import org.apache.ignite.Ignite;
+import org.apache.qpid.server.SystemLauncher;
+import org.apache.qpid.jms.JmsConnectionFactory;
+import org.springframework.context.ApplicationContext;
+import org.springframework.context.support.ClassPathXmlApplicationContext;
+
+import javax.jms.*;
+import java.util.HashMap;
+import java.util.Map;
+
+public class MainApp {
+
+    private static final String PROTOCOL_QUEUE = "protocol-queue";
+
+    public static void main(String[] args) throws Exception {
+        // Start the Qpid broker
+        SystemLauncher systemLauncher = new SystemLauncher();
+        Map<String, Object> configMap = new HashMap<>();
+        configMap.put("type", "Memory");
+        configMap.put("initialConfigurationLocation",
+                MainApp.class.getClassLoader().getResource("qpid-initial-config.json").toExternalForm());
+        configMap.put("initialSystemPropertiesLocation",
+                MainApp.class.getClassLoader().getResource("system.properties").toExternalForm());
+        configMap.put("startupLoggedToSystemOut", true);
+        systemLauncher.startup(configMap);
+
+        try {
+            // Create the Spring context to get JMS connection factory
+            ApplicationContext context = new ClassPathXmlApplicationContext("applicationContext.xml");
+            JmsConnectionFactory factory = (JmsConnectionFactory) context.getBean("qpidConnectionFactory");
+
+            // Get Ignite node from Spring context (since it's auto-started by IgniteSpringBean)
+            Ignite ignite = (Ignite) context.getBean("igniteNode");
+            try {
+                // Create a sample Protocol
+                String bodyText = "Hello, Protocol";
+                byte[] body = bodyText.getBytes("UTF-8");
+                int protocolVersion = 1;
+                int softwareVersion = 2;
+                long time = 1700000000L;
+                int dataLength = body.length;
+
+                Protocol originalProtocol = new Protocol(protocolVersion, softwareVersion, dataLength, time, body);
+
+                // Encode the protocol
+                ProtocolParser parser = new ProtocolParser();
+                byte[] encodedBytes = parser.encode(originalProtocol);
+
+                // Send via JMS
+                try (Connection connection = factory.createConnection()) {
+                    connection.start();
+                    Session session = connection.createSession(false, Session.AUTO_ACKNOWLEDGE);
+                    Queue queue = session.createQueue(PROTOCOL_QUEUE);
+
+                    MessageProducer producer = session.createProducer(queue);
+                    producer.setDeliveryMode(DeliveryMode.NON_PERSISTENT); // Required for Memory store
+                    BytesMessage message = session.createBytesMessage();
+                    message.writeBytes(encodedBytes);
+                    producer.send(message);
+
+                    // Receive via JMS
+                    MessageConsumer consumer = session.createConsumer(queue);
+                    BytesMessage receivedMessage = (BytesMessage) consumer.receive(5000);
+
+                    if (receivedMessage != null) {
+                        long bytesReceived = receivedMessage.getBodyLength();
+                        byte[] receivedBytes = new byte[(int) bytesReceived];
+                        receivedMessage.readBytes(receivedBytes);
+
+                        // Decode the received bytes
+                        Protocol decodedProtocol = parser.decode(receivedBytes);
+
+                        // Store in Ignite cache
+                        var cache = ignite.getOrCreateCache("protocol-cache");
+                        cache.put(1, decodedProtocol);
+
+                        // Read back from cache
+                        Protocol retrievedProtocol = (Protocol) cache.get(1);
+
+                        // Verify equality
+                        boolean equals = originalProtocol.equals(retrievedProtocol);
+
+                        // Print result
+                        System.out.println("[RESULT] transport=BytesMessage, bytes=" + bytesReceived +
+                                ", protocolVersion=" + decodedProtocol.getProtocolVersion() +
+                                ", softwareVersion=" + decodedProtocol.getSoftwareVersion() +
+                                ", dataLength=" + decodedProtocol.getDataLength() +
+                                ", time=" + decodedProtocol.getTime() +
+                                ", bodyLength=" + decodedProtocol.getBody().length +
+                                ", equals=" + equals);
+                    } else {
+                        System.err.println("No message received");
+                    }
+                }
+            } finally {
+                // Don't close ignite here as it's managed by Spring context
+                // The context.close() below will handle shutdown
+            }
+        } finally {
+            systemLauncher.shutdown();
+        }
+    }
+}

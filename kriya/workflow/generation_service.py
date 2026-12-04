@@ -626,6 +626,106 @@ async def _run_developer_generation(
         return await deps._run_developer_generation_as_developer(state, ctx, **kwargs)
 
 
+OWNER_RECOVERY_SCOPE_SUFFIX = "role=owner_recovery"
+REPAIR_REQUEST_UNCHANGED_TYPE = "repair_request_unchanged"
+
+
+def _record_permitted_sources_shown(state: RunState, ctx: AttemptCtx, kwargs: Dict[str, Any]) -> None:
+    """OWNER-RECOVERY-PERMITTED-SCOPE-001: a permitted (unrequested) file whose COMPLETE current source is in this request's mandatory text is
+    recorded as shown whole and exact, at its current revision - the same record the retry prompt builders make for the files they render in
+    full (attempt._record_all_files_written_as_exact_context). Whole-file replacement authority stays D1's
+    (candidate_transaction._validate_actual_mutation_authority): it reads this record and the file's current revision. A permitted file not
+    shown whole gets no record, so a whole-file answer for it is refused there and only an anchored edit can apply.
+    MEASURED, D live-4: applicationContext.xml's exact current bytes were in the s6 recovery request (the established-file block)."""
+    optional = kwargs.get("optional_files") or ()
+    if not optional:
+        return
+    from kriya.repository.snapshot import read_shown_text
+    from kriya.workflow.context_package import make_context_item
+
+    mandatory = str(kwargs.get("existing_code_context") or "")
+    for section in kwargs.get("optional_sections") or ():
+        if getattr(section, "text", ""):
+            mandatory = mandatory.replace(section.text, "", 1)
+    for path in optional:
+        try:
+            content, revision = read_shown_text(os.path.join(ctx.worktree_path, path))
+        except OSError:
+            continue
+        if content.strip() and content in mandatory:
+            state.known_target_context_items[path] = make_context_item(
+                path=path, content=content, reason="permitted_file_current_source_shown", source_type="named_in_request",
+                trust_level="repository", tier="full", is_exact=True, revision=revision,
+            )
+
+
+def _previous_attempt_request_digests(state: RunState) -> Dict[str, str]:
+    """OWNER-RECOVERY-PERMITTED-SCOPE-001 (owner ruling 3): the per-file request digests an EARLIER attempt of this invocation sent.
+    Requests of the current attempt (another generation pass, a best-of-n sample) are never compared with each other."""
+    recorded = getattr(state, "developer_request_digests", None)
+    if not recorded or recorded[0] >= state.attempt_number:
+        return {}
+    return dict(recorded[1])
+
+
+def _remember_attempt_request_digests(state: RunState, ctx: AttemptCtx) -> None:
+    sent = getattr(ctx.developer, "file_request_digests", None)
+    if not isinstance(sent, dict) or not sent:
+        return
+    recorded = getattr(state, "developer_request_digests", None)
+    merged = dict(recorded[1]) if recorded and recorded[0] == state.attempt_number else {}
+    merged.update(sent)
+    state.developer_request_digests = (state.attempt_number, merged)
+
+
+async def _dispatch_unless_unchanged(state: RunState, ctx: AttemptCtx, kwargs: Dict[str, Any]) -> Any:
+    """The Developer generation; a request identical to an earlier attempt's is not sent (owner ruling 3). Its typed outcome is an
+    ADVISORY failure: it never replaces the unresolved failure or the latest feedback (so the next request cannot differ from this one
+    by the refusal's own text), charges the attempt like any no-progress attempt, and the existing retry/escalation authority decides
+    what comes next - another mode or model changes the request; nothing else is sent again."""
+    from kriya.agents.agent import UnchangedRepairRequestError
+    from kriya.workflow.failure import FileLocation
+
+    try:
+        return await ctx.developer.run_generation(**kwargs)
+    except UnchangedRepairRequestError as unchanged:
+        message = str(unchanged)
+        state.record_event(RunEvent(
+            kind="developer.request_unchanged", attempt=state.attempt_number, source="generation_service",
+            authority=EventAuthority.AUTHORITATIVE, message=message,
+            details={"file": unchanged.filepath, "request_digest": unchanged.digest, "dispatched": False},
+        ))
+        raise QualityGateFailure(Failure(
+            type=REPAIR_REQUEST_UNCHANGED_TYPE, message=message, raw_output=message, source="orchestrator", authority="advisory",
+            file_locations=[FileLocation(filepath=unchanged.filepath)], likely_files=[unchanged.filepath],
+            attempt=state.attempt_number, diagnostics={"reason_code": "REPAIR_REQUEST_UNCHANGED"},
+        )) from unchanged
+
+
+def _write_scope_kwargs(ctx: AttemptCtx, known_target_files: Optional[List[str]]) -> Dict[str, Any]:
+    """OWNER-RECOVERY-PERMITTED-SCOPE-001: the Developer's view of this invocation's approved write scope, for a known-target generation.
+
+    ``write_scope`` (an ALLOWLIST invocation): a well-formed block naming a file outside it is refused typed PLAN_SCOPE_REVISION_REQUIRED
+    instead of INVALID_EDIT_PROTOCOL (owner ruling 5); the refusal itself is unchanged. ``optional_files`` (an owner recovery only): the
+    permitted files the invocation does not request - change-set siblings the response MAY answer, never required (owner rulings 1, 4).
+    Every other invocation: no optional file, so its batch and its prompts are unchanged."""
+    from kriya.policy.filesystem import WriteScopeMode
+
+    if not known_target_files or getattr(ctx, "write_scope_mode", None) != WriteScopeMode.ALLOWLIST:
+        return {}
+    allowed = list(getattr(ctx, "allowed_write_relpaths", None) or ())
+    if not allowed:
+        return {}
+    out: Dict[str, Any] = {"write_scope": allowed}
+    if str(getattr(ctx, "execution_scope", "") or "").endswith(OWNER_RECOVERY_SCOPE_SUFFIX) \
+            and getattr(ctx, "verifier_repair", None) is None:
+        targets = set(known_target_files)
+        optional = [path for path in allowed if path not in targets]
+        if optional:
+            out["optional_files"] = optional
+    return out
+
+
 def _refuse_second_verifier_repair_answer(state: RunState, ctx: AttemptCtx) -> None:
     """ENFORCE-VERIFIER-REPLAY-TEST-DEFECT-NEVER-REPAIRED-001: an authorized verifier repair is ONE Developer generation pass. Every generation of
     every kind (first, targeted, fallback-targeted, full-set, missing-file, another model) goes through this entry, so the second one is refused
@@ -808,6 +908,8 @@ async def _run_developer_generation_as_developer(
     elif semantics is not None and semantics.regeneration_in_flight(kwargs.get("known_target_files")):
         raise RuntimeError("VERIFIER_SEMANTIC_REGENERATION_SUBJECT_UNAVAILABLE: the verifier under regeneration is no longer the reviewed bytes "
                            "or has no bound rationale; no request was sent")
+    kwargs.update(_write_scope_kwargs(ctx, kwargs.get("known_target_files")))
+    _record_permitted_sources_shown(state, ctx, kwargs)
     capabilities = deps._decide_edit_capabilities(state, ctx, kwargs)
     # DEVELOPER-PROMPT-FIT-001: every request is fitted into the capacity of
     # the binding it is sent to, its optional sections shrinking first.
@@ -822,11 +924,14 @@ async def _run_developer_generation_as_developer(
         kwargs["expected_output_by_file"] = deps._grounded_output_expectations(
             ctx, kwargs.get("known_target_files"), deps._chain_binding(ctx, kwargs.get("model_override")),
         )
+    previous_digests = _previous_attempt_request_digests(state)
+    if previous_digests:
+        kwargs["previous_request_digests"] = previous_digests
     started = deps.time.monotonic()
     succeeded = False
     try:
         try:
-            result = await ctx.developer.run_generation(**kwargs)
+            result = await _dispatch_unless_unchanged(state, ctx, kwargs)
         except deps.OutputBudgetUnsatisfiableError as refusal:
             retry_kwargs = (None if getattr(ctx, "verifier_repair", None) is not None      # the protocol fallback is a second Developer request
                             else deps._lower_output_protocol_retry(state, ctx, kwargs, refusal, active_model))
@@ -835,13 +940,14 @@ async def _run_developer_generation_as_developer(
             attempt_evidence_scope.record_authority_transition(
                 "output_budget_protocol_fallback",
                 {path: getattr(op, "value", op) for path, op in (retry_kwargs.get("operation_by_file") or {}).items()})
-            result = await ctx.developer.run_generation(**retry_kwargs)
+            result = await _dispatch_unless_unchanged(state, ctx, retry_kwargs)
         result = await _repair_refused_edits(deps, state, ctx, result, kwargs, request_fit, capabilities, active_model)
         succeeded = True
         if regeneration is not None:
             _record_regeneration_delivery(state, semantics, regeneration, result, active_model)
         return result
     finally:
+        _remember_attempt_request_digests(state, ctx)
         # P3-A: what this invocation really sent, for the anchor check.
         for path in capabilities:
             state.edit_capability_sent[path] = tuple(request_fit.fitted)

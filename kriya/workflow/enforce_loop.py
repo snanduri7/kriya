@@ -2194,6 +2194,11 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                 [pf.path for pf in target.planned_files] if mutation_scope is None
                 else owner_recovery_mutation_scope(target, mutation_scope)
             )
+            # OWNER-RECOVERY-PERMITTED-SCOPE-001 (D live-4): the grounded required targets above are what the recovery generates and
+            # must return; what it MAY write is every file the persisted approved plan gives the owner. Every other invocation: the same set.
+            permitted_files = (
+                target_files if mutation_scope is None else owner_recovery_permitted_scope(target, raw_plan)
+            )
             target_context = deps.project_for_subtask(execution_context, target)
             # GRAPHIFY-OVERSIZE-REQUEST-001: a planned file's full current
             # source is not rendered into supplementary_context (mandatory
@@ -2255,7 +2260,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                 predetermined_plan=deps.build_subtask_plan_text(target),
                 predetermined_design=deps.BOUNDED_SUBTASK_DESIGN,
                 predetermined_architect_files=target_files,
-                allowed_write_relpaths=target_files,
+                allowed_write_relpaths=permitted_files,
                 # PRV-05 run 7 (2026-08-28): the validated EngineeringPlan and
                 # this subtask's own id, so migration validation and retry
                 # attribution can both answer "who owns this file, and are we
@@ -4309,10 +4314,15 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                     # fingerprint from an earlier, unrelated cycle leaking
                     # in.
                     fingerprint_key = (exec_plan.id, owner_id, tuple(sorted(required_owner_files)))
+                    # OWNER-RECOVERY-PERMITTED-SCOPE-001: the owner's material change is judged over every file the approved plan gives
+                    # it (except the group's MAY_CHANGE participants, as before) - the grounded target names where the failure
+                    # surfaced, not necessarily where the fix belongs (D live-4: MainApp.java implicated, the bean missing from the
+                    # co-owned applicationContext.xml). A recovery that changes none of them is still RECOVERY_NO_PROGRESS.
+                    progress_files = recovery_progress_files(owner, must_change_files, may_change_participants)
                     if fingerprint_key not in recovery_candidate_fingerprints:
                         recovery_candidate_fingerprints[fingerprint_key] = tuple(
                             deps.read_file_revision(os.path.join(plan_workspace_path, path))
-                            for path in sorted(must_change_files)
+                            for path in progress_files
                         )
                     owner_result = None
                     _self_correction_kernel = getattr(deps.workflow_engine, "kernel", None)
@@ -4370,7 +4380,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                     # before the SAME unresolved defect surfaced again.
                     candidate_fingerprint = tuple(
                         deps.read_file_revision(os.path.join(plan_workspace_path, path))
-                        for path in sorted(must_change_files)
+                        for path in progress_files
                     )
                     owner_gates_accepted = _unit_gates_accepted(owner_id, "owner_recovery", owner_result)
                     recovery_no_progress = (
@@ -4383,7 +4393,9 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                     owner_local_accepted = (
                         owner_gates_accepted
                         and not owner_undeclared
-                        and set(must_change_files).issubset(owner_written)
+                        # OWNER-RECOVERY-PERMITTED-SCOPE-001: a material change to the owner's approved files (the required target
+                        # itself is always answered - an unanswered target fails the Developer attempt - but may stay unchanged)
+                        and (not must_change_files or bool(owner_written & set(progress_files)))
                         and not recovery_no_progress
                         and deps._evaluate_subtask_verification(owner, owner_result)[0] == deps.SubtaskStatus.COMPLETED
                     )
@@ -4413,6 +4425,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                     invoked_group_records.append({
                         "owner_id": owner_id,
                         "required_owner_files": required_owner_files,
+                        "progress_files": progress_files,
                         "invalidated": invalidated,
                         "candidate_requirement_id": candidate_requirement_id,
                         "generation": generation,
@@ -4781,7 +4794,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                     for record in invoked_group_records:
                         if not record["owner_reran"]:
                             continue
-                        repair_paths = sorted(record["required_owner_files"])
+                        repair_paths = sorted(record.get("progress_files") or record["required_owner_files"])
                         dependent_verification_facts[record["owner_id"]] = replay_facts_block(
                             owner_id=record["owner_id"],
                             repair_changed=bool(set(repair_paths) & set(record["owner_result"].get("files") or [])),
@@ -5985,6 +5998,38 @@ def owner_recovery_mutation_scope(owner: Subtask, implicated_artifacts: Sequence
         raise ValueError(
             f"owner recovery of {owner.id!r}: none of the implicated artifacts {sorted(implicated)} is one of its planned files")
     return scope
+
+
+def recovery_progress_files(owner: Subtask, must_change_files: Sequence[str], may_change_participants: Sequence[Any]) -> List[str]:
+    """The files whose bytes decide an owner recovery's material progress (RECOVERY_NO_PROGRESS): the group's must-change files and, when
+    there are any, every other file the approved plan gives the owner except the group's MAY_CHANGE participants. With no must-change file
+    (an all-MAY_CHANGE group) it is unchanged: the empty set."""
+    if not must_change_files:
+        return []
+    may_change = {getattr(p, "artifact", None) for p in may_change_participants}
+    return sorted(set(must_change_files) | {pf.path for pf in owner.planned_files if pf.path not in may_change})
+
+
+def owner_recovery_permitted_scope(owner: Subtask, approved_plan: Any) -> List[str]:
+    """OWNER-RECOVERY-PERMITTED-SCOPE-001: what an owner-recovery invocation MAY write - every file the PERSISTED APPROVED plan gives
+    the owner, in plan order. Its required targets (``owner_recovery_mutation_scope``) stay the only files it generates and must return;
+    the owner's other approved files may be changed by the same repair (a change-set answer) and are never required or regenerated.
+
+    MEASURED, Scenario-D live-4 (run 20261204T205757-a6c4684c): s7's runtime failure (bean 'igniteNode' missing) was located at
+    MainApp.java:35; the fix belonged in applicationContext.xml, which s6 owns in the approved plan. With the write scope cut to
+    MainApp.java the model's correct XML answer was refused as a malformed response and six attempts did not converge.
+
+    The scope is read from the approved plan (the persisted, approved ``raw_plan``), never from the invocation's own view of the owner:
+    an owner that is not in it, or whose planned files differ from it, is refused - never widened."""
+    approved = next((subtask for subtask in getattr(approved_plan, "subtasks", ()) if subtask.id == owner.id), None)
+    if approved is None:
+        raise ValueError(f"owner recovery of {owner.id!r}: the owner is not a subtask of the approved plan")
+    approved_paths = [planned.path for planned in approved.planned_files]
+    if approved_paths != [planned.path for planned in owner.planned_files]:
+        raise ValueError(
+            f"owner recovery of {owner.id!r}: its planned files {[p.path for p in owner.planned_files]} differ from the approved plan's "
+            f"{approved_paths}")
+    return approved_paths
 
 
 _TERMINAL_REASON_MAX_CHARS = 2000

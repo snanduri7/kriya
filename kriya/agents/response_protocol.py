@@ -91,9 +91,14 @@ AMBIGUOUS_FILE_RESPONSE_PROTOCOL = "AMBIGUOUS_FILE_RESPONSE_PROTOCOL"
 INVALID_EDIT_PROTOCOL = "INVALID_EDIT_PROTOCOL"
 CONFLICTING_DEVELOPER_RESPONSE = "CONFLICTING_DEVELOPER_RESPONSE"
 MODEL_EDIT_PROTOCOL_INVALID = "MODEL_EDIT_PROTOCOL_INVALID"
+# OWNER-RECOVERY-PERMITTED-SCOPE-001 (owner ruling 5, 2026-12-04): a well-formed block for a file outside the stage's approved write
+# scope is not a malformed response - changing that file needs an approved-plan scope revision. The response is refused exactly as an
+# invalid one (nothing of it is staged) and the attempt retries; this code types the refusal only. It never sets a plan-scope conflict:
+# that remains the grounded attribution's decision (retry_strategy), never a model answer's.
+PLAN_SCOPE_REVISION_REQUIRED = "PLAN_SCOPE_REVISION_REQUIRED"
 PROTOCOL_REASON_CODES = frozenset({
     AMBIGUOUS_FILE_RESPONSE_PROTOCOL, INVALID_EDIT_PROTOCOL,
-    CONFLICTING_DEVELOPER_RESPONSE, MODEL_EDIT_PROTOCOL_INVALID,
+    CONFLICTING_DEVELOPER_RESPONSE, MODEL_EDIT_PROTOCOL_INVALID, PLAN_SCOPE_REVISION_REQUIRED,
 })
 
 FILE, EDITS, NO_CHANGE, INVALID = "file", "edits", "no_change", "invalid"
@@ -385,7 +390,8 @@ def parse_legacy_repair(text: str, filepath: Optional[str], *, patch_allowed: bo
 
 
 def parse_structured(text: str, filepath: str, *, patch_allowed: bool = True,
-                     file_allowed: bool = True, sibling_paths: Sequence[str] = ()) -> DeveloperResponse:
+                     file_allowed: bool = True, sibling_paths: Sequence[str] = (),
+                     write_scope: Optional[Sequence[str]] = None) -> DeveloperResponse:
     """The sentinel protocol (see STRUCTURED_* and the module docstring).
 
     CHANGESET-RESPONSE-001 (Run 9 s3 call 28, MEASURED): a request that carried a multi-file unit's sources may be answered
@@ -407,6 +413,9 @@ def parse_structured(text: str, filepath: str, *, patch_allowed: bool = True,
     own_path = normalize_protocol_path(filepath)
     allowed_siblings = {normalized for normalized in (normalize_protocol_path(path) for path in sibling_paths)
                         if normalized is not None and normalized != own_path}
+    # OWNER-RECOVERY-PERMITTED-SCOPE-001: the stage's approved write scope, when the caller knows it (None: not judged here)
+    scope = (None if write_scope is None else
+             {normalized for normalized in (normalize_protocol_path(path) for path in write_scope) if normalized is not None})
     # normalized sibling path -> [outcome, edits, content, final_newline], in first-appearance order
     sibling_blocks: Dict[str, List[Any]] = {}
     seen_block = False
@@ -457,6 +466,10 @@ def parse_structured(text: str, filepath: str, *, patch_allowed: bool = True,
         if sibling and normalized not in allowed_siblings:
             allowed = (f" (this response may name only '{filepath}' and the other files of its change set: "
                        f"{', '.join(sorted(allowed_siblings))})" if allowed_siblings else "")
+            if scope is not None and normalized not in scope:
+                return _fail(PLAN_SCOPE_REVISION_REQUIRED,
+                             f"block names '{path}', which is outside this stage's approved files - changing it requires an "
+                             f"approved-plan scope revision; answer '{filepath}'{allowed}")
             return _fail(INVALID_EDIT_PROTOCOL, f"block names '{path}', expected '{filepath}'{allowed}")
         new_outcome = {"FILE": FILE, "EDIT": EDITS, "NO_CHANGE": NO_CHANGE}[kind]
         previous = sibling_blocks[normalized][0] if sibling and normalized in sibling_blocks else (None if sibling else outcome)
@@ -621,16 +634,25 @@ def structured_contract(filepath: str, *, analysis_required: bool, allow_edit: b
     return "\n".join(parts) + "\n"
 
 
-def changeset_contract(filepath: str, sibling_paths: Sequence[str]) -> str:
+def changeset_contract(filepath: str, sibling_paths: Sequence[str], optional_paths: Sequence[str] = ()) -> str:
     """CHANGESET-RESPONSE-001: the prompt rule that lets one response answer the other files of the same request's change
-    set (``parse_structured(sibling_paths=...)`` reads it). The protocol per file is unchanged; only the paths widen."""
+    set (``parse_structured(sibling_paths=...)`` reads it). The protocol per file is unchanged; only the paths widen.
+    ``optional_paths`` (OWNER-RECOVERY-PERMITTED-SCOPE-001): listed files this invocation may change but does not request -
+    one left unanswered stays unchanged instead of being requested separately."""
     listed = "\n".join(f"- {path}" for path in sibling_paths)
+    optional = [path for path in sibling_paths if path in set(optional_paths)]
+    requested = [path for path in sibling_paths if path not in set(optional_paths)]
+    unanswered = (
+        ("A listed file you do not answer here is requested separately.\n" if not optional else
+         f"Of the listed files, {', '.join(optional)} {'is' if len(optional) == 1 else 'are'} not requested in this change: "
+         "answer one only when the fix belongs there; one you do not answer stays unchanged"
+         + ("; the other listed files are requested separately if you do not answer them here.\n" if requested else ".\n"))
+    )
     return (
         "CHANGE SET: this request is one step of a change that also covers these files:\n"
         f"{listed}\n"
         f"When the task also requires changing one of them and its exact current source is shown above, you may add its "
         f"outcome block after the blocks for '{filepath}', with the same protocol and that file's own path: EDIT blocks "
         "for an existing file (SEARCH copied verbatim from its shown source), a FILE block for a new one. At most one "
-        "outcome per file. Never name any path that is not listed here or requested. A listed file you do not answer here "
-        "is requested separately.\n"
+        "outcome per file. Never name any path that is not listed here or requested. " + unanswered
     )

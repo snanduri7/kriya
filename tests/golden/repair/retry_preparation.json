@@ -280,6 +280,7 @@
     "package": {
      "authoritative_error": "src/org/example/Element.java:16: error: cannot find symbol\n  symbol: variable relative",
      "failure_type": "compile",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -778,6 +779,7 @@
     "package": {
      "authoritative_error": "src/org/example/Element.java:16: error: cannot find symbol\n  symbol: variable relative",
      "failure_type": "compile",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -1278,6 +1280,7 @@
     "package": {
      "authoritative_error": "src/org/example/Element.java:16: error: cannot find symbol\n  symbol: variable relative",
      "failure_type": "compile",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -2173,6 +2176,7 @@
     "package": {
      "authoritative_error": "src/org/example/Element.java:16: error: cannot find symbol\n  symbol: variable relative",
      "failure_type": "compile",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -2733,6 +2737,7 @@
     "package": {
      "authoritative_error": "src/org/example/Element.java:16: error: cannot find symbol\n  symbol: variable relative",
      "failure_type": "compile",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -3293,6 +3298,7 @@
     "package": {
      "authoritative_error": "src/org/example/Element.java:16: error: cannot find symbol\n  symbol: variable relative",
      "failure_type": "compile",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -3719,6 +3725,7 @@
     "package": {
      "authoritative_error": "src/org/example/Element.java:16: error: cannot find symbol\n  symbol: variable relative",
      "failure_type": "compile",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -4480,6 +4487,7 @@
     "package": {
      "authoritative_error": "src/org/example/Element.java:16: error: cannot find symbol\n  symbol: variable relative",
      "failure_type": "compile",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -4521,6 +4529,7 @@
     "package": {
      "authoritative_error": "src/org/example/Element.java:16: error: cannot find symbol\n  symbol: variable relative",
      "failure_type": "compile",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -5541,6 +5550,7 @@
     "package": {
      "authoritative_error": "src/org/example/Element.java:16: error: cannot find symbol\n  symbol: variable relative",
      "failure_type": "compile",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -5582,6 +5592,7 @@
     "package": {
      "authoritative_error": "src/org/example/Element.java:16: error: cannot find symbol\n  symbol: variable relative",
      "failure_type": "compile",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -6639,6 +6650,7 @@
     "package": {
      "authoritative_error": "src/org/example/Element.java:16: error: cannot find symbol\n  symbol: variable relative",
      "failure_type": "compile",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -6680,6 +6692,7 @@
     "package": {
      "authoritative_error": "src/org/example/Element.java:16: error: cannot find symbol\n  symbol: variable relative",
      "failure_type": "compile",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -7493,6 +7506,7 @@
     "package": {
      "authoritative_error": "src/org/example/Element.java:16: error: cannot find symbol\n  symbol: variable relative",
      "failure_type": "compile",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -7999,6 +8013,7 @@
     "package": {
      "authoritative_error": "src/org/example/Element.java:16: error: cannot find symbol\n  symbol: variable relative",
      "failure_type": "compile",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -8393,6 +8408,7 @@
     "package": {
      "authoritative_error": "src/org/example/Element.java:16: error: cannot find symbol\n  symbol: variable relative",
      "failure_type": "compile",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -9506,6 +9522,7 @@
     "package": {
      "authoritative_error": "<pytest collected=2 outcome=1 failed, 1 passed ['FAILED test_calc.py::test_add - ValueError: add unavailable']>\n\n",
      "failure_type": "regression_test",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -9544,6 +9561,7 @@
     "package": {
      "authoritative_error": "<pytest collected=2 outcome=1 failed, 1 passed ['FAILED test_calc.py::test_add - ValueError: add unavailable']>\n\n",
      "failure_type": "regression_test",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -9582,6 +9600,7 @@
     "package": {
      "authoritative_error": "<pytest collected=2 outcome=1 failed, 1 passed ['FAILED test_calc.py::test_add - ValueError: add unavailable']>\n\n",
      "failure_type": "regression_test",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -9620,6 +9639,7 @@
     "package": {
      "authoritative_error": "<pytest collected=2 outcome=1 failed, 1 passed ['FAILED test_calc.py::test_add - ValueError: add unavailable']>\n\n",
      "failure_type": "regression_test",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -9658,6 +9678,7 @@
     "package": {
      "authoritative_error": "<pytest collected=2 outcome=1 failed, 1 passed ['FAILED test_calc.py::test_add - ValueError: add unavailable']>\n\n",
      "failure_type": "regression_test",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -9696,6 +9717,7 @@
     "package": {
      "authoritative_error": "<pytest collected=2 outcome=1 failed, 1 passed ['FAILED test_calc.py::test_add - ValueError: add unavailable']>\n\n",
      "failure_type": "regression_test",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -9734,6 +9756,7 @@
     "package": {
      "authoritative_error": "<pytest collected=2 outcome=1 failed, 1 passed ['FAILED test_calc.py::test_add - ValueError: add unavailable']>\n\n",
      "failure_type": "regression_test",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -10879,6 +10902,7 @@
     "package": {
      "authoritative_error": "<pytest collected=2 outcome=1 failed, 1 passed ['FAILED test_calc.py::test_add - ValueError: add unavailable']>\n\n",
      "failure_type": "regression_test",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -10917,6 +10941,7 @@
     "package": {
      "authoritative_error": "<pytest collected=2 outcome=1 failed, 1 passed ['FAILED test_calc.py::test_add - ValueError: add unavailable']>\n\n",
      "failure_type": "regression_test",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -10955,6 +10980,7 @@
     "package": {
      "authoritative_error": "<pytest collected=2 outcome=1 failed, 1 passed ['FAILED test_calc.py::test_add - ValueError: add unavailable']>\n\n",
      "failure_type": "regression_test",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -10993,6 +11019,7 @@
     "package": {
      "authoritative_error": "<pytest collected=2 outcome=1 failed, 1 passed ['FAILED test_calc.py::test_add - ValueError: add unavailable']>\n\n",
      "failure_type": "regression_test",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -11031,6 +11058,7 @@
     "package": {
      "authoritative_error": "<pytest collected=2 outcome=1 failed, 1 passed ['FAILED test_calc.py::test_add - ValueError: add unavailable']>\n\n",
      "failure_type": "regression_test",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -11069,6 +11097,7 @@
     "package": {
      "authoritative_error": "<pytest collected=2 outcome=1 failed, 1 passed ['FAILED test_calc.py::test_add - ValueError: add unavailable']>\n\n",
      "failure_type": "regression_test",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -11107,6 +11136,7 @@
     "package": {
      "authoritative_error": "<pytest collected=2 outcome=1 failed, 1 passed ['FAILED test_calc.py::test_add - ValueError: add unavailable']>\n\n",
      "failure_type": "regression_test",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -12252,6 +12282,7 @@
     "package": {
      "authoritative_error": "<pytest collected=2 outcome=1 failed, 1 passed ['FAILED test_calc.py::test_add - ValueError: add unavailable']>\n\n",
      "failure_type": "regression_test",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -12290,6 +12321,7 @@
     "package": {
      "authoritative_error": "<pytest collected=2 outcome=1 failed, 1 passed ['FAILED test_calc.py::test_add - ValueError: add unavailable']>\n\n",
      "failure_type": "regression_test",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -12328,6 +12360,7 @@
     "package": {
      "authoritative_error": "<pytest collected=2 outcome=1 failed, 1 passed ['FAILED test_calc.py::test_add - ValueError: add unavailable']>\n\n",
      "failure_type": "regression_test",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -12366,6 +12399,7 @@
     "package": {
      "authoritative_error": "<pytest collected=2 outcome=1 failed, 1 passed ['FAILED test_calc.py::test_add - ValueError: add unavailable']>\n\n",
      "failure_type": "regression_test",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -12404,6 +12438,7 @@
     "package": {
      "authoritative_error": "<pytest collected=2 outcome=1 failed, 1 passed ['FAILED test_calc.py::test_add - ValueError: add unavailable']>\n\n",
      "failure_type": "regression_test",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -12442,6 +12477,7 @@
     "package": {
      "authoritative_error": "<pytest collected=2 outcome=1 failed, 1 passed ['FAILED test_calc.py::test_add - ValueError: add unavailable']>\n\n",
      "failure_type": "regression_test",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {
@@ -12480,6 +12516,7 @@
     "package": {
      "authoritative_error": "<pytest collected=2 outcome=1 failed, 1 passed ['FAILED test_calc.py::test_add - ValueError: add unavailable']>\n\n",
      "failure_type": "regression_test",
+     "latest_feedback": "",
      "omitted_files": [],
      "open_findings": [
       {

@@ -753,6 +753,29 @@ def _record_candidate_unavailable(state: GenerationState, ctx, classified: Class
     return role
 
 
+def settle_active_failure(state: GenerationState, failure: Any, previous_primary_failure: Any) -> bool:
+    """Which failure the next repair request names as unresolved (``state.last_failure``) and which feedback on the last answer it adds
+    beside it (``state.latest_attempt_feedback``, OWNER-RECOVERY-PERMITTED-SCOPE-001 owner ruling 2: separate facts). Returns whether the
+    failure is authoritative (the caller's error-source context follows the same decision)."""
+    failure_authority = getattr(failure, "authority", "authoritative")
+    failure_is_authoritative = failure_authority == "authoritative" or (
+        failure_authority == "deterministic" and is_candidate_finding(failure.type))
+    # Advisory Developer feedback is useful retry/attribution evidence, but
+    # may not replace the compiler/test/runtime failure the next repair prompt
+    # must solve. FailureLedger enforces the same rule for event history; keep
+    # GenerationState's active typed failure aligned with that authority model.
+    if failure_is_authoritative or previous_primary_failure is None:
+        state.last_failure = failure
+        state.latest_attempt_feedback = None
+    else:
+        state.last_failure = previous_primary_failure
+        # an unchanged request that was not sent carries no feedback about the candidate or the last answer: the feedback the
+        # refused request already showed stays, so the next request cannot differ by the refusal's own text (owner ruling 3)
+        if failure.type != "repair_request_unchanged":
+            state.latest_attempt_feedback = failure
+    return failure_is_authoritative
+
+
 async def _record_attempt_failure(
     state: GenerationState, ctx, e: Exception, classified: ClassifiedAttemptFailure,
 ) -> None:
@@ -816,17 +839,7 @@ async def _record_attempt_failure(
     # the older active failure when its type is a statement about the candidate (open_findings.is_candidate_finding). Advisory,
     # auxiliary and any other value are unchanged. This decides ONLY which failure the next request names: the open finding and the
     # failure family below still ask their own owner (open_findings.replaces_open_finding), which is deliberately not changed here.
-    failure_authority = getattr(failure, "authority", "authoritative")
-    failure_is_authoritative = failure_authority == "authoritative" or (
-        failure_authority == "deterministic" and is_candidate_finding(failure.type))
-    # Advisory Developer feedback is useful retry/attribution evidence, but
-    # may not replace the compiler/test/runtime failure the next repair prompt
-    # must solve. FailureLedger enforces the same rule for event history; keep
-    # GenerationState's active typed failure aligned with that authority model.
-    if failure_is_authoritative or previous_primary_failure is None:
-        state.last_failure = failure
-    else:
-        state.last_failure = previous_primary_failure
+    failure_is_authoritative = settle_active_failure(state, failure, previous_primary_failure)
     state.open_findings = update_open_findings(state.open_findings, failure, state.attempt_number)
     fail_type = failure.type
     recovery_diagnostics = (failure.diagnostics or {}).get("api_contract_recovery")

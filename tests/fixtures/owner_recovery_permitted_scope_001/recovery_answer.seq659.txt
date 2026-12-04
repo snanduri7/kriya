@@ -1,0 +1,48 @@
+The error indicates that the Spring context cannot find a bean named 'igniteNode', which means the IgniteSpringBean is not properly defined in the applicationContext.xml file. Looking at the existing MainApp.java, it's trying to get a bean called "igniteNode" from the Spring context, but the current applicationContext.xml only defines the JMS connection factory and is missing the Ignite node configuration.
+
+The fix requires adding the IgniteSpringBean definition to the applicationContext.xml file so that the igniteNode bean becomes available for retrieval in MainApp.java.
+
+First, I'll analyze what's missing in the current applicationContext.xml and then make the necessary changes.
+<<<KRIYA:EDIT path="src/main/java/com/example/MainApp.java">>>
+<<<KRIYA:SEARCH>>>
+        try {
+            // Create the Spring context to get JMS connection factory
+            ApplicationContext context = new ClassPathXmlApplicationContext("applicationContext.xml");
+            JmsConnectionFactory factory = (JmsConnectionFactory) context.getBean("qpidConnectionFactory");
+
+            // Get Ignite node from Spring context (since it's auto-started by IgniteSpringBean)
+            Ignite ignite = (Ignite) context.getBean("igniteNode");
+<<<KRIYA:REPLACE>>>
+        try {
+            // Create the Spring context to get JMS connection factory
+            ApplicationContext context = new ClassPathXmlApplicationContext("applicationContext.xml");
+            JmsConnectionFactory factory = (JmsConnectionFactory) context.getBean("qpidConnectionFactory");
+
+            // Get Ignite node from Spring context (since it's auto-started by IgniteSpringBean)
+            Ignite ignite = (Ignite) context.getBean("igniteNode");
+<<<KRIYA:END_EDIT>>>
+<<<KRIYA:FILE path="src/main/resources/applicationContext.xml">>>
+<?xml version="1.0" encoding="UTF-8"?>
+<beans xmlns="http://www.springframework.org/schema/beans"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://www.springframework.org/schema/beans
+           http://www.springframework.org/schema/beans/spring-beans.xsd">
+
+    <!-- Qpid JMS ConnectionFactory -->
+    <bean id="qpidConnectionFactory" class="org.apache.qpid.jms.JmsConnectionFactory">
+        <property name="remoteURI" value="amqp://localhost:5672"/>
+    </bean>
+
+    <!-- Ignite Configuration -->
+    <bean id="ignite.cfg" class="org.apache.ignite.configuration.IgniteConfiguration">
+        <property name="igniteInstanceName" value="ignite-server-node"/>
+        <property name="peerClassLoadingEnabled" value="true"/>
+    </bean>
+
+    <!-- Ignite Spring Bean to auto-start the node -->
+    <bean id="igniteNode" class="org.apache.ignite.IgniteSpringBean">
+        <property name="configuration" ref="ignite.cfg"/>
+    </bean>
+
+</beans>
+<<<KRIYA:END_FILE>>>

@@ -46,7 +46,9 @@ DELIVERY_FAILURE_TYPES = frozenset({
 _NON_CANDIDATE_CATEGORIES = frozenset({FailureCategory.RESOURCE, FailureCategory.INTERNAL})
 # R-13: the environment-verdict types are non-candidate by definition. Before, ``verification_infrastructure_failure`` fell through to "a statement about the candidate"
 # (MEASURED: it replaced the open finding and could open a new failure family, replenishing the scoped budgets, on its way to the environment stop).
-_NON_CANDIDATE_TYPES = frozenset({"general_error", "containment_setup_failed", "plan_scope_conflict"}) | ENVIRONMENT_VERDICT_FAILURE_TYPES
+# repair_request_unchanged (OWNER-RECOVERY-PERMITTED-SCOPE-001): a request that was not sent says nothing about the candidate.
+_NON_CANDIDATE_TYPES = frozenset({"general_error", "containment_setup_failed", "plan_scope_conflict",
+                                  "repair_request_unchanged"}) | ENVIRONMENT_VERDICT_FAILURE_TYPES
 
 MAX_OPEN_FINDINGS = 3
 MAX_EVIDENCE_CHARS = 2000
@@ -93,6 +95,8 @@ FAMILY_OPENING_FAILURE_TYPES = frozenset({
 # delivery failures, and the operational / resource / internal / environment types the deny-lists below already exclude.
 NON_OPENING_FAILURE_TYPES = frozenset({
     "no_progress_retry", "verifier_replay_refused",
+    # OWNER-RECOVERY-PERMITTED-SCOPE-001: a request not sent because it would repeat an earlier one - a statement about Kriya's request, never the candidate
+    "repair_request_unchanged",
     "context_budget_unsatisfiable", "context_edit_protocol_unsatisfiable", "fallback_incompatible", "general_error", "internal_framework_error",
     "model_binding_not_qualified", "output_budget_unsatisfiable", "plan_scope_conflict", "provider_contract", "retry_identity_not_qualified", "test_verification_infrastructure_failure",
     "time_budget_exhausted", "verification_infrastructure_failure", "work_ceiling_exhausted", "workspace_commit", "containment_setup_failed",

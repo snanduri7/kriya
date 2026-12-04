@@ -981,6 +981,7 @@ def _retry_package_for_attempt(
         # ones) simply fall back to a fresh hash inside project_implementation_source.
         known_revisions=state.validated_file_revisions,
         open_findings=state.open_findings,
+        latest_feedback=getattr(state, "latest_attempt_feedback", None),
     )
 
 

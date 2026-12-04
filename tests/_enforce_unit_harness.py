@@ -31,6 +31,14 @@ class Unoffered:
         self.answer = answer
 
 
+class Raw:
+    """A scripted Developer answer sent VERBATIM - a recorded live completion (several protocol blocks, analysis prose) replayed byte for
+    byte instead of being rebuilt by ``sentinel`` (OWNER-RECOVERY-PERMITTED-SCOPE-001: D live-4's recorded s6 recovery answers)."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+
 def offered_outcomes(system_prompt: str, path: str) -> Optional[set]:
     """The outcomes a structured Developer request offers for ``path`` ({"file", "edit", "no_change"}); None when it is not a structured
     request (nothing to hold a scripted answer to)."""
@@ -135,18 +143,21 @@ def run_enforce(tmp_path, *, plan: EngineeringPlan, units: Dict[str, Tuple[str, 
                 text_or_pair = source((system_prompt or "") + "\n" + (user_prompt or "")) if inspect.signature(source).parameters else source()
             else:
                 text_or_pair = source
+            raw = isinstance(text_or_pair, Raw)
             deliberate = isinstance(text_or_pair, Unoffered)
             if deliberate:
                 text_or_pair = text_or_pair.answer
             offered = offered_outcomes(system_prompt or "", path)
-            if protocol_faithful and not deliberate and offered is not None:
+            if protocol_faithful and not deliberate and not raw and offered is not None:
                 outcome = ("no_change" if text_or_pair is None else "edit" if isinstance(text_or_pair, list)
                            else "another path" if isinstance(text_or_pair, tuple) else "file")
                 if outcome not in offered:
                     run.unfaithful_answers.append(f"{path}: scripted answer is {outcome!r} but the request offers only {sorted(offered)}")
             if isinstance(text_or_pair, tuple):     # (another path, content): the scripted model answers for a file it was not asked for
                 path, text_or_pair = text_or_pair
-            if text_or_pair is None:                # the scripted model answers "no change needed" for the file it was asked for
+            if raw:                                 # a recorded completion, replayed byte for byte
+                content = text_or_pair.text
+            elif text_or_pair is None:                # the scripted model answers "no change needed" for the file it was asked for
                 content = sentinel(path, analysis="no change.", no_change=True)
             elif isinstance(text_or_pair, list):    # [(search, replace), ...]: the scripted model answers with anchored edits, not a whole file
                 content = sentinel(path, analysis="edit.", edits=text_or_pair)
