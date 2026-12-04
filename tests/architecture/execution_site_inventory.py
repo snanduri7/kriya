@@ -209,7 +209,7 @@ INVENTORY: Dict[Tuple[str, str], Site] = {
 # Git launches through git_argv(...), counted per file (their evidence is tests/architecture/test_git_invocation_seam.py and the S19 tests).
 GIT_LAUNCHES: Dict[str, int] = {
     "kriya/analyzer/analyzer.py": 5, "kriya/cli.py": 1, "kriya/code_intel/service.py": 1, "kriya/control/run_coordinator.py": 1,
-    "kriya/distribution.py": 1, "kriya/production_doctor.py": 2, "kriya/repository/git.py": 3, "kriya/repository/snapshot.py": 6,  # MAVEN-DEPENDENCY-SEED-001: +2 (clean_head_commit: rev-parse, status)
+    "kriya/distribution.py": 1, "kriya/production_doctor.py": 2, "kriya/repository/git.py": 3, "kriya/repository/snapshot.py": 7,  # MAVEN-DEPENDENCY-SEED-001: +2 (clean_head_commit: rev-parse, status); MAVEN-SEED-GREENFIELD-001: +1 (committed_path_exists: read-only `git cat-file -e`)
    
     "kriya/skills/run_shadow.py": 1, "kriya/skills/skill.py": 3, "kriya/static_analysis/operator_scan.py": 1, "kriya/tools/git_metadata.py": 2,
     "kriya/workflow/checkpoint.py": 8, "kriya/workflow/named_test_oracle.py": 3, "kriya/workflow/worktree.py": 19,
