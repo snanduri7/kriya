@@ -151,3 +151,52 @@ def test_other_untracked_root_files_are_never_dropped(tmp_path, name):
     root = _repo(tmp_path / "r")
     (root / name).write_text("x\n")
     assert name in execution_tree_paths(str(root))
+
+
+# --- end to end through the REAL WorkflowController (scripted model, stubbed toolchain gates) ----------------------------------------------------------------------------
+# The fix removes the untracked operator config from the run's sandbox, so the sandbox now lacks a file the workspace has. What must still hold after a
+# multi-unit enforce run: every gate's tree lacks it (each unit, and the terminal gate), the delivered work is applied, the workspace's kriya.yaml is byte-identical
+# and still untracked (never committed, never deleted), and nothing in the delivered batch names it. TRACED: every delivered write set is built from the planned or
+# written paths only (workflow._direct_terminal_writes, commit_service.plan_terminal_writes, accepted_candidate.capture_unit), never from a sandbox/workspace diff.
+
+_OPERATOR_CONFIG = "llm:\n  model: operator\nautonomy:\n  mode: guardrails\n"
+_UNITS = {"s1": ("shop/a.py", "def a():\n    return 1\n"), "s2": ("shop/b.py", "def b():\n    return 2\n"), "s3": ("shop/c.py", "def c():\n    return 3\n")}
+
+
+def _three_unit_plan():
+    from kriya.workflow.plan_schema import EngineeringPlan
+
+    def unit(sid, path, **more):
+        return {"id": sid, "description": f"write {path}", "execution_method": "model", "planned_files": [{"path": path, "action": "create"}],
+                "relevant_global_invariant_ids": ["gi1"], "verification": [{"type": "tool", "tool_name": "test", "description": "test"}], **more}
+    return EngineeringPlan.model_validate({
+        "plan_id": "p", "kind": "task", "global_invariants": [{"id": "gi1", "statement": "x"}], "acceptance_criteria": [],
+        "subtasks": [unit("s1", _UNITS["s1"][0], provides=["a"]), unit("s2", _UNITS["s2"][0], depends_on=["s1"], requires=["a"], provides=["b"]),
+                     unit("s3", _UNITS["s3"][0], depends_on=["s2"], requires=["b"])]})
+
+
+@pytest.mark.usefixtures("requirements_closed", "complete_change_approved")
+def test_an_enforce_run_beside_an_untracked_operator_config_delivers_its_work_and_never_touches_the_config(tmp_path):
+    from _enforce_unit_harness import PASSING, run_enforce
+
+    trees = []
+
+    def tests_gate(validator):
+        tree = validator.workspace_path
+        trees.append((tree, os.path.lexists(os.path.join(tree, "kriya.yaml"))))
+        return PASSING
+
+    run = run_enforce(tmp_path, plan=_three_unit_plan(), goal="Write a, b and c", mode="guardrails", units=_UNITS, on_tests=tests_gate,
+                      base_files={"shop/__init__.py": "", "README.md": "base\n"}, on_workspace=lambda ws: (ws / "kriya.yaml").write_text(_OPERATOR_CONFIG))
+    ws = run.workspace
+    assert run.result.legacy_result["status"] == "success", run.result.legacy_result
+    assert len(trees) >= 3, f"every unit's tests gate ran: {trees}"
+    assert not any(present for _, present in trees), f"no gate tree ever held the operator config: {trees}"
+    assert all(os.path.realpath(tree) != os.path.realpath(ws) for tree, _ in trees), "the gates ran on the run's own trees, not the workspace"
+    for path, source in _UNITS.values():
+        assert (ws / path).read_text() == source, f"{path} was delivered to the workspace"
+    assert (ws / "kriya.yaml").read_text() == _OPERATOR_CONFIG, "the operator config is byte-identical after the run"
+    status = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all", "--", "kriya.yaml"], cwd=ws, capture_output=True, text=True, check=True).stdout
+    assert status == "?? kriya.yaml\n", f"still untracked: never committed, never deleted ({status!r})"
+    history = subprocess.run(["git", "log", "--all", "--name-status", "--format="], cwd=ws, capture_output=True, text=True, check=True).stdout
+    assert "kriya.yaml" not in history, "no commit of any branch ever added or deleted it"
