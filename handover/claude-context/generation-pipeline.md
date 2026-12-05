@@ -192,6 +192,8 @@ durable record and re-validates it (altered/missing = NO decision, `VERIFIER_SEM
 `tests/test_verifier_semantic_review_001.py` (rationale section), `tests/test_lr_r1_m1_reason_codes.py`, `ui/standalone/test/verifier_semantic_host.test.ts`,
 `ui/shared/src/cockpit/shell/verifier_semantic_review.test.tsx`, real round trip `ui/standalone/test/verifier_semantic_real.test.ts`.
 
+**Unsent repair requests are not attributed (ATTRIBUTION-UNSENT-REQUEST-001, own regression of 1ecbe4a found 2026-12-05).** A repair request byte-identical to one an earlier attempt sent is refused before dispatch (`UnchangedRepairRequestError` -> advisory `repair_request_unchanged`, charged like an attempt). `retry_strategy` treats it exactly like MODEL-CANDIDATE-UNAVAILABLE-001: no `attribute_failure()` call (no locator, judge or triage model call) and the targets the last real failure grounded stay. Consequence for tests: since 1ecbe4a an attempt is not always a model call - count attempts as prompts + `repair_request_unchanged` entries, and a retry delta taken against an unsent attempt is `UNKNOWN`. Regression: `test_verifier_semantic_loop_001.py::test_a_ruled_failure_is_never_handed_to_failure_attribution`.
+
 ## Semantic verifier regeneration is its own operation (VERIFIER-SEMANTIC-REGENERATION-OPERATION-001, TEST-ASSERTION-CONTRACT-001, 2026-11-18)
 
 MEASURED in Stage B run `20261118T151530-ee67399b`: the regeneration carried the rationale but was still a targeted REPAIR (only an anchored EDIT offered, only the failing member shown); the model invented the rest of the file as SEARCH text (`ANCHOR_NOT_IN_FILE`). Runs 5-7 each failed on a different assumption inherited from the gate-failure repair loop, so the regeneration no longer uses that loop's request shape.

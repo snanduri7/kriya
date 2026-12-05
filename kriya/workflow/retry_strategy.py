@@ -1259,6 +1259,11 @@ async def _record_attempt_failure(
         # the candidate change was observed, so there is nothing to attribute to a file: no triage model call, and
         # the targets the last real failure grounded stay what they were.
         pass
+    elif failure.type == "repair_request_unchanged":
+        # ATTRIBUTION-UNSENT-REQUEST-001 (own regression of 1ecbe4a, found 2026-12-05): an identical repair request is refused before any
+        # provider saw it (generation_service), so - exactly as above - nothing about the candidate was observed: no locator, judge or
+        # triage model call is asked whose file it is, and the targets the last real failure grounded stay what they were.
+        pass
     else:
         # attribute_failure() (kriya/workflow/attribution.py) is the single
         # decision point for "which file(s) is this failure about" - replaces
