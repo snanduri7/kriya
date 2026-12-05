@@ -168,7 +168,12 @@ def test_a_two_milestone_run_completes_through_the_real_engine(workspace, tmp_pa
     assert _ownership_findings(workspace) == ()   # nothing legacy to migrate on a fresh workspace
 
 
-def test_a_failed_milestone_stops_the_rest(workspace, tmp_path):
+def _attempt_banners(caplog) -> List[str]:
+    return [r.getMessage() for r in caplog.records if "CANDIDATE GATES - Attempt" in r.getMessage()]
+
+
+def test_a_failed_milestone_stops_the_rest(workspace, tmp_path, caplog):
+    caplog.set_level("INFO")
     run = Run(tmp_path, {})   # M1's Developer never answers a file: M1 exhausts its gates
     result, state = run.execute(workspace)
     assert _outcome(result, state, workspace) == {
@@ -179,8 +184,12 @@ def test_a_failed_milestone_stops_the_rest(workspace, tmp_path):
         "calc": CALC,
     }
     assert run.units == [1]                      # M2 and the integration unit never run
-    assert run.developer_units == [1] * 7        # M1's own retry budget, then abandon (no failure callback)
-    assert run.llm.complete.await_count == 11
+    # M1's own retry budget (7 attempts), then abandon (no failure callback). One attempt would have repeated the previous repair
+    # request byte for byte: P6 (1ecbe4a) does not send it - a typed REPAIR_REQUEST_UNCHANGED attempt of the same budget, no model call.
+    assert any("Quality Gates never passed after 7 attempt(s)" in r.getMessage() for r in caplog.records)
+    assert sum("REPAIR_REQUEST_UNCHANGED" in banner for banner in _attempt_banners(caplog)) == 1
+    assert run.developer_units == [1] * 6
+    assert run.llm.complete.await_count == 10
     assert _ownership_findings(workspace) == ()
 
 
@@ -194,8 +203,9 @@ def _half_completed(workspace: Path, tmp_path: Path) -> Run:
         "current_milestone_id": "M2", "durable_group": GROUP, "durable_states": {"M1": "done", "M2": "pending"},
         "calc": WITH_MUL,
     }
-    assert first.units == [1, 2] and first.developer_units == [1] + [2] * 7
-    assert first.llm.complete.await_count == 15
+    # M2's 7-attempt budget with one byte-identical repair request not sent (P6, 1ecbe4a): 6 Developer calls for M2, not 7.
+    assert first.units == [1, 2] and first.developer_units == [1] + [2] * 6
+    assert first.llm.complete.await_count == 14
     return first
 
 

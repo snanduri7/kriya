@@ -565,13 +565,16 @@ async def test_the_run_escalates_past_an_incompatible_fallback_without_calling_i
         if n == 2:
             return "Design: Write math.py"
         system = args[0] if args else kwargs.get("system_prompt", "")
+        if not str(system).startswith("You are the Kriya Developer Agent"):
+            return "Review: Approved"
+        # By role, not by call position (a byte-identical repair request is not sent since P6, 1ecbe4a, which shifts every
+        # later position): the primary always answers wrong; fallback-2 answers wrong once (the fallback-targeted fix),
+        # then right (the full-set escalation).
+        if kwargs.get("model_override") == "fallback-2" and model_overrides.count("fallback-2") >= 2:
+            return as_requested("FILE CONTENT:\ndef add(a,b):\n    return a+b", system, "math.py")
         if n == 3:
             return as_requested("def add(a,b)\n    return a+b", system, "math.py")
-        if n in (4, 5, 6, 7):
-            return as_requested("FILE CONTENT:\ndef add(a,b)\n    return a+b", system, "math.py")
-        if n == 8:
-            return as_requested("FILE CONTENT:\ndef add(a,b):\n    return a+b", system, "math.py")
-        return "Review: Approved"
+        return as_requested("FILE CONTENT:\ndef add(a,b)\n    return a+b", system, "math.py")
 
     llm.complete = mock_complete
     workspace = tmp_path / "ws"
@@ -582,11 +585,20 @@ async def test_the_run_escalates_past_an_incompatible_fallback_without_calling_i
 
     assert res["quality_gates_passed"] is True
     assert "fallback-1" not in model_overrides
-    assert model_overrides[6] == "fallback-2"  # one-shot fallback-targeted fix
-    assert model_overrides[7] == "fallback-2"  # full-set escalation
     with sqlite3.connect(trace_db_path(cfg)) as db:
         (events_json,) = db.execute("SELECT run_events FROM runs").fetchone()
-    selections = [e for e in json.loads(events_json) if e["kind"] == "model.fallback_selection"]
+    events = json.loads(events_json)
+    # The escalation ladder is unchanged: the primary's full-set and targeted budget, the one-shot fallback-targeted fix on
+    # fallback-2, then the full-set escalation on fallback-2 that succeeds.
+    assert [e["details"]["mode"] for e in events if e["kind"] == "attempt.started"] == [
+        "full_set", "targeted", "targeted", "targeted", "fallback_targeted", "full_set"]
+    # every call after the primary's budget rides fallback-2 (as at e841b97: three - the fix, then the escalation's calls)
+    assert [m for m in model_overrides if m is not None] == ["fallback-2"] * 3, model_overrides
+    # Two of the primary's targeted requests would have repeated the previous one byte for byte and were not sent (P6, 1ecbe4a):
+    # typed attempts of the same budget - the ladder above is identical to e841b97's, which sent them.
+    assert [e["details"].get("failure_type") for e in events if e["kind"] == "attempt.failed"] == [
+        "compile", "compile", "repair_request_unchanged", "repair_request_unchanged", "compile"]
+    selections = [e for e in events if e["kind"] == "model.fallback_selection"]
     assert selections and selections[0]["details"]["selected"] == "fallback-2"
     # Chosen at escalation, before the prompt was built for its window.
     assert {e["details"]["phase"] for e in selections} == {"escalation"}
@@ -667,7 +679,9 @@ async def test_a_required_fallback_that_none_can_serve_ends_typed_with_primary_c
     assert res["quality_gates_passed"] is False
     assert res["failure_category"] == "fallback_model_incompatible"
     assert "fallback-1" not in developer_models  # the incompatible fallback is sent nothing
-    assert developer_models == [None] * 4  # full-set + 3 targeted, all on the primary; nothing after
+    # full-set + 3 targeted, all on the primary; nothing after. The third targeted request would have repeated the second byte
+    # for byte: not sent (P6, 1ecbe4a) - a typed repair_request_unchanged attempt of the same budget, so 3 calls, not 4.
+    assert developer_models == [None] * 3
     assert (workspace / "calc.py").read_text() == baseline
     with sqlite3.connect(trace_db_path(cfg)) as db:
         (events_json,) = db.execute("SELECT run_events FROM runs").fetchone()
@@ -676,7 +690,7 @@ async def test_a_required_fallback_that_none_can_serve_ends_typed_with_primary_c
     # The fallback transition was required: the fifth attempt was admitted as fallback-targeted.
     assert started == ["full_set", "targeted", "targeted", "targeted", RetryAction.FALLBACK_TARGETED.value]
     failed = [e["details"]["failure_type"] for e in events if e["kind"] == "attempt.failed"]
-    assert failed[-1] == "fallback_incompatible"
+    assert failed == ["regression_test", "operation_contract", "operation_contract", "repair_request_unchanged", "fallback_incompatible"]
     selection = [e["details"] for e in events if e["kind"] == "model.fallback_selection"]
     assert selection and selection[-1]["selected"] is None
     assert selection[-1]["rejected"][0]["model"] == "fallback-1"
