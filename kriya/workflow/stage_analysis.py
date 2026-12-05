@@ -12,9 +12,12 @@ architecture stage's Stage 2B extraction, before the Developer loop. Collaborato
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 from typing import Any, Dict, List, Optional, Tuple
 
+from kriya.control.run_coordinator import current_run_context
 from kriya.foundation.human_wait import human_wait
 from kriya.policy.approval import await_if_awaitable, resolve_approval_result
 from kriya.policy.egress import web_lookup_allowed
@@ -32,6 +35,37 @@ from kriya.workflow.skill_conventions import render_skill_conventions, skill_app
 from kriya.workflow.stage_context import StageContext, StageDeps
 from kriya.workflow.toolchain import _java_toolchain_fact
 from kriya.workflow.untrusted_context import fence_untrusted_reference
+
+# SKILL-CONFLICT-RECHECK-001 (owner directive 2026-12-05, Track D; MEASURED live-4 run 20261204T205757-a6c4684c: 30 Skill Conflict
+# Checker calls, 338 s of the counted generation time, every one of the 27 after the first three a BYTE-IDENTICAL request - the same
+# three skill pairs re-checked for each of the 10 unit entries; live-1: 24 calls, 249 s). The checker's answer depends only on the two
+# rule lists it is shown, so within ONE run the model is asked about an exact (skill, rules) pair once and that answer is reused for
+# every later unit. The key binds the run id and both skills' exact rule lists (sha256): a changed rule list (e.g. one strengthened by
+# extraction earlier in this run) is a different question and is asked again; another run never sees this run's answer. Only the
+# model's conflict list is reused - the per-unit resolution (a stored decision, or the human callback) still runs for every unit, so a
+# recorded resolution applies exactly as before. Outside a mutating run nothing is reused.
+_SKILL_CONFLICT_MEMO_ATTRIBUTE = "_kriya_run_scoped_skill_conflicts"
+
+
+def _skill_rules_digest(rules: List[str]) -> str:
+    return hashlib.sha256(json.dumps(list(rules), ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+async def _run_scoped_skill_conflicts(agent: Any, name_a: str, rules_a: List[str], name_b: str, rules_b: List[str], logger: Any) -> List[Dict[str, str]]:
+    run = current_run_context()
+    if run is None:
+        return await agent.check_skill_conflicts(name_a, rules_a, name_b, rules_b)
+    memo = getattr(agent, _SKILL_CONFLICT_MEMO_ATTRIBUTE, None)
+    if not isinstance(memo, dict):
+        memo = {}
+        setattr(agent, _SKILL_CONFLICT_MEMO_ATTRIBUTE, memo)
+    key = (run.run_id, name_a, _skill_rules_digest(rules_a), name_b, _skill_rules_digest(rules_b))
+    if key in memo:
+        logger.info(f"Skill conflict check '{name_a}' vs '{name_b}': same rule sets already checked in this run - reusing that answer (no model call).")
+        return [dict(conflict) for conflict in memo[key]]
+    conflicts = await agent.check_skill_conflicts(name_a, rules_a, name_b, rules_b)
+    memo[key] = [dict(conflict) for conflict in conflicts]
+    return conflicts
 
 
 async def analyze_work_unit(ctx: StageContext, deps: StageDeps) -> None:
@@ -437,9 +471,7 @@ async def analyze_work_unit(ctx: StageContext, deps: StageDeps) -> None:
                     continue
 
                 try:
-                    conflicts = await deps.skill_gap_agent.check_skill_conflicts(
-                        name_a, skill_a.rules, name_b, skill_b.rules
-                    )
+                    conflicts = await _run_scoped_skill_conflicts(deps.skill_gap_agent, name_a, skill_a.rules, name_b, skill_b.rules, logger)
                 except Exception as ex:
                     logger.warning(f"Skill conflict check failed for '{name_a}' vs '{name_b}': {ex}")
                     continue

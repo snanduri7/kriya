@@ -16924,6 +16924,98 @@ async def test_workflow_skill_conflict_no_callback_response_does_not_persist(tmp
 
 @pytest.mark.usefixtures("bound_workspace")
 @pytest.mark.asyncio
+async def test_workflow_skill_conflict_check_is_asked_once_per_run_for_the_same_rule_sets(tmp_path):
+    """SKILL-CONFLICT-RECHECK-001 (MEASURED live-4 20261204T205757-a6c4684c: the same skill pairs re-checked with byte-identical
+    requests for every unit entry, 27 duplicate model calls, ~290 s). Two units of ONE run with the same active skills: the checker
+    is asked once; the second unit reuses that answer and still runs the per-unit resolution (the callback is consulted again and
+    its decline keeps both rules in the Planner's context). A NEW run asks again."""
+    from kriya.control import run_coordinator as rc
+
+    skills_dir = _make_conflicting_skills_dir(tmp_path)
+    cfg = AppConfig()
+    cfg.autonomy.mode = "guardrails"
+    cfg.paths.skills = str(skills_dir)
+    cfg.autonomy.run_verification_enabled = False
+    kernel = Kernel(config=cfg)
+    llm = LLMClient(cfg)
+
+    async def answer(system, prompt, *args, **kwargs):
+        if "Skill Conflict Checker" in system:
+            return _CONFLICT_RESPONSE
+        if system.startswith("You are the Kriya Planner Agent."):
+            return "Step 1: Write code"
+        if system.startswith("You are the Kriya Architect Agent."):
+            return "Design: Write app.py"
+        if system.startswith("You are the Kriya Developer Agent."):
+            return '[{"filepath": "app.py", "content": "print(1)\\n"}]'
+        return "Review: Approved"
+
+    llm.complete = AsyncMock(side_effect=answer)
+    decided = []
+
+    def conflict_cb(skill_a, rule_a, skill_b, rule_b, explanation):
+        decided.append((skill_a, skill_b))
+        return None  # the desktop's decline: both rules stay
+
+    def checker_calls() -> int:
+        return sum(1 for call in llm.complete.call_args_list if "Skill Conflict Checker" in call.args[0])
+
+    def planner_prompts() -> list:
+        return [call.args[1] for call in llm.complete.call_args_list if call.args[0].startswith("You are the Kriya Planner Agent.")]
+
+    we = WorkflowEngine(kernel, llm)
+    goal = "Build something using both the brokeralpha and brokerbeta skills"
+    with rc.begin_mutating_run(str(tmp_path)) as run:
+        for _ in range(2):
+            await we.run_generation_workflow(goal=goal, workspace_path=str(tmp_path), skill_conflict_callback=conflict_cb)
+        first_run = run.run_id
+    assert checker_calls() == 1, "pre-fix: 2 (the second unit re-asked the byte-identical question)"
+    assert decided == [("brokeralpha", "brokerbeta")] * 2, "the reused answer still goes through each unit's own resolution"
+    assert len(planner_prompts()) >= 2 and all(_ALPHA_RULE in p and _BETA_RULE in p for p in planner_prompts())
+    with rc.begin_mutating_run(str(tmp_path)) as second:
+        assert second.run_id != first_run
+        await we.run_generation_workflow(goal=goal, workspace_path=str(tmp_path), skill_conflict_callback=conflict_cb)
+    assert checker_calls() == 2, "another run never sees this run's answer"
+
+
+@pytest.mark.asyncio
+async def test_run_scoped_skill_conflicts_asks_again_for_changed_rules_and_outside_a_run(tmp_path):
+    """The memo key is the run id plus both skills' exact rule lists: a rule list changed earlier in the run (e.g. by extraction) is a new
+    question, and outside a mutating run nothing is reused. The reused answer is a copy - a caller cannot alter what later units get."""
+    from kriya.control import run_coordinator as rc
+    from kriya.workflow.stage_analysis import _run_scoped_skill_conflicts
+
+    class _Agent:
+        def __init__(self):
+            self.calls = []
+
+        async def check_skill_conflicts(self, name_a, rules_a, name_b, rules_b):
+            self.calls.append((name_a, tuple(rules_a), name_b, tuple(rules_b)))
+            return [{"rule_a": rules_a[0], "rule_b": rules_b[0], "explanation": "x"}]
+
+    log = MagicMock()
+    agent = _Agent()
+    assert await _run_scoped_skill_conflicts(agent, "a", ["r1"], "b", ["s1"], log) == await _run_scoped_skill_conflicts(agent, "a", ["r1"], "b", ["s1"], log)
+    assert len(agent.calls) == 2, "outside a run every check asks the model"
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    subprocess.run(["git", "init", "-q", str(ws)], check=True)
+    agent = _Agent()
+    with rc.begin_mutating_run(str(ws)):
+        first = await _run_scoped_skill_conflicts(agent, "a", ["r1"], "b", ["s1"], log)
+        first[0]["explanation"] = "mutated by a caller"
+        again = await _run_scoped_skill_conflicts(agent, "a", ["r1"], "b", ["s1"], log)
+        assert len(agent.calls) == 1 and again[0]["explanation"] == "x"
+        again[0]["explanation"] = "mutated by a later caller"
+        assert (await _run_scoped_skill_conflicts(agent, "a", ["r1"], "b", ["s1"], log))[0]["explanation"] == "x"
+        await _run_scoped_skill_conflicts(agent, "a", ["r1", "r2"], "b", ["s1"], log)
+        await _run_scoped_skill_conflicts(agent, "a", ["r1"], "b", ["s1", "s2"], log)
+        await _run_scoped_skill_conflicts(agent, "a", ["r1"], "c", ["s1"], log)
+        assert len(agent.calls) == 4, "a changed rule list or another skill is a different question"
+
+
+@pytest.mark.usefixtures("bound_workspace")
+@pytest.mark.asyncio
 async def test_workflow_no_conflict_check_without_callback(tmp_path):
     """Without a skill_conflict_callback (e.g. the `fix` pipeline, which doesn't wire
     one in), the conflict-detection LLM call must not fire at all."""
