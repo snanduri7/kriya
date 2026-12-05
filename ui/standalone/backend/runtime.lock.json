@@ -14,10 +14,10 @@
   },
   "kriya_wheel": {
     "file": "kriya-0.1.0-py3-none-any.whl",
-    "sha256": "e076fbd495dba389539d5ccbc1c0c2cbba92ce5d1acfdb3587d1518882144725",
-    "commit": "f30f824",
-    "tree": "a87edbd261fd",
-    "accepted": "CANDIDATE (owner GO 2026-12-05 DESKTOP-VERIFIER-RATIONALE-001: an expectation_invalid verifier decision carries its rationale renderer -> main -> review channel -> durable record -> semantic authority, 6d154ec + registry byte fix f30f824, on top of 89ab568); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: 89ab568 tree 538facb0ba71 sha256 2c37781b... (0.0.10, live-6 FAILED at s7 on VERIFIER_SEMANTIC_RATIONALE_REQUIRED); previous accepted wheel: e754519 tree 8ebc623b6c46 sha256 570e417e..."
+    "sha256": "251d49d703c8ee707f648dc49d69c2c48842e35dcfefb12f04453e403dd4cfe0",
+    "commit": "04455da",
+    "tree": "4e5d48b599ea",
+    "accepted": "CANDIDATE (owner GO 2026-12-05 DESKTOP-VERIFIER-RATIONALE-001: rationale end to end 6d154ec + registry byte fix f30f824, plus the own-regression fix ATTRIBUTION-UNSENT-REQUEST-001 af5e0df and test commits 8f7b48e/04455da, on top of 89ab568); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: f30f824 tree a87edbd261fd sha256 e076fbd4... (first 0.0.11 build, VOID before hand-over: carried the attribution regression); previous accepted wheel: e754519 tree 8ebc623b6c46 sha256 570e417e..."
   },
   "requirements": {
     "file": "tests/certification/requirements.release.hashes.txt",
