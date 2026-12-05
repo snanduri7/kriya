@@ -584,6 +584,10 @@ def test_an_invalid_decision_with_its_rationale_is_recorded_exactly_and_permits_
     assert outcome["scenario"] == {"v": 1, "type": "result", "review_id": outcome["pending"]["review_id"], "accepted": True, "code": "ACCEPTED"}
     record = outcome["record_at_resume"]
     assert record["decision"]["decision"] == EXPECTATION_INVALID and record["decision"]["rationale"] == RATIONALE
+    # the audit document (output only, written inside a logged broad catch): its normal output carries the same decision and rationale
+    from kriya.control.persistence import launch_review_decision_path
+    audit = json.loads(open(launch_review_decision_path(canonical, LID, outcome["pending"]["review_id"]), encoding="utf-8").read())
+    assert (audit["decision"], audit["rationale"], audit["source"]) == (EXPECTATION_INVALID, RATIONALE, "review-channel")
     decision = outcome["decision"]
     assert decision.invalid and decision.rationale == RATIONALE and verifier_semantic_matches(decision, subject)
     ledger = VerifierSemanticLedger()
