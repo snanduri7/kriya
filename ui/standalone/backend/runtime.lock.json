@@ -14,10 +14,10 @@
   },
   "kriya_wheel": {
     "file": "kriya-0.1.0-py3-none-any.whl",
-    "sha256": "467656d439d423fd6fa7516c24312f2e1923af402069d440e85251b5932bcca1",
-    "commit": "ec3d249",
-    "tree": "a51712081a55",
-    "accepted": "CANDIDATE (owner GO 2026-12-04 CORRECT D LIVE-4 OWNER-RECOVERY CONTRACT: OWNER-RECOVERY-PERMITTED-SCOPE-001 1ecbe4a + the per-request permitted-source authority ec3d249, on top of e841b97); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: 1ecbe4a tree 9f4414b5243c sha256 50a7214e... (0.0.8, superseded before any run); previous accepted wheel: e754519 tree 8ebc623b6c46 sha256 570e417e..."
+    "sha256": "2c37781b4112c324210f36d6889d99561bfc53dd6403c17a36216deb7948d40a",
+    "commit": "89ab568",
+    "tree": "538facb0ba71",
+    "accepted": "CANDIDATE (owner ruling 2026-12-05 BOUNDED RECOVERY EXCEPTION: EO15 strict MUST_CHANGE + explicit-no-change exception 277ec5e, state-machine reconciliation f0251de, Skill-conflict reuse equivalence b4061a3, read-only plan file inventory 89ab568, on top of the 7200 s approved budget 0441ce6 and the once-per-run conflict check 9fc2126); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: ec3d249 tree a51712081a55 sha256 467656d4... (0.0.9, unused); previous accepted wheel: e754519 tree 8ebc623b6c46 sha256 570e417e..."
   },
   "requirements": {
     "file": "tests/certification/requirements.release.hashes.txt",
