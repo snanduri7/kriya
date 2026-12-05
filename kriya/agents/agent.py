@@ -3659,8 +3659,21 @@ class SkillGapAgent(BaseAgent):
         different value for what must be a single shared setting). Two skills merely
         sharing a topic isn't a conflict - only flag it if following both rules at
         once is actually impossible."""
+        conflicts, _answered = await self.check_skill_conflicts_outcome(skill_a_name, skill_a_rules, skill_b_name, skill_b_rules)
+        return conflicts
+
+    async def check_skill_conflicts_outcome(
+        self,
+        skill_a_name: str,
+        skill_a_rules: List[str],
+        skill_b_name: str,
+        skill_b_rules: List[str],
+    ) -> Tuple[List[Dict[str, str]], bool]:
+        """check_skill_conflicts' list plus whether it is the checker's ANSWER (True) or a degraded empty result - the call failed, or
+        its reply was unparseable or not the requested shape (False). SKILL-CONFLICT-RECHECK-001: only an answer may be reused for a
+        later unit of the same run; a failure is asked again, exactly as before the reuse existed."""
         if not skill_a_rules or not skill_b_rules:
-            return []
+            return [], True
 
         # Index-based referencing instead of asking the model to reproduce rule
         # text verbatim - found live as a real, near-total efficiency loss: real
@@ -3720,17 +3733,17 @@ class SkillGapAgent(BaseAgent):
             )
         except Exception as e:
             logger.warning(f"Skill Conflict Checker call failed entirely: {e}")
-            return []
+            return [], False
         try:
             parsed = json.loads(DeveloperAgent._strip_json_protocol_fences(response_str))
         except Exception as e:
             logger.warning(f"Skill Conflict Checker returned unparseable JSON: {e}")
-            return []
+            return [], False
         if not isinstance(parsed, dict):
-            return []
+            return [], False
         conflicts = parsed.get("conflicts")
         if not isinstance(conflicts, list):
-            return []
+            return [], False
 
         # Defensive, same reasoning as extract_skill_update's mutual-exclusivity fix:
         # only trust a "conflict" whose index resolves to a real position in the
@@ -3758,7 +3771,7 @@ class SkillGapAgent(BaseAgent):
                     f"Skill Conflict Checker returned a conflict with an out-of-range index "
                     f"for '{skill_a_name}'/'{skill_b_name}' ({idx_a!r}/{idx_b!r}) - discarding."
                 )
-        return valid
+        return valid, True
 
 
 # MEASURED (run 20261110T064040-fcf2b210): nine Reviewer reports took 359-856 output tokens (10-32 s); one repetition

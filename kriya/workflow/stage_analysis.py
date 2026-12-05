@@ -54,17 +54,19 @@ def _skill_rules_digest(rules: List[str]) -> str:
 async def _run_scoped_skill_conflicts(agent: Any, name_a: str, rules_a: List[str], name_b: str, rules_b: List[str], logger: Any) -> List[Dict[str, str]]:
     run = current_run_context()
     if run is None:
-        return await agent.check_skill_conflicts(name_a, rules_a, name_b, rules_b)
-    memo = getattr(agent, _SKILL_CONFLICT_MEMO_ATTRIBUTE, None)
-    if not isinstance(memo, dict):
-        memo = {}
-        setattr(agent, _SKILL_CONFLICT_MEMO_ATTRIBUTE, memo)
-    key = (run.run_id, name_a, _skill_rules_digest(rules_a), name_b, _skill_rules_digest(rules_b))
+        return (await agent.check_skill_conflicts_outcome(name_a, rules_a, name_b, rules_b))[0]
+    held = getattr(agent, _SKILL_CONFLICT_MEMO_ATTRIBUTE, None)
+    if not (isinstance(held, tuple) and held[0] == run.run_id):
+        held = (run.run_id, {})                       # only the current run's answers are kept (a long-lived backend never accumulates)
+        setattr(agent, _SKILL_CONFLICT_MEMO_ATTRIBUTE, held)
+    memo = held[1]
+    key = (name_a, _skill_rules_digest(rules_a), name_b, _skill_rules_digest(rules_b))
     if key in memo:
         logger.info(f"Skill conflict check '{name_a}' vs '{name_b}': same rule sets already checked in this run - reusing that answer (no model call).")
         return [dict(conflict) for conflict in memo[key]]
-    conflicts = await agent.check_skill_conflicts(name_a, rules_a, name_b, rules_b)
-    memo[key] = [dict(conflict) for conflict in conflicts]
+    conflicts, answered = await agent.check_skill_conflicts_outcome(name_a, rules_a, name_b, rules_b)
+    if answered:                                      # a failed or unparseable check is asked again by the next unit, as before
+        memo[key] = [dict(conflict) for conflict in conflicts]
     return conflicts
 
 

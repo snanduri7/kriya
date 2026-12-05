@@ -16989,9 +16989,9 @@ async def test_run_scoped_skill_conflicts_asks_again_for_changed_rules_and_outsi
         def __init__(self):
             self.calls = []
 
-        async def check_skill_conflicts(self, name_a, rules_a, name_b, rules_b):
+        async def check_skill_conflicts_outcome(self, name_a, rules_a, name_b, rules_b):
             self.calls.append((name_a, tuple(rules_a), name_b, tuple(rules_b)))
-            return [{"rule_a": rules_a[0], "rule_b": rules_b[0], "explanation": "x"}]
+            return [{"rule_a": rules_a[0], "rule_b": rules_b[0], "explanation": "x"}], True
 
     log = MagicMock()
     agent = _Agent()
@@ -17012,6 +17012,41 @@ async def test_run_scoped_skill_conflicts_asks_again_for_changed_rules_and_outsi
         await _run_scoped_skill_conflicts(agent, "a", ["r1"], "b", ["s1", "s2"], log)
         await _run_scoped_skill_conflicts(agent, "a", ["r1"], "c", ["s1"], log)
         assert len(agent.calls) == 4, "a changed rule list or another skill is a different question"
+    with rc.begin_mutating_run(str(ws)):                       # another run: nothing of the first is reused, nor kept
+        await _run_scoped_skill_conflicts(agent, "a", ["r1"], "b", ["s1"], log)
+        assert len(agent.calls) == 5
+        assert len(agent._kriya_run_scoped_skill_conflicts[1]) == 1
+
+
+@pytest.mark.asyncio
+async def test_run_scoped_skill_conflicts_never_reuses_a_failed_check(tmp_path):
+    """A failed or unparseable check returns no conflicts but is NOT the checker's answer: the next unit of the same run asks again
+    (as before reuse existed) and only a real answer is reused - through the real SkillGapAgent's own failure classification."""
+    from kriya.agents.agent import SkillGapAgent
+    from kriya.control import run_coordinator as rc
+    from kriya.workflow.stage_analysis import _run_scoped_skill_conflicts
+
+    answer = json.dumps({"conflicts": [{"rule_a_index": 1, "rule_b_index": 1, "explanation": "two ports"}]})
+    replies = ["not json at all", json.dumps(["not", "a", "dict"]), answer]
+    cfg = AppConfig()
+    llm = LLMClient(cfg)
+    sent = []
+
+    async def complete(system_prompt, prompt, *args, **kwargs):
+        sent.append(prompt)
+        return replies[min(len(sent) - 1, len(replies) - 1)]
+
+    llm.complete = complete
+    agent = SkillGapAgent("skill_gap", llm)
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    subprocess.run(["git", "init", "-q", str(ws)], check=True)
+    log = MagicMock()
+    with rc.begin_mutating_run(str(ws)):
+        outcomes = [await _run_scoped_skill_conflicts(agent, "a", ["port 1"], "b", ["port 2"], log) for _ in range(4)]
+    assert outcomes[0] == [] and outcomes[1] == []                  # degraded: no conflicts reported ...
+    assert outcomes[2] == outcomes[3] == [{"rule_a": "port 1", "rule_b": "port 2", "explanation": "two ports"}]
+    assert len(sent) == 3, "each failure was asked again; only the real answer was reused"
 
 
 @pytest.mark.usefixtures("bound_workspace")

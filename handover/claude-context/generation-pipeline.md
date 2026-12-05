@@ -417,3 +417,9 @@ the terminal authorities still decide. The OWNER-RECOVERY-PERMITTED-SCOPE-001 "a
 Recovery classification (MUST_CHANGE/MAY_CHANGE/VERIFY), D5, run-9 unchanged; a stack-frame reclassification (option 3) was measured
 unsafe (26 vs 5 recovery failures) and not made. Proof: tests/test_owner_recovery_permitted_scope_001.py (unit table, EO15 pair, live-4
 omission / no-change-only / still-failed-by-verification replays), EO15 in test_e12_enforce_characterization.py; 4/4 mutants killed.
+SKILL-CONFLICT-RECHECK-001 equivalence correction (2026-12-05): `SkillGapAgent.check_skill_conflicts` returns [] for a failed,
+unparseable or wrongly shaped reply as well as for a genuine "no conflicts"; the memo now calls `check_skill_conflicts_outcome`
+(list, answered) and reuses only answers - a failed check is asked again by the next unit, exactly as before reuse existed. The memo
+holds only the current run's entries (keyed by rules digest; replaced when the run id changes). Resolution (stored decision / human
+callback / decline) still runs per unit and per conflict. Proof: test_run_scoped_skill_conflicts_never_reuses_a_failed_check (real
+agent), 2/2 mutants killed.
