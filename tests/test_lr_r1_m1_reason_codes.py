@@ -206,3 +206,40 @@ def test_another_environment_stop_carries_no_d7_code(tmp_path, monkeypatch):
     assert should_break is True and state.environment_failure == "TIME_BUDGET_EXHAUSTED: 900s"
     assert state.stop_reason_evidence is None
     assert decisions[-1]["stop_reason_code"] is None
+
+
+def test_a_semantic_authority_stop_is_typed_and_is_neither_an_environment_failure_nor_an_exhausted_budget(tmp_path, monkeypatch):
+    """DESKTOP-VERIFIER-RATIONALE-001 (live-6 run 20261205T112636-78192815, s7): the stop that waits for a person's semantic decision reuses the stop
+    channel; its recovery.decision recorded environment_failure=True and budgets_exhausted=True after ONE attempt. The decision is unchanged (the loop
+    stops); the evidence names the stop and no longer calls it an environment failure or an exhausted budget."""
+    from kriya.workflow.verifier_semantic import VERIFIER_SEMANTIC_AUTHORITY_REQUIRED, VERIFIER_SEMANTIC_STOP_TYPE
+    message = ("VERIFIER_SEMANTIC_AUTHORITY_REQUIRED: VERIFIER_SEMANTIC_RATIONALE_REQUIRED: generated verifier src/test/java/com/example/MainAppTest.java: "
+               "the expectation was declared invalid without saying what is invalid and why")
+    state = GenerationState()
+    state.attempt_number = 1
+    state.last_attempt_mode = "full_set"
+    ctx = _minimal_attempt_ctx(tmp_path, max_retries=4)
+    exc = QualityGateFailure(Failure(type=VERIFIER_SEMANTIC_STOP_TYPE, message=message, raw_output="x"))
+
+    async def body():
+        return await handle_attempt_failure(state, ctx, exc)
+    should_break, decisions = _recorded(tmp_path, monkeypatch, "run-semantic-stop", body)
+    assert should_break is True and state.environment_failure == message          # the decision itself is unchanged: the loop stops
+    assert decisions[-1]["action"] == "stop_environment"                          # ... through the same stop channel
+    assert decisions[-1]["stop_reason_code"] == VERIFIER_SEMANTIC_AUTHORITY_REQUIRED
+    assert decisions[-1]["environment_failure"] is False and decisions[-1]["budgets_exhausted"] is False
+
+
+def test_a_real_environment_stop_keeps_its_environment_and_budget_classification(tmp_path, monkeypatch):
+    """Negative control for the semantic-stop typing: a genuine environment/budget stop is still recorded as one."""
+    state = GenerationState()
+    state.attempt_number = 1
+    state.last_attempt_mode = "full_set"
+    ctx = _minimal_attempt_ctx(tmp_path, max_retries=4)
+    exc = QualityGateFailure(Failure(type="time_budget_exhausted", message="TIME_BUDGET_EXHAUSTED: 900s", raw_output="x"))
+
+    async def body():
+        return await handle_attempt_failure(state, ctx, exc)
+    _should_break, decisions = _recorded(tmp_path, monkeypatch, "run-env-stop", body)
+    assert decisions[-1]["environment_failure"] is True and decisions[-1]["budgets_exhausted"] is True
+    assert decisions[-1]["stop_reason_code"] is None

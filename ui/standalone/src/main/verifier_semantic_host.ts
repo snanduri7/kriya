@@ -43,12 +43,17 @@ export interface SemanticConfirmationDialog { type: 'question'; title: string; m
 
 /** The native confirmation for one authority decision: the fixed question, what THIS decision means, then the verifier path(s) exactly as KRIYA recorded and re-proved them. Cancel is
  * first, the default and the Escape action; only the decision-named button (index 1) commits. */
-export function semanticConfirmationDialog(decision: 'expectation_valid' | 'expectation_invalid', paths: readonly string[] = []): SemanticConfirmationDialog {
-  const shown = paths.slice(0, DIALOG_FILES_MAX).map((p, i) => `${i + 1}. ${dialogLine(p)}`);
-  const more = paths.length > DIALOG_FILES_MAX ? [`…and ${paths.length - DIALOG_FILES_MAX} more`] : [];
+export interface SemanticVerifierIdentity { path: string; sha256: string }
+/** DESKTOP-VERIFIER-RATIONALE-001: the template is the main process's own; the verifier identity is what KRIYA recorded and re-proved, and the rationale is the person's
+ * already-validated text (ipc_contract.semanticRationaleProblem refused anything a dialog cannot show faithfully), shown verbatim - it is exactly the text that is recorded. */
+export function semanticConfirmationDialog(decision: 'expectation_valid' | 'expectation_invalid', files: readonly (string | SemanticVerifierIdentity)[] = [], rationale?: string): SemanticConfirmationDialog {
+  const line = (f: string | SemanticVerifierIdentity) => (typeof f === 'string' ? dialogLine(f) : `${dialogLine(f.path)} (sha256 ${dialogLine(f.sha256.replace(/^sha256:/, '').slice(0, 16))})`);
+  const shown = files.slice(0, DIALOG_FILES_MAX).map((f, i) => `${i + 1}. ${line(f)}`);
+  const more = files.length > DIALOG_FILES_MAX ? [`…and ${files.length - DIALOG_FILES_MAX} more`] : [];
+  const reason = decision === 'expectation_invalid' && rationale !== undefined ? ['', 'Your rationale (recorded exactly as shown):', rationale] : [];
   return {
     type: 'question', title: 'Verifier Semantic Review', message: SEMANTIC_CONFIRM_MESSAGE,
-    detail: [SEMANTIC_CONFIRM_DETAIL[decision], ...(shown.length ? ['', ...shown, ...more] : [])].join('\n'),
+    detail: [SEMANTIC_CONFIRM_DETAIL[decision], ...reason, ...(shown.length ? ['', 'Verifier:', ...shown, ...more] : [])].join('\n'),
     buttons: ['Cancel', SEMANTIC_CONFIRM_BUTTON[decision]], defaultId: 0, cancelId: 0, noLink: true,
   };
 }
@@ -62,8 +67,9 @@ export interface VerifierSemanticDeps {
   prepare(): Prepared | null;
   /** Kriya's `launch.status` envelope for the launch: its pending review as Kriya recorded it, with Kriya's own `verified` re-proof. */
   status(workspace: string, launchId: string): Promise<unknown>;
-  /** The native confirmation (main process). Resolves true only when the person pressed the decision-named button. Given the decision and the verifier paths Kriya's own envelope proved. */
-  confirm(decision: 'expectation_valid' | 'expectation_invalid', paths: readonly string[]): Promise<boolean>;
+  /** The native confirmation (main process). Resolves true only when the person pressed the decision-named button. Given the decision, the verifier files (path and digest)
+   * Kriya's own envelope proved and, for `expectation_invalid`, the validated rationale that will be relayed - the same string, not a copy that could differ. */
+  confirm(decision: 'expectation_valid' | 'expectation_invalid', files: readonly SemanticVerifierIdentity[], rationale?: string): Promise<boolean>;
   currentWorkspace(): string | null;
   log?(line: string): void;
 }
@@ -79,9 +85,13 @@ function pendingOf(envelope: unknown): Record<string, unknown> | null {
 
 /** The verifier file paths of an envelope that `semanticReviewIsReviewable` accepted (empty otherwise). */
 export function semanticVerifierPaths(envelope: unknown): readonly string[] {
+  return semanticVerifierFiles(envelope).map((f) => f.path);
+}
+/** The verifier files (path and sha256) of an envelope that `semanticReviewIsReviewable` accepted (empty otherwise). */
+export function semanticVerifierFiles(envelope: unknown): readonly SemanticVerifierIdentity[] {
   const pending = pendingOf(envelope);
   const files = pending && Array.isArray(pending.verifier_files) ? pending.verifier_files : [];
-  return files.filter(isObject).map((f) => String(f.path));
+  return files.filter(isObject).map((f) => ({ path: String(f.path), sha256: String(f.sha256) }));
 }
 
 /** True only for an answer that proves THIS semantic review: no error, a pending review of this kind, the same review id and fingerprint, still PENDING, verified by Kriya, and a
@@ -108,24 +118,24 @@ export class VerifierSemanticHost {
     const prepared = this.deps.prepare();
     if (prepared === null) return refused('EXECUTION_UNAVAILABLE', 'this build has no Kriya execution backend (fixture mode)');
     if (!prepared.ok) return refused('HOST_ERROR', `kriya not launched: ${prepared.message}`);
-    const { workspace, decision } = request.value;
+    const { workspace, decision, rationale } = request.value;   // rationale: validated, exactly once, here; the confirmed and the relayed text are this one string
     if (this.deps.currentWorkspace() !== workspace) return refused('WORKSPACE_NOT_OPEN', 'that folder is not the workspace currently open; a decision can only be recorded for the open folder');
     this.inFlight = true; // before the confirmation is awaited: a second request while the native dialog is up is refused
     try {
       if (decision === 'expectation_valid' || decision === 'expectation_invalid') {
         let proved = false;
-        let paths: readonly string[] = [];
+        let files: readonly SemanticVerifierIdentity[] = [];
         try {
           const envelope = await this.deps.status(workspace, request.value.launch_id);
           proved = semanticReviewIsReviewable(envelope, request.value.review_id, request.value.semantic_fingerprint);
-          if (proved) paths = semanticVerifierPaths(envelope);
+          if (proved) files = semanticVerifierFiles(envelope);
         } catch (error) {
           this.deps.log?.(`verifier-semantic launch.status: ${error instanceof Error ? error.message : String(error)}`);
         }
         if (!proved) return refused('SEMANTIC_REVIEW_NOT_REVIEWABLE', 'Kriya could not confirm the exact verifier and contract that are waiting for your decision, so nothing was sent. Review the request again, or choose Cannot decide.');
         let confirmed: boolean;
         try {
-          confirmed = await this.deps.confirm(decision, paths);
+          confirmed = await this.deps.confirm(decision, files, rationale);
         } catch (error) {
           this.deps.log?.(`verifier-semantic confirmation: ${error instanceof Error ? error.message : String(error)}`);
           return refused('HOST_ERROR', 'The confirmation could not be shown; nothing was sent');
@@ -134,7 +144,8 @@ export class VerifierSemanticHost {
         if (!confirmed) return refused('CONFIRMATION_DECLINED', 'Nothing was recorded. The request is still waiting for your decision.');
         if (this.deps.currentWorkspace() !== workspace) return refused('WORKSPACE_NOT_OPEN', 'the open folder changed while the confirmation was shown; nothing was sent');
       }
-      const relay: ChannelDecisionRequest = { launch_id: request.value.launch_id, review_id: request.value.review_id, kind: VERIFIER_SEMANTIC_KIND, candidate_digest: request.value.semantic_fingerprint, decision };
+      const relay: ChannelDecisionRequest = { launch_id: request.value.launch_id, review_id: request.value.review_id, kind: VERIFIER_SEMANTIC_KIND, candidate_digest: request.value.semantic_fingerprint, decision,
+        ...(rationale !== undefined ? { rationale } : {}) };
       const answer = await this.deps.channel.decide(relay);
       if (!answer.accepted) this.deps.log?.(`verifier-semantic decision not accepted: ${answer.code}`);
       return decisionAnswer(relay, answer, this.deps.now?.() ?? new Date());

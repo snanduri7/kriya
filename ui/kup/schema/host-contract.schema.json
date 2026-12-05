@@ -1261,7 +1261,7 @@
       "additionalProperties": false
     },
     "DecideVerifierSemanticRequest": {
-      "description": "Verifier semantic review decision (VERIFIER-SEMANTIC-REVIEW-001, owner ruling 2026-11-14): ONE human decision for the VERIFIER SEMANTIC REVIEW that is pending in a launch Kriya recorded. It carries only the identities Kriya gave the pending review (launch id, review id, semantic fingerprint) and one of the review's own three decision words - never approve/reject, and never a file, a source text, a contract or an outcome. expectation_valid = the shown verifier expectation is correct under the contract (it names no defective code and authorizes no change); expectation_invalid = the expectation is wrong and ONE regeneration of that verifier is permitted; cannot_decide = an explicit non-decision that sends the run to review.",
+      "description": "Verifier semantic review decision (VERIFIER-SEMANTIC-REVIEW-001, owner ruling 2026-11-14): ONE human decision for the VERIFIER SEMANTIC REVIEW that is pending in a launch Kriya recorded. It carries only the identities Kriya gave the pending review (launch id, review id, semantic fingerprint) and one of the review's own three decision words - never approve/reject, and never a file, a source text, a contract or an outcome. expectation_valid = the shown verifier expectation is correct under the contract (it names no defective code and authorizes no change); expectation_invalid = the expectation is wrong and ONE regeneration of that verifier is permitted; cannot_decide = an explicit non-decision that sends the run to review. DESKTOP-VERIFIER-RATIONALE-001 (2026-12-05): expectation_invalid REQUIRES rationale - the person's one-line statement of what is invalid and why, already normalized (trimmed), at most 600 characters, with no control or invisible formatting character; it is shown in the native confirmation and recorded exactly as confirmed. The other two words carry no rationale.",
       "type": "object",
       "required": ["workspace", "launch_id", "review_id", "semantic_fingerprint", "decision"],
       "properties": {
@@ -1269,8 +1269,18 @@
         "launch_id": { "type": "string", "pattern": "^[0-9]{8}T[0-9]{6}-[0-9a-f]{8}$" },
         "review_id": { "type": "string", "pattern": "^ra-[0-9a-f]{24}$" },
         "semantic_fingerprint": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
-        "decision": { "type": "string", "enum": ["expectation_valid", "expectation_invalid", "cannot_decide"] }
+        "decision": { "type": "string", "enum": ["expectation_valid", "expectation_invalid", "cannot_decide"] },
+        "rationale": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600,
+          "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F\\u00AD\\u061C\\u180E\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u206F\\uFEFF]*$",
+          "description": "Only with expectation_invalid, and required with it: what expectation is invalid and why under the canonical contract. Normalized before confirmation; Kriya refuses one its own canonical validator would change."
+        }
       },
+      "allOf": [
+        { "if": { "properties": { "decision": { "const": "expectation_invalid" } }, "required": ["decision"] }, "then": { "properties": { "rationale": true }, "required": ["rationale"] }, "else": { "not": { "properties": { "rationale": true }, "required": ["rationale"] } } }
+      ],
       "additionalProperties": false
     },
     "DecideRuntimeCommandResult": {

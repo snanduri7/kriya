@@ -15,6 +15,7 @@ public class DecisionClass {
     private String decidedAt;
     private String decision;
     private String source;
+    private String rationale;
 
     @JsonProperty("decided_at")
     public String getDecidedAt() { return decidedAt; }
@@ -30,4 +31,13 @@ public class DecisionClass {
     public String getSource() { return source; }
     @JsonProperty("source")
     public void setSource(String value) { this.source = value; }
+
+    /**
+     * DESKTOP-VERIFIER-RATIONALE-001: with expectation_invalid only - the person's rationale
+     * exactly as confirmed and recorded.
+     */
+    @JsonProperty("rationale")
+    public String getRationale() { return rationale; }
+    @JsonProperty("rationale")
+    public void setRationale(String value) { this.rationale = value; }
 }

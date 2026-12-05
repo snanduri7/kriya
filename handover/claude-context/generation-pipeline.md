@@ -179,6 +179,19 @@ MEASURED in Stage B run `20261118T141613-04525731` (unit s6): a generated verifi
 - Not separately proven: the Developer builder's own path check (`semantic_regeneration` only for the request's file) is defence in depth; the owner already hands the request only to a one-file generation.
 - Tests: `tests/test_verifier_regeneration_blind_001.py` (the run 6 sequence through the real enforce controller with a scripted model that rewrites only when told what is invalid; controls 1-8 of the ruling; the decision type; the terminal follow-up).
 
+**Desktop path (DESKTOP-VERIFIER-RATIONALE-001, owner GO 2026-12-05, live-6 run 20261205T112636-78192815 s7).** Until 0.0.10 only the terminal prompt could carry the rationale: the
+desktop card relayed `expectation_invalid` with none, Kriya recorded it, and the unit stopped on `VERIFIER_SEMANTIC_RATIONALE_REQUIRED` after one attempt. Now: the card asks
+"what is invalid and why" before the confirmation; the renderer trims once; the main process (`ipc_contract.validateDecideVerifierSemantic` / `semanticRationaleProblem`)
+accepts `rationale` only with `expectation_invalid`, requires it there, and refuses non-normalized, >600-code-point, control and invisible-formatting text; the native
+confirmation shows the decision, the verifier path + recorded sha256 and the rationale verbatim; the same string travels in the decision frame. The waiter's channel
+(`review_channel.rationale_refused`) refuses, with `RATIONALE_INVALID` and without consuming the capability, a missing or non-canonical rationale
+(`verifier_semantic_rationale(text) != text`, which includes text the redaction owner would change) and any rationale on another word or kind; a non-string rationale is a
+malformed frame. The waiter records it with the decision (launch record + audit document) BEFORE resuming and `await_verifier_semantic_decision` reads it back from the
+durable record and re-validates it (altered/missing = NO decision, `VERIFIER_SEMANTIC_RATIONALE_MISSING`). Evidence: this stop is typed in `recovery.decision`
+(`stop_reason_code = VERIFIER_SEMANTIC_AUTHORITY_REQUIRED`, `environment_failure`/`budgets_exhausted` false); the decision itself is unchanged. Tests:
+`tests/test_verifier_semantic_review_001.py` (rationale section), `tests/test_lr_r1_m1_reason_codes.py`, `ui/standalone/test/verifier_semantic_host.test.ts`,
+`ui/shared/src/cockpit/shell/verifier_semantic_review.test.tsx`, real round trip `ui/standalone/test/verifier_semantic_real.test.ts`.
+
 ## Semantic verifier regeneration is its own operation (VERIFIER-SEMANTIC-REGENERATION-OPERATION-001, TEST-ASSERTION-CONTRACT-001, 2026-11-18)
 
 MEASURED in Stage B run `20261118T151530-ee67399b`: the regeneration carried the rationale but was still a targeted REPAIR (only an anchored EDIT offered, only the failing member shown); the model invented the rest of the file as SEARCH text (`ANCHOR_NOT_IN_FILE`). Runs 5-7 each failed on a different assumption inherited from the gate-failure repair loop, so the regeneration no longer uses that loop's request shape.

@@ -1377,7 +1377,8 @@
           "properties": {
             "decision": { "type": ["string", "null"], "enum": ["expectation_valid", "expectation_invalid", "cannot_decide", null] },
             "decided_at": { "type": ["string", "null"] },
-            "source": { "type": "string" }
+            "source": { "type": "string" },
+            "rationale": { "type": "string", "description": "DESKTOP-VERIFIER-RATIONALE-001: with expectation_invalid only - the person's rationale exactly as confirmed and recorded." }
           },
           "additionalProperties": true
         }

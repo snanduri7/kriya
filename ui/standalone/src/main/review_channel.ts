@@ -48,7 +48,8 @@ export interface ChannelSocket {
   destroy(): unknown;
 }
 
-export interface ChannelDecisionRequest { launch_id: string; review_id: string; kind: ReviewKind; candidate_digest: string; decision: ReviewDecision }
+/** `rationale` (DESKTOP-VERIFIER-RATIONALE-001): only an `expectation_invalid` semantic decision carries it, exactly as the person confirmed it; the waiter refuses it anywhere else. */
+export interface ChannelDecisionRequest { launch_id: string; review_id: string; kind: ReviewKind; candidate_digest: string; decision: ReviewDecision; rationale?: string }
 export interface ChannelAnswer { accepted: boolean; code: string }
 
 export interface ReviewChannelDeps {
@@ -144,7 +145,7 @@ export class ReviewChannelHost {
       try {
         // the capability leaves this field only here, inside the frame to the waiter
         channel.socket.write(`${JSON.stringify({ v: REVIEW_CHANNEL_VERSION, type: 'decision', launch_id: request.launch_id, review_id: request.review_id, kind: request.kind,
-          candidate_digest: request.candidate_digest, decision: request.decision, capability: review.capability })}\n`);
+          candidate_digest: request.candidate_digest, decision: request.decision, ...(request.rationale !== undefined ? { rationale: request.rationale } : {}), capability: review.capability })}\n`);
       } catch {
         this.#close(request.launch_id, channel, 'WRITE_FAILED');
       }

@@ -28,7 +28,7 @@ import { WorkspaceRegistry } from './workspace_host';
 import { ApprovalHost } from './approval_host';
 import { RuntimeCommandHost, confirmationDialog as runtimeConfirmationDialog, isRunResponse } from './runtime_command_host';
 import { VerifierRepairHost, confirmationDialog as verifierConfirmationDialog, isAuthorizeResponse } from './verifier_repair_host';
-import { VerifierSemanticHost, semanticConfirmationDialog, isSemanticCommitResponse } from './verifier_semantic_host';
+import { VerifierSemanticHost, semanticConfirmationDialog, isSemanticCommitResponse, type SemanticVerifierIdentity } from './verifier_semantic_host';
 import { ConfigApprovalHost, confirmationDialog, isApproveResponse } from './config_approval_host';
 import { ProjectSetupHost } from './project_setup_host';
 import { RecoverHost, isRecoverResponse, recoverDialog } from './recover_host';
@@ -501,9 +501,9 @@ async function confirmVerifierRepair(paths: readonly string[]): Promise<boolean>
 
 /** The human commitment for a verifier SEMANTIC review decision that carries authority (`expectation_valid` / `expectation_invalid`): a native confirmation created HERE. Its commit
  * button names the decision in words (never Approve / Reject); Cancel is the default and the Escape action and records nothing. */
-async function confirmVerifierSemantic(decision: 'expectation_valid' | 'expectation_invalid', paths: readonly string[]): Promise<boolean> {
+async function confirmVerifierSemantic(decision: 'expectation_valid' | 'expectation_invalid', files: readonly SemanticVerifierIdentity[], rationale?: string): Promise<boolean> {
   if (dev?.captureActive) return dev.nextConfirmation();
-  const options = semanticConfirmationDialog(decision, paths);
+  const options = semanticConfirmationDialog(decision, files, rationale);
   const parent = ownedWindow && !ownedWindow.isDestroyed() ? ownedWindow : null;
   const result = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
   return isSemanticCommitResponse(result.response);

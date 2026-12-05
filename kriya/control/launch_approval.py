@@ -217,9 +217,24 @@ async def await_verifier_semantic_decision(session: Any, review_id: str, fingerp
     the channel unavailable, a decision that could not be recorded - is NO decision with its reason code, never ``cannot_decide``."""
     recorded = await _await_recorded(session, review_id, fingerprint, _semantic_status)
     if isinstance(recorded, str) and recorded in _owner.VERIFIER_SEMANTIC_DECISIONS:
-        return _owner.VerifierSemanticDecision.decided_as(recorded, fingerprint)
+        if recorded != _owner.EXPECTATION_INVALID:
+            return _owner.VerifierSemanticDecision.decided_as(recorded, fingerprint)
+        # DESKTOP-VERIFIER-RATIONALE-001: the rationale is read from the DURABLE record (what was recorded is what is used) and checked again by the one
+        # canonical validator; a missing or altered one is NO decision (never a blind regeneration, never a repaired text).
+        persisted = _persisted_decision(session, review_id).get("rationale")
+        rationale = _owner.verifier_semantic_rationale(persisted)
+        if rationale is None or rationale != persisted:
+            return _owner.VerifierSemanticDecision.none(_owner.VERIFIER_SEMANTIC_RATIONALE_MISSING)
+        return _owner.VerifierSemanticDecision.decided_as(recorded, fingerprint, rationale)
     reason = recorded.reason_code if isinstance(recorded, _owner.ApprovalOutcome) else _owner.APPROVAL_RESULT_UNRECOGNIZED
     return _owner.VerifierSemanticDecision.none(reason)
+
+
+def _persisted_decision(session: Any, review_id: str) -> Dict[str, Any]:
+    """The decision document the launch record holds for ``review_id`` (empty when the record holds another review or none)."""
+    pending = session.record.get("pending_approval") or {}
+    decision = pending.get("decision") if pending.get("review_id") == review_id else None
+    return decision if isinstance(decision, dict) else {}
 
 
 def _binary_status(decision: str) -> str:
@@ -263,11 +278,11 @@ def _unavailable(session: Any, review_id: str, source: str, reason_code: str) ->
     return _owner.ApprovalOutcome.unavailable_because(reason_code)
 
 
-def _write_audit_decision(session: Any, review_id: str, digest: str, decision: str, decided_at: str) -> None:
+def _write_audit_decision(session: Any, review_id: str, digest: str, decision: str, decided_at: str, rationale: Optional[str] = None) -> None:
     """The persisted decision document: OUTPUT ONLY, written after the waiter accepted the decision, for the audit trail. Nothing ever reads it as authority; a
     document someone planted at its name is simply not overwritten (the write-once link fails) and changes nothing."""
     payload = {"schema": 1, "launch_id": session.launch_id, "review_id": review_id, "candidate_digest": digest, "workspace_identity": session.record["workspace"]["identity"],
-               "decision": decision, "decided_at": decided_at, "source": "review-channel"}
+               "decision": decision, "decided_at": decided_at, "source": "review-channel", **({"rationale": rationale} if rationale is not None else {})}
     try:
         save_launch_review_decision(session.workspace, session.launch_id, review_id, payload)
     except Exception as error:  # audit output: its failure is logged, it never alters the decision
@@ -293,9 +308,11 @@ async def _wait(session: Any, review_id: str, digest: str, status_of: Any = _bin
             # The channel already refuses a word of another kind; this is the waiter's own guard: such a word is never recorded and never a rejection.
             return _unavailable(session, review_id, "wrong-decision-for-kind", _owner.APPROVAL_RESULT_UNRECOGNIZED)
         decided_at = _stamp(_now())
-        _write_audit_decision(session, review_id, digest, decision, decided_at)
+        rationale = outcome.rationale  # the channel admitted it only on an expectation_invalid semantic decision, exactly canonical (review_channel.rationale_refused)
+        _write_audit_decision(session, review_id, digest, decision, decided_at, rationale)
         # DURABLE BEFORE RESUME: the record holds the decision before the workflow is allowed to continue; if that cannot be written, nothing is applied
-        if session.resolve_review(review_id, status_of(decision), {"decision": decision, "decided_at": decided_at, "source": "review-channel"}):
+        if session.resolve_review(review_id, status_of(decision), {"decision": decision, "decided_at": decided_at, "source": "review-channel",
+                                                                  **({"rationale": rationale} if rationale is not None else {})}):
             return decision
         return _owner.ApprovalOutcome.unavailable_because(_owner.APPROVAL_DECISION_NOT_RECORDED)
     if outcome.kind == OUTCOME_EXPIRED:

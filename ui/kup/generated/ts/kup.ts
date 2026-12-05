@@ -1185,6 +1185,10 @@ export interface PendingVerifierSemanticReview {
     decision?: 'expectation_valid' | 'expectation_invalid' | 'cannot_decide' | null;
     decided_at?: string | null;
     source?: string;
+    /**
+     * DESKTOP-VERIFIER-RATIONALE-001: with expectation_invalid only - the person's rationale exactly as confirmed and recorded.
+     */
+    rationale?: string;
     [k: string]: unknown;
   } | null;
   [k: string]: unknown;
@@ -2567,9 +2571,9 @@ export interface DecideVerifierRepairRequest {
 
 // ---- DecideVerifierSemanticRequest (host-contract.schema.json#/$defs/DecideVerifierSemanticRequest) ----
 /**
- * Verifier semantic review decision (VERIFIER-SEMANTIC-REVIEW-001, owner ruling 2026-11-14): ONE human decision for the VERIFIER SEMANTIC REVIEW that is pending in a launch Kriya recorded. It carries only the identities Kriya gave the pending review (launch id, review id, semantic fingerprint) and one of the review's own three decision words - never approve/reject, and never a file, a source text, a contract or an outcome. expectation_valid = the shown verifier expectation is correct under the contract (it names no defective code and authorizes no change); expectation_invalid = the expectation is wrong and ONE regeneration of that verifier is permitted; cannot_decide = an explicit non-decision that sends the run to review.
+ * Verifier semantic review decision (VERIFIER-SEMANTIC-REVIEW-001, owner ruling 2026-11-14): ONE human decision for the VERIFIER SEMANTIC REVIEW that is pending in a launch Kriya recorded. It carries only the identities Kriya gave the pending review (launch id, review id, semantic fingerprint) and one of the review's own three decision words - never approve/reject, and never a file, a source text, a contract or an outcome. expectation_valid = the shown verifier expectation is correct under the contract (it names no defective code and authorizes no change); expectation_invalid = the expectation is wrong and ONE regeneration of that verifier is permitted; cannot_decide = an explicit non-decision that sends the run to review. DESKTOP-VERIFIER-RATIONALE-001 (2026-12-05): expectation_invalid REQUIRES rationale - the person's one-line statement of what is invalid and why, already normalized (trimmed), at most 600 characters, with no control or invisible formatting character; it is shown in the native confirmation and recorded exactly as confirmed. The other two words carry no rationale.
  */
-export interface DecideVerifierSemanticRequest {
+export type DecideVerifierSemanticRequest = {
   /**
    * Absolute path without control characters.
    */
@@ -2578,7 +2582,11 @@ export interface DecideVerifierSemanticRequest {
   review_id: string;
   semantic_fingerprint: string;
   decision: 'expectation_valid' | 'expectation_invalid' | 'cannot_decide';
-}
+  /**
+   * Only with expectation_invalid, and required with it: what expectation is invalid and why under the canonical contract. Normalized before confirmation; Kriya refuses one its own canonical validator would change.
+   */
+  rationale?: string;
+};
 
 // ---- ApproveConfigurationRequest (host-contract.schema.json#/$defs/ApproveConfigurationRequest) ----
 /**

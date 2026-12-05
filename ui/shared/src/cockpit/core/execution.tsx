@@ -182,7 +182,9 @@ export interface ExecutionApi {
   canDecideVerifierSemantic: boolean;
   semanticDecision: SemanticDecisionState;
   /** Record ONE of the three semantic words for the review pending NOW. `displayedFingerprint` is the semantic fingerprint of the review that was SHOWN. */
-  decideVerifierSemantic(decision: VerifierSemanticWord, displayedReviewId: string, displayedFingerprint: string): Promise<void>;
+  /** `rationale` (DESKTOP-VERIFIER-RATIONALE-001): required with `expectation_invalid`, the person's text; it is normalized (trimmed) here, once, and that exact value is what the
+   * application confirms and Kriya records. */
+  decideVerifierSemantic(decision: VerifierSemanticWord, displayedReviewId: string, displayedFingerprint: string, rationale?: string): Promise<void>;
 }
 
 export type DecisionState =
@@ -328,12 +330,26 @@ export function activeVerifierSemanticReview(status: LaunchStatus | null): Pendi
   return status && pending && pending.kind === 'verifier_semantic_review' && status.launch.phase === 'RUNNING' && status.liveness === 'live' && pending.status === 'PENDING' ? pending : null;
 }
 
+/** DESKTOP-VERIFIER-RATIONALE-001: Kriya's bound of an `expectation_invalid` rationale (kriya/policy/approval.py, counted in code points). */
+export const SEMANTIC_RATIONALE_MAX_CHARS = 600;
+// eslint-disable-next-line no-control-regex -- control characters are exactly what is refused
+const RATIONALE_UNSHOWABLE = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/u;
+/** Why a NORMALIZED rationale cannot be sent, or null. The same rule as the application's own validator (standalone ipc_contract.semanticRationaleProblem), which decides;
+ * this copy only lets the card say so before anything is sent. */
+export function semanticRationaleProblem(text: string): string | null {
+  if (text.length === 0) return 'Say what expectation is invalid and why.';
+  if (text !== text.trim()) return 'The rationale must not start or end with spaces.';
+  if ([...text].length > SEMANTIC_RATIONALE_MAX_CHARS) return `The rationale is longer than ${SEMANTIC_RATIONALE_MAX_CHARS} characters.`;
+  if (RATIONALE_UNSHOWABLE.test(text)) return 'The rationale must be one line of visible text (no line break or invisible character).';
+  return null;
+}
+
 /** One verifier semantic decision at a time on the review pending NOW. The identities travel exactly as Kriya gave them (review id, semantic fingerprint), never a file or a text. A word
  * that carries authority (`expectation_valid` / `expectation_invalid`) is only ever sent for the fingerprint that was SHOWN and for a review Kriya itself verified; `cannot_decide` carries
  * none and may always be sent for the pending review. A word outside the three is never sent. Native Cancel (`CONFIRMATION_DECLINED`) is its own state: no decision exists. */
-export function createVerifierSemanticDecider(deps: { port: ExecutionHostPort; run(): RunView | null; set(state: SemanticDecisionState): void }): (choice: VerifierSemanticWord, displayedReviewId: string, displayedFingerprint: string) => Promise<void> {
+export function createVerifierSemanticDecider(deps: { port: ExecutionHostPort; run(): RunView | null; set(state: SemanticDecisionState): void }): (choice: VerifierSemanticWord, displayedReviewId: string, displayedFingerprint: string, rationale?: string) => Promise<void> {
   let busy = false;
-  return async (choice, displayedReviewId, displayedFingerprint) => {
+  return async (choice, displayedReviewId, displayedFingerprint, rationale) => {
     const current = deps.run();
     const review = current?.semanticReview ?? null;
     const decideSemantic = deps.port.decideVerifierSemantic?.bind(deps.port);
@@ -346,11 +362,19 @@ export function createVerifierSemanticDecider(deps: { port: ExecutionHostPort; r
       deps.set({ state: 'refused', reviewId: review.review_id, decision: choice, code: 'STALE_REVIEW', message: 'The request changed while you were reviewing it. Review the updated evidence before deciding.' });
       return;
     }
+    // DESKTOP-VERIFIER-RATIONALE-001: expectation_invalid is never sent without a rationale (the application refuses it again); the other words never carry one.
+    const normalized = choice === 'expectation_invalid' ? (rationale ?? '').trim() : undefined;
+    const problem = normalized === undefined ? null : semanticRationaleProblem(normalized);
+    if (problem !== null) {
+      deps.set({ state: 'refused', reviewId: review.review_id, decision: choice, code: 'RATIONALE_REQUIRED', message: problem });
+      return;
+    }
     busy = true;
     deps.set({ state: 'submitting', reviewId: review.review_id, decision: choice });
     let answer: DecideRuntimeCommandResult;
     try {
-      answer = await decideSemantic({ workspace: current.workspace, launch_id: current.launchId, review_id: review.review_id, semantic_fingerprint: review.semantic_fingerprint, decision: choice });
+      answer = await decideSemantic({ workspace: current.workspace, launch_id: current.launchId, review_id: review.review_id, semantic_fingerprint: review.semantic_fingerprint, decision: choice,
+        ...(normalized !== undefined ? { rationale: normalized } : {}) });
     } catch (error) {
       answer = { accepted: false, code: 'HOST_ERROR', message: error instanceof Error ? error.message : String(error), launch_id: null, review_id: null, decision: null, decided_at: null };
     } finally {
@@ -690,7 +714,7 @@ export function ExecutionProvider({ provider, selection, acquire, intervals = DE
   const canDecideVerifierRepair = typeof port?.decideVerifierRepair === 'function';
   const semanticDeciderRef = useRef<ReturnType<typeof createVerifierSemanticDecider> | null>(null);
   useEffect(() => { semanticDeciderRef.current = port ? createVerifierSemanticDecider({ port, run: () => runRef.current, set: setSemanticDecision }) : null; }, [port]);
-  const decideVerifierSemantic = useCallback(async (choice: VerifierSemanticWord, displayedReviewId: string, displayedFingerprint: string) => { await semanticDeciderRef.current?.(choice, displayedReviewId, displayedFingerprint); }, []);
+  const decideVerifierSemantic = useCallback(async (choice: VerifierSemanticWord, displayedReviewId: string, displayedFingerprint: string, rationale?: string) => { await semanticDeciderRef.current?.(choice, displayedReviewId, displayedFingerprint, rationale); }, []);
   const canDecideVerifierSemantic = typeof port?.decideVerifierSemantic === 'function';
 
   const dismiss = useCallback(() => { setCancel((c) => (c.phase === 'cancelling' ? c : { phase: 'idle' })); setRun((prev) => (prev && prev.stage === 'finished' ? null : prev)); }, []);

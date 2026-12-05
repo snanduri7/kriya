@@ -40,6 +40,7 @@ from kriya.workflow.repair_contract import RepairContractStatus
 from kriya.workflow.retry_policy import RetryAction, RetryDecision, decide_for_state
 from kriya.workflow.run_events import EventAuthority, RunEvent
 from kriya.workflow.state import GenerationState
+from kriya.workflow.verifier_semantic import VERIFIER_SEMANTIC_AUTHORITY_REQUIRED
 from kriya.workflow.worktree import remove_git_worktree
 
 logger = logging.getLogger(__name__)
@@ -408,6 +409,10 @@ def _record_recovery_decision(state: GenerationState, classified: ClassifiedAtte
     try:
         retry = decision.retry_decision
         conflict = state.plan_scope_conflict
+        stop_code = _typed_stop_reason(state)
+        # DESKTOP-VERIFIER-RATIONALE-001 (live-6 recorded environment_failure/budgets_exhausted true for it): a stop that waits for a person's semantic
+        # decision is neither an environment failure nor an exhausted budget. Evidence only; the decision itself is unchanged.
+        semantic_stop = stop_code == VERIFIER_SEMANTIC_AUTHORITY_REQUIRED
         payload = {
             "attempt": state.attempt_number, "failure_type": classified.failure.type,
             "attempt_mode": classified.attempt_mode,
@@ -420,7 +425,7 @@ def _record_recovery_decision(state: GenerationState, classified: ClassifiedAtte
                                       "unavailable_candidates": dict(state.unavailable_candidates)}}
                if classified.candidate_refusal_reason else {}),
             "stop_loop": decision.stop_loop, "action": decision.action.value if decision.action else None,
-            "budgets_exhausted": decision.budgets_exhausted,
+            "budgets_exhausted": decision.budgets_exhausted and not semantic_stop,
             "retry_decision": None if retry is None else {
                 "action": retry.action.value, "reason": retry.reason,
                 "reserved_fallback": retry.reserved_fallback, "should_continue": retry.should_continue},
@@ -435,8 +440,8 @@ def _record_recovery_decision(state: GenerationState, classified: ClassifiedAtte
             "plan_scope_conflict": None if conflict is None else {
                 "required_files": list(conflict.get("required_files") or []),
                 "reason_code": conflict.get("reason_code")},
-            "environment_failure": state.environment_failure is not None,
-            "stop_reason_code": _typed_stop_reason(state),
+            "environment_failure": state.environment_failure is not None and not semantic_stop,
+            "stop_reason_code": stop_code,
         }
     except Exception as error:  # observational: never alters the decision
         logger.warning("Attempt evidence: recovery.decision not built (%s: %s)", type(error).__name__, error)

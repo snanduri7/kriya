@@ -31,6 +31,7 @@ const pending = (over: Record<string, unknown> = {}) => ({
 }) as unknown as PendingVerifierSemanticReview;
 const statusWith = (review: unknown, phase = 'RUNNING', liveness = 'live') => ({ liveness, launch: { phase, pending_approval: review, approval_history: [], requested_at: null }, run_record: { found: false } }) as unknown as LaunchStatus;
 const idle: SemanticDecisionState = { state: 'idle' };
+const RATIONALE = 'counts() expects 3 but the contract defines count() for the items held, and the fixture holds 2.';
 function mount(review = pending(), over: Record<string, unknown> = {}) {
   const sent: unknown[][] = [];
   api.current = { canDecideVerifierSemantic: true, semanticDecision: idle, decideVerifierSemantic: async (...args: unknown[]) => { sent.push(args); }, ...over };
@@ -57,10 +58,34 @@ describe('the card: three decisions whose labels state the polarity', () => {
     const tech = card.querySelector('details.ck-tech')!;
     expect((card.textContent ?? '').replace(tech.textContent ?? '', '')).not.toMatch(/the verifier is (wrong|invalid|defective)|the code is wrong/i);
   });
-  it.each(VERIFIER_SEMANTIC_WORDS.map((word, index) => [word, index] as const))('the %s button sends exactly that word with the review and fingerprint that were shown', (word, index) => {
+  it.each([['expectation_valid', 0], ['cannot_decide', 2]] as const)('the %s button sends exactly that word with the review and fingerprint that were shown', (word, index) => {
     const { sent, card } = mount();
     fireEvent.click(within(card).getAllByRole('button')[index]!);
     expect(sent).toEqual([[word, REVIEW_ID, FP]]);
+  });
+  it('DESKTOP-VERIFIER-RATIONALE-001 (live-6): Expectation is invalid first asks what is invalid and why; nothing is sent until a usable rationale is given', () => {
+    const { sent, card } = mount();
+    fireEvent.click(within(card).getAllByRole('button')[1]!);
+    expect(sent).toEqual([]);   // live-6: this click sent the word with no rationale; now it only opens the step
+    const input = within(card).getByTestId('semantic-rationale-input');
+    const go = within(card).getByTestId('semantic-rationale-continue') as HTMLButtonElement;
+    expect(go.disabled).toBe(true);
+    for (const bad of ['   ', 'two\nlines', 'x'.repeat(601), 'hidden\u202eflip']) {
+      fireEvent.change(input, { target: { value: bad } });
+      expect((within(card).getByTestId('semantic-rationale-continue') as HTMLButtonElement).disabled).toBe(true);
+    }
+    expect(sent).toEqual([]);
+    fireEvent.change(input, { target: { value: `  ${RATIONALE}  ` } });
+    fireEvent.click(within(card).getByTestId('semantic-rationale-continue'));
+    expect(sent).toEqual([['expectation_invalid', REVIEW_ID, FP, RATIONALE]]);   // normalized once, here: exactly what is confirmed and recorded
+  });
+  it('the rationale step can be left with Back; the three decisions return and nothing was sent', () => {
+    const { sent, card } = mount();
+    fireEvent.click(within(card).getAllByRole('button')[1]!);
+    fireEvent.click(within(card).getByTestId('semantic-rationale-back'));
+    expect(within(card).queryByTestId('semantic-rationale')).toBeNull();
+    expect(within(card).getAllByRole('button').map((b) => b.getAttribute('data-decision'))).toEqual([...VERIFIER_SEMANTIC_WORDS]);
+    expect(sent).toEqual([]);
   });
   it('evidence that is not verified offers only Cannot decide', () => {
     const { card } = mount(pending({ verified: false }));
@@ -129,11 +154,23 @@ describe('the decider: identities and one word, nothing else', () => {
     const port = { decideVerifierSemantic: async (r: unknown) => { sent.push(r); return answer; } } as never;
     return { sent, states, decide: createVerifierSemanticDecider({ port, run: () => runWith(review), set: (s) => states.push(s) }) };
   }
-  it.each(VERIFIER_SEMANTIC_WORDS)('%s is sent as itself with only the five identities', async (word) => {
+  it.each(['expectation_valid', 'cannot_decide'] as const)('%s is sent as itself with only the five identities', async (word) => {
     const { sent, states, decide } = decider();
-    await decide(word, REVIEW_ID, FP);
+    await decide(word, REVIEW_ID, FP, RATIONALE);   // a rationale handed to another word is never sent
     expect(sent).toEqual([{ workspace: '/w', launch_id: LAUNCH_ID, review_id: REVIEW_ID, semantic_fingerprint: FP, decision: word }]);
     expect(states.at(-1)).toEqual({ state: 'accepted', reviewId: REVIEW_ID, decision: word });
+  });
+  it('expectation_invalid is sent with the five identities and its normalized rationale', async () => {
+    const { sent, states, decide } = decider();
+    await decide('expectation_invalid', REVIEW_ID, FP, ` ${RATIONALE}\t`);
+    expect(sent).toEqual([{ workspace: '/w', launch_id: LAUNCH_ID, review_id: REVIEW_ID, semantic_fingerprint: FP, decision: 'expectation_invalid', rationale: RATIONALE }]);
+    expect(states.at(-1)).toEqual({ state: 'accepted', reviewId: REVIEW_ID, decision: 'expectation_invalid' });
+  });
+  it.each([['no rationale', undefined], ['a blank one', '   '], ['a multi-line one', 'a\nb'], ['an over-long one', 'x'.repeat(601)]])('expectation_invalid with %s is never sent (live-6)', async (_name, rationale) => {
+    const { sent, states, decide } = decider();
+    await decide('expectation_invalid', REVIEW_ID, FP, rationale);
+    expect(sent).toEqual([]);
+    expect(states.at(-1)).toMatchObject({ state: 'refused', code: 'RATIONALE_REQUIRED' });
   });
   it('a word that carries authority needs the fingerprint that was SHOWN and a verified review; cannot_decide does not', async () => {
     for (const word of ['expectation_valid', 'expectation_invalid'] as const) {
@@ -158,7 +195,7 @@ describe('the decider: identities and one word, nothing else', () => {
   });
   it('a native cancel is its own state (no decision); a refusal carries Kriya\'s code; nothing happens without the port or the review', async () => {
     const cancelled = decider({ accepted: false, code: 'CONFIRMATION_DECLINED', message: 'no' });
-    await cancelled.decide('expectation_invalid', REVIEW_ID, FP);
+    await cancelled.decide('expectation_invalid', REVIEW_ID, FP, RATIONALE);
     expect(cancelled.states.at(-1)).toEqual({ state: 'declined', reviewId: REVIEW_ID });
     const refused = decider({ accepted: false, code: 'WRONG_DECISION_FOR_REVIEW_KIND', message: 'no' });
     await refused.decide('expectation_valid', REVIEW_ID, FP);

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { sanitizeText } from '../../render/sanitize';
 import { Badge } from '../design';
-import { useExecution, type PendingVerifierSemanticReview, type VerifierSemanticWord } from './execution';
+import { semanticRationaleProblem, SEMANTIC_RATIONALE_MAX_CHARS, useExecution, type PendingVerifierSemanticReview, type VerifierSemanticWord } from './execution';
 import { shortDigest } from './records';
 
 const REFUSAL_HELP: Record<string, string> = {
@@ -12,6 +12,8 @@ const REFUSAL_HELP: Record<string, string> = {
   LAUNCH_ENDED: 'The run has already ended; there is nothing left to decide.',
   LAUNCH_NOT_ACTIVE: 'The run that was waiting for this decision is no longer running.',
   SEMANTIC_REVIEW_NOT_REVIEWABLE: 'Kriya could not confirm the exact verifier and contract that are waiting, so nothing was sent.',
+  RATIONALE_REQUIRED: 'Nothing was sent. Say what expectation is invalid and why.',
+  RATIONALE_INVALID: 'Kriya did not accept that rationale (it must be one plain line, at most 600 characters, with nothing that looks like a secret). Nothing was recorded; the request is still waiting.',
 };
 
 /** The three buttons, in the order shown. The label states the polarity in words; there is no generic Approve / Reject on this card. */
@@ -47,7 +49,21 @@ export function VerifierSemanticReviewCard({ review, launchId }: { review: Pendi
   const decision = ex.semanticDecision;
   const busy = decision.state === 'submitting' || decision.state === 'accepted';
   const staleRefusal = decision.state === 'refused' && decision.code === 'STALE_REVIEW';
-  const decide = (word: VerifierSemanticWord) => { setChanged(false); void ex.decideVerifierSemantic(word, review.review_id, review.semantic_fingerprint); };
+  // DESKTOP-VERIFIER-RATIONALE-001 (live-6): "Expectation is invalid" first asks WHAT is invalid and why; only a usable rationale can go on to the application's confirmation.
+  // Held per review: a new review (another verifier, another fingerprint) starts with the step closed and nothing typed.
+  const [step, setStep] = useState<{ reviewId: string; open: boolean; text: string }>({ reviewId: review.review_id, open: false, text: '' });
+  const current = step.reviewId === review.review_id ? step : { reviewId: review.review_id, open: false, text: '' };
+  const invalidOpen = current.open;
+  const rationale = current.text;
+  const setInvalidOpen = (open: boolean) => setStep({ ...current, open });
+  const setRationale = (text: string) => setStep({ ...current, text });
+  const rationaleProblem = semanticRationaleProblem(rationale.trim());
+  const decide = (word: VerifierSemanticWord) => {
+    if (word === 'expectation_invalid' && !invalidOpen) { setInvalidOpen(true); return; }
+    setChanged(false);
+    if (word === 'expectation_invalid') void ex.decideVerifierSemantic(word, review.review_id, review.semantic_fingerprint, rationale.trim());
+    else void ex.decideVerifierSemantic(word, review.review_id, review.semantic_fingerprint);
+  };
   const failing = review.review_phase === 'failing_verifier';
   const chosen = decision.state === 'submitting' || decision.state === 'accepted' ? SEMANTIC_BUTTONS.find((b) => b.word === decision.decision) ?? null : null;
   return (
@@ -114,12 +130,25 @@ export function VerifierSemanticReviewCard({ review, launchId }: { review: Pendi
         <span className="grow" />
         {decision.state === 'submitting' ? <Badge tone="info">{decision.decision === 'cannot_decide' ? 'Recording your decision…' : 'Waiting for your confirmation…'}</Badge> : null}
         {decision.state === 'accepted' && chosen ? <Badge tone="info">{chosen.sent}</Badge> : null}
-        {!busy ? SEMANTIC_BUTTONS.map((button) => {
+        {!busy && !invalidOpen ? SEMANTIC_BUTTONS.map((button) => {
           const needsEvidence = button.word !== 'cannot_decide';
           if (needsEvidence && !(viewable && ex.canDecideVerifierSemantic)) return null;
           return <button key={button.word} type="button" data-decision={button.word} className={needsEvidence ? 'ck-primary' : undefined} onClick={() => decide(button.word)} disabled={!ex.canDecideVerifierSemantic}>{button.label}</button>;
         }) : null}
       </div>
+      {invalidOpen && !busy && viewable && ex.canDecideVerifierSemantic ? (
+        <div className="ck-why" data-testid="semantic-rationale">
+          <label htmlFor={`semantic-rationale-${review.review_id}`}><strong>What expectation of this verifier is invalid, and why, under the canonical contract?</strong></label>
+          <textarea id={`semantic-rationale-${review.review_id}`} data-testid="semantic-rationale-input" rows={3} value={rationale} onChange={(event) => setRationale(event.target.value)}
+            aria-invalid={rationale.length > 0 && rationaleProblem !== null} />
+          <div className="muted small">One line, at most {SEMANTIC_RATIONALE_MAX_CHARS} characters. It is shown in the confirmation, recorded exactly as shown and given to the model that regenerates this verifier, so do not paste anything confidential.{rationale.length > 0 && rationaleProblem !== null ? <strong data-testid="semantic-rationale-problem"> {rationaleProblem}</strong> : null}</div>
+          <div className="ck-runbar-head ck-decision">
+            <span className="grow" />
+            <button type="button" data-testid="semantic-rationale-back" onClick={() => setInvalidOpen(false)}>Back</button>
+            <button type="button" className="ck-primary" data-testid="semantic-rationale-continue" disabled={rationaleProblem !== null} onClick={() => decide('expectation_invalid')}>Continue to confirmation…</button>
+          </div>
+        </div>
+      ) : null}
       {!ex.canDecideVerifierSemantic ? <div role="note" className="muted small" data-testid="semantic-cannot-record">This window cannot record that decision. Use the application that started the run.</div> : null}
       {decision.state === 'declined' ? <div role="status" data-testid="semantic-declined"><strong>Nothing was recorded.</strong> You cancelled the confirmation, so no decision was made. The request is still waiting for you.</div> : null}
       {decision.state === 'accepted' && chosen ? <div className="muted small">Your decision was recorded. Kriya {chosen.after}.</div> : null}

@@ -56,6 +56,7 @@ from kriya.policy.approval import (
 TEST = "src/test/java/com/example/WidgetTest.java"
 SOURCE = "class WidgetTest {\n  void counts() { assertEquals(3, widget.count()); }\n}\n"
 GOAL = "count() is the number of items the widget holds."
+RATIONALE = "counts() expects 3, but the fixture holds 2 items and the contract defines count() as the number held."
 
 
 def _hex(text: str) -> str:
@@ -137,7 +138,9 @@ def test_the_wire_parses_every_known_word_and_fails_closed_on_an_unknown_one(kin
 
 @pytest.mark.parametrize("word", VERIFIER_SEMANTIC_DECISIONS)
 def test_each_semantic_outcome_is_durable_before_the_caller_resumes_and_arrives_exactly(ws, word):
-    canonical, outcome, subject = _run(ws, lambda host, pending: host.decide(word))
+    # DESKTOP-VERIFIER-RATIONALE-001: expectation_invalid travels with its rationale (without one it is refused; see the rationale tests below)
+    extra = {"rationale": RATIONALE} if word == EXPECTATION_INVALID else {}
+    canonical, outcome, subject = _run(ws, lambda host, pending: host.decide(word, **extra))
 
     decision = outcome["decision"]
     assert isinstance(decision, VerifierSemanticDecision) and (decision.decision, decision.fingerprint) == (word, subject.fingerprint)
@@ -284,7 +287,7 @@ def test_a_review_nobody_answers_expires_with_no_decision(ws, monkeypatch):
 def test_a_decision_that_cannot_be_made_durable_is_no_decision(ws, monkeypatch):
     def scenario(host, pending):
         monkeypatch.setattr(launch_module._ACTIVE, "resolve_review", lambda *a, **k: False)   # the record cannot be written
-        return host.decide(EXPECTATION_INVALID)
+        return host.decide(EXPECTATION_INVALID, rationale=RATIONALE)   # a well-formed invalid decision (DESKTOP-VERIFIER-RATIONALE-001)
 
     _canonical, outcome, _subject_ = _run(ws, scenario)
     assert outcome["decision"] == VerifierSemanticDecision.none(policy.APPROVAL_DECISION_NOT_RECORDED)
@@ -568,3 +571,98 @@ def test_kriya_generate_wires_the_semantic_channel_beside_the_three_existing_one
     source = inspect.getsource(cli)
     assert "lambda subject: _verifier_repair_decision(subject, yes),\n" in source
     assert "lambda subject: _verifier_semantic_decision(subject, yes))" in source
+
+
+# ------------------------------------------------------------------ DESKTOP-VERIFIER-RATIONALE-001 (owner GO 2026-12-05, live-6)
+
+def test_an_invalid_decision_with_its_rationale_is_recorded_exactly_and_permits_exactly_one_regeneration(ws):
+    """The round trip the desktop now makes: the frame's canonical rationale is recorded durably with the decision BEFORE the caller resumes, the waiter
+    hands the caller exactly the recorded text, and the semantic authority turns it into the subject's one regeneration (and no second)."""
+    from kriya.workflow.verifier_semantic import Action, VerifierSemanticLedger
+
+    canonical, outcome, subject = _run(ws, lambda host, pending: host.decide(EXPECTATION_INVALID, rationale=RATIONALE))
+    assert outcome["scenario"] == {"v": 1, "type": "result", "review_id": outcome["pending"]["review_id"], "accepted": True, "code": "ACCEPTED"}
+    record = outcome["record_at_resume"]
+    assert record["decision"]["decision"] == EXPECTATION_INVALID and record["decision"]["rationale"] == RATIONALE
+    decision = outcome["decision"]
+    assert decision.invalid and decision.rationale == RATIONALE and verifier_semantic_matches(decision, subject)
+    ledger = VerifierSemanticLedger()
+    first = ledger.after_decision(subject, decision)
+    assert (first.action, first.rationale) == (Action.REGENERATE_VERIFIER, RATIONALE)
+    second = ledger.after_decision(subject, decision)
+    assert second.action == Action.NEEDS_REVIEW and second.reason_code == "VERIFIER_SEMANTIC_REGENERATION_ALREADY_USED"
+
+
+@pytest.mark.parametrize("name,override", [
+    ("no rationale (the live-6 frame)", {}),
+    ("an empty rationale", {"rationale": ""}),
+    ("a blank rationale", {"rationale": "   "}),
+    ("a rationale that is not normalized", {"rationale": f" {RATIONALE}"}),
+    ("a multi-line rationale", {"rationale": "first\nsecond"}),
+    ("an over-long rationale", {"rationale": "x" * 601}),
+    ("a rationale the redaction owner would change", {"rationale": "api_key=sk-abcdefghijklmnopqrstuvwx is what the test expects"}),
+])
+def test_an_invalid_decision_without_a_canonical_rationale_is_refused_and_the_review_stays_open(ws, name, override):
+    """Refused with the typed result BEFORE anything is recorded: the capability is not consumed, so the person's corrected answer still decides."""
+    from kriya.context.workspace_identity import canonical_workspace
+
+    def scenario(host, pending):
+        refused = host.decide(EXPECTATION_INVALID, **override)
+        assert load_launch_record(canonical_workspace(str(ws)), LID)["pending_approval"]["status"] == "PENDING"   # nothing was recorded
+        accepted = host.decide(EXPECTATION_INVALID, rationale=RATIONALE)
+        return refused, accepted
+
+    canonical, outcome, subject = _run(ws, scenario)
+    refused, accepted = outcome["scenario"]
+    assert (refused["accepted"], refused["code"]) == (False, review_channel.RESULT_RATIONALE_INVALID), name
+    assert (accepted["accepted"], accepted["code"]) == (True, "ACCEPTED")
+    assert outcome["decision"].rationale == RATIONALE
+
+
+@pytest.mark.parametrize("word", [EXPECTATION_VALID, CANNOT_DECIDE])
+def test_a_rationale_on_another_decision_is_refused(ws, word):
+    def scenario(host, pending):
+        return host.decide(word, rationale=RATIONALE), host.decide(word)
+
+    canonical, outcome, subject = _run(ws, scenario)
+    refused, accepted = outcome["scenario"]
+    assert (refused["accepted"], refused["code"]) == (False, review_channel.RESULT_RATIONALE_INVALID)
+    assert accepted["accepted"] is True
+    assert outcome["decision"].decision == word and outcome["decision"].rationale is None
+    assert "rationale" not in outcome["record_at_resume"]["decision"]
+
+
+def test_a_rationale_on_a_binary_review_is_refused_and_a_non_text_rationale_fails_the_frame():
+    assert review_channel.rationale_refused(KIND_CHANGE, "approve", RATIONALE) is True
+    assert review_channel.rationale_refused(KIND_CHANGE, "approve", None) is False
+    assert review_channel.rationale_refused(KIND_VERIFIER_SEMANTIC, EXPECTATION_INVALID, RATIONALE) is False
+    assert review_channel.rationale_refused(KIND_VERIFIER_SEMANTIC, EXPECTATION_INVALID, None) is True
+    frame = {"v": 1, "type": "decision", "launch_id": LID, "review_id": "ra-" + "a1" * 12, "kind": KIND_VERIFIER_SEMANTIC,
+             "candidate_digest": "sha256:" + "b2" * 32, "decision": EXPECTATION_INVALID, "capability": "ef" * 32}
+    assert review_channel.parse_frame(review_channel.encode_frame({**frame, "rationale": RATIONALE}).rstrip(b"\n"))["rationale"] == RATIONALE
+    for junk in (None, 42, ["a"], {"a": 1}, True):   # not text: a malformed frame (the channel fails closed), never a refusal to retry
+        with pytest.raises(review_channel.ChannelProtocolError) as caught:
+            review_channel.parse_frame(review_channel.encode_frame({**frame, "rationale": junk}).rstrip(b"\n"))
+        assert caught.value.code == review_channel.INVALID_FIELDS
+
+
+@pytest.mark.parametrize("persisted", [None, "", f" {RATIONALE}", "x" * 601, f"{RATIONALE}\nsecond line"])
+def test_the_waiter_uses_only_the_recorded_canonical_rationale_and_otherwise_decides_nothing(monkeypatch, persisted):
+    """The waiter reads the rationale back from the durable record and re-checks it with the canonical validator: an altered or missing record is NO
+    decision (never a blind regeneration, never a repaired text)."""
+    review_id, fingerprint = "ra-" + "a1" * 12, "sha256:" + "b2" * 32
+
+    async def recorded(*_args, **_kwargs):
+        return EXPECTATION_INVALID
+    monkeypatch.setattr(approval, "_await_recorded", recorded)
+
+    class Session:
+        record = {"pending_approval": {"review_id": review_id, "decision": {"decision": EXPECTATION_INVALID, **({} if persisted is None else {"rationale": persisted})}}}
+    decision = asyncio.run(approval.await_verifier_semantic_decision(Session(), review_id, fingerprint))
+    assert not decision.decided and decision.no_decision_reason == policy.VERIFIER_SEMANTIC_RATIONALE_MISSING
+    Session.record["pending_approval"]["decision"]["rationale"] = RATIONALE
+    decided = asyncio.run(approval.await_verifier_semantic_decision(Session(), review_id, fingerprint))
+    assert decided.invalid and decided.rationale == RATIONALE and decided.fingerprint == fingerprint
+    # a decision for ANOTHER review in the record supplies no rationale
+    Session.record["pending_approval"]["review_id"] = "ra-" + "ff" * 12
+    assert not asyncio.run(approval.await_verifier_semantic_decision(Session(), review_id, fingerprint)).decided

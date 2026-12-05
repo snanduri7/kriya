@@ -107,7 +107,12 @@ from kriya.workflow.retry_progress import (
 from kriya.workflow.run_events import EventAuthority, RunEvent
 from kriya.workflow.state import APIContractRecovery, GenerationState
 from kriya.workflow.verification_coordinator import is_verification_only_unit
-from kriya.workflow.verifier_semantic import REGENERATE_FAILURE_TYPE, VERIFIER_SEMANTIC_STOP_TYPE, GateRuling
+from kriya.workflow.verifier_semantic import (
+    REGENERATE_FAILURE_TYPE,
+    VERIFIER_SEMANTIC_AUTHORITY_REQUIRED,
+    VERIFIER_SEMANTIC_STOP_TYPE,
+    GateRuling,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -969,6 +974,9 @@ async def _record_attempt_failure(
     )
     if failure.type == "regression_unattributed" and state.environment_failure is not None:
         state.stop_reason_evidence = StopReasonEvidence(REGRESSION_UNATTRIBUTED, state.environment_failure)
+    if failure.type == VERIFIER_SEMANTIC_STOP_TYPE and state.environment_failure is not None:
+        # DESKTOP-VERIFIER-RATIONALE-001 (live-6): the semantic-authority stop reuses the stop channel; its evidence names it (never an environment failure).
+        state.stop_reason_evidence = StopReasonEvidence(VERIFIER_SEMANTIC_AUTHORITY_REQUIRED, state.environment_failure)
     candidate_unavailable = _record_candidate_unavailable(state, ctx, classified)
     if is_unrecoverable_scope_denial and state.unrecoverable_scope_denial_count >= 1:
         # PRV-17 preflight correction (2026-09-03): stop on the FIRST

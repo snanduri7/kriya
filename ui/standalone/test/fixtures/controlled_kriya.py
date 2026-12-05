@@ -23,6 +23,11 @@ Script (JSON in KRIYA_CONTROLLED_SCRIPT): {"outcome": "success|failure|crash|die
                         the generate callback makes for the executor) and waits for the human's decision: approve -> the commands are RECORDED as executed (a run_verification gate outcome
                         with steps) and the run succeeds; reject -> nothing is recorded as executed and the run FAILS (the real required-verification-declined outcome)
                         script keys: "runtime_commands" [[argv]...], "runtime_criterion", "runtime_stdout"
+  semantic_review    -> (DESKTOP-VERIFIER-RATIONALE-001) records a candidate and a FAILING verifier gate, then reaches the REAL verifier semantic review path
+                        (kriya.control.launch.request_verifier_semantic_review, the call the workflow makes) and applies the person's decision with the REAL semantic
+                        authority (kriya.workflow.verifier_semantic.VerifierSemanticLedger.after_decision) twice, as the loop would on a re-asked subject; the ruling
+                        (action, reason code, rationale) is written as JSON to script key "ruling_out". regenerate -> the run succeeds; anything else FAILS with
+                        verifier_semantic_authority_required.
   greenfield_flow    -> the Demo 00 shape in two decisions: the REAL change-approval path (one source review), then the REAL runtime-command approval path (the verification-only step), each waiting
                         for its own human decision; approve both -> the run succeeds with the commands recorded as executed; script key "tests": n records n test cases on the test gate
   Optional script keys (PRODUCT-UX-COMPLETION screenshots and smokes; all opt-in, absent = the behaviour above):
@@ -73,7 +78,34 @@ def _changes_of_diffs(diffs):
 CHANGES = SCRIPT.get("changes") or (_changes_of_diffs(DIFFS) if DIFFS else [{"path": "src/clamp.py", "kind": "added", "lines_added": 3, "lines_removed": 0}])
 STEP = float(SCRIPT.get("step_ms", 300)) / 1000.0
 OUTCOME = SCRIPT.get("outcome", "success")
-MARKER = re.compile(r"\[controlled:(success|failure|crash|die|approval|review|runtime_review|greenfield_flow)\]")
+MARKER = re.compile(r"\[controlled:(success|failure|crash|die|approval|review|runtime_review|greenfield_flow|semantic_review)\]")
+
+
+def _semantic_ruling():
+    """The REAL semantic review and the REAL authority's ruling on the decision (twice: the one regeneration, then the subject asked again)."""
+    from kriya.control.launch import request_verifier_semantic_review
+    from kriya.policy.approval import REVIEW_PHASE_FAILING, VerifierSemanticSubject
+    from kriya.workflow.verifier_semantic import VerifierSemanticLedger
+
+    source = "class WidgetTest {\n  void counts() { assertEquals(3, widget.count()); }\n}\n"
+    import hashlib
+    fields = dict(run_id="20261205T112636-78192815", plan_hash="sha256:" + "1b" * 32, verifier_unit_id="s7",
+                  verifier_files=(("src/test/java/com/example/WidgetTest.java", hashlib.sha256(source.encode()).hexdigest()),),
+                  goal_digest=hashlib.sha256(b"count() is the number of items the widget holds.").hexdigest(), verification_contract_digest="vc" * 32, acceptance_criteria=(("AC1", "count() returns the number of items"),),
+                  invariants=(), review_phase=REVIEW_PHASE_FAILING, failure_identity="f1" * 32, contract_text="count() is the number of items the widget holds.",
+                  verifier_sources=(("src/test/java/com/example/WidgetTest.java", source),), outcome="WidgetTest.counts expected: <3> but was: <2>")
+    subject = VerifierSemanticSubject(**fields)
+    awaiting = request_verifier_semantic_review(subject)
+    decision = asyncio.run(awaiting) if awaiting is not None else None
+    ledger = VerifierSemanticLedger()
+    rulings = [ledger.after_decision(subject, decision) for _ in range(2)]
+    out = {"fingerprint": subject.fingerprint, "decision": getattr(decision, "decision", None), "decision_rationale": getattr(decision, "rationale", None),
+           "no_decision_reason": getattr(decision, "no_decision_reason", None),
+           "rulings": [{"action": r.action.value, "reason_code": r.reason_code, "rationale": r.rationale} for r in rulings]}
+    if SCRIPT.get("ruling_out"):
+        with open(SCRIPT["ruling_out"], "w", encoding="utf-8") as handle:
+            json.dump(out, handle)
+    return out["rulings"][0]["action"] == "regenerate_verifier"
 
 
 def controlled_generate(ctx, goal, file, yes, knowledge_policy, ack, resume, resume_id, json_output, milestones, output, **kwargs):
@@ -108,7 +140,7 @@ def controlled_generate(ctx, goal, file, yes, knowledge_policy, ack, resume, res
                     payload["after_digest"] = "sha256:" + "b" * 64
                 scope.emit("candidate.change", payload, content={"diff": "+x\n-y\n"} if kind != "deleted" else {"before": "gone\n"})
             time.sleep(STEP)
-            gate_script = SCRIPT.get("gate", "pass")
+            gate_script = SCRIPT.get("gate", "pass") if OUTCOME != "semantic_review" else "pass"
             passed = OUTCOME != "failure" and gate_script == "pass"
             gate_name = {"compile_fail": "compile", "test_fail": "test", "regression_fail": "regression_test"}.get(gate_script, "test")
             gate_payload = {"gate": gate_name, "success": passed, "stage": "targeted", "exit_code": 0 if passed else 1}
@@ -125,6 +157,7 @@ def controlled_generate(ctx, goal, file, yes, knowledge_policy, ack, resume, res
                     time.sleep(0.05)
             approved = None
             review = None
+            semantic_regenerates = _semantic_ruling() if OUTCOME == "semantic_review" else None
             runtime_decision = None
             runtime_commands = SCRIPT.get("runtime_commands") or [["mvn", "-q", "package"], ["java", "-cp", "target/classes", "com.example.App"]]
             if OUTCOME == "greenfield_flow" and passed:
@@ -155,7 +188,7 @@ def controlled_generate(ctx, goal, file, yes, knowledge_policy, ack, resume, res
                 if approved and SCRIPT.get("post_approval_ms"):
                     time.sleep(float(SCRIPT["post_approval_ms"]) / 1000.0)
         pointer = scope.store_pointer()
-        success = (OUTCOME in ("success", "hold") and passed) or (approved is True and OUTCOME != "greenfield_flow") or runtime_decision is True
+        success = (OUTCOME in ("success", "hold") and passed) or (approved is True and OUTCOME != "greenfield_flow") or runtime_decision is True or semantic_regenerates is True
         rejected = (OUTCOME == "review" or (OUTCOME == "greenfield_flow" and runtime_decision is None)) and passed and not approved
         status = "success" if success else stop_status(review) if rejected else "failure"
         events = [{"kind": "evidence.attempt_store", "attempt": 0, "source": "workflow.run_generation_workflow", "authority": "auxiliary",

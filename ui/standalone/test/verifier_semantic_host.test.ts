@@ -26,17 +26,21 @@ const pending = (over: Record<string, unknown> = {}) => ({
 });
 const status = (over: Record<string, unknown> = {}) => ({ error: null, data: { launch: { pending_approval: pending(over) } } });
 const good = (over: Record<string, unknown> = {}) => ({ workspace: WS, launch_id: ID, review_id: REVIEW, semantic_fingerprint: FP, decision: 'expectation_valid', ...over });
+// DESKTOP-VERIFIER-RATIONALE-001: the live-6 case in words - the verifier expects a null body to round-trip to an equal Protocol, which the contract does not require.
+const RATIONALE = 'testProtocolParserEdgeCases expects a null body to decode to an equal Protocol; the contract only defines byte bodies, so null vs empty is not a requirement.';
+/** A request for `decision` that is valid under the grammar: expectation_invalid with its rationale, the others without one. */
+const ok = (decision: string, over: Record<string, unknown> = {}) => good({ decision, ...(decision === 'expectation_invalid' ? { rationale: RATIONALE } : {}), ...over });
 const ACCEPTED: ChannelAnswer = { accepted: true, code: 'ACCEPTED' };
 
 function harness(over: Partial<VerifierSemanticDeps> = {}, answer: ChannelAnswer = ACCEPTED) {
   const calls: ChannelDecisionRequest[] = [];
   const order: string[] = [];
-  const confirmedWith: Array<[string, readonly string[]]> = [];
+  const confirmedWith: Array<[string, readonly string[], string | undefined]> = [];
   const deps: VerifierSemanticDeps = {
     channel: { decide: async (request) => { order.push('relay'); calls.push(request); return answer; } },
     prepare: () => ({ ok: true, executable: '/opt/kriya/.venv/bin/kriya', env: { HOME: '/Users/x', PATH: '/usr/bin:/bin' } }),
     status: async () => { order.push('prove'); return status(); },
-    confirm: async (decision, paths) => { order.push('confirm'); confirmedWith.push([decision, paths]); return true; },
+    confirm: async (decision, files, rationale) => { order.push('confirm'); confirmedWith.push([decision, files.map((f) => f.path), rationale]); return true; },
     currentWorkspace: () => WS, ...over,
   };
   return { host: new VerifierSemanticHost(deps), calls, order, confirmedWith };
@@ -102,6 +106,14 @@ describe('the channel host never sends a word of another kind', () => {
     peer.send(`${JSON.stringify({ v: 1, type: 'result', review_id: REVIEW, accepted: true, code: 'ACCEPTED' })}\n`);
     expect(await waiting).toEqual({ accepted: true, code: 'ACCEPTED' });
   });
+  it('DESKTOP-VERIFIER-RATIONALE-001: an invalid decision\'s rationale travels in its frame exactly; a decision without one writes no rationale key', async () => {
+    const { host, peer } = channelWith('verifier_semantic_review');
+    const waiting = host.decide({ ...relay('verifier_semantic_review', 'expectation_invalid'), rationale: RATIONALE });
+    expect(peer.frames()).toEqual([{ v: 1, type: 'decision', launch_id: ID, review_id: REVIEW, kind: 'verifier_semantic_review', candidate_digest: FP, decision: 'expectation_invalid', rationale: RATIONALE, capability: CAPABILITY }]);
+    peer.send(`${JSON.stringify({ v: 1, type: 'result', review_id: REVIEW, accepted: false, code: 'RATIONALE_INVALID' })}\n`);
+    expect(await waiting).toEqual({ accepted: false, code: 'RATIONALE_INVALID' });
+    expect(host.hasReview(ID, REVIEW)).toBe(true);   // a refused rationale consumes nothing: the review is still there to answer
+  });
   it('the waiter\'s own typed refusal of a word is reported with its code and a message, and echoes no identity', () => {
     const answer = decisionAnswer(relay('verifier_semantic_review', 'cannot_decide'), { accepted: false, code: 'WRONG_DECISION_FOR_REVIEW_KIND' }, new Date(0));
     expect(answer).toMatchObject({ accepted: false, code: 'WRONG_DECISION_FOR_REVIEW_KIND', launch_id: null, review_id: null, decision: null });
@@ -111,7 +123,7 @@ describe('the channel host never sends a word of another kind', () => {
 
 describe('the request grammar: exactly five identities and one of the three words', () => {
   it('accepts each of the three words and has its own IPC channel', () => {
-    for (const decision of VERIFIER_SEMANTIC_DECISIONS) expect(validateDecideVerifierSemantic(good({ decision }))).toEqual({ ok: true, value: good({ decision }) });
+    for (const decision of VERIFIER_SEMANTIC_DECISIONS) expect(validateDecideVerifierSemantic(ok(decision))).toEqual({ ok: true, value: ok(decision) });
     expect(IPC_CHANNELS.decideVerifierSemantic).toBe('kriya:host:execution:decide-verifier-semantic');
     expect(new Set([IPC_CHANNELS.decideVerifierSemantic, IPC_CHANNELS.decideVerifierRepair, IPC_CHANNELS.decideRuntimeCommand, IPC_CHANNELS.decideApproval]).size).toBe(4);
   });
@@ -120,8 +132,20 @@ describe('the request grammar: exactly five identities and one of the three word
     ['an extra field', good({ source: 'class X {}' })], ['the repair fingerprint field', { workspace: WS, launch_id: ID, review_id: REVIEW, authorization_fingerprint: FP, decision: 'expectation_valid' }],
     ['a missing field', { workspace: WS, launch_id: ID, review_id: REVIEW, decision: 'expectation_valid' }], ['a malformed fingerprint', good({ semantic_fingerprint: 'sha256:xyz' })],
     ['a malformed review id', good({ review_id: 'ra-1' })], ['a relative workspace', good({ workspace: 'project' })], ['not an object', 'expectation_valid'],
+    // DESKTOP-VERIFIER-RATIONALE-001: the rationale belongs to expectation_invalid only, is required with it, and must already be the exact text to confirm
+    ['expectation_invalid without a rationale (live-6)', good({ decision: 'expectation_invalid' })], ['a blank rationale', ok('expectation_invalid', { rationale: '   ' })],
+    ['an empty rationale', ok('expectation_invalid', { rationale: '' })], ['a rationale that is not text', ok('expectation_invalid', { rationale: 42 })],
+    ['an over-long rationale', ok('expectation_invalid', { rationale: 'x'.repeat(601) })], ['a rationale with a line break', ok('expectation_invalid', { rationale: 'a\nb' })],
+    ['a rationale not yet normalized', ok('expectation_invalid', { rationale: ` ${RATIONALE}` })], ['a bidirectional override', ok('expectation_invalid', { rationale: 'null body \u202e is fine' })],
+    ['a zero-width character', ok('expectation_invalid', { rationale: 'null\u200bbody' })], ['a C1 control', ok('expectation_invalid', { rationale: 'null\u0085body' })],
+    ['a rationale on expectation_valid', ok('expectation_valid', { rationale: RATIONALE })], ['a rationale on cannot_decide', ok('cannot_decide', { rationale: RATIONALE })],
   ])('refuses %s', (_name, raw) => {
     expect(validateDecideVerifierSemantic(raw).ok).toBe(false);
+  });
+  it('a rationale of exactly 600 characters (code points, as Kriya counts them) is accepted; 601 is not', () => {
+    expect(validateDecideVerifierSemantic(ok('expectation_invalid', { rationale: 'x'.repeat(600) })).ok).toBe(true);
+    expect(validateDecideVerifierSemantic(ok('expectation_invalid', { rationale: '\u{1F600}'.repeat(600) })).ok).toBe(true);   // 1200 UTF-16 units, 600 code points
+    expect(validateDecideVerifierSemantic(ok('expectation_invalid', { rationale: '\u{1F600}'.repeat(601) })).ok).toBe(false);
   });
   it('the repair request still takes only approve / reject: no semantic word is valid there', () => {
     const repair = { workspace: WS, launch_id: ID, review_id: REVIEW, authorization_fingerprint: FP };
@@ -133,10 +157,12 @@ describe('the request grammar: exactly five identities and one of the three word
 describe('the proxy', () => {
   it.each(AUTHORITY_DECISIONS)('%s: re-proves the pending subject, then the native confirmation for THAT decision, then one relay of exactly that word', async (decision) => {
     const { host, calls, order, confirmedWith } = harness();
-    const result = await host.decide(good({ decision }));
+    const result = await host.decide(ok(decision));
+    const rationale = decision === 'expectation_invalid' ? RATIONALE : undefined;
     expect(order).toEqual(['prove', 'confirm', 'relay']);
-    expect(confirmedWith).toEqual([[decision, [PATH]]]);
-    expect(calls).toEqual([{ launch_id: ID, review_id: REVIEW, kind: 'verifier_semantic_review', candidate_digest: FP, decision }]);
+    expect(confirmedWith).toEqual([[decision, [PATH], rationale]]);
+    // the relayed rationale is the confirmed one, byte for byte; the other word carries none
+    expect(calls).toEqual([{ launch_id: ID, review_id: REVIEW, kind: 'verifier_semantic_review', candidate_digest: FP, decision, ...(rationale !== undefined ? { rationale } : {}) }]);
     expect(result).toMatchObject({ accepted: true, code: 'ACCEPTED', decision });
   });
   it('cannot_decide carries no authority: it is relayed without a proof round-trip or a confirmation, as its own word', async () => {
@@ -149,7 +175,7 @@ describe('the proxy', () => {
   it('a native Cancel is NO decision: nothing is sent, and it is never turned into cannot_decide', async () => {
     for (const decision of AUTHORITY_DECISIONS) {
       const { host, calls } = harness({ confirm: async () => false });
-      expect(await host.decide(good({ decision }))).toMatchObject({ accepted: false, code: 'CONFIRMATION_DECLINED', decision: null });
+      expect(await host.decide(ok(decision))).toMatchObject({ accepted: false, code: 'CONFIRMATION_DECLINED', decision: null });
       expect(calls).toEqual([]);
     }
   });
@@ -160,7 +186,7 @@ describe('the proxy', () => {
     ['no contract text', { contract_text: '' }],
   ])('a pending subject Kriya cannot prove (%s) gets no confirmation and nothing is sent', async (_name, over) => {
     const { host, calls, order } = harness({ status: async () => status(over) });
-    expect(await host.decide(good({ decision: 'expectation_invalid' }))).toMatchObject({ accepted: false, code: 'SEMANTIC_REVIEW_NOT_REVIEWABLE' });
+    expect(await host.decide(ok('expectation_invalid'))).toMatchObject({ accepted: false, code: 'SEMANTIC_REVIEW_NOT_REVIEWABLE' });
     expect(order).toEqual([]);
     expect(calls).toEqual([]);
     expect(semanticReviewIsReviewable(status(over), REVIEW, FP)).toBe(false);
@@ -185,6 +211,18 @@ describe('the proxy', () => {
     expect(await host.decide(good())).toMatchObject({ accepted: false, code: 'WORKSPACE_NOT_OPEN' });
     expect(calls).toEqual([]);
   });
+  it('live-6: expectation_invalid without a usable rationale shows NO confirmation and sends NOTHING', async () => {
+    for (const over of [{}, { rationale: '' }, { rationale: ' padded ' }, { rationale: 'two\nlines' }]) {
+      const { host, calls, order } = harness();
+      expect(await host.decide(good({ decision: 'expectation_invalid', ...over }))).toMatchObject({ accepted: false, code: 'INVALID_REQUEST' });
+      expect(order).toEqual([]);
+      expect(calls).toEqual([]);
+    }
+  });
+  it('Kriya\'s own refusal of a rationale (RATIONALE_INVALID) is reported with its code and nothing is recorded as accepted', async () => {
+    const { host } = harness({}, { accepted: false, code: 'RATIONALE_INVALID' });
+    expect(await host.decide(ok('expectation_invalid'))).toMatchObject({ accepted: false, code: 'RATIONALE_INVALID', decision: null });
+  });
   it('a refusal by Kriya is reported with its code', async () => {
     const { host } = harness({}, { accepted: false, code: 'STALE_REVIEW' });
     expect(await host.decide(good())).toMatchObject({ accepted: false, code: 'STALE_REVIEW', decision: null });
@@ -194,12 +232,13 @@ describe('the proxy', () => {
 describe('the native confirmation says which decision it records, in words', () => {
   it('Cancel is first, the default and the Escape action; the commit button names the decision and is never Approve / Reject', () => {
     for (const decision of ['expectation_valid', 'expectation_invalid'] as const) {
-      const dialog = semanticConfirmationDialog(decision, [PATH]);
+      const dialog = semanticConfirmationDialog(decision, [{ path: PATH, sha256: 'a0'.repeat(32) }]);
       expect(dialog.message).toBe(SEMANTIC_CONFIRM_MESSAGE);
       expect(dialog.buttons).toEqual(['Cancel', SEMANTIC_CONFIRM_BUTTON[decision]]);
       expect([dialog.defaultId, dialog.cancelId]).toEqual([0, 0]);
       expect(dialog.buttons.join(' ')).not.toMatch(/approve|reject/i);
       expect(dialog.detail).toContain(PATH);
+      expect(dialog.detail).toContain('a0'.repeat(8));   // the verifier identity: its recorded digest, not only its path
     }
     expect(SEMANTIC_CONFIRM_BUTTON.expectation_valid).toContain('Valid');
     expect(SEMANTIC_CONFIRM_BUTTON.expectation_invalid).toContain('Invalid');
@@ -212,5 +251,11 @@ describe('the native confirmation says which decision it records, in words', () 
     expect(isSemanticCommitResponse(SEMANTIC_CONFIRM_COMMIT_INDEX)).toBe(true);
     expect(isSemanticCommitResponse(0)).toBe(false);
     expect(semanticVerifierPaths(status())).toEqual([PATH]);
+  });
+  it('DESKTOP-VERIFIER-RATIONALE-001: an invalid decision\'s confirmation shows the rationale verbatim, the valid one never shows one', () => {
+    const invalid = semanticConfirmationDialog('expectation_invalid', [PATH], RATIONALE);
+    expect(invalid.detail.split('\n')).toContain(RATIONALE);
+    expect(invalid.detail).toContain('recorded exactly as shown');
+    expect(semanticConfirmationDialog('expectation_valid', [PATH], RATIONALE).detail).not.toContain(RATIONALE);
   });
 });

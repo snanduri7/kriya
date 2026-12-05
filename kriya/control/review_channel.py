@@ -37,7 +37,15 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Deque, Dict, List, Optional, Set
 
-from kriya.policy.approval import ALL_DECISIONS, BINARY_DECISIONS, KINDS, decision_valid_for_kind
+from kriya.policy.approval import (
+    ALL_DECISIONS,
+    BINARY_DECISIONS,
+    EXPECTATION_INVALID,
+    KIND_VERIFIER_SEMANTIC,
+    KINDS,
+    decision_valid_for_kind,
+    verifier_semantic_rationale,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -65,17 +73,21 @@ PROTOCOL_ERROR_CODES = (MALFORMED_JSON, FRAME_TOO_LARGE, NOT_AN_OBJECT, UNKNOWN_
 RESULT_ACCEPTED = "ACCEPTED"
 RESULT_CAPABILITY_MISMATCH, RESULT_STALE_REVIEW, RESULT_WRONG_KIND, RESULT_EXPIRED = "CAPABILITY_MISMATCH", "STALE_REVIEW", "WRONG_REVIEW_KIND", "REVIEW_EXPIRED"
 RESULT_WRONG_DECISION = "WRONG_DECISION_FOR_REVIEW_KIND"   # a word of another kind's vocabulary: refused, the review stays open and undecided
-RESULT_CODES = (RESULT_ACCEPTED, RESULT_CAPABILITY_MISMATCH, RESULT_STALE_REVIEW, RESULT_WRONG_KIND, RESULT_EXPIRED, RESULT_WRONG_DECISION)
+# DESKTOP-VERIFIER-RATIONALE-001 (owner GO 2026-12-05, live-6): an ``expectation_invalid`` semantic decision carries the person's rationale, and only it does. A missing,
+# non-canonical (``verifier_semantic_rationale(text) != text``: nothing is trimmed or repaired here) or misplaced rationale is REFUSED: the review stays open and undecided.
+RESULT_RATIONALE_INVALID = "RATIONALE_INVALID"
+RESULT_CODES = (RESULT_ACCEPTED, RESULT_CAPABILITY_MISMATCH, RESULT_STALE_REVIEW, RESULT_WRONG_KIND, RESULT_EXPIRED, RESULT_WRONG_DECISION, RESULT_RATIONALE_INVALID)
 
 OUTCOME_DECIDED, OUTCOME_EXPIRED, OUTCOME_EOF, OUTCOME_FAILED = "decided", "expired", "eof", "failed"
 
-# Exact key sets per frame type; a decision's ``capability`` is the one optional key (absent or null is a REFUSED decision, not a protocol error).
+# Exact key sets per frame type; a decision's ``capability`` (absent or null is a REFUSED decision, not a protocol error) and ``rationale`` (DESKTOP-VERIFIER-RATIONALE-001:
+# whether it belongs is decided per review in ``_handle``) are its optional keys.
 _FIELDS = {
     FRAME_REVIEW: {"v", "type", "launch_id", "review_id", "kind", "candidate_digest", "capability"},
-    FRAME_DECISION: {"v", "type", "launch_id", "review_id", "kind", "candidate_digest", "decision", "capability"},
+    FRAME_DECISION: {"v", "type", "launch_id", "review_id", "kind", "candidate_digest", "decision", "capability", "rationale"},
     FRAME_RESULT: {"v", "type", "review_id", "accepted", "code"},
 }
-_OPTIONAL = {FRAME_DECISION: {"capability"}, FRAME_REVIEW: set(), FRAME_RESULT: set()}
+_OPTIONAL = {FRAME_DECISION: {"capability", "rationale"}, FRAME_REVIEW: set(), FRAME_RESULT: set()}
 
 
 class ChannelProtocolError(Exception):
@@ -135,7 +147,18 @@ def parse_frame(line: bytes) -> Dict[str, Any]:
             raise ChannelProtocolError(INVALID_FIELDS)
         if capability is not None and (not isinstance(capability, str) or len(capability) > CAPABILITY_MAX_CHARS):
             raise ChannelProtocolError(INVALID_FIELDS)
+        if "rationale" in payload and not isinstance(payload["rationale"], str):  # its validity is a refusal (_handle); its type is the frame's grammar
+            raise ChannelProtocolError(INVALID_FIELDS)
     return payload
+
+
+def rationale_refused(kind: str, decision: str, rationale: Any) -> bool:
+    """DESKTOP-VERIFIER-RATIONALE-001: True when the decision frame's ``rationale`` does not belong to it. An ``expectation_invalid`` semantic decision needs the
+    canonical rationale exactly as sent (the one validator the terminal prompt uses, ``kriya.policy.approval.verifier_semantic_rationale``, must return it
+    unchanged); every other decision carries none."""
+    if kind == KIND_VERIFIER_SEMANTIC and decision == EXPECTATION_INVALID:
+        return not isinstance(rationale, str) or verifier_semantic_rationale(rationale) != rationale
+    return rationale is not None
 
 
 def _reject_constant(_name: str) -> Any:
@@ -187,6 +210,7 @@ class ChannelOutcome:
     kind: str
     decision: Optional[str] = None
     code: Optional[str] = None
+    rationale: Optional[str] = None   # only for an accepted expectation_invalid semantic decision: exactly the canonical text the host sent
 
 
 @dataclass
@@ -396,6 +420,9 @@ class ReviewChannel:
             # the right review, the live capability, in time - but a word this kind does not have. Nothing is consumed, recorded or resumed.
             refusal = RESULT_WRONG_DECISION
             logger.warning("review channel refused a decision: %s (review kind %s)", RESULT_WRONG_DECISION, review.kind)
+        elif rationale_refused(review.kind, frame["decision"], frame.get("rationale")):
+            refusal = RESULT_RATIONALE_INVALID   # nothing is consumed, recorded or resumed; the person can answer again
+            logger.warning("review channel refused a decision: %s (review kind %s)", RESULT_RATIONALE_INVALID, review.kind)
         if refusal is not None:
             await self._send({"v": PROTOCOL_VERSION, "type": FRAME_RESULT, "review_id": frame["review_id"], "accepted": False, "code": refusal})
             if refusal == RESULT_EXPIRED:
@@ -405,7 +432,7 @@ class ReviewChannel:
         self._open = None  # CONSUMED: one valid decision per capability; the capability is dropped with the open review
         self._decided.add(review.review_id)
         await self._send({"v": PROTOCOL_VERSION, "type": FRAME_RESULT, "review_id": review.review_id, "accepted": True, "code": RESULT_ACCEPTED})
-        return ChannelOutcome(OUTCOME_DECIDED, decision=frame["decision"])
+        return ChannelOutcome(OUTCOME_DECIDED, decision=frame["decision"], rationale=frame.get("rationale"))
 
 
 def open_review_channel_from_fd(fd: Optional[int] = None, *, clock: Callable[[], datetime] = _now) -> ReviewChannel:

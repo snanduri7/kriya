@@ -398,19 +398,49 @@ export function validateDecideVerifierRepair(v: unknown): ValidationResult<Decid
 }
 
 export const VERIFIER_SEMANTIC_DECISION_WORDS = ['expectation_valid', 'expectation_invalid', 'cannot_decide'] as const;
-export interface DecideVerifierSemanticRequest { workspace: string; launch_id: string; review_id: string; semantic_fingerprint: string; decision: (typeof VERIFIER_SEMANTIC_DECISION_WORDS)[number] }
+export interface DecideVerifierSemanticRequest { workspace: string; launch_id: string; review_id: string; semantic_fingerprint: string; decision: (typeof VERIFIER_SEMANTIC_DECISION_WORDS)[number]; rationale?: string }
 
-/** Verifier semantic review decision (VERIFIER-SEMANTIC-REVIEW-001): exactly these five fields, each in its closed grammar. The decision is one of the review's OWN three words - `approve`
- * and `reject` are refused here. There is NO field for a file, a source text, a contract, a criterion or an outcome: the host re-proves the pending review through Kriya. */
+/** DESKTOP-VERIFIER-RATIONALE-001 (owner GO 2026-12-05, live-6): the canonical bound of an `expectation_invalid` rationale - Kriya's own
+ * (kriya/policy/approval.py: VERIFIER_SEMANTIC_RATIONALE_MAX_CHARS, counted in code points like Python's len). */
+export const SEMANTIC_RATIONALE_MAX_CHARS = 600;
+/** Characters a native dialog cannot show faithfully (C0/C1 controls, DEL, soft hyphen, and every invisible formatting / bidirectional / zero-width / line-separator
+ * character). Kriya's validator refuses the controls; the host refuses the invisible ones too, because what the person confirms must be exactly what they see. */
+// eslint-disable-next-line no-control-regex -- control characters are exactly what is refused
+const RATIONALE_UNSHOWABLE = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/u;
+
+/** Why `text` is not a rationale the host may confirm and relay, or null when it is one. Nothing is repaired here: the value must ALREADY be normalized (trimmed by the
+ * renderer before it is sent), so the confirmed text, the relayed text and the text Kriya records are the same bytes. Kriya re-checks it with its own validator (and
+ * refuses, typed RATIONALE_INVALID, what its redaction owner would change). */
+export function semanticRationaleProblem(text: unknown): string | null {
+  if (typeof text !== 'string') return 'rationale must be text';
+  if (text.length === 0 || text.trim().length === 0) return 'rationale is empty: say what expectation is invalid and why';
+  if (text !== text.trim()) return 'rationale must be normalized (no leading or trailing spaces) before it is confirmed';
+  if ([...text].length > SEMANTIC_RATIONALE_MAX_CHARS) return `rationale is longer than ${SEMANTIC_RATIONALE_MAX_CHARS} characters`;
+  if (RATIONALE_UNSHOWABLE.test(text)) return 'rationale must be one line of visible text (no line break, control or invisible formatting character)';
+  return null;
+}
+
+/** Verifier semantic review decision (VERIFIER-SEMANTIC-REVIEW-001): exactly these five fields, each in its closed grammar, plus - for `expectation_invalid` only, and required
+ * with it - the person's normalized `rationale` (DESKTOP-VERIFIER-RATIONALE-001). The decision is one of the review's OWN three words - `approve` and `reject` are refused here.
+ * There is NO field for a file, a source text, a contract, a criterion or an outcome: the host re-proves the pending review through Kriya. */
 export function validateDecideVerifierSemantic(v: unknown): ValidationResult<DecideVerifierSemanticRequest> {
-  if (!isObj(v) || Object.keys(v).sort().join() !== 'decision,launch_id,review_id,semantic_fingerprint,workspace') return { ok: false, message: 'decideVerifierSemantic takes exactly workspace, launch_id, review_id, semantic_fingerprint and decision' };
+  const keys = isObj(v) ? Object.keys(v).sort().join() : '';
+  if (!isObj(v) || (keys !== 'decision,launch_id,review_id,semantic_fingerprint,workspace' && keys !== 'decision,launch_id,rationale,review_id,semantic_fingerprint,workspace')) return { ok: false, message: 'decideVerifierSemantic takes exactly workspace, launch_id, review_id, semantic_fingerprint and decision (and rationale with expectation_invalid only)' };
   const w = validateWorkspacePath(v.workspace); if (!w.ok) return w;
   if (typeof v.launch_id !== 'string' || !LAUNCH_ID_RE.test(v.launch_id)) return { ok: false, message: 'launch_id must have the shape YYYYMMDDTHHMMSS-xxxxxxxx' };
   if (typeof v.review_id !== 'string' || !REVIEW_ID_RE.test(v.review_id)) return { ok: false, message: 'review_id is malformed' };
   if (typeof v.semantic_fingerprint !== 'string' || !COMMAND_FINGERPRINT_RE.test(v.semantic_fingerprint)) return { ok: false, message: 'semantic_fingerprint is malformed' };
   const decision = VERIFIER_SEMANTIC_DECISION_WORDS.find((word) => word === v.decision);
   if (decision === undefined) return { ok: false, message: 'decision must be expectation_valid, expectation_invalid or cannot_decide' };
-  return { ok: true, value: { workspace: w.value, launch_id: v.launch_id, review_id: v.review_id, semantic_fingerprint: v.semantic_fingerprint, decision } };
+  const base = { workspace: w.value, launch_id: v.launch_id, review_id: v.review_id, semantic_fingerprint: v.semantic_fingerprint, decision };
+  if (decision !== 'expectation_invalid') {
+    if ('rationale' in v) return { ok: false, message: `${decision} carries no rationale` };
+    return { ok: true, value: base };
+  }
+  if (!('rationale' in v)) return { ok: false, message: 'expectation_invalid requires a rationale: what expectation is invalid and why' };
+  const problem = semanticRationaleProblem(v.rationale);
+  if (problem !== null) return { ok: false, message: problem };
+  return { ok: true, value: { ...base, rationale: v.rationale as string } };
 }
 
 export interface InitializeProjectRequest { workspace: string }

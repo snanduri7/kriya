@@ -13,7 +13,11 @@ import com.fasterxml.jackson.annotation.*;
  * expectation_valid = the shown verifier expectation is correct under the contract (it
  * names no defective code and authorizes no change); expectation_invalid = the expectation
  * is wrong and ONE regeneration of that verifier is permitted; cannot_decide = an explicit
- * non-decision that sends the run to review.
+ * non-decision that sends the run to review. DESKTOP-VERIFIER-RATIONALE-001 (2026-12-05):
+ * expectation_invalid REQUIRES rationale - the person's one-line statement of what is
+ * invalid and why, already normalized (trimmed), at most 600 characters, with no control or
+ * invisible formatting character; it is shown in the native confirmation and recorded
+ * exactly as confirmed. The other two words carry no rationale.
  */
 public class DecideVerifierSemanticRequest {
     // Added by generate.mjs: unknown properties are preserved verbatim (P-24).
@@ -25,6 +29,7 @@ public class DecideVerifierSemanticRequest {
 
     private DecisionElement decision;
     private String launchid;
+    private String rationale;
     private String reviewid;
     private String semanticFingerprint;
     private String workspace;
@@ -38,6 +43,16 @@ public class DecideVerifierSemanticRequest {
     public String getLaunchid() { return launchid; }
     @JsonProperty("launch_id")
     public void setLaunchid(String value) { this.launchid = value; }
+
+    /**
+     * Only with expectation_invalid, and required with it: what expectation is invalid and why
+     * under the canonical contract. Normalized before confirmation; Kriya refuses one its own
+     * canonical validator would change.
+     */
+    @JsonProperty("rationale")
+    public String getRationale() { return rationale; }
+    @JsonProperty("rationale")
+    public void setRationale(String value) { this.rationale = value; }
 
     @JsonProperty("review_id")
     public String getReviewid() { return reviewid; }
