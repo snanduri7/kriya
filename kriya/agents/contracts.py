@@ -861,3 +861,20 @@ def parse_planner_structured_output(text: str) -> Tuple[Optional[PlannerStructur
     except ValidationError as e:
         return None, f"structured plan JSON block failed schema validation: {e}"
     return output, None
+
+
+# OWNER-RECOVERY-PERMITTED-SCOPE-001 (owner ruling 3): the typed outcome of a per-file Developer request that is not dispatched because it
+# is byte-identical to one an earlier attempt already sent. Lives here (not in kriya.agents.agent) so the workflow catches it without
+# importing the agent module (ARCH-IMPORT-REGRESSION-1ECBE4A-001).
+REPAIR_REQUEST_UNCHANGED = "REPAIR_REQUEST_UNCHANGED"
+
+
+class UnchangedRepairRequestError(Exception):
+    """OWNER-RECOVERY-PERMITTED-SCOPE-001 (owner ruling 3; D live-4 MEASURED: attempts 2-4 of the s6 recovery sent byte-identical
+    requests): this file's request would be byte-identical - system prompt, user prompt, model and temperature - to the one an earlier
+    attempt of this invocation already sent for it. It is not dispatched; the caller records the typed REPAIR_REQUEST_UNCHANGED outcome."""
+
+    def __init__(self, filepath: str, digest: str) -> None:
+        super().__init__(f"{REPAIR_REQUEST_UNCHANGED}: the request for '{filepath}' is identical to the one an earlier attempt already sent "
+                         f"(sha256:{digest[:16]}); nothing new can be learned from sending it again - not sent")
+        self.filepath, self.digest = filepath, digest

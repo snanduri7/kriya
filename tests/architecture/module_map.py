@@ -52,7 +52,7 @@ MODULES: Dict[str, Module] = {
                      "kriya/core/db.py", "kriya/core/file_stamp.py"),
         public=("kriya.foundation", "kriya.foundation.ids", "kriya.foundation.errors", "kriya.foundation.clock",
                 "kriya.foundation.cancellation", "kriya.foundation.human_wait", "kriya.foundation.values", "kriya.foundation.build_info",
-                "kriya.foundation.tomlcompat", "kriya.foundation.redaction"),
+                "kriya.foundation.tomlcompat", "kriya.foundation.redaction", "kriya.foundation.edit_identity"),
         layer=0),
     "PLATFORM": Module(
         owner_paths=("kriya/platform/",),

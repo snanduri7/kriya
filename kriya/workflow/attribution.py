@@ -162,6 +162,7 @@ from enum import Enum
 from typing import Any, Callable, Collection, Dict, FrozenSet, Iterable, List, Literal, Optional, Tuple
 
 from kriya.analyzer.analyzer import JAVA_METHOD_SIGNATURE_CORE
+from kriya.foundation.edit_identity import edit_changes_nothing, whole_response_changes_nothing
 from kriya.workflow.edit_safety import _strip_java_comments_and_strings, normalize_whitespace
 from kriya.workflow.failure import Failure
 from kriya.workflow.failure_grounding import (
@@ -171,7 +172,6 @@ from kriya.workflow.failure_grounding import (
     ground_runtime_resource_failure,
     resolve_failing_test_files,
 )
-from kriya.workflow.file_integrity import edit_changes_nothing
 from kriya.workflow.generation_manifest import FileRole, classify_file_role
 from kriya.workflow.plan_schema import EngineeringPlan
 from kriya.workflow.subtask_checkpoint import topological_subtask_order
@@ -1772,9 +1772,7 @@ def find_whole_response_no_op(edits: Optional[List[Dict[str, str]]]) -> bool:
     formatting-only fix is a real change: B1 run 5 (2026-11-22) refused the
     exact one-blank-line fix Spotless asked for twice as "byte-identical"
     (RUN5-EDIT-IDENTITY-001)."""
-    if not edits:
-        return False
-    return all(edit_changes_nothing(e.get("search") or "", e.get("replace") or "") for e in edits)
+    return whole_response_changes_nothing(edits)
 
 
 def find_edits_ignoring_own_diagnosis(

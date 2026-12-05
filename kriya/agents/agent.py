@@ -17,6 +17,8 @@ from kriya.agents.contracts import (
     parse_milestone_list,
     parse_milestone_list_v2,
 )
+from kriya.agents.contracts import REPAIR_REQUEST_UNCHANGED as REPAIR_REQUEST_UNCHANGED
+from kriya.agents.contracts import UnchangedRepairRequestError as UnchangedRepairRequestError
 from kriya.agents.response_protocol import EDITS as RESPONSE_EDITS
 from kriya.agents.response_protocol import FILE as RESPONSE_FILE
 from kriya.agents.response_protocol import INVALID as RESPONSE_INVALID
@@ -36,6 +38,7 @@ from kriya.core.llm import InferenceDeadlineError, LLMClient
 from kriya.core.model_runtime import binding_output_tokens
 from kriya.core.role_metrics import model_role
 from kriya.core.token_budget import ContextBudgetUnsatisfiableError, OutputBudgetUnsatisfiableError
+from kriya.foundation.edit_identity import whole_response_changes_nothing
 from kriya.workflow.plan_schema import (
     ExecutionMethod,
     ExecutionRole,
@@ -904,18 +907,10 @@ def resolve_requested_operation(filepath: str, requested_operation: Any, *, gene
     return requested_operation_value
 
 
-REPAIR_REQUEST_UNCHANGED = "REPAIR_REQUEST_UNCHANGED"
 
 
-class UnchangedRepairRequestError(Exception):
-    """OWNER-RECOVERY-PERMITTED-SCOPE-001 (owner ruling 3; D live-4 MEASURED: attempts 2-4 of the s6 recovery sent byte-identical
-    requests): this file's request would be byte-identical - system prompt, user prompt, model and temperature - to the one an earlier
-    attempt of this invocation already sent for it. It is not dispatched; the caller records the typed REPAIR_REQUEST_UNCHANGED outcome."""
-
-    def __init__(self, filepath: str, digest: str) -> None:
-        super().__init__(f"{REPAIR_REQUEST_UNCHANGED}: the request for '{filepath}' is identical to the one an earlier attempt already sent "
-                         f"(sha256:{digest[:16]}); nothing new can be learned from sending it again - not sent")
-        self.filepath, self.digest = filepath, digest
+# ARCH-IMPORT-REGRESSION-1ECBE4A-001: UnchangedRepairRequestError and REPAIR_REQUEST_UNCHANGED are defined in kriya.agents.contracts (the
+# workflow catches the error without importing this module, whose import from generation_service grew the import cycle); re-exported above.
 
 
 def developer_request_digest(system_prompt: str, prompt: str, model: Optional[str], temperature: Any) -> str:
@@ -932,9 +927,8 @@ def _own_no_op_in_changeset(file_entry: Dict[str, Any], filepath: str, sibling_c
     that changes no file at all keeps its no-op edits, and the transaction's whole-response NO-OP check refuses it as before."""
     if not sibling_change_proposed or file_entry.get("protocol_error"):
         return
-    from kriya.workflow.attribution import find_whole_response_no_op
     edits = file_entry.get("edits")
-    if edits and find_whole_response_no_op(edits):
+    if edits and whole_response_changes_nothing(edits):
         logger.info(f"Developer: the change-set response for '{filepath}' left '{filepath}' itself unchanged (its own edits are "
                     "no-ops) and changes a sibling - recorded as no change for this file.")
         file_entry["edits"] = None

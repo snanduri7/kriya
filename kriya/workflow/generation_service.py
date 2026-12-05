@@ -692,7 +692,7 @@ async def _dispatch_unless_unchanged(state: RunState, ctx: AttemptCtx, kwargs: D
     ADVISORY failure: it never replaces the unresolved failure or the latest feedback (so the next request cannot differ from this one
     by the refusal's own text), charges the attempt like any no-progress attempt, and the existing retry/escalation authority decides
     what comes next - another mode or model changes the request; nothing else is sent again."""
-    from kriya.agents.agent import UnchangedRepairRequestError
+    from kriya.agents.contracts import UnchangedRepairRequestError
     from kriya.workflow.failure import FileLocation
 
     try:

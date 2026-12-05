@@ -35,6 +35,8 @@ from dataclasses import dataclass
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from kriya.config.environment import KRIYA_DIRECTORY_NAME
+from kriya.foundation.edit_identity import block_lines
+from kriya.foundation.edit_identity import edit_changes_nothing as edit_changes_nothing
 from kriya.platform.filesystem_semantics import PathIdentity, PathRelation, path_identity, path_relation
 from kriya.repository.snapshot import CRLF as CRLF
 from kriya.repository.snapshot import LF as LF
@@ -116,22 +118,8 @@ class EditResult:
     applied: Tuple[AppliedEdit, ...]
 
 
-def _block_lines(block: str) -> List[str]:
-    """A SEARCH/REPLACE payload as lines; one trailing newline ends the last
-    line rather than adding an empty one."""
-    if block.endswith("\n"):
-        block = block[:-1]
-    return block.split("\n")
-
-
-def edit_changes_nothing(search: str, replace: str) -> bool:
-    """True when a SEARCH/REPLACE pair is provably inert: REPLACE is the same
-    payload as SEARCH under the edit contract's only line equivalences - CRLF
-    reads as LF (the response protocol strips ``\\r`` from every payload line)
-    and one trailing newline ends the last line (``_block_lines``). Every other
-    difference, including a blank line or indentation only, is a change: the
-    engine splices REPLACE's lines as given (RUN5-EDIT-IDENTITY-001)."""
-    return _block_lines(search.replace("\r\n", "\n")) == _block_lines(replace.replace("\r\n", "\n"))
+# ARCH-IMPORT-REGRESSION-1ECBE4A-001: the identity predicate's owner is kriya.foundation.edit_identity (the Developer agent asks it too).
+_block_lines = block_lines
 
 
 def _leading(line: str) -> str:
