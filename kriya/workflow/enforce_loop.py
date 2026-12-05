@@ -4363,7 +4363,6 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                     owner_undeclared = sorted(
                         set(owner_result.get("files") or []) - owner_declared
                     )
-                    owner_written = set(owner_result.get("files") or [])
                     # Recovery Execution Contract (PRV-06, 2026-08-29): the
                     # owner's own local gates (compile/goal-spec for ITS OWN
                     # file, nothing cross-owner-aware) are necessary but not
@@ -4393,9 +4392,9 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                     owner_local_accepted = (
                         owner_gates_accepted
                         and not owner_undeclared
-                        # OWNER-RECOVERY-PERMITTED-SCOPE-001: a material change to the owner's approved files (the required target
-                        # itself is always answered - an unanswered target fails the Developer attempt - but may stay unchanged)
-                        and (not must_change_files or bool(owner_written & set(progress_files)))
+                        # EO15: every MUST_CHANGE file actually modified, or - the bounded exception - explicitly answered unchanged
+                        # beside a real change to another file of the owner's approved scope in the same response.
+                        and owner_recovery_required_files_addressed(must_change_files, owner_result, progress_files)
                         and not recovery_no_progress
                         and deps._evaluate_subtask_verification(owner, owner_result)[0] == deps.SubtaskStatus.COMPLETED
                     )
@@ -5998,6 +5997,26 @@ def owner_recovery_mutation_scope(owner: Subtask, implicated_artifacts: Sequence
         raise ValueError(
             f"owner recovery of {owner.id!r}: none of the implicated artifacts {sorted(implicated)} is one of its planned files")
     return scope
+
+
+def owner_recovery_required_files_addressed(
+    must_change_files: Sequence[str], owner_result: Dict[str, Any], progress_files: Sequence[str],
+) -> bool:
+    """EO15 (owner ruling 2026-12-05, "bounded explicit-no-change exception"). Default: every MUST_CHANGE file's bytes changed
+    (``files`` - the unit's effective mutations; an identical rewrite is not one). Exception, only when ALL hold: each unchanged
+    MUST_CHANGE file was answered EXPLICITLY unchanged by the final attempt (``answered_no_change.files`` - a result entry, never an
+    absent one, so omission never qualifies), and that same attempt actually changed at least one other file (``answered_no_change.beside``)
+    that is a committed mutation of the unit AND inside the owner's persisted approved scope (``progress_files``). Write authority is
+    not decided here (the revision-bound permitted scope refused anything else before a byte was written; undeclared files are refused
+    by the caller), and this is admission only: the consumer's re-verification and the terminal authorities decide whether it worked."""
+    written = set(owner_result.get("files") or [])
+    unchanged = [path for path in must_change_files if path not in written]
+    if not unchanged:
+        return True
+    answered = owner_result.get("answered_no_change") or {}
+    explicit = set(answered.get("files") or [])
+    real_change_in_scope = set(answered.get("beside") or []) & written & set(progress_files)
+    return bool(real_change_in_scope) and all(path in explicit for path in unchanged)
 
 
 def recovery_progress_files(owner: Subtask, must_change_files: Sequence[str], may_change_participants: Sequence[Any]) -> List[str]:

@@ -317,6 +317,10 @@ def completed_result(
         # baseline - not a mutation (never applied), but examined, verified-unchanged source a later unit may
         # treat as established (the milestone driver's established file context).
         "unchanged_files": sorted(state.identical_rewrites) if quality_passed else [],
+        # EO15 bounded exception (owner ruling 2026-12-05): the final attempt's explicit no-change answers and the files that same attempt
+        # changed. Absent when there are none (no result-contract change for any other run).
+        **({"answered_no_change": {"files": sorted(state.answered_no_change), "beside": sorted(state.answered_no_change_beside)}}
+           if quality_passed and state.answered_no_change else {}),
         "quality_gates_passed": quality_passed,
         "candidate_gates_passed": state.candidate_gates_succeeded,
         "terminal_regression_passed": state.terminal_regression_succeeded,

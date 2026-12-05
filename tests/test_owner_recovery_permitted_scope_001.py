@@ -26,7 +26,7 @@ import pytest
 from _enforce_unit_harness import Raw
 
 from kriya.agents.response_protocol import INVALID_EDIT_PROTOCOL, PLAN_SCOPE_REVISION_REQUIRED, parse_structured
-from kriya.workflow.enforce_loop import owner_recovery_permitted_scope
+from kriya.workflow.enforce_loop import owner_recovery_permitted_scope, owner_recovery_required_files_addressed
 from kriya.workflow.plan_schema import EngineeringPlan
 
 # A scripted enforce run driven to its end: the requirement outcome and the complete-change approval are stated, as for every such file
@@ -367,3 +367,56 @@ def test_whole_file_authority_of_a_permitted_file_lives_only_as_long_as_the_requ
     assert state.known_target_context_items[MAIN] is target
     _record_permitted_sources_shown(state, SimpleNamespace(worktree_path=ctx.worktree_path), {"existing_code_context": RECORDED_XML})
     assert XML not in state.known_target_context_items                  # an invocation with no permitted file never records one
+
+
+# ---------------------------------------------------------------------------------------------- EO15 bounded explicit-no-change exception
+# Owner ruling 2026-12-05 ("BOUNDED RECOVERY EXCEPTION"): MUST_CHANGE stays strict - every required file actually changes - except that a
+# required file the final attempt answered EXPLICITLY unchanged is addressed when that same attempt actually changed another file of the
+# owner's approved scope. Omission never qualifies; the acknowledgment proves nothing about the defect - verification still decides.
+
+XML_ONLY = _xml_block()                                                     # the fix, with MainApp silently omitted
+NO_CHANGE_MAIN_ONLY = ("The code is correct as written.\n" f'<<<KRIYA:NO_CHANGE path="{MAIN}">>>\n')
+NO_CHANGE_MAIN_WITH_WRONG_XML = (
+    "The fix belongs in applicationContext.xml.\n" f'<<<KRIYA:NO_CHANGE path="{MAIN}">>>\n'
+    + _xml_block().replace(BEAN, 'id="someOtherBean"'))                     # a real XML change that does not repair the failure
+
+
+def _result(files, answered=None, beside=None):
+    return {"files": list(files), **({"answered_no_change": {"files": list(answered), "beside": list(beside or [])}} if answered else {})}
+
+
+@pytest.mark.parametrize("result, accepted", [
+    (_result([MAIN]), True),                                                # default: the required file actually changed
+    (_result([XML], [MAIN], [XML]), True),                                  # explicit no-change beside a real in-scope change
+    (_result([XML]), False),                                                # EO15: omitted (no explicit answer) - rejected
+    (_result([], [MAIN], []), False),                                       # no-change only: nothing else changed
+    (_result([XML], [MAIN], []), False),                                    # the change was not in the same response
+    (_result([POM], [MAIN], [POM]), False),                                 # the change is outside the owner's approved scope
+    (_result([], [MAIN], [XML]), False),                                    # claimed beside-change never committed
+])
+def test_a_required_file_is_addressed_only_by_a_change_or_an_explicit_no_change_beside_a_real_in_scope_change(result, accepted):
+    assert owner_recovery_required_files_addressed([MAIN], result, [XML, MAIN]) is accepted
+
+
+def test_eo15_two_required_files_one_explicit_one_omitted_is_rejected():
+    assert owner_recovery_required_files_addressed([MAIN, XML], _result([POM], [MAIN], [POM]), [POM, MAIN, XML]) is False
+    assert owner_recovery_required_files_addressed([MAIN, XML], _result([XML], [MAIN], [XML]), [MAIN, XML]) is True
+
+
+def test_live4_omitting_the_required_target_is_never_accepted(tmp_path):
+    run = run_live4(tmp_path, [Raw(XML_ONLY)] * 15)
+    assert run.result.legacy_result["status"] != "success", _why(run)
+    assert (run.workspace / XML).exists() is False                           # a failed run applies nothing
+
+
+def test_live4_a_no_change_only_answer_is_never_accepted(tmp_path):
+    run = run_live4(tmp_path, [Raw(NO_CHANGE_MAIN_ONLY)] * 15)
+    assert run.result.legacy_result["status"] != "success", _why(run)
+    assert len(run.executed) == 1, _why(run)                                 # nothing new to verify: s7 never re-ran
+
+
+def test_live4_an_accepted_explicit_no_change_repair_is_still_failed_by_verification(tmp_path):
+    """Admitted (MainApp explicit no-change, the XML actually changed) - so s7 runs again - and the application still fails: no success."""
+    run = run_live4(tmp_path, [Raw(NO_CHANGE_MAIN_WITH_WRONG_XML)] + [Raw(NO_CHANGE_MAIN_ONLY)] * 14)
+    assert run.result.legacy_result["status"] != "success", _why(run)
+    assert len(run.executed) >= 2, _why(run)                                 # admitted for verification, verified again, failed

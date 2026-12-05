@@ -827,6 +827,11 @@ class GenerationState:
     # after the terminal regression (kriya/workflow/verified_no_change.py).
     # Reset at every attempt start.
     no_change_proposal: List[str] = field(default_factory=list)
+    # EO15 bounded exception (owner ruling 2026-12-05): the current attempt's planned files the Developer answered EXPLICITLY unchanged
+    # (a NO_CHANGE answer, a change-set all-no-op edit or a byte-identical rewrite - a result entry, never an absent one) while the SAME
+    # attempt changed other files (``answered_no_change_beside``). Reset every attempt. Evidence of an explicit answer, never of a repair.
+    answered_no_change: List[str] = field(default_factory=list)
+    answered_no_change_beside: List[str] = field(default_factory=list)
     # "VERIFIED_NO_CHANGE" once that verification succeeded; None otherwise.
     completion_kind: Optional[str] = None
     # Set when grounded failure attribution identifies a required repair

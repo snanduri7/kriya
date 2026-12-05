@@ -2741,6 +2741,8 @@ async def run_attempt(state: GenerationState, ctx: AttemptContext) -> None:
     state.terminal_regression_succeeded = False
     state.overall_attempt_succeeded = False
     state.no_change_proposal = []
+    state.answered_no_change = []
+    state.answered_no_change_beside = []
     state.completion_kind = None
     # PLAT-039: a planned target that is repository metadata or Kriya control
     # state is refused before any Developer request - the same DENY the
@@ -4423,6 +4425,10 @@ async def run_attempt(state: GenerationState, ctx: AttemptContext) -> None:
                     "not just a subset."
                 )
             if delivered_unchanged and state.all_files_written:
+                # EO15 bounded exception: an explicit answer of THIS attempt, and what THIS attempt changed beside it (empty = the
+                # change was an earlier attempt's: the owner-recovery admission then refuses - enforce_loop.owner_recovery_required_files_addressed).
+                state.answered_no_change = list(delivered_unchanged)
+                state.answered_no_change_beside = sorted(set(state.files_written) - set(delivered_unchanged))
                 state.record_event(RunEvent(
                     kind="unit.planned_files_delivered_unchanged",
                     attempt=state.attempt_number,
