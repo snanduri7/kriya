@@ -422,6 +422,16 @@ def test_live4_an_accepted_explicit_no_change_repair_is_still_failed_by_verifica
     assert len(run.executed) >= 2, _why(run)                                 # admitted for verification, verified again, failed
 
 
+
+def test_live4_a_wrong_first_repair_then_the_right_one_converges_in_the_next_cycle(tmp_path):
+    """The realistic live shape: cycle 1 admits a real but wrong XML change (MainApp explicitly unchanged), s7 fails again; cycle 2 brings
+    the right XML with MainApp still explicitly unchanged - admitted again (never a no-progress refusal), s7 passes."""
+    run = run_live4(tmp_path, [Raw(NO_CHANGE_MAIN_WITH_WRONG_XML), Raw(NO_CHANGE_MAIN_WITH_XML)] + [Raw(NO_CHANGE_MAIN_ONLY)] * 13)
+    assert run.result.legacy_result["status"] == "success", _why(run)
+    assert len(run.executed) == 3, _why(run)                                 # failed, wrong repair verified and failed, right repair passed
+    assert BEAN in (run.workspace / XML).read_text(encoding="utf-8")
+    assert (run.workspace / MAIN).read_text(encoding="utf-8") == RECORDED_MAIN
+
 # ---------------------------------------------------------------------------------------------- DEVELOPER-PLAN-FILE-INVENTORY-001 (Decision B)
 
 def test_the_real_pom_request_carries_the_plans_files_and_owners_read_only_and_no_other_request_does(tmp_path):
