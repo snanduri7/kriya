@@ -7633,6 +7633,7 @@ async def test_workflow_fallback_chain(tmp_path):
     llm = LLMClient(cfg)
     
     model_overrides = []
+    phase = {"fixed": False, "lesson": False}
 
     async def mock_complete(*args, **kwargs):
         model_overrides.append(kwargs.get("model_override"))
@@ -7646,37 +7647,16 @@ async def test_workflow_fallback_chain(tmp_path):
             # "math.py" mention activates known_target_files, skipping the
             # file-list call entirely - a plain per-file text completion.
             return "def add(a,b)\n    return a+b"
-        elif n in (4, 5, 6):
-            # 3 targeted retries (also primary model - targeted retries never
-            # escalate) - all still broken, to exhaust the targeted budget
-            # before the fallback chain ever gets a chance to run.
-            # known_target_files (extract_implicated_files already knows it's
-            # math.py) skips the file-list call entirely here, so this is a
-            # plain per-file text completion, not a JSON file-list response.
-            # Still needs the FILE CONTENT: marker (fail-closed repair
-            # protocol) so it's accepted as a real (still-broken) candidate
-            # rather than rejected upfront as a malformed response.
+        # OWNER-RECOVERY-PERMITTED-SCOPE-001 (1ecbe4a): a repair request byte-identical to one already sent is not sent again, so the
+        # scripted answers follow WHICH model is asked, not the call count: every repair stays broken until the second fallback-1 request
+        # (the full-set escalation after the one-shot fallback-targeted fix), which is fixed; the next call extracts the lesson.
+        elif not phase["fixed"]:
+            if kwargs.get("model_override") == "fallback-1" and model_overrides.count("fallback-1") == 2:
+                phase["fixed"] = True
+                return "FILE CONTENT:\ndef add(a,b):\n    return a+b"
             return "FILE CONTENT:\ndef add(a,b)\n    return a+b"
-        elif n == 7:
-            # Targeted budget now exhausted - a one-shot fallback-targeted fix
-            # (fallback-1, still scoped to just math.py, no file-list call
-            # needed) gets tried before the expensive full-set path. Also
-            # broken here, so the run falls through to a real full-set
-            # escalation next.
-            return "FILE CONTENT:\ndef add(a,b)\n    return a+b"
-        elif n == 8:
-            # Full-set path, still escalated to fallback-1 (retry_count is
-            # still only 1 - only attempt 1 ever incremented it; the
-            # fallback-targeted attempt deliberately doesn't touch retry_count).
-            # Fixed this time. Progressive broadening (kriya/workflow/
-            # attempt.py's scoped_full_set_failure_signature) scopes the
-            # FIRST full-set attempt for a given failure signature to the
-            # dependency closure of the implicated file(s) - here just
-            # math.py - so this is still a single-file MODE: REPAIR
-            # completion needing the FILE CONTENT: marker, not a file-list/
-            # batch-JSON call.
-            return "FILE CONTENT:\ndef add(a,b):\n    return a+b"
-        elif n == 9:
+        elif not phase["lesson"]:
+            phase["lesson"] = True
             return '[{"category": "Rules", "value": "Avoid missing colon in function definition.", "quote": "SyntaxError: expected \':\'"}]'
         else:
             return "Review: Approved"
@@ -7692,14 +7672,13 @@ async def test_workflow_fallback_chain(tmp_path):
     )
 
     assert res["quality_gates_passed"] is True
-    # The 3 targeted retries (attempts 2-4) must never escalate - only once that
-    # budget is exhausted does the one-shot fallback-targeted fix, then the
+    # The targeted retries must never escalate - only once that budget is exhausted does the one-shot fallback-targeted fix, then the
     # full-set path's own fallback chain, kick in.
-    assert model_overrides[3] is None
-    assert model_overrides[4] is None
-    assert model_overrides[5] is None
-    assert model_overrides[6] == "fallback-1"  # one-shot fallback-targeted fix
-    assert model_overrides[7] == "fallback-1"  # full-set escalation
+    # attempt 1 + targeted retry 1 on the primary model; targeted retries 2-3 would repeat retry 1's request byte for byte and are not
+    # sent (still charged); then the one-shot fallback-targeted fix and the full-set escalation, both on fallback-1.
+    assert model_overrides[2:4] == [None, None]
+    assert model_overrides[4] == "fallback-1"  # one-shot fallback-targeted fix
+    assert model_overrides[5] == "fallback-1"  # full-set escalation
     assert "fallback-1" in model_overrides
     
     repo_slug = os.path.basename(tmp_path).lower().strip(".")

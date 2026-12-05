@@ -341,7 +341,10 @@ def test_end_to_end_the_contract_feedback_adds_no_attempts_over_an_ordinary_fail
     that and no more - the same number as a candidate that keeps failing an ordinary test gate."""
     _r1, contract_prompts, _c, _f = _workflow(tmp_path / "contract", [LAST_STILL_WRONG])
     _r2, test_prompts, _c2, _f2 = _workflow(tmp_path / "tests", [LAST_FIXED], tests_ok=False)
-    assert len(contract_prompts) == 7  # 4 + 3: the whole existing budget, not one attempt more
+    # 4 + 3: the whole existing budget, not one attempt more. OWNER-RECOVERY-PERMITTED-SCOPE-001 (1ecbe4a): an attempt whose repair request
+    # repeats an earlier one byte for byte is charged but not sent, so attempts = Developer prompts + unsent requests.
+    unsent = [entry["failure_type"] for entry in _r1["failure_report"]].count("repair_request_unchanged")
+    assert len(contract_prompts) + unsent == 7, (len(contract_prompts), unsent)
     assert len(contract_prompts) <= max(len(test_prompts), 7)
 
 

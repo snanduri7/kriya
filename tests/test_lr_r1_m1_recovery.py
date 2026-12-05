@@ -74,7 +74,12 @@ def test_each_retry_records_its_delta_at_its_first_developer_request(tmp_path, m
         assert delta["payload"]["previous_attempt"] == attempt - 1
         requests = [r for r in records if r["kind"] == "model.request" and r["role"] == "developer"
                     and r["attempt_number"] == attempt]
-        if requests:
+        # OWNER-RECOVERY-PERMITTED-SCOPE-001 (1ecbe4a): an attempt whose request repeats an earlier one is not sent; the next attempt's delta
+        # is taken against an attempt with no request, so its information gain is honestly UNKNOWN.
+        previous_sent = any(r["kind"] == "model.request" and r["role"] == "developer" and r["attempt_number"] == attempt - 1 for r in records)
+        if requests and not previous_sent and attempt > 2:
+            assert delta["seq"] == requests[0]["seq"] + 1 and delta["payload"]["information_gain"] == "UNKNOWN"
+        elif requests:
             assert delta["seq"] == requests[0]["seq"] + 1
             assert delta["payload"]["information_gain"] in ("PRESENT", "NONE")
             assert set(scope.RETRY_DELTA_DIMENSIONS) <= set(delta["payload"]["dimensions"])

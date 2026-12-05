@@ -143,8 +143,10 @@ def _assert_unexecuted_test_never_succeeds(observed):
     assert (observed.workspace / MODULE).read_text() == BASE_MODULE   # nothing applied
     diagnoses = _test_subtask_diagnoses(observed)
     # Every attempt of the test subtask is the typed, repairable TEST_NOT_EXECUTED
-    # naming the test file (retried, never accepted).
-    assert len(diagnoses) >= 2 and {d["reason_code"] for d in diagnoses} == {"TEST_NOT_EXECUTED"}
+    # naming the test file (retried, never accepted). OWNER-RECOVERY-PERMITTED-SCOPE-001 (1ecbe4a): an attempt whose repair
+    # request repeats an earlier one byte for byte is not sent and is diagnosed REPAIR_REQUEST_UNCHANGED - never accepted either.
+    codes = [d["reason_code"] for d in diagnoses]
+    assert len(diagnoses) >= 2 and codes.count("TEST_NOT_EXECUTED") >= 2 and set(codes) <= {"TEST_NOT_EXECUTED", "REPAIR_REQUEST_UNCHANGED"}
     deltas = _test_delta_outcomes(observed)
     assert deltas and not any(d["success"] for d in deltas)
     for delta in deltas:

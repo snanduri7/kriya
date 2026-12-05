@@ -458,7 +458,8 @@ def test_expectation_valid_with_a_strict_production_owner_repairs_production_onl
         "subtasks": [{"id": "s1", "description": "write the shop and its test", "execution_method": "model",
                       "planned_files": [{"path": JLIB, "action": "create"}, {"path": JTEST, "action": "create"}],
                       "relevant_global_invariant_ids": ["gi1"], "verification": [{"type": "tool", "tool_name": "test", "description": "test"}]}]})
-    lib, test = [_jlib(10), [("    public int pageSize() { return 10; }", "    public int pageSize() { return 20; }")]], [_jtest(20), _jtest(10, "REWRITTEN")]
+    # the repair is a whole file: for this new file the request offers only file/no_change (the scripted edit pair predated that offer)
+    lib, test = [_jlib(10), _jlib(20)], [_jtest(20), _jtest(10, "REWRITTEN")]
     scene = Scene(lib=lib, test=test, semantic=["expectation_valid"], gate=_java_gate, plan=plan,
                   base_files={"pom.xml": POM, ".gitignore": "target/\n"},
                   units={"s1": {JLIB: lambda: scene._next(lib), JTEST: lambda: scene._next(test)}})

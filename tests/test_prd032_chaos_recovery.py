@@ -153,9 +153,12 @@ def test_a_consumer_failure_has_no_route_to_the_producer_and_fails_closed(chaos_
     assert run.calls["s1"] == 1
     assert run.pytest_runs and set(run.pytest_runs) == {1}                     # every consumer-gate pytest run failed (a real assertion failure)
     failed = run.attempts("attempt.failed")
-    assert len(failed) == run.calls["s2"] and len(failed) <= attempt_ceiling()  # bounded: the consumer's attempts ARE the retries
+    # bounded: the consumer's attempts ARE the retries. OWNER-RECOVERY-PERMITTED-SCOPE-001 (1ecbe4a): an attempt whose repair request repeats
+    # an earlier one byte for byte is charged but not sent, so the Developer calls are the attempts minus those.
+    unsent = [event for event in failed if event.details["failure_type"] == "repair_request_unchanged"]
+    assert len(failed) - len(unsent) == run.calls["s2"] and len(failed) <= attempt_ceiling()
     # failure evidence + attribution evidence: every deterministic locator implicates the consumer's own test file, never the producer
-    assert [event.details["likely_files"] for event in run.attempts("failure.recorded")] == [[TEST]] * len(failed)
+    assert {path for event in run.attempts("failure.recorded") for path in event.details["likely_files"]} == {TEST}
     # recovery decision: the retry targets stay the consumer's test file; the producer is never a target, so its authority is never reopened
     targets = {target["path"] for event in run.attempts("context.retry_target_source") for target in event.details["targets"]}
     assert targets == {TEST}
