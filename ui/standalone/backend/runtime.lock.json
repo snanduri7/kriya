@@ -14,10 +14,10 @@
   },
   "kriya_wheel": {
     "file": "kriya-0.1.0-py3-none-any.whl",
-    "sha256": "251d49d703c8ee707f648dc49d69c2c48842e35dcfefb12f04453e403dd4cfe0",
-    "commit": "04455da",
-    "tree": "4e5d48b599ea",
-    "accepted": "CANDIDATE (owner GO 2026-12-05 DESKTOP-VERIFIER-RATIONALE-001: rationale end to end 6d154ec + registry byte fix f30f824, plus the own-regression fix ATTRIBUTION-UNSENT-REQUEST-001 af5e0df and test commits 8f7b48e/04455da, on top of 89ab568); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: f30f824 tree a87edbd261fd sha256 e076fbd4... (first 0.0.11 build, VOID before hand-over: carried the attribution regression); previous accepted wheel: e754519 tree 8ebc623b6c46 sha256 570e417e..."
+    "sha256": "cd8b7b5c0579b7e6a7716519b1f2aff4d37de33b8993bf6f2bb3a2b3b366a388",
+    "commit": "d72af54",
+    "tree": "b4abc3c141d8",
+    "accepted": "CANDIDATE (owner 2026-12-05 PRIORITY OVERRIDE: REPAIR-DELIVERY-FEEDBACK-001 + EMPTY-FILE-CONTRACT-001 + ignite message 06b494e, review corrections d72af54, protocol kriya_sentinel_v3; both configured models requalified under v3 2026-12-05); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: 04455da tree 4e5d48b599ea sha256 251d49d7... (0.0.11, live-7 FAILED s6)"
   },
   "requirements": {
     "file": "tests/certification/requirements.release.hashes.txt",
