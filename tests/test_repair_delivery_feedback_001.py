@@ -80,8 +80,12 @@ def plan() -> EngineeringPlan:
 
 
 def _live_models(cfg):
-    """The live-7 kriya.yaml shapes that decide this trajectory: the primary's edit capabilities, and a fallback whose 8192-token window
-    cannot hold an s6 repair request (CONTEXT_BUDGET_UNSATISFIABLE, then FALLBACK_MODEL_INCOMPATIBLE - unchanged by this correction)."""
+    """The primary's edit capabilities as in the live-7 kriya.yaml, and a fallback that cannot admit an s6 repair request, so the attempt
+    ends CONTEXT_BUDGET_UNSATISFIABLE, then FALLBACK_MODEL_INCOMPATIBLE (unchanged by this correction). The REFUSAL is live-7's; its numbers
+    are not: live-7's fallback (qwen3.6:35b, context_window 65536, ollama_native) was refused because its qualified byte floor (1.6852
+    bytes/token) bounds the s6 request at 68347 prompt tokens (69627 with the output reserve and margin) - MEASURED, attempt-evidence
+    20261205T162323-56be0384. This harness has no qualification record (default byte bound), so the same refusal is reproduced
+    deterministically with a small 8192-token fallback window instead."""
     cfg.llm.context_window = 65536
     cfg.llm.capabilities = ModelCapabilities(native_tool_calls=True, json_mode=True, reliable_multiline_json=False, streaming=True,
                                              max_tool_argument_chars=8192, preferred_edit_protocol="small_native_tools")
