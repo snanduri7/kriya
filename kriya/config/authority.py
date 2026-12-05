@@ -382,9 +382,15 @@ _VALUE_GATED_FIELDS: Dict[FieldPath, Any] = {
 #     OCI --memory); acquisition_*: dependency acquisition; shell_command_timeout_seconds: ShellTool wall clock;
 #     run_verification_timeout_seconds: the Runtime Verification Gate's wall clock (sibling audit: the same class as
 #     the shell timeout - the OCI backend honours cpu_seconds only as a rate cap, so the wall clock IS its time bound).
-# S8 (C-08): the one constant for the run's generation time bound: the production seal's value and the packaged ceiling
-# of the value-bounded field below (one hour: generous for local-model generation, never unbounded).
+# S8 (C-08): the one constant for the run's generation time bound: the production seal's DEFAULT value and the packaged
+# ceiling of the value-bounded field below (one hour: generous for local-model generation, never unbounded).
 GENERATION_TIME_BUDGET_CEILING_SECONDS = 3600
+# GEN-BUDGET-LONG-TASK-001 (owner directive 2026-12-05, Track A): the production seal's MAXIMUM explicit value. A production
+# configuration may name an explicit generation_time_budget_seconds up to two hours for an approved long-running task;
+# without one the preset stays GENERATION_TIME_BUDGET_CEILING_SECONDS. A value above that ceiling is not repository-safe
+# (_VALUE_BOUNDED_FIELDS below keeps the one-hour ceiling), so it needs the operator's approval like any other
+# SECURITY_AUTHORITY value; above this maximum, or null, the production seal refuses it outright.
+PRODUCTION_GENERATION_TIME_BUDGET_MAX_SECONDS = 7200
 
 _VALUE_BOUNDED_FIELDS: Dict[FieldPath, int] = {
     ("autonomy", "sandbox_cpu_seconds"): 240,

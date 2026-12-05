@@ -444,6 +444,9 @@ def test_the_ceiling_is_one_constant_shared_with_the_production_seal():
     assert resolution.PRODUCTION_GENERATION_TIME_BUDGET_SECONDS is authority.GENERATION_TIME_BUDGET_CEILING_SECONDS
     assert authority._VALUE_BOUNDED_FIELDS[("autonomy", "generation_time_budget_seconds")] is authority.GENERATION_TIME_BUDGET_CEILING_SECONDS
     assert ("autonomy", "generation_time_budget_seconds") not in authority._REPOSITORY_SAFE_FIELDS
+    # GEN-BUDGET-LONG-TASK-001: the production seal's maximum is a separate constant; the repository-safe ceiling stays one hour.
+    assert authority.PRODUCTION_GENERATION_TIME_BUDGET_MAX_SECONDS == 7200
+    assert resolution.PRODUCTION_GENERATION_TIME_BUDGET_MAX_SECONDS is authority.PRODUCTION_GENERATION_TIME_BUDGET_MAX_SECONDS
     assert authority.classify_field("autonomy", "generation_time_budget_seconds") is authority.FieldClassification.SECURITY_AUTHORITY
 
 
@@ -468,6 +471,33 @@ def test_the_operators_durable_approval_makes_a_raise_effective(tmp_path, monkey
     aa.save_approval_artifact(aa.default_local_approval_path(state.workspace_root),
                               aa.build_approval_artifact(state.violations, state.config_dict, state.workspace_root))
     assert _denied() is None and load_config(None).autonomy.generation_time_budget_seconds == 7200
+
+
+def _production_repository_config(tmp_path, monkeypatch, value) -> None:
+    ws = tmp_path / "repo"
+    ws.mkdir()
+    subprocess.run(["git", "init", "-q", str(ws)], check=True)
+    (ws / "kriya.yaml").write_text(yaml.safe_dump({"runtime_profile": "production", "autonomy": {"generation_time_budget_seconds": value}}))
+    monkeypatch.chdir(ws)
+
+
+def test_a_production_two_hour_budget_runs_only_with_the_operators_approval(tmp_path, monkeypatch, _authority_home):
+    # GEN-BUDGET-LONG-TASK-001: the production seal accepts 7200, but above the one-hour ceiling the value is not repository-safe -
+    # it is listed for approval exactly like the production profile itself, and only the durable approval makes it effective.
+    _production_repository_config(tmp_path, monkeypatch, 7200)
+    state = resolve_config_state()
+    assert "autonomy.generation_time_budget_seconds" in (_denied() or [])
+    aa.save_approval_artifact(aa.default_local_approval_path(state.workspace_root),
+                              aa.build_approval_artifact(state.violations, state.config_dict, state.workspace_root))
+    assert _denied() is None
+    cfg = load_config(None)
+    assert cfg.runtime_profile == "production" and cfg.autonomy.generation_time_budget_seconds == 7200
+
+
+def test_a_production_budget_above_two_hours_is_refused_before_any_approval(tmp_path, monkeypatch, _authority_home):
+    _production_repository_config(tmp_path, monkeypatch, 7201)
+    with pytest.raises(ValueError, match=r"generation_time_budget_seconds=7201 \(production requires a positive integer at most 7200"):
+        resolve_config_state()
 
 
 # =========================================================================== the direct pipeline: one ledger across a failed run and its resume

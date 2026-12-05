@@ -210,7 +210,9 @@ workflow_controller:
 #   execution_policy.mode: enforce
 #   autonomy.egress_policy: local_only
 #   autonomy.generation_time_budget_seconds: 3600 (a smaller positive value is
-#     accepted as stricter; null or a larger value is rejected)
+#     accepted as stricter; an explicit value up to 7200 is accepted for an
+#     approved long-running task - above 3600 it needs the operator's approval;
+#     null or a value above 7200 is rejected)
 #   autonomy.containment_backend: oci
 #   autonomy.contained_execution_required: true
 #   autonomy.mcp_contained_execution_required: true

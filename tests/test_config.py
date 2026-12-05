@@ -1,4 +1,5 @@
 import os
+import re
 
 import pytest
 import yaml
@@ -167,10 +168,10 @@ def test_runtime_profile_production_expands_to_sealed_safe_posture(tmp_path):
         ("execution_policy", "mode", "audit", "enforce"),
         ("execution_policy", "enabled", False, True),
         ("autonomy", "egress_policy", "unrestricted", "local_only"),
-        ("autonomy", "generation_time_budget_seconds", None, PRODUCTION_GENERATION_TIME_BUDGET_SECONDS),
-        ("autonomy", "generation_time_budget_seconds", 7200, PRODUCTION_GENERATION_TIME_BUDGET_SECONDS),
-        ("autonomy", "generation_time_budget_seconds", 0, PRODUCTION_GENERATION_TIME_BUDGET_SECONDS),
-        ("autonomy", "generation_time_budget_seconds", True, PRODUCTION_GENERATION_TIME_BUDGET_SECONDS),
+        ("autonomy", "generation_time_budget_seconds", None, "a positive integer at most 7200 (default 3600)"),
+        ("autonomy", "generation_time_budget_seconds", 7201, "a positive integer at most 7200 (default 3600)"),
+        ("autonomy", "generation_time_budget_seconds", 0, "a positive integer at most 7200 (default 3600)"),
+        ("autonomy", "generation_time_budget_seconds", True, "a positive integer at most 7200 (default 3600)"),
         ("autonomy", "contained_execution_required", False, True),
         ("autonomy", "mcp_contained_execution_required", False, True),
         ("autonomy", "containment_backend", "none", "oci"),
@@ -188,9 +189,33 @@ def test_runtime_profile_production_rejects_contradictory_overrides(
 
     with pytest.raises(
         ValueError,
-        match=rf"production.*{section}\.{field}=.*requires {required!r}",
+        match=rf"production.*{section}\.{field}=.*requires {re.escape(required) if field == 'generation_time_budget_seconds' else repr(required)}",
     ):
         resolve_config_state(str(config_file))
+
+
+@pytest.mark.parametrize("budget", [1, 3600, 3601, 7200])
+def test_runtime_profile_production_accepts_an_explicit_generation_budget_up_to_two_hours(tmp_path, budget):
+    # GEN-BUDGET-LONG-TASK-001: the seal accepts any finite positive deadline up to the production maximum; the preset stays one hour.
+    config_file = tmp_path / "production-budget.yaml"
+    config_file.write_text(
+        yaml.safe_dump({"runtime_profile": "production", "autonomy": {"generation_time_budget_seconds": budget}}), encoding="utf-8",
+    )
+    cfg = AppConfig(**resolve_config_state(str(config_file)).config_dict)
+    assert cfg.autonomy.generation_time_budget_seconds == budget
+    assert PRODUCTION_GENERATION_TIME_BUDGET_SECONDS == 3600
+
+
+def test_runtime_profile_production_model_validator_refuses_a_budget_above_two_hours(tmp_path):
+    # The second enforcement site (AppConfig's own production check) reads the same predicate as resolution.
+    config_file = tmp_path / "production-budget.yaml"
+    config_file.write_text(yaml.safe_dump({"runtime_profile": "production"}), encoding="utf-8")
+    data = resolve_config_state(str(config_file)).config_dict
+    data["autonomy"]["generation_time_budget_seconds"] = 7200
+    assert AppConfig(**data).autonomy.generation_time_budget_seconds == 7200
+    data["autonomy"]["generation_time_budget_seconds"] = 7201
+    with pytest.raises(ValueError, match=r"generation_time_budget_seconds must be a positive integer at most 7200"):
+        AppConfig(**data)
 
 
 def test_runtime_profile_production_allows_matching_and_unrelated_overrides(tmp_path):
@@ -229,7 +254,7 @@ def test_runtime_profile_production_keeps_a_stricter_explicit_deadline(tmp_path)
     assert sources["autonomy.egress_policy"] is ConfigSource.RUNTIME_PROFILE_OVERRIDE
 
 
-def test_direct_production_app_config_accepts_only_an_equal_or_stricter_deadline():
+def test_direct_production_app_config_accepts_only_a_bounded_deadline():
     sealed = {
         top: {leaf: value for (t, leaf), value in runtime_profile_preset_fields("production").items() if t == top}
         for top in {top for top, _ in runtime_profile_preset_fields("production")}
@@ -237,7 +262,10 @@ def test_direct_production_app_config_accepts_only_an_equal_or_stricter_deadline
     assert AppConfig(runtime_profile="production", **sealed).autonomy.generation_time_budget_seconds == 3600
     stricter = {**sealed, "autonomy": {**sealed["autonomy"], "generation_time_budget_seconds": 60}}
     assert AppConfig(runtime_profile="production", **stricter).autonomy.generation_time_budget_seconds == 60
-    for unsafe in ({"generation_time_budget_seconds": 7200}, {"generation_time_budget_seconds": None},
+    # GEN-BUDGET-LONG-TASK-001: two hours is the production maximum (approval is the authority layer's job, tested in test_s8_work_ledger).
+    longer = {**sealed, "autonomy": {**sealed["autonomy"], "generation_time_budget_seconds": 7200}}
+    assert AppConfig(runtime_profile="production", **longer).autonomy.generation_time_budget_seconds == 7200
+    for unsafe in ({"generation_time_budget_seconds": 7201}, {"generation_time_budget_seconds": None},
                    {"egress_policy": "unrestricted"}):
         weakened = {**sealed, "autonomy": {**sealed["autonomy"], **unsafe}}
         with pytest.raises(Exception, match="production.*is sealed"):

@@ -20,6 +20,9 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import yaml
 
 from kriya.config.authority import GENERATION_TIME_BUDGET_CEILING_SECONDS as _GENERATION_TIME_BUDGET_CEILING_SECONDS
+from kriya.config.authority import (
+    PRODUCTION_GENERATION_TIME_BUDGET_MAX_SECONDS as PRODUCTION_GENERATION_TIME_BUDGET_MAX_SECONDS,
+)
 from kriya.config.environment import (
     KRIYA_DIRECTORY_NAME,
     Environment,
@@ -400,12 +403,14 @@ class RemovedConfigFieldError(ValueError):
 
 # ------------------------------------------------------------------ runtime-profile presets and the production seal (moved, D3)
 
-# A production run must have a finite outer deadline.  One hour is deliberately
-# generous enough for local-model generation while still preventing an
-# unbounded run.  The reserve and per-file estimates remain independently
+# A production run must have a finite outer deadline.  One hour is the preset:
+# deliberately generous enough for local-model generation while still preventing
+# an unbounded run.  The reserve and per-file estimates remain independently
 # configurable only outside the sealed profile.
 # S8 (C-08): ONE constant. It is defined by the field-authority owner (kriya/config/authority.py), where it is also the
-# packaged ceiling a repository configuration may not exceed; the production seal below reads the same value.
+# packaged ceiling a repository configuration may not exceed without approval; the production preset reads the same value.
+# GEN-BUDGET-LONG-TASK-001: an explicit value up to PRODUCTION_GENERATION_TIME_BUDGET_MAX_SECONDS (two hours) meets the seal
+# too - finite, never null; above the one-hour ceiling it is an approved (SECURITY_AUTHORITY) value, never a repository default.
 PRODUCTION_GENERATION_TIME_BUDGET_SECONDS = _GENERATION_TIME_BUDGET_CEILING_SECONDS
 
 # These guarantees have no weakening configuration knob: generation already
@@ -423,20 +428,23 @@ PRODUCTION_FIXED_RUNTIME_GUARANTEES = frozenset({
 })
 
 
-def _production_budget_is_at_least_as_strict(value: Any) -> bool:
+def _production_budget_is_bounded(value: Any) -> bool:
     return (
         isinstance(value, int) and not isinstance(value, bool)
-        and 0 < value <= PRODUCTION_GENERATION_TIME_BUDGET_SECONDS
+        and 0 < value <= PRODUCTION_GENERATION_TIME_BUDGET_MAX_SECONDS
     )
 
 
-# Sealed leaves for which a strictly safer explicit value is accepted in place
-# of the preset value. Every other sealed leaf already carries its strictest
-# setting, so it must equal the preset exactly.
+# Sealed leaves for which an explicit value other than the preset is accepted:
+# the generation deadline may be any finite positive value up to the production
+# maximum (shorter = stricter; longer than the preset = an approved long-running
+# task, see GEN-BUDGET-LONG-TASK-001 in kriya/config/authority.py). Every other
+# sealed leaf already carries its strictest setting, so it must equal the preset.
 _PRODUCTION_STRICTER_ACCEPTED = {
     ("autonomy", "generation_time_budget_seconds"): (
-        _production_budget_is_at_least_as_strict,
-        f"{PRODUCTION_GENERATION_TIME_BUDGET_SECONDS!r} or a smaller positive integer",
+        _production_budget_is_bounded,
+        f"a positive integer at most {PRODUCTION_GENERATION_TIME_BUDGET_MAX_SECONDS!r} "
+        f"(default {PRODUCTION_GENERATION_TIME_BUDGET_SECONDS!r})",
     ),
 }
 
@@ -951,9 +959,10 @@ def resolve_config_state(config_path: Optional[str] = None) -> ConfigResolutionS
                     and explicit_section[leaf] != value
                 ):
                     # Past the contradiction check above, a differing explicit
-                    # value is a stricter one (e.g. a shorter deadline): keep it,
-                    # with its own provenance, rather than loosening it back to
-                    # the preset.
+                    # value is one the seal accepts (a shorter deadline, or a
+                    # longer finite one up to the production maximum, which
+                    # authority classification then requires to be approved):
+                    # keep it, with its own provenance, never the preset.
                     continue
             config_dict.setdefault(top, {})[leaf] = value
             provenance[(top, leaf)] = derived_source

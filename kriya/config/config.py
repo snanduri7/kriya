@@ -1750,7 +1750,8 @@ class AppConfig(BaseModel):
 
     `production` is the separately sealed posture. It requires WorkflowController
     and ExecutionPolicy enforcement, local-only model egress, a finite generation
-    deadline (3600 seconds, or an explicitly stricter smaller value), OCI
+    deadline (3600 seconds by default; an explicit positive value up to 7200 seconds -
+    above 3600 only as an operator-approved value for a long-running task), OCI
     target-code containment, MCP containment for any configured MCP server, and a
     required brownfield full-regression baseline. Candidate isolation,
     checkpoint/trace persistence, and refusal to fall back to raw-host execution
