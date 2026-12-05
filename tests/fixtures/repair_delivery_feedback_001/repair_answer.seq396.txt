@@ -1,0 +1,33 @@
+The existing MainApplication.java has two critical issues:
+1. It has an unclosed '{' brace (structural_corruption)
+2. It calls Ignition.start() but never closes the Ignite instance, causing a hang (ignite_unclosed_resource)
+
+The fix needs to:
+1. Close the Ignite instance properly in a try-with-resources block
+2. Fix the brace issue by properly closing the brace after the ignite initialization
+
+Looking at the code, I can see that:
+- The main method starts an Ignite instance with `Ignite ignite = Ignition.start("applicationContext.xml");`
+- But there's no try-with-resources around this, and no explicit close() call
+- There's also a structural issue where braces aren't properly matched
+
+The solution is to wrap the Ignition.start() call in a try-with-resources block so that the Ignite instance gets properly closed, and fix any brace issues.
+
+<<<KRIYA:EDIT path="src/main/java/com/example/MainApplication.java">>>
+<<<KRIYA:SEARCH>>>
+        try {
+            // Create Spring context
+            ApplicationContext context = new ClassPathXmlApplicationContext("applicationContext.xml");
+            JmsConnectionFactory factory = (JmsConnectionFactory) context.getBean("qpidConnectionFactory");
+
+            // Create Ignite instance
+            Ignite ignite = Ignition.start("applicationContext.xml");
+<<<KRIYA:REPLACE>>>
+        try {
+            // Create Spring context
+            ApplicationContext context = new ClassPathXmlApplicationContext("applicationContext.xml");
+            JmsConnectionFactory factory = (JmsConnectionFactory) context.getBean("qpidConnectionFactory");
+
+            // Create Ignite instance
+            try (Ignite ignite = Ignition.start("applicationContext.xml")) {
+<<<KRIYA:END_EDIT>>>

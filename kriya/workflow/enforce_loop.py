@@ -64,7 +64,7 @@ from kriya.workflow.accepted_candidate import capture_unit, replayable_units, sn
 from kriya.workflow.control_context import WorkflowControlContext
 from kriya.workflow.execution_units import select_execution_units
 from kriya.workflow.failure import Failure
-from kriya.workflow.outcome import workspace_commit_failure_fields
+from kriya.workflow.outcome import render_terminal_diagnostics, workspace_commit_failure_fields
 from kriya.workflow.plan_schema import EngineeringPlan, Subtask, VerificationMethodType, planner_output_json_schema
 from kriya.workflow.recovery_plan import (
     RECOVERY_MAY_CHANGE_ALL_UNCHANGED,
@@ -5833,6 +5833,9 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
             aggregated["failure_type"] = typed_stop[0]
             aggregated["terminal_cause"] = {
                 "subtask_id": stopping["subtask_id"], "failure_category": typed_stop[0], "reason": typed_stop[1],
+                # REPAIR-DELIVERY-FEEDBACK-001: what the stopping unit still had open (outcome.terminal_diagnostics), additive
+                **({"diagnostics": stopping["call_result"]["terminal_diagnostics"]}
+                   if stopping["call_result"].get("terminal_diagnostics") else {}),
             }
         if scope_conflict_result is not None and nested_stop is None:
             aggregated["failure_type"] = "PLANNING_ERROR"
@@ -6068,6 +6071,10 @@ def unit_stop_message(result: Mapping[str, Any]) -> str:
     """Why a unit that did not pass its gates stopped, for its SubtaskResult and the controller's log: the typed stop when the unit result has
     one. Run 8 printed ``(status=None)`` - a key no unit result carries - in front of a typed containment failure."""
     typed = unit_typed_stop(result)
+    outstanding = render_terminal_diagnostics(result.get("terminal_diagnostics"))
+    if typed is not None and outstanding:
+        # REPAIR-DELIVERY-FEEDBACK-001: the open finding and the refused repairs first, the stop (which ends the rendering) last
+        return f"subtask did not pass Quality Gates ({typed[0]}):\n{outstanding}"
     if typed is not None:
         return f"subtask did not pass Quality Gates ({typed[0]}): {typed[1]}"
     return f"subtask did not pass Quality Gates (status={result.get('status')!r})"

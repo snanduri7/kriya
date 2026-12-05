@@ -1,0 +1,26 @@
+The existing MainApplication.java has a resource leak issue: it calls Ignition.start() to create an Ignite instance but never closes it, causing the JVM to hang after the application logic completes. The fix requires wrapping the Ignite instance in a try-with-resources block or explicitly calling close() on it in a finally block, alongside the existing broker shutdown.
+
+The specific problem is in the main method where:
+1. `Ignite ignite = Ignition.start("applicationContext.xml");` creates an Ignite instance
+2. There's no corresponding `.close()` call or try-with-resources around this
+
+I need to modify the code to properly close the Ignite instance, following the same pattern as the broker shutdown in the finally block.
+
+<<<KRIYA:EDIT path="src/main/java/com/example/MainApplication.java">>>
+<<<KRIYA:SEARCH>>>
+        try {
+            // Create Spring context
+            ApplicationContext context = new ClassPathXmlApplicationContext("applicationContext.xml");
+            JmsConnectionFactory factory = (JmsConnectionFactory) context.getBean("qpidConnectionFactory");
+
+            // Create Ignite instance
+            Ignite ignite = Ignition.start("applicationContext.xml");
+<<<KRIYA:REPLACE>>>
+        try {
+            // Create Spring context
+            ApplicationContext context = new ClassPathXmlApplicationContext("applicationContext.xml");
+            JmsConnectionFactory factory = (JmsConnectionFactory) context.getBean("qpidConnectionFactory");
+
+            // Create Ignite instance
+            try (Ignite ignite = Ignition.start("applicationContext.xml")) {
+<<<KRIYA:END_EDIT>>>

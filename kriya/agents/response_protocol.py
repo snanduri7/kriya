@@ -15,7 +15,7 @@ Two protocols emit the same ``DeveloperResponse``:
   one outcome - ``SEARCH:``/``REPLACE:`` pairs, one ``FILE CONTENT:``, or
   ``NO CHANGE NEEDED`` (text may follow). A marker line inside a payload is
   ambiguous and refused.
-* ``structured`` (``kriya_sentinel_v2``, the production protocol) - the
+* ``structured`` (``kriya_sentinel_v3``, the production protocol) - the
   grammar is: an optional free-text analysis section, then outcome blocks,
   then nothing but blank lines. Every block is opened and closed by exact
   sentinel lines naming the target path::
@@ -83,7 +83,10 @@ RESPONSE_PROTOCOLS = (LEGACY_STRICT, STRUCTURED)
 # v2 (W3-4): the structured grammar gained the optional REDIRECT line, so every
 # record qualified under kriya_sentinel_v1 is STALE (exact-runtime qualification
 # of v2 is a Wave-4 concern).
-PROTOCOL_IDENTITIES = {LEGACY_STRICT: "strict_legacy_v1", STRUCTURED: "kriya_sentinel_v2"}
+# v3 (EMPTY-FILE-CONTRACT-001, owner ruling 2026-12-05): the FILE note states the parser's existing empty-file rule up front. The grammar and
+# the parser are unchanged, but qualification evidence is bound to the contract TEXT the model was shown (model_qualification's FILE case is
+# built by structured_contract), so every record qualified under kriya_sentinel_v2 is STALE and both models are re-qualified.
+PROTOCOL_IDENTITIES = {LEGACY_STRICT: "strict_legacy_v1", STRUCTURED: "kriya_sentinel_v3"}
 # Must equal AutonomyConfig.developer_response_protocol's default (tested).
 DEFAULT_RESPONSE_PROTOCOL = STRUCTURED
 
@@ -187,7 +190,7 @@ def developer_response_protocol(config) -> str:
 
 
 def response_protocol_identity(config) -> str:
-    """The versioned protocol identity (``kriya_sentinel_v2``...) of ``config``."""
+    """The versioned protocol identity (``kriya_sentinel_v3``...) of ``config``."""
     return PROTOCOL_IDENTITIES[developer_response_protocol(config)]
 
 
@@ -614,8 +617,11 @@ def structured_contract(filepath: str, *, analysis_required: bool, allow_edit: b
     if exclusive:
         parts.append(alternative(2, "replace the whole file"))
     if allow_file:
+        # EMPTY-FILE-CONTRACT-001 (live-3/6/7, MEASURED): for a file whose right content is empty the model returned the placeholder
+        # line itself in 3 of 4 first requests; how an empty file is written was stated only in the parser's refusal (below). The
+        # parser's own rule, stated up front - the grammar, the placeholder refusal and the empty-block acceptance are unchanged.
         parts.append(f'<<<KRIYA:FILE path="{filepath}">>>\n{FILE_CONTENT_PLACEHOLDER}\n<<<KRIYA:END_FILE>>>\n'
-                     "(every line you write ends with a newline in the file)")
+                     "(every line you write ends with a newline in the file; a file with no content has nothing between the two lines)")
     if exclusive and allow_no_change:
         parts.append(alternative(3, "the file is already correct"))
     if allow_no_change:

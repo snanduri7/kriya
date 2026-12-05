@@ -979,30 +979,50 @@ _REFUSABLE_ANSWERS = frozenset({"file", "edits", "invalid"})
 
 def _record_refused_candidate(failure: Any, reason_code: str) -> None:
     """``candidate.change`` REFUSED for what a failed attempt proposed but
-    never staged for its gates: the proposed content when the failure
-    carries it, else each parsed mutation proposal of the attempt (bound to
-    its ``developer.parse`` record). Never invents bytes, a diff or an
-    after-digest: those are NOT_APPLICABLE when no candidate existed."""
+    never staged for its gates (``applied: false``): the would-be content when
+    Kriya computed it (``failure.proposed_content``: an edit result or whole
+    file refused before staging), the attempted SEARCH/REPLACE pairs, and the
+    unchanged pre-edit revision they were applied to as ``base_digest`` - never
+    as "proposed" (REPAIR-DELIVERY-FEEDBACK-001: live-7 s6 records 382/410
+    labelled the untouched base as the proposed content). A whole-file answer
+    refused without ``proposed_content`` keeps its content as proposed (it IS
+    the answer); without either, each parsed mutation proposal of the attempt
+    (bound to its ``developer.parse`` record). Never invents bytes, a diff or
+    an after-digest: those are NOT_APPLICABLE when no candidate existed."""
     try:
         inputs = _unit_inputs()
         closed = inputs.previous if inputs is not None else None
         if closed is None or closed.get("attempt") != failure.attempt or closed.get("staged"):
             return
-        proposed = dict(failure.failed_content or {})
         edits = list(failure.attempted_edits or [])
+        explicit = dict(getattr(failure, "proposed_content", None) or {})
+        failed = dict(failure.failed_content or {})
+        if explicit:
+            proposed, base = explicit, {path: text for path, text in failed.items() if explicit.get(path) != text}
+        elif edits:
+            proposed, base = {}, failed  # every edit-site refusal records the pre-edit text here
+        else:
+            proposed, base = failed, {}
         parsed = [p for p in closed.get("proposals") or () if p["kind"] in _REFUSABLE_ANSWERS]
     except Exception as error:  # observational
         logger.warning("Attempt evidence: refused candidate not built (%s)", error)
         return
-    common = {"decision": "REFUSED", "candidate_staged": False, "reason_code": reason_code,
+    common = {"decision": "REFUSED", "candidate_staged": False, "applied": False, "reason_code": reason_code,
               "attempt": failure.attempt, "diff": "NOT_APPLICABLE", "after_digest": "NOT_APPLICABLE"}
-    for relpath in sorted(proposed):
-        emit("candidate.change", {**common, "path": relpath, "proposed_digest": _digest_of(proposed[relpath])},
-             content={"proposed": proposed[relpath]})
-    if edits and not proposed:
+    for relpath in sorted(set(proposed) | set(base)):
+        payload = {**common, "path": relpath,
+                   "proposed_digest": _digest_of(proposed[relpath]) if relpath in proposed else "NOT_APPLICABLE"}
+        if relpath in base:
+            payload["base_digest"] = _digest_of(base[relpath])
+        if relpath in proposed:
+            # a literal content dict: the KUP class table's producer scan reads these keys from the AST (test_kup_evidence_change_content)
+            emit("candidate.change", payload, content={"proposed": proposed[relpath]})
+        else:
+            emit("candidate.change", payload)
+    if edits:
         emit("candidate.change", {**common, "path": None, "attempted_edits": len(edits)},
              content={"attempted_edits": edits})
-    if not proposed and not edits:
+    if not proposed and not base and not edits:
         for proposal in parsed:
             emit("candidate.change", {**common, "path": proposal["path"], "proposal_kind": proposal["kind"],
                                       "parse_reason_code": proposal["reason_code"], "parse_seq": proposal["seq"]})

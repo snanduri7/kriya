@@ -55,6 +55,7 @@ from kriya.workflow.edit_safety import (
     content_revision,
     find_cross_file_type_conflict,
     find_structural_corruption,
+    locate_edit_brace_imbalance,
     read_file_revision,
 )
 from kriya.workflow.exception_masking import find_unsafe_exception_masking
@@ -1357,21 +1358,29 @@ def _stage_candidate_writes(deps: CandidateDeps, state: RunState, ctx: AttemptCt
             # discovering the same thing.
             structural_problem = find_structural_corruption(filepath, new_content)
             if structural_problem:
+                # REPAIR-DELIVERY-FEEDBACK-001 (live-7 s6): say WHICH pair changed the balance and where, when that is established; the
+                # old stock hint ("a redundant full-file dump appended") was wrong for a one-sided block edit and stays only as the
+                # fallback when no pair's own delta explains the result (a folded-in duplicate type is brace-balanced).
+                locus = locate_edit_brace_imbalance(filepath, edits, new_content)
                 failure = Failure(
                     type="structural_corruption",
                     message=(
                         f"STRUCTURAL CORRUPTION in {filepath}: {structural_problem} "
-                        f"This usually means an edit's replace text accidentally folded in "
-                        f"extra, unrelated content (e.g. a redundant full-file dump appended "
-                        f"after the intended change). Re-check your SEARCH/REPLACE blocks - "
-                        f"the replace text for each pair should contain ONLY the corrected "
-                        f"version of that pair's search text, nothing else."
+                        + (f"Your edit was NOT applied; the file is unchanged. Cause: {locus}. Every block your REPLACE opens must also "
+                           "be closed inside the same edit: extend the SEARCH/REPLACE pair to cover the whole block, add a second pair "
+                           "for the closing line, or return the whole file."
+                           if locus else
+                           "Your edit was NOT applied; the file is unchanged. This usually means an edit's replace text accidentally "
+                           "folded in extra, unrelated content (e.g. a redundant full-file dump appended after the intended change). "
+                           "Re-check your SEARCH/REPLACE blocks - the replace text for each pair should contain ONLY the corrected "
+                           "version of that pair's search text, nothing else.")
                     ),
-                    raw_output=structural_problem,
+                    raw_output=structural_problem + (f" ({locus})" if locus else ""),
                     file_locations=[FileLocation(filepath=filepath)],
                     likely_files=[filepath],
                     failed_content={filepath: orig_text},
                     attempted_edits=edits,
+                    proposed_content={filepath: new_content},
                     attempt=state.attempt_number,
                 )
                 state.record_gate_outcome(failure.to_gate_outcome())
@@ -1469,11 +1478,12 @@ def _stage_candidate_writes(deps: CandidateDeps, state: RunState, ctx: AttemptCt
             if structural_problem:
                 failure = Failure(
                     type="structural_corruption",
-                    message=f"STRUCTURAL CORRUPTION in {filepath}: {structural_problem}",
+                    message=f"STRUCTURAL CORRUPTION in {filepath}: {structural_problem} The file was NOT written; it is unchanged.",
                     raw_output=structural_problem,
                     file_locations=[FileLocation(filepath=filepath)],
                     likely_files=[filepath],
                     failed_content={filepath: content},
+                    proposed_content={filepath: content},
                     attempt=state.attempt_number,
                 )
                 state.record_gate_outcome(failure.to_gate_outcome())
@@ -1557,6 +1567,7 @@ def _stage_candidate_writes(deps: CandidateDeps, state: RunState, ctx: AttemptCt
                             file_locations=[FileLocation(filepath=filepath)],
                             likely_files=[filepath],
                             failed_content={filepath: prior_content},
+                            proposed_content={filepath: content},
                             attempt=state.attempt_number,
                         )
                         state.record_gate_outcome(failure.to_gate_outcome())

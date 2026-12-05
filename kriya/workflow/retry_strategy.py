@@ -122,6 +122,25 @@ logger = logging.getLogger(__name__)
 _REPAIR_FEEDBACK_FAILURE_TYPES = DELIVERY_FAILURE_TYPES
 
 
+# REPAIR-DELIVERY-FEEDBACK-001: the failure types that are, by construction, a refusal made before any provider request and before any
+# candidate change - a statement about Kriya's request or model route, never evidence about the candidate. repair_request_unchanged:
+# generation_service refuses to resend an identical request; fallback_incompatible: fallback selection finds no configured fallback that
+# can serve the attempt (fallback_decision._raise_fallback_incompatible, raised before a call). MEASURED live-7 s6 attempt 6: the second
+# fell through to attribution, a triage model call named ProtocolParser.java from no observation.
+# The pre-provider refusals of a model candidate (recovery_coordinator.classify_attempt_failure's candidate_refusal: a request that cannot
+# fit the served window, or production admission refusing the identity) are the same kind of statement.
+NO_WORK_REFUSAL_TYPES = frozenset({"repair_request_unchanged", "fallback_incompatible", "context_budget_unsatisfiable",
+                                   "output_budget_unsatisfiable", "model_binding_not_qualified"})
+
+
+def is_no_work_refusal(failure: Any, candidate_refusal_reason: Optional[str]) -> bool:
+    """The one classification of an attempt that did no work: a pre-provider refusal of the model candidate (its typed reason, e.g.
+    CONTEXT_BUDGET_UNSATISFIABLE, MODEL_BINDING_NOT_QUALIFIED) or a NO_WORK_REFUSAL_TYPES failure. Such an attempt has no new candidate or
+    execution evidence, so it is never handed to failure attribution. Every executed failure (a gate, a validator, a refused answer the
+    model actually sent) returns False and is attributed as before."""
+    return candidate_refusal_reason is not None or getattr(failure, "type", None) in NO_WORK_REFUSAL_TYPES
+
+
 def _failure_from_validated_scope_denial(
     error: Exception, ctx,
 ) -> Optional[Failure]:
@@ -765,6 +784,27 @@ def settle_active_failure(state: GenerationState, failure: Any, previous_primary
     failure_authority = getattr(failure, "authority", "authoritative")
     failure_is_authoritative = failure_authority == "authoritative" or (
         failure_authority == "deterministic" and is_candidate_finding(failure.type))
+    # REPAIR-DELIVERY-FEEDBACK-001 (live-7 s6, MEASURED): a delivery failure judges only the last ANSWER, which was refused before it
+    # touched the candidate - never a finding about the candidate. Its Failure carries the default authority label, so it replaced the
+    # still-open ignite_unclosed_resource finding and the next request told the model a file it was shown balanced had an unclosed brace.
+    # The decision is the failure's own semantics (open_findings.DELIVERY_FAILURE_TYPES, the one table), not its authority label: it is
+    # feedback beside a candidate failure. Beside another delivery failure (no candidate finding yet) the latest answer's verdict is the
+    # current fact, as before.
+    if (failure.type in DELIVERY_FAILURE_TYPES and previous_primary_failure is not None
+            and getattr(previous_primary_failure, "type", None) not in DELIVERY_FAILURE_TYPES):
+        failure_is_authoritative = False
+    if failure.type in DELIVERY_FAILURE_TYPES:
+        state.refused_repairs.append({
+            "attempt": getattr(failure, "attempt", None) or state.attempt_number, "type": failure.type,
+            "files": list(getattr(failure, "likely_files", None) or []),
+            "reason": str(getattr(failure, "raw_output", None) or getattr(failure, "message", "") or "")[:500]})
+    # A refusal made before any request (is_no_work_refusal) observed nothing about the candidate or the last answer: the unresolved
+    # failure stays the one the next request names (MEASURED live-7: the terminal named only FALLBACK_MODEL_INCOMPATIBLE while
+    # ignite_unclosed_resource was still open), and the feedback the last sent request carried stays as it was. The stop itself is
+    # decided from state.environment_failure, which this does not touch.
+    if is_no_work_refusal(failure, None) and previous_primary_failure is not None:
+        state.last_failure = previous_primary_failure
+        return False
     # Advisory Developer feedback is useful retry/attribution evidence, but
     # may not replace the compiler/test/runtime failure the next repair prompt
     # must solve. FailureLedger enforces the same rule for event history; keep
@@ -1254,15 +1294,10 @@ async def _record_attempt_failure(
     if is_incomplete_generation:
         state.last_missing_files = e.missing_files
         state.last_implicated_files = None
-    elif candidate_unavailable is not None:
-        # MODEL-CANDIDATE-UNAVAILABLE-001: Kriya refused its own request before any provider saw it. Nothing about
-        # the candidate change was observed, so there is nothing to attribute to a file: no triage model call, and
-        # the targets the last real failure grounded stay what they were.
-        pass
-    elif failure.type == "repair_request_unchanged":
-        # ATTRIBUTION-UNSENT-REQUEST-001 (own regression of 1ecbe4a, found 2026-12-05): an identical repair request is refused before any
-        # provider saw it (generation_service), so - exactly as above - nothing about the candidate was observed: no locator, judge or
-        # triage model call is asked whose file it is, and the targets the last real failure grounded stay what they were.
+    elif is_no_work_refusal(failure, classified.candidate_refusal_reason):
+        # MODEL-CANDIDATE-UNAVAILABLE-001, ATTRIBUTION-UNSENT-REQUEST-001, REPAIR-DELIVERY-FEEDBACK-001: Kriya refused its own request
+        # before any provider saw it, so nothing about the candidate was observed: no locator, judge or triage model call is asked whose
+        # file it is, and the targets the last real failure grounded stay what they were.
         pass
     else:
         # attribute_failure() (kriya/workflow/attribution.py) is the single

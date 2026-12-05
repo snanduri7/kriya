@@ -245,6 +245,11 @@ class Failure:
     # different file once find_misdirected_edit_target() finds where the
     # search block actually belongs).
     attempted_edits: List[Dict[str, str]] = field(default_factory=list)
+    # REPAIR-DELIVERY-FEEDBACK-001: the content a refused answer WOULD have produced (path -> text), set only where Kriya computed it
+    # and refused it before staging (a structurally corrupt edit result or whole file, a diagnosis-mismatch whole file). Never applied,
+    # never committed. Kept apart from failed_content, which at an edit refusal is the pre-edit text the edits were applied to - the
+    # attempt evidence once recorded that base as the "proposed" content (live-7 s6 records 382/410).
+    proposed_content: Dict[str, str] = field(default_factory=dict)
     attempt: int = 0
     mode: Optional[str] = None
     # Set only on a "compile" failure where autonomy.self_correction_loop_enabled

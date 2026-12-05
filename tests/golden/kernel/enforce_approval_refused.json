@@ -184,7 +184,7 @@
     {
      "attempt": null,
      "content": {
-      "event": "sha256:a559d0b786272eed"
+      "event": "sha256:b5d4be136ad32399"
      },
      "event": "model.admission",
      "kind": "mirror.event",
@@ -459,7 +459,7 @@
     {
      "attempt": 1,
      "kind": "model.result",
-     "payload": "sha256:e37d77375db1f9c9",
+     "payload": "sha256:9c0dad0bba27a03a",
      "payload_keys": [
       "backend_error",
       "backend_status",
@@ -517,7 +517,7 @@
     {
      "attempt": 1,
      "content": {
-      "event": "sha256:dc36f852df515584"
+      "event": "sha256:eb5cc3419d788502"
      },
      "event": "developer.prompt_composition",
      "kind": "mirror.event",
@@ -538,7 +538,7 @@
     {
      "attempt": 1,
      "content": {
-      "event": "sha256:777c9ea058a02d30"
+      "event": "sha256:7536f144885e2b15"
      },
      "event": "generation.completed",
      "kind": "mirror.event",
@@ -707,7 +707,7 @@
     {
      "attempt": 1,
      "content": {
-      "event": "sha256:716008707972fffc"
+      "event": "sha256:afa3b20214d06203"
      },
      "event": "model.role_metrics",
      "kind": "mirror.event",
@@ -1436,7 +1436,7 @@
     {
      "attempt": 0,
      "authority": "auxiliary",
-     "details": "sha256:43ee158b4293b300",
+     "details": "sha256:51bdb5d331b48889",
      "kind": "model.admission",
      "source": "workflow.run_generation_workflow"
     },
@@ -1499,14 +1499,14 @@
     {
      "attempt": 1,
      "authority": "advisory",
-     "details": "sha256:34149778d795ce58",
+     "details": "sha256:0a89d24240cfd9ff",
      "kind": "developer.prompt_composition",
      "source": "developer"
     },
     {
      "attempt": 1,
      "authority": "advisory",
-     "details": "sha256:87ed5ae0440ad2bb",
+     "details": "sha256:70cea10d001f686f",
      "kind": "generation.completed",
      "source": "developer"
     },
@@ -1527,7 +1527,7 @@
     {
      "attempt": 1,
      "authority": "auxiliary",
-     "details": "sha256:8f34f0e80a5ae93f",
+     "details": "sha256:26b92ed69c3a3fe0",
      "kind": "model.role_metrics",
      "source": "workflow"
     }
@@ -1616,7 +1616,7 @@
    "milestone_reuse": null,
    "model_admission": {
     "all_qualified": false,
-    "decision_digest": "ea8721429b235b2b09e8e7ec1c1b32fa8619e74914125650cfe00f62024d4869",
+    "decision_digest": "5e11de83774bc55412b88465e7b9f5de49ce7ee88019f7dddbb6de455c4b940d",
     "enforced": false,
     "policy_digest": null
    },

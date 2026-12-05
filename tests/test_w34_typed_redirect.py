@@ -113,7 +113,8 @@ def test_the_contract_offers_the_redirect_only_to_repair_requests_and_keeps_the_
 
 
 def test_the_structured_protocol_identity_was_bumped_for_the_changed_grammar():
-    assert PROTOCOL_IDENTITIES[STRUCTURED] == "kriya_sentinel_v2"
+    # v2: W3-4's REDIRECT line; v3: EMPTY-FILE-CONTRACT-001's FILE-note clause (contract text the qualification evidence is bound to).
+    assert PROTOCOL_IDENTITIES[STRUCTURED] == "kriya_sentinel_v3"
 
 
 # ------------------------------------------- Developer response -> file entry -> attribution (the chain)

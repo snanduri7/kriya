@@ -1617,27 +1617,27 @@
   "model_prompts": [
    [
     "primary-coder:30b",
-    "sha256:603d031cc59066ef"
+    "sha256:c29083dc5f55ef47"
    ],
    [
     "primary-coder:30b",
-    "sha256:aa14d5b88375ae7d"
+    "sha256:4775d4f18c3bf1ac"
    ],
    [
     "primary-coder:30b",
-    "sha256:aa14d5b88375ae7d"
+    "sha256:4775d4f18c3bf1ac"
    ],
    [
     "primary-coder:30b",
-    "sha256:aa14d5b88375ae7d"
+    "sha256:4775d4f18c3bf1ac"
    ],
    [
     "fallback-coder:35b",
-    "sha256:aa14d5b88375ae7d"
+    "sha256:4775d4f18c3bf1ac"
    ],
    [
     "fallback-coder:35b",
-    "sha256:a99cacfcbbed9b3d"
+    "sha256:8d30ef672e132dd3"
    ],
    [
     "fallback-coder:35b",

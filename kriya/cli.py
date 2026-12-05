@@ -1032,6 +1032,26 @@ def _stop_reason(res: Dict[str, Any]) -> str:
             "(neither environment_failure nor a matching terminal_cause) - a malformed result; see the run trace")
 
 
+def _print_terminal_diagnostics(res: Dict[str, Any]) -> None:
+    """REPAIR-DELIVERY-FEEDBACK-001: before the stop's own category block (which follows), what the run still had open - the unresolved
+    application findings, then the repairs refused before they touched the candidate. A single unit's ``terminal_diagnostics`` or an
+    enforce run's ``terminal_cause.diagnostics``. Live-7 printed only the model-route stop and its llm_chain advice."""
+    from kriya.workflow.outcome import render_terminal_diagnostics
+
+    diagnostics = res.get("terminal_diagnostics")
+    cause = res.get("terminal_cause")
+    if not diagnostics and isinstance(cause, dict):
+        diagnostics = cause.get("diagnostics")
+    if not diagnostics:
+        return
+    findings = bool(diagnostics.get("open_findings"))
+    text = render_terminal_diagnostics({**diagnostics, "stop": None})
+    click.secho(f"\n[{'APPLICATION FINDING STILL OPEN' if findings else 'REPAIRS REFUSED'}]\n{text}\n"
+                + ("The stop reported below ended the run while this finding was still being repaired; it is an application "
+                   "defect in the candidate, not only a model-route or environment problem." if findings else ""),
+                fg="yellow", bold=True)
+
+
 def _echo_admission_refusal(res: Dict[str, Any]) -> None:
     """The typed pre-model refusals (GOAL_INSUFFICIENT_FOR_VERIFICATION, VERIFICATION_AUTHORITY_UNAVAILABLE,
     VERIFICATION_AUTHORITY_REQUIRED with its authority requests). BACKEND-READINESS-004: printed whether or
@@ -3775,6 +3795,7 @@ def _generate_impl(ctx, goal, file, yes, knowledge_policy, ack_knowledge_gap,
                 )
                 if res.get("failure_category"):
                     click.echo(f"Failure category: {res['failure_category']}")
+                _print_terminal_diagnostics(res)
                 # PRV-17 preflight correction (2026-09-03): an unauthorized/
                 # unrecoverable generation target reuses environment_failure
                 # purely as its STOP mechanism (see retry_strategy.py's own
@@ -5097,6 +5118,7 @@ def fix(ctx: click.Context, error: Optional[str], workspace: str, yes: bool, res
             click.secho("\n[FAILURE] Repair attempts completed but compilation/tests still fail.", fg="red", bold=True)
             if res.get("failure_category"):
                 click.echo(f"Failure category: {res['failure_category']}")
+            _print_terminal_diagnostics(res)
             # PRV-17 preflight correction (2026-09-03): see the matching guard
             # above in this file's other quality-gates-failure branch - an
             # unauthorized/unrecoverable generation target reuses environment_

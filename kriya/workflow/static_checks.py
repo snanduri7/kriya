@@ -248,14 +248,26 @@ class IgniteUnclosedResourceCheck(StaticCheck):
                 continue
             if self._TRY_WITH_RESOURCES_RE.search(content):
                 continue
+            # REPAIR-DELIVERY-FEEDBACK-001 scope C (owner GO 2026-12-05, live-7 s6): the finding now names the real call site and gives
+            # guidance that compiles. Detection above is unchanged. Before, it named no line and suggested closing the instance "in the
+            # same finally block" - which does not compile when the variable is declared inside that try (live-7's MainApplication);
+            # the model took the other suggestion and opened a try-with-resources block it never closed. The locator uses the
+            # stack-frame shape "(File.java:N)" that failure grounding already reads, so the line is also shown as source context;
+            # the finding's identity (rule + path, failure_grounding._STATIC_RULE_IDENTITY_PATTERN) is unchanged.
+            offset = content.index("Ignition.start(")
+            line_number = content.count("\n", 0, offset) + 1
+            call_line = content.splitlines()[line_number - 1].strip()
             return (
-                f"{filepath} calls Ignition.start(...) but never calls .close() on the result, "
-                "and doesn't use try-with-resources either. Background discovery/communication "
-                "threads keep the JVM alive indefinitely after all application logic has already "
-                "finished - the process hangs and gets force-killed after timing out, even though "
-                "every expected output already printed correctly. Close the Ignite instance "
-                "explicitly (e.g. in the same finally block that shuts down any embedded broker), "
-                "or wrap the assignment in try-with-resources."
+                f"{filepath} calls Ignition.start(...) at line {line_number} ({os.path.basename(filepath)}:{line_number}): "
+                f"`{call_line[:200]}` - but never calls .close() on the Ignite instance it returns, and does not use "
+                "try-with-resources either. The node's background discovery/communication threads keep the JVM alive after all "
+                "application logic has finished, so the process does not exit on its own and is killed after timing out, even "
+                "though every expected output already printed. Close it with one of these two patterns (both compile): "
+                "(a) try-with-resources whose block encloses EVERY statement that uses the instance - "
+                "`try (Ignite ignite = Ignition.start(...)) { ...all uses of ignite... }` - the opening `{` and its closing `}` "
+                "both belong to your change; or (b) declare it before the try that uses it and close it in that try's finally - "
+                "`Ignite ignite = null; try { ignite = Ignition.start(...); ... } finally { if (ignite != null) ignite.close(); }` "
+                "(a variable declared INSIDE a try block is not visible in its finally)."
             )
         return None
 

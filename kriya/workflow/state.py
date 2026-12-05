@@ -388,6 +388,10 @@ class GenerationState:
     # D1: validator findings about the candidate that are still unresolved (kriya/workflow/open_findings.py). Unlike
     # last_failure, a response-shape failure never replaces them.
     open_findings: List[Any] = field(default_factory=list)
+    # REPAIR-DELIVERY-FEEDBACK-001: every answer of this invocation refused before it touched the candidate (a DELIVERY_FAILURE_TYPES
+    # failure), as (attempt, type, files, bounded reason) - reported after the open findings and before a model-route stop, so a terminal
+    # that stopped on the route still says the application finding was open and which repairs were refused (retry_strategy.settle_active_failure).
+    refused_repairs: List[Dict[str, Any]] = field(default_factory=list)
     files_written: List[Dict[str, str]] = field(default_factory=list)
     all_files_written: Set[str] = field(default_factory=set)
     # ENFORCE-IDENTICAL-WRITE-COMPLETION-001: candidate paths whose latest

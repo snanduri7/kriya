@@ -16,7 +16,7 @@ facade, the controller or the CLI; the engine's collaborators arrive in ``StageD
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 from kriya.control.run_coordinator import WORK_LEDGER_STOP_PREFIXES
 from kriya.workflow.contract_lifecycle import CONTRACT_REGISTRY_STOP_REASON_CODES
@@ -34,6 +34,40 @@ from kriya.workflow.run_recipe import derive_verified_run_recipe
 from kriya.workflow.runtime_observation import observed_run_output
 from kriya.workflow.stage_context import RunState, StageDeps
 from kriya.workflow.verification_contract import RUNTIME_FAILURE_IDENTITY_KEY
+
+
+def terminal_diagnostics(state: Any) -> Optional[Dict[str, Any]]:
+    """REPAIR-DELIVERY-FEEDBACK-001 (live-7: the terminal named only FALLBACK_MODEL_INCOMPATIBLE and told the operator to fix llm_chain,
+    while the application finding ignite_unclosed_resource was still open and two repairs of it had been refused). What a run that did not
+    pass still had outstanding, in reporting order: the unresolved validator findings about the candidate, the refused repairs (answers
+    refused before they touched the candidate, never applied), then the typed stop (``environment_failure``, unchanged, which still
+    decides ``failure_category``). Reporting only: no stop decision reads it. None when there are no findings and no refused repairs."""
+    findings = [finding.render() for finding in (getattr(state, "open_findings", None) or ())]
+    refused = list(getattr(state, "refused_repairs", None) or ())
+    if not findings and not refused:
+        return None
+    return {"open_findings": findings, "refused_repairs": refused, "stop": getattr(state, "environment_failure", None)}
+
+
+def render_terminal_diagnostics(diagnostics: Optional[Mapping[str, Any]], *, max_chars: int = 3000) -> str:
+    """The ordered text of ``terminal_diagnostics`` (empty when there is none): open findings, refused repairs, then the stop."""
+    if not diagnostics:
+        return ""
+    lines: List[str] = []
+    findings = list(diagnostics.get("open_findings") or ())
+    if findings:
+        lines.append("Still unresolved when the run stopped (application findings about the candidate):")
+        lines.extend(f"  - {str(text)[:800]}" for text in findings)
+    refused = list(diagnostics.get("refused_repairs") or ())
+    if refused:
+        lines.append("Repairs refused before they touched the candidate (NOT applied):")
+        lines.extend(f"  - attempt {item.get('attempt')}: [{item.get('type')}] {', '.join(item.get('files') or ())} - "
+                     f"{str(item.get('reason') or '')[:300]}" for item in refused[-5:])
+        if len(refused) > 5:
+            lines.append(f"  ({len(refused) - 5} earlier refused repair(s) omitted)")
+    if diagnostics.get("stop"):
+        lines.append(f"Then the run stopped: {str(diagnostics['stop'])[:600]}")
+    return "\n".join(lines)[:max_chars]
 
 
 def last_failure_export(failure: Any) -> Optional[Dict[str, Any]]:
@@ -336,6 +370,8 @@ def completed_result(
         "completion_kind": state.completion_kind if quality_passed else None,
         "environment_failure": state.environment_failure if not quality_passed else None,
         "failure_category": failure_category,
+        **({"terminal_diagnostics": diagnostics}
+           if not quality_passed and (diagnostics := terminal_diagnostics(state)) is not None else {}),
         # PRD-026 / LR-R1-P4: which no-progress terminal ended the run (None otherwise) - the enforce
         # controller keys its one bounded upstream-owner reopen on VERIFICATION_RETRY_NO_CHANGE_POSSIBLE.
         "no_progress_reason": state.no_progress_reason if not quality_passed else None,

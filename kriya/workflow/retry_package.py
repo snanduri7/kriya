@@ -1,6 +1,7 @@
 """Bounded, revision-grounded evidence packages for generation retries."""
 
 import os
+import re
 from dataclasses import dataclass
 from typing import Dict, Iterable, List, Optional, Sequence
 
@@ -19,6 +20,39 @@ def _bounded_text(text: str, max_chars: int) -> str:
     remaining = max_chars - len(_OMISSION)
     head = remaining // 2
     return text[:head] + _OMISSION + text[-(remaining - head):]
+
+
+_EDIT_REFERENCE = re.compile(r"\bedit #(\d+)\b")
+
+
+def _render_latest_feedback(feedback: Failure, max_chars: int) -> str:
+    """The last answer's own verdict, and - when it was a refused edit - the refused SEARCH/REPLACE pairs themselves
+    (REPAIR-DELIVERY-FEEDBACK-001, live-7 s6: the model was told only "1 unclosed '{'" about a file it was shown balanced, never saw the
+    edit that was refused, and sent it again byte for byte). The pairs are the model's own text, quoted back as evidence of what was NOT
+    applied (never source authority: the authoritative current implementation above stays the file). Bounded per pair and in total; the
+    pair(s) the verdict names ("edit #N") come first and are never dropped for the others."""
+    verdict = _bounded_text(f"[{feedback.type}] {feedback.message}", max_chars)
+    edits = list(feedback.attempted_edits or [])
+    if not edits:
+        return verdict
+    named = [int(number) - 1 for number in _EDIT_REFERENCE.findall(feedback.message or "") if 0 < int(number) <= len(edits)]
+    order = list(dict.fromkeys(named + list(range(len(edits)))))
+    per_pair = max(400, max_chars // 2)
+    blocks: List[str] = []
+    used = 0
+    omitted = 0
+    for index in order:
+        edit = edits[index]
+        block = (f"edit #{index + 1}\nSEARCH:\n{_bounded_text(edit.get('search') or '', per_pair // 2)}\n"
+                 f"REPLACE:\n{_bounded_text(edit.get('replace') or '', per_pair // 2)}")
+        if index not in named and used + len(block) > max_chars:
+            omitted += 1
+            continue
+        blocks.append(block)
+        used += len(block)
+    tail = f"\n({omitted} other refused pair(s) omitted)" if omitted else ""
+    return (f"{verdict}\n\nYour refused answer, NOT applied (the authoritative current implementation shown above is unchanged):\n"
+            + "\n\n".join(blocks) + tail)
 
 
 @dataclass(frozen=True)
@@ -185,6 +219,6 @@ def build_retry_package(
         },
         omitted_files=tuple(omitted),
         open_findings=tuple(open_findings),
-        latest_feedback=(_bounded_text(f"[{latest_feedback.type}] {latest_feedback.message}", max_error_chars)
+        latest_feedback=(_render_latest_feedback(latest_feedback, max_error_chars)
                          if latest_feedback is not None and latest_feedback is not failure else ""),
     )

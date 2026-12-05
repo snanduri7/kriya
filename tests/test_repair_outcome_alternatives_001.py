@@ -7,7 +7,8 @@ template (13) were answered with one outcome every time.
 The correction is prompt text only, in ``response_protocol.structured_contract``: that one combination is presented as numbered
 alternatives. These tests prove, from the sealed request and answers (tests/fixtures/stage_c_run2, digest-checked):
 - the reference below IS the contract the sealed request carried, so a comparison against it is a comparison against the real prompt;
-- every combination that does not offer both templates is byte-identical to before (the qualification cases are among them);
+- every combination that does not offer both templates is byte-identical to before except the later EMPTY-FILE-CONTRACT-001 FILE-note
+  clause (protocol identity kriya_sentinel_v3; the qualification cases are among them);
 - the changed combination keeps every earlier line in order (no outcome added or withdrawn) and only adds the alternative labels;
 - the parser still refuses the sealed two-outcome answers and still accepts each of their halves alone.
 """
@@ -17,7 +18,13 @@ import os
 
 import pytest
 
-from kriya.agents.response_protocol import CONFLICTING_DEVELOPER_RESPONSE, parse_structured, structured_contract
+from kriya.agents.response_protocol import (
+    CONFLICTING_DEVELOPER_RESPONSE,
+    PROTOCOL_IDENTITIES,
+    STRUCTURED,
+    parse_structured,
+    structured_contract,
+)
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "stage_c_run2")
 SEALED = {
@@ -75,6 +82,16 @@ def _contract_before(filepath, *, analysis_required, allow_edit, allow_file, all
     return "\n".join(parts) + "\n"
 
 
+# EMPTY-FILE-CONTRACT-001 (owner ruling 2026-12-05): the one later change to the FILE note, under protocol identity kriya_sentinel_v3.
+OLD_FILE_NOTE = "(every line you write ends with a newline in the file)"
+NEW_FILE_NOTE = "(every line you write ends with a newline in the file; a file with no content has nothing between the two lines)"
+
+
+def _since_sealed(text):
+    """The sealed-run reference with the one later, separately ruled change applied (the FILE note's empty-file clause)."""
+    return text.replace(OLD_FILE_NOTE, NEW_FILE_NOTE)
+
+
 FLAGS = ("analysis_required", "allow_edit", "allow_file", "allow_no_change", "allow_redirect")
 COMBINATIONS = [dict(zip(FLAGS, values, strict=True)) for values in itertools.product((False, True), repeat=len(FLAGS))]
 
@@ -88,16 +105,21 @@ def test_a_request_that_does_not_offer_both_templates_is_byte_identical_to_befor
     unchanged = [flags for flags in COMBINATIONS if not (flags["allow_edit"] and flags["allow_file"])]
     assert len(unchanged) == 24
     for flags in unchanged:
-        assert structured_contract(POM, **flags) == _contract_before(POM, **flags), flags
-    # the three qualification prompts (kriya/core/model_qualification.py) are among them: their evidence still describes this text
-    for flags in (dict(analysis_required=False, allow_edit=False, allow_file=True, allow_no_change=False),
+        assert structured_contract(POM, **flags) == _since_sealed(_contract_before(POM, **flags)), flags
+    # the three qualification prompts (kriya/core/model_qualification.py) are among them. The FILE case's text changed with the
+    # empty-file clause, so qualification evidence measured on the old text is bound to the old identity: the identity moved to v3
+    # (a v2 record is STALE - tests/test_file_integrity_contract_001.py) and both models are re-qualified on this exact text.
+    assert PROTOCOL_IDENTITIES[STRUCTURED] == "kriya_sentinel_v3"
+    file_case = dict(analysis_required=False, allow_edit=False, allow_file=True, allow_no_change=False)
+    assert structured_contract("slug.py", **file_case) != _contract_before("slug.py", **file_case)
+    for flags in (file_case,
                   dict(analysis_required=True, allow_edit=True, allow_file=False, allow_no_change=False),
                   dict(analysis_required=True, allow_edit=True, allow_file=False, allow_no_change=True, allow_redirect=True)):
-        assert structured_contract("slug.py", **flags) == _contract_before("slug.py", **flags)
+        assert structured_contract("slug.py", **flags) == _since_sealed(_contract_before("slug.py", **flags))
 
 
 def test_the_sealed_request_shape_now_presents_numbered_alternatives_in_order():
-    before, after = _contract_before(POM, **SEALED_INPUTS), structured_contract(POM, **SEALED_INPUTS)
+    before, after = _since_sealed(_contract_before(POM, **SEALED_INPUTS)), structured_contract(POM, **SEALED_INPUTS)
     assert after != before
     marks = ["Then write exactly one outcome:", "your answer contains exactly ONE of them", "ALTERNATIVE 1 of 3 - ", EDIT_TEMPLATE,
              "OR ALTERNATIVE 2 of 3 - ", FILE_TEMPLATE, "OR ALTERNATIVE 3 of 3 - ", NO_CHANGE_TEMPLATE, "<<<KRIYA:REDIRECT to=",
@@ -125,7 +147,7 @@ def test_two_alternatives_when_no_change_is_not_offered_and_it_is_not_named(anal
 
 def test_every_changed_combination_differs_only_by_the_alternative_lines():
     for flags in (flags for flags in COMBINATIONS if flags["allow_edit"] and flags["allow_file"]):
-        before, after = _contract_before(POM, **flags), structured_contract(POM, **flags)
+        before, after = _since_sealed(_contract_before(POM, **flags)), structured_contract(POM, **flags)
         kept = [line for line in after.splitlines() if "ALTERNATIVE" not in line]
         assert kept == before.splitlines(), flags
 

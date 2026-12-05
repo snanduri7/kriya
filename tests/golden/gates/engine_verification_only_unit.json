@@ -117,7 +117,7 @@
   },
   {
    "attempt": 1,
-   "content": "sha256:74d3304edbfa1296",
+   "content": "sha256:8769922e08cb8170",
    "event": "generation.completed",
    "source": "developer"
   },

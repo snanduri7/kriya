@@ -137,6 +137,43 @@ def _find_duplicate_top_level_type(stripped: str) -> Optional[str]:
 _strip_java_comments_and_strings = strip_java_comments_and_strings  # private alias kept for existing callers
 
 
+def _java_brace_balance(text: str) -> int:
+    stripped = _strip_java_comments_and_strings(text)
+    return stripped.count("{") - stripped.count("}")
+
+
+def locate_edit_brace_imbalance(filepath: str, edits: List[Dict[str, str]], resulting_content: str) -> str:
+    """Which SEARCH/REPLACE pair(s) changed the Java brace balance, and where (REPAIR-DELIVERY-FEEDBACK-001; live-7 s6: the model was
+    told "1 unclosed '{'" about a file it was shown balanced and never which part of its own edit did it, so it sent the same edit again).
+
+    A locator, never an authority: find_structural_corruption alone decides that the result is corrupt; this only explains it. A whole-
+    file brace count cannot say WHICH brace is missing (every later '}' pairs one level off), but each pair's own delta - its REPLACE's
+    balance minus its SEARCH's, comment/string-aware - is exact, and over disjoint pairs of a file that was balanced the deltas sum to
+    the file's imbalance. Each pair with a non-zero delta is named with the first resulting-file line of its REPLACE that carries the
+    surplus brace (when the REPLACE occurs exactly once there). "" for a non-Java file or when no pair changed the balance."""
+    if not filepath.endswith(".java"):
+        return ""
+    notes: List[str] = []
+    for index, edit in enumerate(edits, 1):
+        search, replace = edit.get("search") or "", edit.get("replace") or ""
+        delta = _java_brace_balance(replace) - _java_brace_balance(search)
+        if not delta:
+            continue
+        brace = "{" if delta > 0 else "}"
+        what = (f"its REPLACE opens {delta} more '{{' than its SEARCH, and nothing in the edit closes it" if delta > 0
+                else f"its REPLACE closes {-delta} more '}}' than its SEARCH opens")
+        where = ""
+        if replace and resulting_content.count(replace) == 1:
+            first_line = resulting_content.count("\n", 0, resulting_content.index(replace)) + 1
+            search_lines = set(search.splitlines())
+            for offset, line in enumerate(replace.splitlines()):
+                if brace in _strip_java_comments_and_strings(line) and line not in search_lines:
+                    where = f" - line {first_line + offset} of the resulting file: `{line.strip()[:200]}`"
+                    break
+        notes.append(f"edit #{index}: {what}{where}")
+    return "; ".join(notes)
+
+
 def find_structural_corruption(filepath: str, content: str) -> Optional[str]:
     """Cheap, deterministic, best-effort structural sanity check on a file
     about to be written to the sandbox - catches the exact corruption class

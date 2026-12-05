@@ -1,0 +1,108 @@
+<<<KRIYA:FILE path="src/main/java/com/example/MainApplication.java">>>
+package com.example;
+
+import org.apache.ignite.Ignite;
+import org.apache.ignite.Ignition;
+import org.apache.ignite.configuration.IgniteConfiguration;
+import org.apache.qpid.server.SystemLauncher;
+import org.apache.qpid.jms.JmsConnectionFactory;
+import org.springframework.context.ApplicationContext;
+import org.springframework.context.support.ClassPathXmlApplicationContext;
+
+import javax.jms.*;
+import java.util.HashMap;
+import java.util.Map;
+
+public class MainApplication {
+
+    public static void main(String[] args) throws Exception {
+        // Start the Qpid broker
+        SystemLauncher systemLauncher = new SystemLauncher();
+        Map<String, Object> configMap = new HashMap<>();
+        configMap.put("type", "Memory");
+        configMap.put("initialConfigurationLocation",
+                MainApplication.class.getClassLoader().getResource("qpid-initial-config.json").toExternalForm());
+        configMap.put("initialSystemPropertiesLocation",
+                MainApplication.class.getClassLoader().getResource("system.properties").toExternalForm());
+        configMap.put("startupLoggedToSystemOut", true);
+        systemLauncher.startup(configMap);
+
+        try {
+            // Create Spring context
+            ApplicationContext context = new ClassPathXmlApplicationContext("applicationContext.xml");
+            JmsConnectionFactory factory = (JmsConnectionFactory) context.getBean("qpidConnectionFactory");
+
+            // Create Ignite instance
+            Ignite ignite = Ignition.start("applicationContext.xml");
+
+            // Create Protocol object
+            String bodyText = "Hello, Protocol";
+            byte[] body = bodyText.getBytes("UTF-8");
+            Protocol protocol = new Protocol(1, 2, body.length, 1700000000L, body);
+
+            // Encode the Protocol
+            ProtocolParser parser = new ProtocolParser();
+            byte[] encodedBytes = parser.encode(protocol);
+
+            // Send the encoded bytes as a BytesMessage to the queue
+            try (Connection connection = factory.createConnection()) {
+                connection.start();
+                Session session = connection.createSession(false, Session.AUTO_ACKNOWLEDGE);
+                Queue queue = session.createQueue("protocol-queue");
+
+                MessageProducer producer = session.createProducer(queue);
+                producer.setDeliveryMode(DeliveryMode.NON_PERSISTENT); // Required for Memory store
+                BytesMessage message = session.createBytesMessage();
+                message.writeBytes(encodedBytes);
+                producer.send(message);
+
+                // Receive the message
+                MessageConsumer consumer = session.createConsumer(queue);
+                BytesMessage receivedMessage = (BytesMessage) consumer.receive(5000);
+
+                if (receivedMessage != null) {
+                    // Read bytes from the received message
+                    long bodyLength = receivedMessage.getBodyLength();
+                    byte[] receivedBytes = new byte[(int) bodyLength];
+                    receivedMessage.readBytes(receivedBytes);
+
+                    // Decode the bytes back to a Protocol object
+                    Protocol decodedProtocol = parser.decode(receivedBytes);
+
+                    // Store the decoded protocol in Ignite cache
+                    var cache = ignite.getOrCreateCache("protocol-cache");
+                    cache.put(1, decodedProtocol);
+
+                    // Read it back from the cache
+                    Protocol retrievedProtocol = cache.get(1);
+
+                    // Check if they are equal
+                    boolean equals = protocol.equals(retrievedProtocol);
+
+                    // Print result in required format
+                    System.out.println("[RESULT] transport=BytesMessage, bytes=" + receivedBytes.length +
+                            ", protocolVersion=" + decodedProtocol.getProtocolVersion() +
+                            ", softwareVersion=" + decodedProtocol.getSoftwareVersion() +
+                            ", dataLength=" + decodedProtocol.getDataLength() +
+                            ", time=" + decodedProtocol.getTime() +
+                            ", bodyLength=" + decodedProtocol.getBody().length +
+                            ", equals=" + equals);
+
+                    // Verification result
+                    if (equals) {
+                        System.out.println("[VERIFICATION] PASS");
+                    } else {
+                        System.out.println("[VERIFICATION] FAIL: Protocols are not equal after round trip");
+                    }
+                } else {
+                    System.out.println("[VERIFICATION] FAIL: No message received");
+                }
+            }
+
+        } finally {
+            // Stop the broker
+            systemLauncher.shutdown();
+        }
+    }
+}
+<<<KRIYA:END_FILE>>>

@@ -50,6 +50,7 @@ FILE_RULES: Dict[str, Tuple[str, str]] = {'tests/architecture/test_containment_d
  'tests/test_enforce_no_change_established_upstream_001.py': ('S', 'M'),  # B1 run 8: the real-unit enforce harness, s2's NO CHANGE on s1's established file, gates scripted
  'tests/test_enforce_unit_advisory_review_acceptance_001.py': ('S', 'M'),  # R2: the real-unit enforce harness and the direct chaos run
  'tests/test_enforce_recovery_convergence_001.py': ('S', 'M'),  # R4: the real-unit dependent-reverification run
+ 'tests/test_repair_delivery_feedback_001.py': ('S', 'M'),  # REPAIR-DELIVERY-FEEDBACK-001: the real-unit enforce harness replaying live-7 s6, gates scripted
  'tests/test_backend_readiness_004_authority_request.py': ('N', 'F'),
  'tests/test_backend_readiness_004_disposition.py': ('F2', 'F'),
  'tests/test_backend_readiness_004_java_examples.py': ('S', 'M'),

@@ -337,12 +337,14 @@ def test_feedback_on_the_last_answer_is_recorded_beside_the_unresolved_failure_n
     runtime = Failure(type="run_verification", message="No bean named 'igniteNode'", source="runtime", authority="authoritative")
     no_op = Failure(type="no_op_edit", message="no-op", source="developer", authority="advisory")
     unchanged = Failure(type="repair_request_unchanged", message="not sent", source="orchestrator", authority="advisory")
-    state = SimpleNamespace(last_failure=None, latest_attempt_feedback=None)
+    # GenerationState's fields settle_active_failure writes (refused_repairs: REPAIR-DELIVERY-FEEDBACK-001)
+    state = SimpleNamespace(last_failure=None, latest_attempt_feedback=None, refused_repairs=[], attempt_number=2)
 
     assert settle_active_failure(state, runtime, None) is True
     assert (state.last_failure, state.latest_attempt_feedback) == (runtime, None)
     assert settle_active_failure(state, no_op, runtime) is False
     assert (state.last_failure, state.latest_attempt_feedback) == (runtime, no_op)          # the unresolved failure stays; feedback beside it
+    assert [r["type"] for r in state.refused_repairs] == ["no_op_edit"]                       # reported at the terminal, never applied
     settle_active_failure(state, unchanged, runtime)
     assert (state.last_failure, state.latest_attempt_feedback) == (runtime, no_op)          # a request not sent is no new feedback
     settle_active_failure(state, runtime, runtime)

@@ -184,7 +184,7 @@
     {
      "attempt": null,
      "content": {
-      "event": "sha256:a559d0b786272eed"
+      "event": "sha256:b5d4be136ad32399"
      },
      "event": "model.admission",
      "kind": "mirror.event",
@@ -459,7 +459,7 @@
     {
      "attempt": 1,
      "kind": "model.result",
-     "payload": "sha256:899a588edb00e495",
+     "payload": "sha256:bc98d14bddbcde5e",
      "payload_keys": [
       "backend_error",
       "backend_status",
@@ -517,7 +517,7 @@
     {
      "attempt": 1,
      "content": {
-      "event": "sha256:445cdd3d1ab1b661"
+      "event": "sha256:b0cc0a954d6c3d24"
      },
      "event": "developer.prompt_composition",
      "kind": "mirror.event",
@@ -538,7 +538,7 @@
     {
      "attempt": 1,
      "content": {
-      "event": "sha256:6356c5270d4f38f5"
+      "event": "sha256:90849db514833e5b"
      },
      "event": "generation.completed",
      "kind": "mirror.event",
@@ -744,7 +744,7 @@
     {
      "attempt": null,
      "content": {
-      "event": "sha256:972814e0e949441f"
+      "event": "sha256:e183f9e1aa2bb237"
      },
      "event": "model.role_metrics",
      "kind": "mirror.event",
@@ -959,7 +959,7 @@
     {
      "attempt": null,
      "content": {
-      "event": "sha256:a559d0b786272eed"
+      "event": "sha256:b5d4be136ad32399"
      },
      "event": "model.admission",
      "kind": "mirror.event",
@@ -1478,7 +1478,7 @@
     {
      "attempt": null,
      "content": {
-      "event": "sha256:a559d0b786272eed"
+      "event": "sha256:b5d4be136ad32399"
      },
      "event": "model.admission",
      "kind": "mirror.event",
@@ -1753,7 +1753,7 @@
     {
      "attempt": 1,
      "kind": "model.result",
-     "payload": "sha256:650012cfde28afaa",
+     "payload": "sha256:f9c19b90624e4e33",
      "payload_keys": [
       "backend_error",
       "backend_status",
@@ -1811,7 +1811,7 @@
     {
      "attempt": 1,
      "content": {
-      "event": "sha256:67bb098835e9c888"
+      "event": "sha256:393d8d65a204af9f"
      },
      "event": "developer.prompt_composition",
      "kind": "mirror.event",
@@ -1832,7 +1832,7 @@
     {
      "attempt": 1,
      "content": {
-      "event": "sha256:686f0035a9dc4670"
+      "event": "sha256:a9577ad60649c62f"
      },
      "event": "generation.completed",
      "kind": "mirror.event",
@@ -2219,7 +2219,7 @@
     {
      "attempt": null,
      "content": {
-      "event": "sha256:5491d92d1e370400"
+      "event": "sha256:f04fcef790883dcc"
      },
      "event": "model.role_metrics",
      "kind": "mirror.event",
@@ -2843,6 +2843,16 @@
      "run_id": "<run:2>",
      "skill_staleness_warnings": null,
      "static_analysis": null,
+     "terminal_diagnostics": {
+      "open_findings": [
+       {
+        "chars": 146,
+        "text": "sha256:39d4b2525b690af4"
+       }
+      ],
+      "refused_repairs": [],
+      "stop": null
+     },
      "terminal_regression_passed": false,
      "toolchain_warning": null,
      "unchanged_files": [],
@@ -3184,7 +3194,7 @@
     {
      "attempt": 0,
      "authority": "auxiliary",
-     "details": "sha256:43ee158b4293b300",
+     "details": "sha256:51bdb5d331b48889",
      "kind": "model.admission",
      "source": "workflow.run_generation_workflow"
     },
@@ -3247,14 +3257,14 @@
     {
      "attempt": 1,
      "authority": "advisory",
-     "details": "sha256:f7bc1b1cc14b2dee",
+     "details": "sha256:aab4a465e262eba2",
      "kind": "developer.prompt_composition",
      "source": "developer"
     },
     {
      "attempt": 1,
      "authority": "advisory",
-     "details": "sha256:c907867434ed6f76",
+     "details": "sha256:7761f2f859a6e718",
      "kind": "generation.completed",
      "source": "developer"
     },
@@ -3289,7 +3299,7 @@
     {
      "attempt": 1,
      "authority": "auxiliary",
-     "details": "sha256:2ba474e2404d41fd",
+     "details": "sha256:631fd3da92afe6c6",
      "kind": "model.role_metrics",
      "source": "workflow"
     }
@@ -3330,7 +3340,7 @@
     {
      "attempt": 0,
      "authority": "auxiliary",
-     "details": "sha256:43ee158b4293b300",
+     "details": "sha256:51bdb5d331b48889",
      "kind": "model.admission",
      "source": "workflow.run_generation_workflow"
     },
@@ -3427,7 +3437,7 @@
     {
      "attempt": 0,
      "authority": "auxiliary",
-     "details": "sha256:43ee158b4293b300",
+     "details": "sha256:51bdb5d331b48889",
      "kind": "model.admission",
      "source": "workflow.run_generation_workflow"
     },
@@ -3490,14 +3500,14 @@
     {
      "attempt": 1,
      "authority": "advisory",
-     "details": "sha256:dcb8b1800bdeffd5",
+     "details": "sha256:f97b989de757e034",
      "kind": "developer.prompt_composition",
      "source": "developer"
     },
     {
      "attempt": 1,
      "authority": "advisory",
-     "details": "sha256:15d2e91693a5e070",
+     "details": "sha256:9c938e0f416df7dd",
      "kind": "generation.completed",
      "source": "developer"
     },
@@ -3560,7 +3570,7 @@
     {
      "attempt": 1,
      "authority": "auxiliary",
-     "details": "sha256:f963076d0ead1925",
+     "details": "sha256:f3966d724b6b2f25",
      "kind": "model.role_metrics",
      "source": "workflow"
     }
@@ -3636,7 +3646,7 @@
    "milestone_reuse": null,
    "model_admission": {
     "all_qualified": false,
-    "decision_digest": "ea8721429b235b2b09e8e7ec1c1b32fa8619e74914125650cfe00f62024d4869",
+    "decision_digest": "5e11de83774bc55412b88465e7b9f5de49ce7ee88019f7dddbb6de455c4b940d",
     "enforced": false,
     "policy_digest": null
    },
