@@ -14,10 +14,10 @@
   },
   "kriya_wheel": {
     "file": "kriya-0.1.0-py3-none-any.whl",
-    "sha256": "2c37781b4112c324210f36d6889d99561bfc53dd6403c17a36216deb7948d40a",
-    "commit": "89ab568",
-    "tree": "538facb0ba71",
-    "accepted": "CANDIDATE (owner ruling 2026-12-05 BOUNDED RECOVERY EXCEPTION: EO15 strict MUST_CHANGE + explicit-no-change exception 277ec5e, state-machine reconciliation f0251de, Skill-conflict reuse equivalence b4061a3, read-only plan file inventory 89ab568, on top of the 7200 s approved budget 0441ce6 and the once-per-run conflict check 9fc2126); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: ec3d249 tree a51712081a55 sha256 467656d4... (0.0.9, unused); previous accepted wheel: e754519 tree 8ebc623b6c46 sha256 570e417e..."
+    "sha256": "e076fbd495dba389539d5ccbc1c0c2cbba92ce5d1acfdb3587d1518882144725",
+    "commit": "f30f824",
+    "tree": "a87edbd261fd",
+    "accepted": "CANDIDATE (owner GO 2026-12-05 DESKTOP-VERIFIER-RATIONALE-001: an expectation_invalid verifier decision carries its rationale renderer -> main -> review channel -> durable record -> semantic authority, 6d154ec + registry byte fix f30f824, on top of 89ab568); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: 89ab568 tree 538facb0ba71 sha256 2c37781b... (0.0.10, live-6 FAILED at s7 on VERIFIER_SEMANTIC_RATIONALE_REQUIRED); previous accepted wheel: e754519 tree 8ebc623b6c46 sha256 570e417e..."
   },
   "requirements": {
     "file": "tests/certification/requirements.release.hashes.txt",
