@@ -420,3 +420,42 @@ def test_live4_an_accepted_explicit_no_change_repair_is_still_failed_by_verifica
     run = run_live4(tmp_path, [Raw(NO_CHANGE_MAIN_WITH_WRONG_XML)] + [Raw(NO_CHANGE_MAIN_ONLY)] * 14)
     assert run.result.legacy_result["status"] != "success", _why(run)
     assert len(run.executed) >= 2, _why(run)                                 # admitted for verification, verified again, failed
+
+
+# ---------------------------------------------------------------------------------------------- DEVELOPER-PLAN-FILE-INVENTORY-001 (Decision B)
+
+def test_the_real_pom_request_carries_the_plans_files_and_owners_read_only_and_no_other_request_does(tmp_path):
+    """Through the real controller: s1's Developer request (pom.xml) names MainApp.java and its owner s6 under the read-only authority;
+    s6's requests do not carry the inventory; s1 still writes and is approved for pom.xml only - the fact grants nothing."""
+    seen: Dict[str, List[str]] = {"s1": [], "s6": []}
+
+    def capture(unit: str, content: str):
+        def source(text: str) -> str:
+            seen[unit].append(text)
+            return content
+        return source
+
+    model = Model([Raw(ANSWER_1)])
+
+    def s6(path: str, planned: str):
+        inner = model.answer(path, planned)
+
+        def source(text: str) -> Any:
+            seen["s6"].append(text)
+            return inner(text)
+        return source
+
+    with patch("kriya.tools.lsp.find_jdtls", return_value=None):
+        run = harness.run_enforce(
+            tmp_path, plan=live_plan(), goal=GOAL, run_verification=True, judge_reply=JUDGE, app_output=APP_OK, on_run=app,
+            units={"s1": (POM, capture("s1", "<project/>\n")), "s6": {XML: s6(XML, RECORDED_XML), MAIN: s6(MAIN, RECORDED_MAIN)}},
+            base_files={".gitignore": "target/\n"}, execute_kwargs={"knowledge_risk_confirmed": True},
+            configure=lambda cfg: setattr(cfg.llm, "context_window", 65536))
+    run.model = model
+
+    assert run.result.legacy_result["status"] == "success", _why(run)
+    assert seen["s1"] and all("plan_artifacts_of_other_units" in text and f'"file": "{MAIN}"' in text and '"owner": "s6"' in text
+                              and "may not write them" in text for text in seen["s1"])
+    assert "com.example.MainApp" not in seen["s1"][0]                                         # no identity is made up for it
+    assert seen["s6"] and not any("plan_artifacts_of_other_units" in text for text in seen["s6"])
+    assert [paths for unit, paths, _ in run.approvals if unit == "s1"] == [[POM]]             # no write authority from the fact

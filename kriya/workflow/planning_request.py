@@ -362,6 +362,43 @@ def planned_entrypoint_for(plan: EngineeringPlan, subtask: Subtask) -> Optional[
     return fact
 
 
+PLAN_ARTIFACTS_AUTHORITY = (
+    "Read from the approved plan: the files other units of this plan will create or change, and the unit that owns each. Facts "
+    "only - this unit may not write them, and the plan does not establish which of them (if any) is the application's entry point."
+)
+_PLAN_ARTIFACTS_MAX = 40
+
+
+def plan_artifacts_for_build_owner(plan: EngineeringPlan, subtask: Subtask) -> Optional[Dict[str, Any]]:
+    """DEVELOPER-PLAN-FILE-INVENTORY-001 (owner ruling 2026-12-05, Decision B; D live-4, MEASURED: the unit writing pom.xml was shown
+    only pom.xml and named ``com.example.ProtocolApp`` while the plan gave s6 ``MainApp.java``). When the plan establishes no entry
+    point (``planned_entrypoint_for`` - its file-role rule does not classify ``MainApp.java``), the owner of a build file is given the
+    other units' planned paths and owners, read-only: no identity is inferred, none is called executable, no write scope changes.
+    Every other unit, and a build owner the entry-point fact already serves, is exactly as before. Bounded (plan order, at most
+    ``_PLAN_ARTIFACTS_MAX`` files; the rest counted)."""
+    if not any(classify_file_role(planned.path) is FileRole.BUILD for planned in subtask.planned_files):
+        return None
+    if planned_entrypoint_for(plan, subtask) is not None:
+        return None
+    own = {planned.path for planned in subtask.planned_files}
+    files: List[Dict[str, str]] = []
+    seen = set()
+    for owner in plan.subtasks:
+        if owner.id == subtask.id:
+            continue
+        for planned in owner.planned_files:
+            if planned.action == FileAction.DELETE or planned.path in own or planned.path in seen:
+                continue
+            seen.add(planned.path)
+            files.append({"file": planned.path, "owner": owner.id})
+    if not files:
+        return None
+    fact: Dict[str, Any] = {"files": files[:_PLAN_ARTIFACTS_MAX], "authority": PLAN_ARTIFACTS_AUTHORITY}
+    if len(files) > _PLAN_ARTIFACTS_MAX:
+        fact["more_files_not_listed"] = len(files) - _PLAN_ARTIFACTS_MAX
+    return fact
+
+
 def build_subtask_semantic_context(plan: EngineeringPlan, subtask: Subtask) -> str:
     """Render the plan-level semantic contract for one bounded stage."""
     providers = {
@@ -413,6 +450,10 @@ def build_subtask_semantic_context(plan: EngineeringPlan, subtask: Subtask) -> s
     if entrypoint is not None:
         # Only for the units the fact concerns, so every other context is exactly as it was.
         payload["planned_entrypoint"] = entrypoint
+    artifacts = plan_artifacts_for_build_owner(plan, subtask)
+    if artifacts is not None:
+        # Only for a build-file owner the entry-point fact does not serve, so every other context is exactly as it was.
+        payload["plan_artifacts_of_other_units"] = artifacts
     contracts = integration_contracts_for(plan, subtask.id)
     if contracts:
         # Only when the plan names this subtask in a relationship, so every other context is exactly as it was.

@@ -423,3 +423,8 @@ unparseable or wrongly shaped reply as well as for a genuine "no conflicts"; the
 holds only the current run's entries (keyed by rules digest; replaced when the run id changes). Resolution (stored decision / human
 callback / decline) still runs per unit and per conflict. Proof: test_run_scoped_skill_conflicts_never_reuses_a_failed_check (real
 agent), 2/2 mutants killed.
+DEVELOPER-PLAN-FILE-INVENTORY-001 (owner Decision B, 2026-12-05): `planning_request.plan_artifacts_for_build_owner` adds
+`plan_artifacts_of_other_units` (other units' planned paths + owners, plan order, at most 40, read-only authority text) to the bounded
+semantic context ONLY of a build-file owner that `planned_entrypoint_for` does not serve. No identity is inferred, nothing is called
+executable, no write scope changes; every other unit's context is byte-identical (live-4 plan: s1 +1034 bytes, s2-s7 unchanged).
+The prevention gap (no typed entrypoint in the plan) is ENTRYPOINT-IDENTITY-NOT-PLANNED-001 (DEFERRED).

@@ -52,8 +52,10 @@ from kriya.workflow.plan_schema import (
     VerifierKind,
 )
 from kriya.workflow.planning_request import (
+    PLAN_ARTIFACTS_AUTHORITY,
     PLANNED_ENTRYPOINT_AUTHORITY,
     build_subtask_semantic_context,
+    plan_artifacts_for_build_owner,
     planned_entrypoint_for,
 )
 from kriya.workflow.retry_strategy import handle_attempt_failure
@@ -337,3 +339,50 @@ def test_only_a_java_source_under_the_maven_root_implies_a_class_name():
     assert "java_main_class" not in planned_entrypoint_for(elsewhere, elsewhere.subtask_by_id("s1"))
     default_package = _plan(_unit("s1", "pom.xml"), _unit("s2", "src/main/java/Application.java", ["s1"]))
     assert planned_entrypoint_for(default_package, default_package.subtask_by_id("s1"))["java_main_class"] == "Application"
+
+
+# ---------------------------------------------------------------------------------------------- DEVELOPER-PLAN-FILE-INVENTORY-001
+# Owner ruling 2026-12-05 (Decision B): no typed entry point exists in the plan; when the file-role rule establishes none, the build
+# owner is given the other units' planned paths and owners - read-only, no identity inferred, nothing called executable.
+
+def _live4_plan():
+    """The D live-4 approved plan's units and files (run 20261204T205757-a6c4684c, MEASURED): MainApp.java is SOURCE by the role rule,
+    so no entry point is established and the pom.xml unit was shown only pom.xml (it named com.example.ProtocolApp)."""
+    return _plan(
+        _unit("s1", "pom.xml"),
+        _unit("s2", "src/main/java/com/example/Protocol.java", ["s1"]),
+        _unit("s3", "src/main/java/com/example/ProtocolParser.java", ["s1", "s2"]),
+        _unit("s4", "src/test/java/com/example/ProtocolParserTest.java", ["s3"]),
+        Subtask(id="s5", description="broker config", execution_method=ExecutionMethod.MODEL, depends_on=["s1"],
+                planned_files=[PlannedFile(path="src/main/resources/qpid-initial-config.json", action=FileAction.CREATE),
+                               PlannedFile(path="src/main/resources/system.properties", action=FileAction.CREATE)]),
+        Subtask(id="s6", description="main application", execution_method=ExecutionMethod.MODEL, depends_on=["s1", "s3", "s5"],
+                planned_files=[PlannedFile(path="src/main/resources/applicationContext.xml", action=FileAction.CREATE),
+                               PlannedFile(path="src/main/java/com/example/MainApp.java", action=FileAction.CREATE)]),
+        _verify("s7", ["s6"]),
+    )
+
+
+def test_live4_plan_the_build_owner_sees_the_other_units_planned_files_and_owners_and_nothing_else_changes():
+    plan = _live4_plan()
+    assert all(planned_entrypoint_for(plan, unit) is None for unit in plan.subtasks)         # the measured gap: no entry point established
+    fact = _context(plan, "s1")["plan_artifacts_of_other_units"]
+    assert fact["authority"] == PLAN_ARTIFACTS_AUTHORITY and "may not write them" in fact["authority"]
+    assert {"file": "src/main/java/com/example/MainApp.java", "owner": "s6"} in fact["files"]
+    assert [entry["file"] for entry in fact["files"]] == [
+        "src/main/java/com/example/Protocol.java", "src/main/java/com/example/ProtocolParser.java",
+        "src/test/java/com/example/ProtocolParserTest.java", "src/main/resources/qpid-initial-config.json",
+        "src/main/resources/system.properties", "src/main/resources/applicationContext.xml", "src/main/java/com/example/MainApp.java"]
+    s1 = json.dumps(_context(plan, "s1"))
+    assert "com.example.MainApp" not in s1 and "java_main_class" not in s1 and "planned_entrypoint" not in s1   # no identity is made up
+    for sid in ("s2", "s3", "s4", "s5", "s6", "s7"):                                          # not dumped into any other request
+        assert "plan_artifacts_of_other_units" not in build_subtask_semantic_context(plan, plan.subtask_by_id(sid)), sid
+    assert [pf.path for pf in plan.subtask_by_id("s1").planned_files] == ["pom.xml"]          # the plan (and so the write scope) is untouched
+
+
+def test_an_established_entry_point_keeps_its_one_fact_and_the_inventory_is_bounded():
+    plan = _run3_plan()                                                                        # the entry point IS established
+    assert "planned_entrypoint" in _context(plan, "s1") and plan_artifacts_for_build_owner(plan, plan.subtask_by_id("s1")) is None
+    many = _plan(_unit("s1", "pom.xml"), *[_unit(f"u{i}", f"src/main/java/com/example/C{i}.java", ["s1"]) for i in range(45)])
+    fact = plan_artifacts_for_build_owner(many, many.subtask_by_id("s1"))
+    assert len(fact["files"]) == 40 and fact["more_files_not_listed"] == 5
