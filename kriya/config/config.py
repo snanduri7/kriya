@@ -791,14 +791,23 @@ class AutonomyConfig(BaseModel):
             raise ValueError(f"autonomy.contract_change_escalation must be 'deny' or 'human', got {v!r}")
         return v
 
+    # DEV-ENTRY-RUN-UNVERIFIED-001 (owner GO 2026-12-08): three values, one terminal owner (requirements.blocking_requirements).
+    #   block          - strict acceptance: an unbound mandatory claim refuses the goal at entry (VERIFICATION_AUTHORITY_REQUIRED),
+    #                    and an UNVERIFIED/UNKNOWN requirement blocks success.
+    #   run_unverified - ordinary development (the production preset): the goal is admitted without pre-bound authority, and an
+    #                    UNVERIFIED/UNKNOWN requirement still blocks success - it is never reported VERIFIED.
+    #   record         - LEGACY non-production compatibility only (the plain default, which existing non-production callers and
+    #                    tests rely on): a run may end success with requirements UNVERIFIED. Production never accepts it (the
+    #                    seal accepts run_unverified or the stricter block only). Removal condition: retire this default once the
+    #                    non-production callers are migrated to run_unverified (registry DEV-ENTRY-RUN-UNVERIFIED-001).
     requirement_unknown_policy: str = Field(default="record")
     requirement_unverified_policy: str = Field(default="record")
 
     @field_validator("requirement_unknown_policy", "requirement_unverified_policy")
     @classmethod
     def _requirement_policy_must_be_known(cls, v: str) -> str:
-        if v not in ("record", "block"):
-            raise ValueError(f"requirement policies must be 'record' or 'block', got {v!r}")
+        if v not in ("record", "run_unverified", "block"):
+            raise ValueError(f"requirement policies must be 'record', 'run_unverified' or 'block', got {v!r}")
         return v
     # VAL-001 brownfield validation baselining (2026-09-18, kriya/workflow/
     # validation_baseline.py): both fields default to a complete no-op for

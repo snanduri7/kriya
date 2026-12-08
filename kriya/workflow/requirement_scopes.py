@@ -62,6 +62,7 @@ from kriya.workflow.requirements import (
     FILE_IMMUTABILITY_CLAIM,
     MUTATION_SCOPE,
     ORIGIN_CODE_BLOCK,
+    ORIGIN_HEADING,
     REGRESSION_PRESERVATION,
     TEST_ADDITION_CLAIM,
     TEST_IMMUTABILITY_CLAIM,
@@ -507,7 +508,8 @@ def statement_scope(
     tests and the remaining prose (BEHAVIOR with its B2-COV strength)."""
     files = list(test_files)
     migrations = [tuple(pair) for pair in migration_identities]
-    label = label_non_claim_reason(text)
+    # GOAL-MARKDOWN-SEGMENTATION-001: a Markdown heading is a title, decided by the segmenter's origin, never a claim.
+    label = "a Markdown heading (a title, not an obligation)" if origin == ORIGIN_HEADING else label_non_claim_reason(text)
     block = code_block_non_claim_reason(text, origin)
     if label or block:
         kind = NON_CLAIM_LABEL if label else NON_CLAIM_CODE_BLOCK

@@ -295,6 +295,10 @@ ORIGIN_CODE_BLOCK = "code_block"  # a paragraph made only of indented lines (a r
 ORIGIN_MIXED = "mixed"  # prose with a fenced block, or prose and indented lines in one paragraph
 ORIGIN_WHOLE_GOAL = "whole_goal"  # a goal with no separable statement
 ORIGIN_CLARIFICATION = "clarification"
+# GOAL-MARKDOWN-SEGMENTATION-001: one ATX Markdown heading line ("# Title", "## 2. Protocol.java"), kept whole - a title, never
+# a claim (requirement_scopes.statement_scope decides it NON_CLAIM from this origin alone).
+ORIGIN_HEADING = "heading"
+_ATX_HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+\S")
 
 
 def _segments_with_origin(goal: str) -> List[Tuple[str, str]]:
@@ -303,12 +307,27 @@ def _segments_with_origin(goal: str) -> List[Tuple[str, str]]:
     outside lists is split into sentences; a fenced block belongs to the
     statement before it. A paragraph whose every line was indented (and that
     holds no fence) is a code block; a paragraph mixing prose with indented
-    or fenced lines is mixed - a fence or one prose line is enough."""
+    or fenced lines is mixed - a fence or one prose line is enough.
+
+    GOAL-MARKDOWN-SEGMENTATION-001: an ATX heading line is one statement of
+    its own (``ORIGIN_HEADING``), never split into sentences. A prose
+    paragraph whose last sentence ends in ":" and is not a bare label is a
+    lead-in: every list item that follows it carries it ("The class must
+    contain these members: `int x`"), so each item keeps its meaning and its
+    own id; the lead-in is a statement of its own only when no list follows."""
     segments: List[Tuple[str, str]] = []
     paragraph: List[str] = []
     paragraph_kinds: List[str] = []  # "prose" | "indented" | "fence" per raw line
     item: Optional[List[str]] = None
     in_fence = False
+    lead_in: Optional[str] = None  # the pending lead-in sentence of the list that may follow
+    lead_in_used = False
+
+    def _end_lead_in() -> None:
+        nonlocal lead_in, lead_in_used
+        if lead_in is not None and not lead_in_used:
+            segments.append((lead_in, ORIGIN_SENTENCE))
+        lead_in, lead_in_used = None, False
 
     def _paragraph_origin() -> str:
         kinds = set(paragraph_kinds)
@@ -317,16 +336,25 @@ def _segments_with_origin(goal: str) -> List[Tuple[str, str]]:
         return ORIGIN_SENTENCE if kinds == {"prose"} else ORIGIN_MIXED
 
     def _flush_paragraph() -> None:
+        nonlocal lead_in
         if paragraph:
+            _end_lead_in()
             origin = _paragraph_origin()
-            segments.extend((text, origin) for text in _split_sentences(" ".join(paragraph)))
+            sentences = _split_sentences(" ".join(paragraph))
+            last = _clean(sentences[-1]) if sentences else ""
+            if origin == ORIGIN_SENTENCE and last.endswith(":") and not _is_bare_label(last):
+                sentences, lead_in = sentences[:-1], last
+            segments.extend((text, origin) for text in sentences)
             paragraph.clear()
             paragraph_kinds.clear()
 
     def _flush_item() -> None:
-        nonlocal item
+        nonlocal item, lead_in_used
         if item is not None:
-            segments.append((" ".join(item), ORIGIN_LIST_ITEM))
+            text = " ".join(item)
+            if lead_in is not None:
+                text, lead_in_used = f"{lead_in} {text}", True
+            segments.append((text, ORIGIN_LIST_ITEM))
             item = None
 
     for line in goal.splitlines():
@@ -345,6 +373,12 @@ def _segments_with_origin(goal: str) -> List[Tuple[str, str]]:
                 paragraph.append(line.rstrip())
                 paragraph_kinds.append("fence")
             continue
+        if _ATX_HEADING.match(line):
+            _flush_item()
+            _flush_paragraph()
+            _end_lead_in()
+            segments.append((line.strip(), ORIGIN_HEADING))
+            continue
         match = _LIST_ITEM.match(line)
         if match:
             _flush_paragraph()
@@ -357,11 +391,22 @@ def _segments_with_origin(goal: str) -> List[Tuple[str, str]]:
             item.append(line.strip())
         else:
             _flush_item()
+            if not paragraph:
+                _end_lead_in()  # a new paragraph ends the list the lead-in introduced
             paragraph.append(line.strip())
             paragraph_kinds.append("indented" if line[:1].isspace() else "prose")
     _flush_item()
     _flush_paragraph()
+    _end_lead_in()
     return [(_clean(text), origin) for text, origin in segments if _meaningful(text)]
+
+
+def _is_bare_label(text: str) -> bool:
+    """A lead-in that is only a label ("Requirements:") introduces nothing an item must carry; it stays a statement of
+    its own (NON_CLAIM). The one label recognizer is requirement_scopes' (local import: that module imports this one)."""
+    from kriya.workflow.requirement_scopes import label_non_claim_reason
+
+    return label_non_claim_reason(text) is not None
 
 
 def _segments(goal: str) -> List[str]:
@@ -2188,6 +2233,11 @@ def close_suite_preservation_requirements(
     return attempts
 
 
+# DEV-ENTRY-RUN-UNVERIFIED-001: the requirement policies under which a requirement without accepted evidence forbids success.
+# run_unverified differs from block only at entry (workflow._requirement_policy_blocks: block alone refuses there).
+SUCCESS_BLOCKING_POLICIES = frozenset({"block", "run_unverified"})
+
+
 def blocking_requirements(
     ledger: ObligationLedger, requirements: RequirementSet, *,
     unknown_policy: str = "record", unverified_policy: str = "record", contract: Any = None,
@@ -2203,9 +2253,10 @@ def blocking_requirements(
         outcome = outcomes[requirement.id]
         if (outcome is RequirementOutcome.VIOLATED
                 or (outcome in (RequirementOutcome.PENDING, RequirementOutcome.UNKNOWN)
-                    and unknown_policy == "block")
+                    and unknown_policy in SUCCESS_BLOCKING_POLICIES)
                 or (outcome is RequirementOutcome.UNVERIFIED
-                    and (unverified_policy == "block" or _model_reported_missing(ledger, requirement.id)))):
+                    and (unverified_policy in SUCCESS_BLOCKING_POLICIES
+                         or _model_reported_missing(ledger, requirement.id)))):
             blocking.append((requirement, outcome))
     return blocking
 

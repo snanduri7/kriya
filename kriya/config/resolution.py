@@ -440,7 +440,16 @@ def _production_budget_is_bounded(value: Any) -> bool:
 # maximum (shorter = stricter; longer than the preset = an approved long-running
 # task, see GEN-BUDGET-LONG-TASK-001 in kriya/config/authority.py). Every other
 # sealed leaf already carries its strictest setting, so it must equal the preset.
+def _production_requirement_policy_meets_seal(value: Any) -> bool:
+    return value in ("run_unverified", "block")
+
+
 _PRODUCTION_STRICTER_ACCEPTED = {
+    # DEV-ENTRY-RUN-UNVERIFIED-001: "block" is stricter than the preset; "record" (success with UNVERIFIED) never meets it.
+    ("autonomy", "requirement_unknown_policy"): (
+        _production_requirement_policy_meets_seal, "'run_unverified' (default) or the stricter 'block'"),
+    ("autonomy", "requirement_unverified_policy"): (
+        _production_requirement_policy_meets_seal, "'run_unverified' (default) or the stricter 'block'"),
     ("autonomy", "generation_time_budget_seconds"): (
         _production_budget_is_bounded,
         f"a positive integer at most {PRODUCTION_GENERATION_TIME_BUDGET_MAX_SECONDS!r} "
@@ -521,8 +530,11 @@ def runtime_profile_preset_fields(profile: Optional[str]) -> Dict[Any, Any]:
             # PRD-020: an original requirement with no verifier verdict, or
             # one the verifier cannot confirm from code and no deterministic
             # evidence closed, never lets a production run succeed.
-            ("autonomy", "requirement_unknown_policy"): "block",
-            ("autonomy", "requirement_unverified_policy"): "block",
+            # DEV-ENTRY-RUN-UNVERIFIED-001: run_unverified keeps that terminal
+            # rule and admits a goal without pre-bound authority; an explicit
+            # "block" (strict acceptance, entry refusal) is accepted as stricter.
+            ("autonomy", "requirement_unknown_policy"): "run_unverified",
+            ("autonomy", "requirement_unverified_policy"): "run_unverified",
         }
     return {}
 

@@ -205,8 +205,10 @@ def test_verdict_parsing_ignores_invented_ids_and_unreadable_verdicts():
 def test_policies_are_security_authority_and_production_seals_both():
     assert classify_field("autonomy", "requirement_unknown_policy").name == "SECURITY_AUTHORITY"
     assert classify_field("autonomy", "requirement_unverified_policy").name == "SECURITY_AUTHORITY"
-    assert runtime_profile_preset_fields("production")[("autonomy", "requirement_unknown_policy")] == "block"
-    assert runtime_profile_preset_fields("production")[("autonomy", "requirement_unverified_policy")] == "block"
+    # DEV-ENTRY-RUN-UNVERIFIED-001 (owner GO 2026-12-08): production seals run_unverified (success still blocked; admission not
+    # refused); the stricter "block" is accepted; "record" (success with UNVERIFIED) never meets the seal.
+    assert runtime_profile_preset_fields("production")[("autonomy", "requirement_unknown_policy")] == "run_unverified"
+    assert runtime_profile_preset_fields("production")[("autonomy", "requirement_unverified_policy")] == "run_unverified"
     with pytest.raises(ValueError):
         AppConfig(autonomy={"requirement_unknown_policy": "ignore"})
 
