@@ -77,13 +77,16 @@ def test_the_restricting_value_from_the_repository_needs_no_approval(tmp_path, m
 
 
 def test_a_project_setup_profile_asks_for_exactly_the_same_approvals(tmp_path, monkeypatch):
-    """`kriya init` writes self_correction_loop_enabled: false and web_lookup_auto_approve: false; the fields it asks
-    the person to approve are unchanged (an existing approval of such a project stays current)."""
+    """Project Setup writes Kriya's qualified local profile (3a9f158): its restricting web_lookup_auto_approve: false needs no approval, while
+    its ENABLING self_correction_loop_enabled: true is one of the operator settings the person approves - never silently accepted."""
     from kriya.application.project_init import recommended_profile
 
-    _workspace(tmp_path, monkeypatch, recommended_profile())
+    profile = recommended_profile()
+    assert profile["autonomy"]["self_correction_loop_enabled"] is True and profile["autonomy"]["web_lookup_auto_approve"] is False
+    _workspace(tmp_path, monkeypatch, profile)
     pending = _pending()
-    assert "autonomy.self_correction_loop_enabled" not in pending and "autonomy.web_lookup_auto_approve" not in pending
+    assert "autonomy.web_lookup_auto_approve" not in pending
+    assert "autonomy.self_correction_loop_enabled" in pending
     assert "autonomy.mode" in pending and "llm.base_url" in pending
 
 
@@ -239,7 +242,7 @@ AUDITED_REPOSITORY_SAFE = {
     "process_profiles.enforce_context_depth": "only adds checks", "process_profiles.enforce_verification_depth": "only adds checks",
     "routing.ask_margin": "REPL routing threshold", "routing.embed_model": "model choice", "routing.enabled": "REPL routing",
     "routing.reject_threshold": "REPL routing threshold", "search.public_terms": "query vocabulary (sanitized)",
-    "search.top_k": "result count", "skills.load_cwd": "prompt text, fenced as untrusted", "skills.load_global": "prompt text",
+    "search.top_k": "result count", "skills.disabled": "only removes Skills a run would load (DESKTOP-CONFIG-001)", "skills.load_cwd": "prompt text, fenced as untrusted", "skills.load_global": "prompt text",
 }
 
 
