@@ -557,8 +557,13 @@ class SkillEngine:
     def __init__(
         self, skills_dir: str, load_global: bool = True,
         load_cwd: Optional[bool] = None, workspace_path: Optional[str] = None,
-        *, operator: bool = False, project_overlay: Optional[str] = None,
+        *, operator: bool = False, project_overlay: Optional[str] = None, disabled: Iterable[str] = (),
     ) -> None:
+        # DESKTOP-CONFIG-001: skills the operator turned off (``skills.disabled``, names or folder names, case-insensitive). A disabled skill is
+        # not loaded at all - no instructions, rules or decisions reach a run - and is reported as found-but-disabled, never as missing knowledge
+        # silently: a library it would have covered is simply "not covered" for the knowledge gate.
+        self.disabled = frozenset(str(name).strip().lower() for name in disabled if str(name).strip())
+        self.disabled_found: Dict[str, str] = {}
         # C-04: who this engine writes for. ``operator`` False (the default) is a RUN: it never writes the shipped library, writes an
         # explicit root outside the project only when that root is bound to this project, and never commits to Git (its learning is one
         # transaction, the run shadow). True is a person's own `kriya skills ...` command. ``project_overlay`` is the project's own skills
@@ -655,6 +660,7 @@ class SkillEngine:
             config.paths.skills,
             load_global=config.skills.load_global,
             load_cwd=config.skills.load_cwd,
+            disabled=config.skills.disabled,
             workspace_path=workspace_path,
             operator=operator,
             project_overlay=config.paths.skills if is_project_skill_overlay(config) else None,
@@ -917,6 +923,7 @@ class SkillEngine:
     def discover_and_load(self) -> None:
         """Walks the skills directories to discover and parse skills (later paths override earlier ones)."""
         self._skills = {}
+        self.disabled_found = {}
         for directory in (self._shadow.effective(d) for d in self.skills_dirs) if self._shadow is not None else self.skills_dirs:
             if not os.path.exists(directory):
                 continue
@@ -937,7 +944,12 @@ class SkillEngine:
                         meta = yaml.safe_load(f) or {}
 
                     name = meta.get("name", folder).lower()
-                    
+                    if self.disabled and (name in self.disabled or folder.lower() in self.disabled):
+                        self._skills.pop(folder.lower(), None)  # a later root's same-named skill is off too: the name is what was disabled
+                        self.disabled_found[folder.lower()] = folder_path
+                        logger.info(f"Skill '{name}' at {folder_path} is disabled by skills.disabled; not loaded")
+                        continue
+
                     # Load instructions
                     instructions = ""
                     instructions_path = os.path.join(folder_path, "instructions.md")

@@ -21,7 +21,7 @@
   },
   "requirements": {
     "file": "tests/certification/requirements.release.hashes.txt",
-    "sha256": "b4583335692ccfa8aa19e9387f8c8beb186f83745e1057654195e13eb710fd58",
+    "sha256": "3f3fb1ec5ecaca90d4fd2ccee5ccdb7fff1f83365b6620d15d83fe152aa45af2",
     "install": "the whole lock (the package set of every accepted backend venv: Kriya runs a Python project's tests through its own interpreter when the project has none), every file verified by its hash; the wheel's runtime closure must be inside it"
   }
 }

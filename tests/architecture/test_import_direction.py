@@ -76,10 +76,18 @@ ALLOWLIST: Dict[Tuple[str, str], Tuple[str, str]] = {
     ("kriya.agents.agent", "kriya.core.model_runtime"): ("P2", _P2),  # non-public PROVIDER module
     ("kriya.agents.agent", "kriya.core.role_metrics"): ("P2", _P2),  # non-public PROVIDER module
     ("kriya.agents.agent", "kriya.core.token_budget"): ("P2", _P2),  # non-public PROVIDER module
+    ("kriya.kup.clarification_ops", "kriya.workflow.goal_clarification"): ("O1", _O1),  # direction ADAPTER-KUP -> KERNEL (GOAL-CLARIFICATION-001)
+    ("kriya.workflow.goal_clarification", "kriya.control.human_decision_store"): ("P2", _P2),  # non-public STATE module (GOAL-CLARIFICATION-001: questions/answers in the human-decision store)
+    ("kriya.workflow.goal_clarification", "kriya.workflow.authority_bundle"): ("P2", _P2),  # non-public AUTHORITY module (GOAL-CLARIFICATION-001)
     ("kriya.analyzer.analyzer", "kriya.agents.extractor"): ("P2", _P2),  # direction RETRIEVAL -> KERNEL
     ("kriya.analyzer.analyzer", "kriya.skills.skill"): ("P2", _P2),  # direction RETRIEVAL -> SKILLS
     ("kriya.analyzer.analyzer", "kriya.workflow.checkpoint"): ("M2", _D2_GIT),  # direction RETRIEVAL -> KERNEL
     ("kriya.analyzer.graph", "kriya.core.db"): ("P2", _P2),  # non-public FOUNDATION module
+    ("kriya.application.configuration_edit", "kriya.config.authority_approval"): ("P2", _P2),  # non-public AUTHORITY module (DESKTOP-CONFIG-001: approval state after a save, as configuration.approval_status reads it)
+    ("kriya.application.configuration_edit", "kriya.core.model_qualification"): ("N1", _N1),  # non-public QUALIFICATION module (DESKTOP-CONFIG-001: existing records only, assess_role_bindings)
+    ("kriya.application.configuration_edit", "kriya.core.model_runtime"): ("P2", _P2),  # non-public PROVIDER module (DESKTOP-CONFIG-001: models.list, one local GET /api/tags through the runtime's own client)
+    ("kriya.application.configuration_edit", "kriya.skills.skill"): ("J1", _J1),  # non-public SKILLS module (DESKTOP-CONFIG-001: the Skills a run would load, incl. disabled ones)
+    ("kriya.application.run", "kriya.core.model_qualification"): ("N1", _N1),  # non-public QUALIFICATION module (DESKTOP-CONFIG-001: preflight reports run_admission's refusal before Start Run)
     ("kriya.application.catalog", "kriya.tools.service"): ("K1", _B2_MOVED + " (K1: tools/service.py becomes toolbox.catalog)"),  # non-public TOOLBOX module (was kup.catalog_ops, O1)
     ("kriya.application.project", "kriya.tools.git_metadata"): ("M2", _B2_MOVED + " (M2: git_metadata moves to kriya/repository)"),  # non-public EXECUTION module (was kup.workspace_ops, O1)
     ("kriya.capabilities.gradle", "kriya.workflow.jvm_module_ownership"): ("L1", _L1),  # direction EXECUTION -> KERNEL
@@ -141,6 +149,8 @@ ALLOWLIST: Dict[Tuple[str, str], Tuple[str, str]] = {
     ("kriya.cli", "kriya.workflow.context_budget"): ("O2", _O2),  # direction ADAPTER-CLI -> KERNEL
     ("kriya.cli", "kriya.workflow.context_certification"): ("O2", _O2),  # direction ADAPTER-CLI -> QUALIFICATION
     ("kriya.cli", "kriya.workflow.failure_reporting"): ("O2", _O2),  # direction ADAPTER-CLI -> KERNEL
+    ("kriya.cli", "kriya.workflow.goal_clarification"): ("O2", _O2),  # direction ADAPTER-CLI -> KERNEL (GOAL-CLARIFICATION-001)
+    ("kriya.cli", "kriya.workflow.outcome"): ("O2", _O2),  # direction ADAPTER-CLI -> KERNEL (GOAL-CLARIFICATION-001)
     ("kriya.cli", "kriya.workflow.milestones"): ("O2", _O2),  # direction ADAPTER-CLI -> KERNEL
     ("kriya.cli", "kriya.workflow.proposal_promotion"): ("O2", _O2),  # direction ADAPTER-CLI -> KERNEL
     ("kriya.cli", "kriya.workflow.proposal_store"): ("O2", _O2),  # direction ADAPTER-CLI -> KERNEL

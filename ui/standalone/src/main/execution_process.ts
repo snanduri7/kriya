@@ -13,3 +13,11 @@ import type { ExecChild, Invocation } from './execution_host';
 export function launchExecution(invocation: Invocation): ExecChild {
   return spawn(invocation.executable, [...invocation.argv], { cwd: invocation.cwd, env: { ...invocation.env }, shell: false, stdio: ['pipe', 'pipe', 'pipe', 'pipe'], windowsHide: true });
 }
+
+/**
+ * DESKTOP-CONFIG-001: the QUALIFICATION process (qualify_host.ts): the same validated executable, fixed child environment and no shell, the open folder as the working directory,
+ * argv from qualify_host.ts::qualifyArgv. No stdin and no review channel: a qualification asks the person nothing.
+ */
+export function launchQualification(invocation: { executable: string; argv: readonly string[]; cwd: string; env: Readonly<Record<string, string>> }) {
+  return spawn(invocation.executable, [...invocation.argv], { cwd: invocation.cwd, env: { ...invocation.env }, shell: false, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+}

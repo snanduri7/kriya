@@ -37,6 +37,9 @@
 //     ConfigurationApprove data = Converter.ConfigurationApproveFromJsonString(jsonString);
 //     ChangeApprovalReview data = Converter.ChangeApprovalReviewFromJsonString(jsonString);
 //     RuntimeCommandReview data = Converter.RuntimeCommandReviewFromJsonString(jsonString);
+//     ConfigurationDocument data = Converter.ConfigurationDocumentFromJsonString(jsonString);
+//     ModelsList data = Converter.ModelsListFromJsonString(jsonString);
+//     ConfigurationUpdate data = Converter.ConfigurationUpdateFromJsonString(jsonString);
 //     GoalClarificationStatus data = Converter.GoalClarificationStatusFromJsonString(jsonString);
 //     GoalClarificationPending data = Converter.GoalClarificationPendingFromJsonString(jsonString);
 //     GoalClarificationAnswerSet data = Converter.GoalClarificationAnswerSetFromJsonString(jsonString);
@@ -338,6 +341,30 @@ public class Converter {
 
     public static String RuntimeCommandReviewToJsonString(RuntimeCommandReview obj) throws JsonProcessingException {
         return getRuntimeCommandReviewObjectWriter().writeValueAsString(obj);
+    }
+
+    public static ConfigurationDocument ConfigurationDocumentFromJsonString(String json) throws IOException {
+        return getConfigurationDocumentObjectReader().readValue(json);
+    }
+
+    public static String ConfigurationDocumentToJsonString(ConfigurationDocument obj) throws JsonProcessingException {
+        return getConfigurationDocumentObjectWriter().writeValueAsString(obj);
+    }
+
+    public static ModelsList ModelsListFromJsonString(String json) throws IOException {
+        return getModelsListObjectReader().readValue(json);
+    }
+
+    public static String ModelsListToJsonString(ModelsList obj) throws JsonProcessingException {
+        return getModelsListObjectWriter().writeValueAsString(obj);
+    }
+
+    public static ConfigurationUpdate ConfigurationUpdateFromJsonString(String json) throws IOException {
+        return getConfigurationUpdateObjectReader().readValue(json);
+    }
+
+    public static String ConfigurationUpdateToJsonString(ConfigurationUpdate obj) throws JsonProcessingException {
+        return getConfigurationUpdateObjectWriter().writeValueAsString(obj);
     }
 
     public static GoalClarificationStatus GoalClarificationStatusFromJsonString(String json) throws IOException {
@@ -1473,6 +1500,99 @@ public class Converter {
     private static ObjectWriter getRuntimeCommandReviewObjectWriter() {
         if (RuntimeCommandReviewWriter == null) instantiateRuntimeCommandReviewMapper();
         return RuntimeCommandReviewWriter;
+    }
+
+    private static ObjectReader ConfigurationDocumentReader;
+    private static ObjectWriter ConfigurationDocumentWriter;
+
+    private static void instantiateConfigurationDocumentMapper() {
+        ObjectMapper mapper = new ObjectMapper();
+        mapper.findAndRegisterModules();
+        mapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+        mapper.configure(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS, false);
+        SimpleModule module = new SimpleModule();
+        module.addDeserializer(OffsetDateTime.class, new JsonDeserializer<OffsetDateTime>() {
+            @Override
+            public OffsetDateTime deserialize(JsonParser jsonParser, DeserializationContext deserializationContext) throws IOException, JsonProcessingException {
+                String value = jsonParser.getText();
+                return Converter.parseDateTimeString(value);
+            }
+        });
+        mapper.registerModule(module);
+        ConfigurationDocumentReader = mapper.readerFor(ConfigurationDocument.class);
+        ConfigurationDocumentWriter = mapper.writerFor(ConfigurationDocument.class);
+    }
+
+    private static ObjectReader getConfigurationDocumentObjectReader() {
+        if (ConfigurationDocumentReader == null) instantiateConfigurationDocumentMapper();
+        return ConfigurationDocumentReader;
+    }
+
+    private static ObjectWriter getConfigurationDocumentObjectWriter() {
+        if (ConfigurationDocumentWriter == null) instantiateConfigurationDocumentMapper();
+        return ConfigurationDocumentWriter;
+    }
+
+    private static ObjectReader ModelsListReader;
+    private static ObjectWriter ModelsListWriter;
+
+    private static void instantiateModelsListMapper() {
+        ObjectMapper mapper = new ObjectMapper();
+        mapper.findAndRegisterModules();
+        mapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+        mapper.configure(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS, false);
+        SimpleModule module = new SimpleModule();
+        module.addDeserializer(OffsetDateTime.class, new JsonDeserializer<OffsetDateTime>() {
+            @Override
+            public OffsetDateTime deserialize(JsonParser jsonParser, DeserializationContext deserializationContext) throws IOException, JsonProcessingException {
+                String value = jsonParser.getText();
+                return Converter.parseDateTimeString(value);
+            }
+        });
+        mapper.registerModule(module);
+        ModelsListReader = mapper.readerFor(ModelsList.class);
+        ModelsListWriter = mapper.writerFor(ModelsList.class);
+    }
+
+    private static ObjectReader getModelsListObjectReader() {
+        if (ModelsListReader == null) instantiateModelsListMapper();
+        return ModelsListReader;
+    }
+
+    private static ObjectWriter getModelsListObjectWriter() {
+        if (ModelsListWriter == null) instantiateModelsListMapper();
+        return ModelsListWriter;
+    }
+
+    private static ObjectReader ConfigurationUpdateReader;
+    private static ObjectWriter ConfigurationUpdateWriter;
+
+    private static void instantiateConfigurationUpdateMapper() {
+        ObjectMapper mapper = new ObjectMapper();
+        mapper.findAndRegisterModules();
+        mapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+        mapper.configure(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS, false);
+        SimpleModule module = new SimpleModule();
+        module.addDeserializer(OffsetDateTime.class, new JsonDeserializer<OffsetDateTime>() {
+            @Override
+            public OffsetDateTime deserialize(JsonParser jsonParser, DeserializationContext deserializationContext) throws IOException, JsonProcessingException {
+                String value = jsonParser.getText();
+                return Converter.parseDateTimeString(value);
+            }
+        });
+        mapper.registerModule(module);
+        ConfigurationUpdateReader = mapper.readerFor(ConfigurationUpdate.class);
+        ConfigurationUpdateWriter = mapper.writerFor(ConfigurationUpdate.class);
+    }
+
+    private static ObjectReader getConfigurationUpdateObjectReader() {
+        if (ConfigurationUpdateReader == null) instantiateConfigurationUpdateMapper();
+        return ConfigurationUpdateReader;
+    }
+
+    private static ObjectWriter getConfigurationUpdateObjectWriter() {
+        if (ConfigurationUpdateWriter == null) instantiateConfigurationUpdateMapper();
+        return ConfigurationUpdateWriter;
     }
 
     private static ObjectReader GoalClarificationStatusReader;

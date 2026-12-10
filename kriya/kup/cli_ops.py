@@ -81,6 +81,10 @@ def run_kup_operation(cfg, request: Dict[str, Any], request_id: str = "cli", cli
             from kriya.kup import review_ops
 
             return review_ops.review(cfg, request, request_id, client)
+        if operation in ("configuration.document", "configuration.update", "models.list"):
+            from kriya.kup import configuration_ops
+
+            return configuration_ops.HANDLERS[operation](cfg, request, request_id, client)
         if operation in ("clarification.status", "clarification.pending", "clarification.answer"):
             from kriya.kup import clarification_ops
 

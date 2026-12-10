@@ -279,6 +279,24 @@
         },
         {
           "type": "object",
+          "required": ["operation", "workspace"],
+          "properties": { "operation": { "const": "configuration.document" }, "workspace": { "type": "string", "minLength": 1, "maxLength": 4096, "pattern": "^/[^\\u0000-\\u001F]*$", "description": "Absolute path without control characters." } },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["operation", "workspace", "base_digest"],
+          "properties": { "operation": { "const": "configuration.update" }, "workspace": { "type": "string", "minLength": 1, "maxLength": 4096, "pattern": "^/[^\\u0000-\\u001F]*$", "description": "Absolute path without control characters." }, "base_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }, "changes_json": { "type": "string", "minLength": 2, "maxLength": 65536, "description": "A JSON list of {path, value} edits (value null removes the key)." }, "document": { "type": "string", "maxLength": 262144, "description": "The whole kriya.yaml (advanced editor)." }, "validate_only": { "type": "boolean" } },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["operation", "workspace"],
+          "properties": { "operation": { "const": "models.list" }, "workspace": { "type": "string", "minLength": 1, "maxLength": 4096, "pattern": "^/[^\\u0000-\\u001F]*$", "description": "Absolute path without control characters." } },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
           "required": ["operation", "workspace", "run_id"],
           "properties": { "operation": { "const": "clarification.status" }, "workspace": { "type": "string", "minLength": 1, "maxLength": 4096, "pattern": "^/[^\\u0000-\\u001F]*$", "description": "Absolute path without control characters." }, "run_id": { "type": "string", "pattern": "^[0-9]{8}T[0-9]{6}-[0-9a-f]{8}$", "description": "The run that stopped with GOAL_CLARIFICATION_REQUIRED (a desktop run id is its launch id)." } },
           "additionalProperties": false

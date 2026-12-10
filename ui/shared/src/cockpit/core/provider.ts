@@ -4,9 +4,9 @@
  * which one it holds, and never contains separate "real" and "fake" logic.
  */
 import type {
-  Capabilities, EvidenceCallContent, EvidenceChangeContent, EvidenceManifest, EvidenceRecords, EvidenceVerify, HistoryList, RunDetail, SnapshotAcquireResult, SnapshotList, SnapshotVerify, WorkspaceDescribe, WorkspaceStatus, ExecutionPreflight, LaunchStatus, RunLog, ExecutionContext, ExecutionModelProbe, ConfigurationApprovalStatus, ChangeApprovalReview, RuntimeCommandReview, GoalClarificationStatus, GoalClarificationPending, GoalClarificationAnswerSet, SkillsList, SkillsDescribe, ToolsList, ToolsDescribe, ToolsApprovalState, MrList, MrStatus, ProjectRecommendation,
+  Capabilities, EvidenceCallContent, EvidenceChangeContent, EvidenceManifest, EvidenceRecords, EvidenceVerify, HistoryList, RunDetail, SnapshotAcquireResult, SnapshotList, SnapshotVerify, WorkspaceDescribe, WorkspaceStatus, ExecutionPreflight, LaunchStatus, RunLog, ExecutionContext, ExecutionModelProbe, ConfigurationApprovalStatus, ChangeApprovalReview, RuntimeCommandReview, GoalClarificationStatus, GoalClarificationPending, GoalClarificationAnswerSet, SkillsList, SkillsDescribe, ToolsList, ToolsDescribe, ToolsApprovalState, MrList, MrStatus, ProjectRecommendation, ConfigurationDocument, ModelsList,
 } from '../../model/kup';
-import type { BackendProvenance, ExecutionHostPort, HostSettings, OpenInIdeResult, UseBundledBackendResult, WorkspaceHost } from '../../host/HostAdapter';
+import type { BackendProvenance, ConfigHostPort, ExecutionHostPort, HostSettings, OpenInIdeResult, UseBundledBackendResult, WorkspaceHost } from '../../host/HostAdapter';
 import type { Provenance } from './evidence';
 
 export type ProviderKind = 'kriya' | 'fixture';
@@ -84,6 +84,12 @@ export interface UIProvider {
   launchStatus(workspace: string, launchId: string, signal?: AbortSignal): Promise<ProviderResult<LaunchStatus>>;
   /** One bounded page of a run's REAL application log (KUP `run.log`), already redacted by the backend; `cursor` is the previous page's `next_cursor`. */
   runLog(runId: string, page?: { cursor?: string; limit?: number }, signal?: AbortSignal): Promise<ProviderResult<RunLog>>;
+  /** DESKTOP-CONFIG-001: the folder's own kriya.yaml as Kriya reads it (path, digest, text), the model bindings and Skills a run resolves, each field's effect. Read-only. */
+  configurationDocument(workspace: string, signal?: AbortSignal): Promise<ProviderResult<ConfigurationDocument>>;
+  /** DESKTOP-CONFIG-001: installed models of the folder's local Ollama server and the configured bindings' qualification status (no inference). */
+  modelsList(workspace: string, signal?: AbortSignal): Promise<ProviderResult<ModelsList>>;
+  /** DESKTOP-CONFIG-001: the host's configuration actions (save through Kriya, Qualify, open the Skills folder); null when the host has none. */
+  readonly config: ConfigHostPort | null;
   /** The host's Start Run port; null when this host cannot execute (a browser test host, the fixture stand-in). */
   readonly execution: ExecutionHostPort | null;
   /** The desktop folder lifecycle (native chooser, remembered folders, menu commands); null when the host has none. */

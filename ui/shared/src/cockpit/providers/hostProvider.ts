@@ -6,7 +6,7 @@
  */
 import { validate, validateData } from '@kriya-ui/kup';
 import type { HostAdapter, HostSettings } from '../../host/HostAdapter';
-import type { Capabilities, EvidenceCallContent, EvidenceChangeContent, EvidenceManifest, EvidenceRecords, EvidenceVerify, HistoryList, KupRequest, RunDetail, SnapshotAcquireResult, SnapshotList, SnapshotVerify, WorkspaceDescribe, WorkspaceStatus, ExecutionPreflight, LaunchStatus, RunLog, ExecutionContext, ExecutionModelProbe, ConfigurationApprovalStatus, ChangeApprovalReview, RuntimeCommandReview, GoalClarificationStatus, GoalClarificationPending, GoalClarificationAnswerSet, SkillsList, SkillsDescribe, ToolsList, ToolsDescribe, ToolsApprovalState, MrList, MrStatus, ProjectRecommendation } from '../../model/kup';
+import type { Capabilities, EvidenceCallContent, EvidenceChangeContent, EvidenceManifest, EvidenceRecords, EvidenceVerify, HistoryList, KupRequest, RunDetail, SnapshotAcquireResult, SnapshotList, SnapshotVerify, WorkspaceDescribe, WorkspaceStatus, ExecutionPreflight, LaunchStatus, RunLog, ExecutionContext, ExecutionModelProbe, ConfigurationApprovalStatus, ChangeApprovalReview, RuntimeCommandReview, GoalClarificationStatus, GoalClarificationPending, GoalClarificationAnswerSet, SkillsList, SkillsDescribe, ToolsList, ToolsDescribe, ToolsApprovalState, MrList, MrStatus, ProjectRecommendation, ConfigurationDocument, ModelsList } from '../../model/kup';
 import type { ClarificationAnswerInput, ChangeContentQuery, ProviderKind, ProviderResult, RecordsQuery, UIProvider } from '../core/provider';
 
 export class HostProvider implements UIProvider {
@@ -14,6 +14,7 @@ export class HostProvider implements UIProvider {
 
   get desktop() { return this.host.workspace ?? null; }
   get execution() { return this.host.execution ?? null; }
+  get config() { return this.host.config ?? null; }
   backend() { return this.host.hostInfo().backend ?? null; }
   get useBundledBackend() { const host = this.host; return host.useBundledBackend ? () => host.useBundledBackend!() : null; }
   openInEditor(path: string, line?: number) { return this.host.openInIde({ path, ...(line !== undefined ? { line } : {}) }); }
@@ -67,6 +68,8 @@ export class HostProvider implements UIProvider {
   toolsList(workspace: string, signal?: AbortSignal) { return this.call<ToolsList>({ operation: 'tools.list', workspace }, signal); }
   toolsDescribe(workspace: string, toolId: string, signal?: AbortSignal) { return this.call<ToolsDescribe>({ operation: 'tools.describe', workspace, tool_id: toolId }, signal); }
   toolsApprovalState(workspace: string, toolId: string, signal?: AbortSignal) { return this.call<ToolsApprovalState>({ operation: 'tools.approval_state', workspace, tool_id: toolId }, signal); }
+  configurationDocument(workspace: string, signal?: AbortSignal) { return this.call<ConfigurationDocument>({ operation: 'configuration.document', workspace }, signal); }
+  modelsList(workspace: string, signal?: AbortSignal) { return this.call<ModelsList>({ operation: 'models.list', workspace }, signal); }
   projectRecommendation(workspace?: string, signal?: AbortSignal) { return this.call<ProjectRecommendation>(workspace ? { operation: 'project.recommendation', workspace } : { operation: 'project.recommendation' }, signal); }
   mrList(signal?: AbortSignal) { return this.call<MrList>({ operation: 'mr.list' }, signal); }
   mrStatus(mrId: string, signal?: AbortSignal) { return this.call<MrStatus>({ operation: 'mr.status', mr_id: mrId }, signal); }

@@ -12,7 +12,7 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, session, shell, type IpcMainInvokeEvent } from 'electron';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { closeSync, existsSync, fsyncSync, openSync, readFileSync, realpathSync, statSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, statSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { CONTENT_SECURITY_POLICY, PERMISSION_DECISION, WEB_PREFERENCES } from './hardening';
 import { buildKriyaChildEnv, resolveConfigDirectory } from './child_env';
@@ -29,14 +29,16 @@ import { ApprovalHost } from './approval_host';
 import { RuntimeCommandHost, confirmationDialog as runtimeConfirmationDialog, isRunResponse } from './runtime_command_host';
 import { VerifierRepairHost, confirmationDialog as verifierConfirmationDialog, isAuthorizeResponse } from './verifier_repair_host';
 import { VerifierSemanticHost, semanticConfirmationDialog, isSemanticCommitResponse, type SemanticVerifierIdentity } from './verifier_semantic_host';
-import { ConfigApprovalHost, confirmationDialog, isApproveResponse } from './config_approval_host';
+import { ConfigApprovalHost, confirmationDialog, isApproveResponse, projectLabel } from './config_approval_host';
 import { ProjectSetupHost } from './project_setup_host';
 import { RecoverHost, isRecoverResponse, recoverDialog } from './recover_host';
 import { ProjectHost } from './project_host';
 import { NotificationHost } from './notification_host';
 import { ExecutionHost } from './execution_host';
 import { ReviewChannelHost } from './review_channel';
-import { launchExecution } from './execution_process';
+import { launchExecution, launchQualification } from './execution_process';
+import { ConfigEditHost } from './config_edit_host';
+import { QualifyHost } from './qualify_host';
 import { resolveUiMode } from './ui_mode';
 import { mustRefuseStart } from './product_guard';
 import type { DevDrivers } from './dev_drivers';
@@ -84,6 +86,8 @@ let verifierRepairs: VerifierRepairHost;
 let verifierSemantics: VerifierSemanticHost;
 let configApprovals: ConfigApprovalHost;
 let projectSetup: ProjectSetupHost;
+let configEdits: ConfigEditHost;
+let qualifications: QualifyHost;
 let recovery: RecoverHost;
 let projects: ProjectHost;
 let notifications: NotificationHost;
@@ -379,6 +383,8 @@ function registerIpc() {
   ipcMain.handle(IPC_CHANNELS.startRun, async (event, raw: unknown) => {
     if (!fromOwnedRenderer(event)) throw new Error('unexpected sender');
     const startedAt = Date.now();
+    // DESKTOP-CONFIG-001: a qualification of this host is using the local model; a run would compete with it and distort both.
+    if (qualifications.active()) return { started: false, launch_id: null, refusal: { code: 'QUALIFICATION_ACTIVE', message: 'a model qualification is running; start the run after it ends' } };
     const result = await execution.start(raw);
     dev?.trace(`[kriya-ui] startRun ${result.started ? `launched ${result.launch_id}` : `refused ${result.refusal?.code}`} in ${Date.now() - startedAt} ms\n`);
     return result;
@@ -402,6 +408,34 @@ function registerIpc() {
   ipcMain.handle(IPC_CHANNELS.approveConfiguration, async (event, raw: unknown) => {
     if (!fromOwnedRenderer(event)) throw new Error('unexpected sender');
     return configApprovals.approve(raw);
+  });
+  ipcMain.handle(IPC_CHANNELS.updateConfiguration, async (event, raw: unknown) => {
+    if (!fromOwnedRenderer(event)) throw new Error('unexpected sender');
+    return configEdits.update(raw);
+  });
+  ipcMain.handle(IPC_CHANNELS.startQualification, async (event, raw: unknown) => {
+    if (!fromOwnedRenderer(event)) throw new Error('unexpected sender');
+    return qualifications.start(raw);
+  });
+  ipcMain.handle(IPC_CHANNELS.qualificationState, (event) => {
+    if (!fromOwnedRenderer(event)) throw new Error('unexpected sender');
+    return qualifications.state();
+  });
+  ipcMain.handle(IPC_CHANNELS.cancelQualification, (event) => {
+    if (!fromOwnedRenderer(event)) throw new Error('unexpected sender');
+    return qualifications.cancel();
+  });
+  // DESKTOP-CONFIG-001: <open folder>/skills in Finder (created empty when absent - the project Skills source skills.load_cwd reads). No argument.
+  ipcMain.handle(IPC_CHANNELS.openSkillsFolder, async (event) => {
+    if (!fromOwnedRenderer(event)) throw new Error('unexpected sender');
+    const plan = planOpenFolder(workspaces.current(), { realpath: realpathSync, isDirectory });
+    if (!plan.ok) return { revealed: false, reason: plan.reason };
+    if (dev?.captureActive) return { revealed: false, reason: 'not available while a scripted capture is running' };
+    const skills = join(plan.path, 'skills');
+    try { mkdirSync(skills, { recursive: false }); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return { revealed: false, reason: `the skills folder could not be created (${(error as Error).message.slice(0, 160)})` }; }
+    // the project's own directory only: a symlink (or anything else) named skills is refused, never followed
+    if (!lstatSync(skills).isDirectory()) return { revealed: false, reason: 'skills in this folder is not a plain directory' };
+    return openFolderResult(await shell.openPath(skills));
   });
   ipcMain.handle(IPC_CHANNELS.initializeProject, async (event, raw: unknown) => {
     if (!fromOwnedRenderer(event)) throw new Error('unexpected sender');
@@ -460,6 +494,22 @@ function createWindow() {
  * function of the open folder's name alone (config_approval_host.ts). Cancel is the default and the Escape action; only the `Approve Configuration` button returns true.
  * An evidence build driven by the capture driver answers from its scripted queue instead (dev_drivers.ts); an exhausted or absent queue means Cancel.
  */
+/**
+ * DESKTOP-CONFIG-001: the human commitment for Qualify - a native confirmation created HERE. Its text names the model (validated by the IPC grammar) and the open folder's name;
+ * Cancel is the default and the Escape action. An evidence build answers from the scripted queue (absent = Cancel).
+ */
+async function confirmQualification(workspace: string, model: string): Promise<boolean> {
+  if (dev?.captureActive) return dev.nextConfirmation();
+  const options = {
+    type: 'question' as const, title: 'Qualify Model', message: `Qualify ${model} for ${projectLabel(workspace)}?`,
+    detail: 'Kriya will send its qualification cases to this model on your local model server, exactly as configured in this project (its settings and roles). It can take many minutes and uses the model fully meanwhile. Nothing in the project is changed; the result is recorded in Kriya\'s qualification store.',
+    buttons: ['Cancel', 'Qualify'], defaultId: 0, cancelId: 0, noLink: true as const,
+  };
+  const parent = ownedWindow && !ownedWindow.isDestroyed() ? ownedWindow : null;
+  const result = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+  return result.response === 1;
+}
+
 async function confirmConfigurationApproval(workspace: string): Promise<boolean> {
   if (dev?.captureActive) return dev.nextConfirmation();
   const options = confirmationDialog(workspace);
@@ -523,6 +573,14 @@ app.whenReady().then(async () => {
     approve: (workspace, fingerprint) => kupQuery({ operation: 'configuration.approve', workspace, fingerprint }),
     confirm: confirmConfigurationApproval,
     currentWorkspace: () => workspaces.current(), log: dev?.traceLine,
+  });
+  configEdits = new ConfigEditHost({
+    update: (request) => kupQuery({ operation: 'configuration.update', ...request }),
+    currentWorkspace: () => workspaces.current(), runActive: () => execution.active(), log: dev?.traceLine,
+  });
+  qualifications = new QualifyHost({
+    prepare: prepareExecution, launch: launchQualification, confirm: confirmQualification,
+    currentWorkspace: () => workspaces.current(), runActive: () => execution.active(), now: () => new Date(), log: dev?.traceLine,
   });
   recovery = new RecoverHost({
     recover: async (workspace) => {

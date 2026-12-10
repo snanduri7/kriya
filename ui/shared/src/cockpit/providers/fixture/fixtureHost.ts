@@ -3,7 +3,7 @@
  * (full KUP envelopes with typed errors), and the provider layer validates every answer against the same generated schemas, so
  * FixtureProvider = HostProvider over this host. DEV/TEST ONLY: nothing outside fixture code and tests may import this file.
  */
-import type { ExecutionHostPort, HostAdapter, HostInfo, HostSettings, MenuCommand, OpenInIdeRequest, OpenInIdeResult, ProjectCreateResult, ProjectParentChoice, WorkspaceChoice, WorkspaceHost } from '../../../host/HostAdapter';
+import type { ConfigHostPort, ExecutionHostPort, HostAdapter, HostInfo, HostSettings, MenuCommand, OpenInIdeRequest, OpenInIdeResult, ProjectCreateResult, ProjectParentChoice, UpdateConfigurationRequest, UpdateConfigurationResult, WorkspaceChoice, WorkspaceHost } from '../../../host/HostAdapter';
 import type { KupEnvelope, KupRequest } from '../../../model/kup';
 import { FixtureExecution, LAUNCHED_TRACE_ID, LAUNCH_ID, type FixtureExecutionOptions } from './fixtureExecution';
 import { fixtureMrChanges, fixtureMrList, type FixtureMrMode } from './mrFixture';
@@ -114,6 +114,8 @@ export interface FixtureHostOptions {
   mrMode?: FixtureMrMode;
   /** `project.recommendation` (DESKTOP-ONBOARDING-001). Omitted = the operation is not offered (an older backend); 'qualified' / 'unqualified' / 'server_down' = what it reports. */
   recommendation?: 'qualified' | 'unqualified' | 'server_down';
+  /** DESKTOP-CONFIG-001: offer configuration.document / models.list and the config port (an in-memory kriya.yaml whose saves are recorded in `configUpdates`). Omitted = not offered. */
+  configEditor?: boolean;
 }
 
 type Json = Record<string, unknown>;
@@ -136,6 +138,10 @@ export class FixtureHost implements HostAdapter {
   /** The scripted execution (null when the host cannot execute). Tests advance its frames. */
   readonly exec: FixtureExecution | null;
   readonly execution?: ExecutionHostPort;
+  readonly config?: ConfigHostPort;
+  /** DESKTOP-CONFIG-001 (fixture): every configuration save the renderer asked for, verbatim. */
+  readonly configUpdates: UpdateConfigurationRequest[] = [];
+  private configDoc: { digest: string; model: string; fallback: string; temperature: number; disabled: string[] } | null = null;
   private readonly evidenceContent: boolean;
   private readonly liveCapture: 'full' | 'digest_only';
   private settings: Partial<HostSettings> = { editor: 'vscode', workspacePath: '/fixture/workspace', configDirectory: null, kriyaExecutable: null };
@@ -173,6 +179,29 @@ export class FixtureHost implements HostAdapter {
     this.projectRefusals = [...(options.projectRefusals ?? [])];
     this.contextMode = options.contextMode ?? 'full';
     this.recommendation = options.recommendation ?? null;
+    if (options.configEditor) {
+      this.configDoc = { digest: `sha256:${'a'.repeat(64)}`, model: 'qwen3-coder:30b', fallback: 'qwen3.6:35b', temperature: 0.7, disabled: [] };
+      this.config = {
+        updateConfiguration: async (request: UpdateConfigurationRequest): Promise<UpdateConfigurationResult> => {
+          this.configUpdates.push(request);
+          const doc = this.configDoc!;
+          if (request.base_digest !== doc.digest) return { ok: false, data: null, code: 'CONFIGURATION_STALE', message: 'The configuration file changed after it was shown; nothing was saved.', reason: 'configuration_changed' };
+          const previous = doc.digest;
+          for (const change of request.changes_json ? (JSON.parse(request.changes_json) as { path: string; value: unknown }[]) : []) {
+            if (change.path === 'llm.model') doc.model = String(change.value);
+            if (change.path === 'llm_chain[0].model') doc.fallback = String(change.value);
+            if (change.path === 'llm.temperature') doc.temperature = Number(change.value);
+            if (change.path === 'skills.disabled') doc.disabled = change.value as string[];
+          }
+          doc.digest = `sha256:${String(this.configUpdates.length).padStart(64, 'b')}`;
+          return { ok: true, code: null, message: null, reason: null, data: { workspace: request.workspace, file: `${request.workspace}/kriya.yaml`, outcome: 'saved', previous_digest: previous, digest: doc.digest, changed_protected_fields: [], approval_required: false, approval_fields: [], history_file: null,
+            qualification: { enforced: true, all_qualified: false, error: null, bindings: [{ role: 'developer', model: doc.model, status: 'MISSING', reasons: ['no qualification record for this exact runtime and inference settings'] }] } } };
+        },
+        startQualification: async () => ({ started: false, outcome: 'declined', code: null, message: null }),
+        qualificationState: async () => ({ phase: 'idle', workspace: null, model: null, started_at: null, ended_at: null, exit_code: null, signal: null, cancelled: false, lines: [], diagnostic: null }),
+        openSkillsFolder: async () => ({ revealed: true, reason: null }),
+      };
+    }
     this.probeMode = options.probeMode ?? 'present';
     this.mrMode = options.mrMode ?? 'mixed';
     this.contextModeByWorkspace = options.contextModeByWorkspace ?? {};
@@ -287,7 +316,7 @@ export class FixtureHost implements HostAdapter {
   private capabilities(): Json {
     return {
       kup_versions: [1],
-      operations: ['capabilities', 'history.list', 'history.detail', 'history.prompt', 'workspace.status', 'snapshot.acquire', 'snapshot.list', 'snapshot.prune', 'snapshot.verify', 'workspace.describe', 'execution.preflight', 'launch.status', 'evidence.manifest', 'evidence.verify', 'evidence.records', 'evidence.change_content', 'evidence.call_content', 'skills.list', 'skills.describe', 'tools.list', 'tools.describe', 'tools.approval_state', 'configuration.approval_status', 'configuration.approve', 'change_approval.review', 'mr.list', 'mr.status', ...(this.recommendation ? ['project.recommendation'] : [])],
+      operations: ['capabilities', 'history.list', 'history.detail', 'history.prompt', 'workspace.status', 'snapshot.acquire', 'snapshot.list', 'snapshot.prune', 'snapshot.verify', 'workspace.describe', 'execution.preflight', 'launch.status', 'evidence.manifest', 'evidence.verify', 'evidence.records', 'evidence.change_content', 'evidence.call_content', 'skills.list', 'skills.describe', 'tools.list', 'tools.describe', 'tools.approval_state', 'configuration.approval_status', 'configuration.approve', 'change_approval.review', 'mr.list', 'mr.status', ...(this.recommendation ? ['project.recommendation'] : []), ...(this.configDoc ? ['configuration.document', 'configuration.update', 'models.list'] : [])],
       identity: { kriya_version: 'fixture', commit: null, build_provenance: 'fixture' },
       limits: { list_default: 50, list_max: 200, max_response_bytes: 8388608, evidence_page_default: 200, evidence_page_max: 1000, evidence_page_max_bytes: 4194304, evidence_content_max_bytes: 1048576 },
       features: {
@@ -561,6 +590,25 @@ export class FixtureHost implements HostAdapter {
         const answer = request.operation === 'clarification.status' ? this.exec.clarificationStatus(request.run_id) : this.exec.clarificationAnswer(request.run_id, request.answers_json);
         return 'data' in answer ? this.env(request.operation, answer.data, this.live, null) : this.err(request.operation, answer.code, answer.message, answer.extra);
       }
+      case 'configuration.document': {
+        const doc = this.configDoc;
+        if (!doc) return this.err('configuration.document', 'INVALID_REQUEST', "unknown operation 'configuration.document'");
+        const binding = (role: string, path: string, model: string, temperature: number) => ({ role, path, model, temperature, max_tokens: 16384, reasoning: false, context_window: 65536, context_window_path: `${path}.context_window`, context_ceiling: 65536, context_ceiling_path: `${path}.context_policy.max_context_tokens`, inference_runtime: 'ollama_native', endpoint: 'http://localhost:11434/v1' });
+        return this.env('configuration.document', {
+          workspace: request.workspace, file: `${request.workspace}/kriya.yaml`, editable: true, not_editable_reason: null, not_editable_message: null, digest: doc.digest,
+          document: `# fixture\nllm:\n  model: "${doc.model}"\n`, load_error: null, runtime_profile: 'production', admission_enforced: true, history_directory: '/fixture/state/config-history',
+          bindings: [binding('primary', 'llm', doc.model, doc.temperature), binding('fallback', 'llm_chain[0]', doc.fallback, 0.2)],
+          skills: { load_global: true, load_cwd: true, disabled: doc.disabled, available: [{ id: 'spring-boot', name: 'spring-boot', description: 'Spring Boot', scope: 'installation', enabled: !doc.disabled.includes('spring-boot') }], error: null, project_folder: `${request.workspace}/skills`, project_folder_exists: false },
+          fields: [{ path: 'llm.model', classification: 'repository_safe', approval: 'not_required', qualification: 'affected' }, { path: 'llm.context_policy.max_context_tokens', classification: 'security_authority', approval: 'required', qualification: 'unaffected' }],
+        }, this.live, null);
+      }
+      case 'models.list':
+        if (!this.configDoc) return this.err('models.list', 'INVALID_REQUEST', "unknown operation 'models.list'");
+        return this.env('models.list', { workspace: request.workspace, endpoint: 'http://localhost:11434/v1', problem: null, note: 'fixture',
+          installed: ['qwen3-coder:30b', 'qwen3.6:35b', 'qwen4:latest'].map((name) => ({ name, digest: '8669a5d169d3', size_bytes: 1, family: null, parameter_size: null, quantization: null, modified_at: null, configured_as: null })),
+          qualification: { enforced: true, all_qualified: false, error: null, bindings: [{ role: 'developer', model: this.configDoc.model, status: 'MISSING', reasons: ['no qualification record for this exact runtime and inference settings'] }] } }, this.live, null);
+      case 'configuration.update':
+        return this.err('configuration.update', 'INVALID_REQUEST', 'configuration.update is not available through the query channel');
       default: { const never: never = request; return this.err('unknown', 'INVALID_REQUEST', `fixture host does not answer ${JSON.stringify(never)}`); }
     }
   }

@@ -146,8 +146,11 @@ describe('M6 execution (hardening): Start Run is the only execution action and i
     expect(mainTs).toContain('await execution.start(raw)');
   });
   it('the execution process is spawned in exactly one place: no shell, the validated argv, the workspace as cwd, the prepared environment only', () => {
-    expect((processTs.match(/spawn\(/g) ?? []).length).toBe(1);
-    expect(processTs).toContain('shell: false');
+    // + DESKTOP-CONFIG-001: launchQualification, the second and only other spawn (Kriya's `model qualify`, after a native confirmation); same rules.
+    expect((processTs.match(/spawn\(/g) ?? []).length).toBe(2);
+    expect((processTs.match(/shell: false/g) ?? []).length).toBe(2);
+    expect(read(join(MAIN, 'qualify_host.ts'))).toContain("return ['model', 'qualify', '--model', model];");
+    expect(mainTs).toContain('launch: launchQualification');
     expect(processTs).toContain('[...invocation.argv]');
     expect(processTs).toContain('cwd: invocation.cwd');
     expect(processTs).toContain('env: { ...invocation.env }');

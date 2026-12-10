@@ -12,7 +12,7 @@ public class ToolsApprovalState {
     @JsonAnySetter
     public void setAdditionalProperty(String name, Object value) { additionalProperties.put(name, value); }
 
-    private Approval approval;
+    private ApprovalClass approval;
     private String authorityStatus;
     private boolean available;
     private boolean found;
@@ -21,9 +21,9 @@ public class ToolsApprovalState {
     private SkillsListWorkspace workspace;
 
     @JsonProperty("approval")
-    public Approval getApproval() { return approval; }
+    public ApprovalClass getApproval() { return approval; }
     @JsonProperty("approval")
-    public void setApproval(Approval value) { this.approval = value; }
+    public void setApproval(ApprovalClass value) { this.approval = value; }
 
     @JsonProperty("authority_status")
     public String getAuthorityStatus() { return authorityStatus; }

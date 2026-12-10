@@ -13,7 +13,7 @@
    "directory": "<TMP>/Work Space",
    "discovery": "Configuration is discovered from the process working directory, which is this folder - the same as running `kriya generate` here. A kriya.yaml at the root of the repository that contains this folder (this folder itself when it is in no repository), else the Kriya installation, is read; fields only the operator may set need a durable approval.",
    "file": null,
-   "fingerprint": "1e41e2cda78bd0a41c348de3673dc0d5abf8f1dbb3edcbfddc91b9ec35b32ad4",
+   "fingerprint": "d8e98ff3c7c00901ff9cdbd03b9e212771013dc95e8a505c26289f255601785a",
    "source": "packaged_default",
    "status": "loaded"
   },

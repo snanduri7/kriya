@@ -38,7 +38,7 @@ from kriya.control.persistence import UnreadableRunRecordError, load_launch_reco
 from kriya.control.recovery import STATUS_CLEAN, STATUS_RUN_ACTIVE, assess_recovery
 from kriya.control.run_ownership import probe_run_lock
 from kriya.core.state_paths import StateDirectoryError, resolve_state_directory, trace_db_path
-from kriya.foundation.redaction import redact_value, safe_endpoint
+from kriya.foundation.redaction import redact_text, redact_value, safe_endpoint
 from kriya.policy.approval import (
     KIND_VERIFIER_REPAIR,
     KIND_VERIFIER_SEMANTIC,
@@ -126,6 +126,26 @@ def _unconfigured_model_blocker(cfg, workspace: str) -> Optional[Dict[str, str]]
                                           f"qualified on this computer: {why}. {CONFIGURE_HINT}")
 
 
+def _configured_model_blocker(cfg, workspace: str) -> Optional[Dict[str, str]]:
+    """DESKTOP-CONFIG-001: a CONFIGURED folder whose configuration enforces model admission (the production runtime profile) is not Ready while
+    a binding it can dispatch is not QUALIFIED - the run would be refused before any model call (``model_qualification.admit_run``), so the
+    desktop says so now, in admission's own words, instead of after Start Run. The decision is ``run_admission``'s, unchanged; nothing is
+    assessed when admission is not enforced. An assessment that cannot run is reported, never treated as admitted."""
+    from kriya.core.model_qualification import admission_enforced, admission_refusal_message, run_admission
+
+    try:
+        if not admission_enforced(cfg):
+            return None
+        decision = run_admission(cfg, workspace_root=workspace)
+    except Exception as error:  # fail closed: an unassessable binding is not admitted
+        return _blocker(MODELS_NOT_QUALIFIED, f"whether this folder's models are qualified could not be determined ({type(error).__name__}: "
+                                              f"{redact_text(str(error))[:300]}); a run here would be refused before any model call")
+    if decision["admitted"]:
+        return None
+    return _blocker(MODELS_NOT_QUALIFIED, redact_text(admission_refusal_message(decision))[:1500]
+                    + " Open Settings to qualify a model (Qualify), or choose a qualified one.")
+
+
 def build_preflight(workspace: str, cockpit_state_directory: Optional[str], *, resolved: ResolvedConfiguration,
                     tool_visibility: ToolVisibility) -> Dict[str, Any]:
     """The preflight document for a canonical ``workspace``. ``cockpit_state_directory`` is where the reading side looks (None when the caller
@@ -163,8 +183,10 @@ def build_preflight(workspace: str, cockpit_state_directory: Optional[str], *, r
         model = _model_identity(cfg)
         if configuration["file"] is None:  # the folder's own answer to "unconfigured" - the same test the desktop's setup card uses
             unqualified = _unconfigured_model_blocker(cfg, workspace)
-            if unqualified is not None:
-                blockers.append(unqualified)
+        else:
+            unqualified = _configured_model_blocker(cfg, workspace)
+        if unqualified is not None:
+            blockers.append(unqualified)
         try:
             directory, source = resolve_state_directory(cfg)
         except StateDirectoryError as error:

@@ -874,6 +874,10 @@ _AUDITED_WRITE_SITES = {
     # D2 M1a: the human-decision store (launch records, review decisions, review diffs) writes ONLY beneath <authority home>/launches/<workspace identity>/,
     # outside the repository: staged 0600, fsynced, then replaced (or hard-linked once for a decision); never a workspace or candidate write.
     "kriya/control/human_decision_store.py": 3,
+    # DESKTOP-CONFIG-001: the person's own edit of the folder's kriya.yaml through configuration.update (the operator configuration, as Project Setup
+    # writes it - never candidate content, never model text): a 0600 O_EXCL staging file next to it, validated as a run resolves it, digest re-checked,
+    # then replaced; the previous bytes go to <state>/config-history/<workspace identity hash>/ (private dir, 0600, outside the repository).
+    "kriya/application/configuration_edit.py": 4,
     # MR-2 step C: the MR global approval + application journal, staged 0600 O_EXCL then replaced, ONLY beneath <authority home>/mr/ (private, outside
     # every member repository); never a workspace or candidate write (handover/FILE_INTEGRITY_CONTRACT_001.md, MR-2 step C addendum).
     "kriya/config/mr_approval.py": 2,

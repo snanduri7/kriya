@@ -148,6 +148,8 @@ rpds-py==2026.6.3
     # via
     #   jsonschema
     #   referencing
+ruamel-yaml==0.19.1
+    # via kriya (pyproject.toml)
 ruff==0.16.0
     # via kriya (pyproject.toml)
 sniffio==1.3.1

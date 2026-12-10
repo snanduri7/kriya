@@ -62,7 +62,8 @@
     "REVIEW_NOT_FOUND",
     "REVIEW_DIFF_UNAVAILABLE",
     "REVIEW_DIFF_UNVERIFIED",
-    "REVIEW_COMMAND_UNVERIFIED"
+    "REVIEW_COMMAND_UNVERIFIED",
+    "CONFIGURATION_STALE"
    ],
    "evidence": true,
    "evidence_capture_modes": [
@@ -190,6 +191,9 @@
    "tools.approval_state",
    "configuration.approval_status",
    "configuration.approve",
+   "configuration.document",
+   "configuration.update",
+   "models.list",
    "project.recommendation",
    "project.initialize",
    "change_approval.review",

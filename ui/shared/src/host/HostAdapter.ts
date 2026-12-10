@@ -124,9 +124,28 @@ export interface ExecutionHostPort {
   notify?(request: NotifyRequest): Promise<NotifyResult>;
 }
 
+/** DESKTOP-CONFIG-001: the typed configuration write ({workspace, base_digest} + exactly one of changes_json / document). Kriya is the writer and the judge. */
+export interface UpdateConfigurationRequest { workspace: string; base_digest: string; changes_json?: string; document?: string; validate_only?: boolean }
+/** The host's answer: `data` is Kriya's `configuration.update` answer when ok; otherwise a closed code (CONFIGURATION_STALE, CONFIG_LOAD_FAILED, WORKSPACE_NOT_OPEN, RUN_ACTIVE, ...). */
+export interface UpdateConfigurationResult { ok: boolean; data: unknown; code: string | null; message: string | null; reason: string | null }
+export interface QualificationStartResult { started: boolean; outcome: 'started' | 'declined' | 'refused'; code: string | null; message: string | null }
+/** The qualification PROCESS as the host saw it (never a verdict: whether a model is qualified is Kriya's answer in models.list / execution.preflight). */
+export interface QualificationState { phase: 'idle' | 'running' | 'exited'; workspace: string | null; model: string | null; started_at: string | null; ended_at: string | null; exit_code: number | null; signal: string | null; cancelled: boolean; lines: string[]; diagnostic: string | null }
+/** DESKTOP-CONFIG-001: configuration management actions of a desktop host. Absent on a host that cannot write configuration. */
+export interface ConfigHostPort {
+  updateConfiguration(request: UpdateConfigurationRequest): Promise<UpdateConfigurationResult>;
+  /** Qualify: the host asks for a NATIVE confirmation, then runs Kriya's own `kriya model qualify --model <model>` in the open folder. */
+  startQualification?(request: { workspace: string; model: string }): Promise<QualificationStartResult>;
+  qualificationState?(): Promise<QualificationState>;
+  cancelQualification?(): Promise<{ cancelled: boolean }>;
+  /** Open <open folder>/skills (the project Skills source) in the file manager; the renderer names no path. */
+  openSkillsFolder?(): Promise<{ revealed: boolean; reason: string | null }>;
+}
+
 export interface HostAdapter {
   workspace?: WorkspaceHost;
   execution?: ExecutionHostPort;
+  config?: ConfigHostPort;
   query(request: KupRequest, signal?: AbortSignal): Promise<KupEnvelope>;
   openInIde(request: OpenInIdeRequest): Promise<OpenInIdeResult>;
   copyToClipboard(text: string): Promise<void>;

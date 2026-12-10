@@ -55,6 +55,9 @@ OPERATIONS = (
     "tools.approval_state",  # what the durable invocation-approval store can say about one tool without starting it (never APPROVED)
     "configuration.approval_status",  # which operator-controlled settings of a folder need approval, and whether a current approval covers them; names only, never values
     "configuration.approve",  # record the approval for exactly the configuration the person reviewed (a typed {workspace, fingerprint}); the same write the CLI makes
+    "configuration.document",  # DESKTOP-CONFIG-001: the folder's own kriya.yaml (path, digest, text), what a run resolves from it, the model bindings, Skills and each field's effect; read-only
+    "configuration.update",  # DESKTOP-CONFIG-001: write the folder's kriya.yaml through Kriya (digest compare-and-swap, validated as a run resolves it, atomic, history outside the folder); approves nothing
+    "models.list",  # DESKTOP-CONFIG-001: installed models of the folder's local Ollama server (one GET /api/tags) and the configured bindings' qualification status; no inference
     "project.recommendation",  # Project Setup preview (DESKTOP-ONBOARDING-001): the recommended profile, its exact document and its fresh qualification here; optional {workspace}; read-only
     "project.initialize",  # Project Setup: create the recommended kriya.yaml in a folder that has none (a typed {workspace}; approves nothing, never overwrites)
     "change_approval.review",  # the EXACT proposed change a pending (or decided) review asks the person to approve, verified against the review's digests; approval-scoped
@@ -106,6 +109,7 @@ REVIEW_DIFF_UNAVAILABLE = "REVIEW_DIFF_UNAVAILABLE"          # the review exists
 REVIEW_DIFF_UNVERIFIED = "REVIEW_DIFF_UNVERIFIED"            # the stored diff text does not match the digests the review is bound to: it is never served (extra: reason)
 REVIEW_COMMAND_UNVERIFIED = "REVIEW_COMMAND_UNVERIFIED"      # the recorded commands do not match the fingerprint the review is bound to: never served (extra: reason)
 APPROVAL_STALE = "APPROVAL_STALE"                            # the configuration is not the one the person reviewed; nothing was approved (extra: reason)
+CONFIGURATION_STALE = "CONFIGURATION_STALE"                  # configuration.update: the file changed after it was shown; nothing was saved (extra: reason)
 APPROVAL_UNAVAILABLE = "APPROVAL_UNAVAILABLE"                # an approval cannot be recorded here: trust file in effect, store inside the folder, store unwritable (extra: reason)
 ERROR_CODES = (
     UNSUPPORTED_SCHEMA_VERSION, INVALID_RESPONSE, INVALID_REQUEST, STORE_BUSY, READ_ONLY_UNAVAILABLE,
@@ -114,6 +118,7 @@ ERROR_CODES = (
     EVIDENCE_STORE_UNREADABLE, EVIDENCE_SCHEMA_UNSUPPORTED, EVIDENCE_STORE_NOT_FOUND, EVIDENCE_VERIFY_FAILED, EVIDENCE_HEAD_CHANGED,
     EVIDENCE_CONTENT_POLICY, EVIDENCE_CONTENT_UNAVAILABLE, EVIDENCE_BLOB_TOO_LARGE, WORKSPACE_UNAVAILABLE, LAUNCH_NOT_FOUND,
     APPROVAL_STALE, APPROVAL_UNAVAILABLE, REVIEW_NOT_FOUND, REVIEW_DIFF_UNAVAILABLE, REVIEW_DIFF_UNVERIFIED, REVIEW_COMMAND_UNVERIFIED,
+    CONFIGURATION_STALE,
 )
 
 # database_state vocabulary (closed) reported with STORE_BUSY / READ_ONLY_UNAVAILABLE / SNAPSHOT_* errors.

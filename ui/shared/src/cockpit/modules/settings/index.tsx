@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { KeyValue, Panel, useCapabilities, useExecution, useProvider, useWorkspace, type ModuleDefinition } from '../../core';
+import { ConfigurationEditor } from './ConfigurationEditor';
 import { ConfigurationOverview } from './ConfigurationOverview';
 import { HostStatus } from './HostStatus';
 
@@ -27,6 +28,7 @@ function Settings() {
     <div style={{ display: 'grid', gap: 8 }}>
     <HostStatus />
     {pre ? <ConfigurationOverview pre={pre} /> : null}
+    <ConfigurationEditor />
     <Panel title="Settings">
       <KeyValue items={FIELDS.map(([key, label]) => [label, (
         <span key={key} aria-label={label}>

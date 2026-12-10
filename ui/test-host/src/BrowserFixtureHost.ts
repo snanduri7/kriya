@@ -78,6 +78,9 @@ export class BrowserFixtureHost implements HostAdapter {
       case 'workspace.create':
       case 'configuration.approval_status':
       case 'configuration.approve':
+      case 'configuration.document':
+      case 'configuration.update':
+      case 'models.list':
       case 'change_approval.review':
       case 'runtime_command.review':
       case 'clarification.status':

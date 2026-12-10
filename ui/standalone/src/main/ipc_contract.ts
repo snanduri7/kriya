@@ -57,6 +57,17 @@ export const IPC_CHANNELS = {
   cancelRun: 'kriya:host:execution:cancel',
   // Recover Project: no argument - Kriya's `runs recover` on the folder THIS host has open, after a native confirmation. See recover_host.ts.
   recoverWorkspace: 'kriya:host:workspace:recover',
+  // DESKTOP-CONFIG-001: save the open folder's kriya.yaml THROUGH KRIYA (`configuration.update`: digest compare-and-swap, validated as a run resolves it, atomic, history
+  // outside the folder). A mutation, so it is refused on the generic query channel; the host checks the folder is the open one and no run of this host is active.
+  updateConfiguration: 'kriya:host:config:update',
+  // DESKTOP-CONFIG-001: Qualify - run Kriya's own `kriya model qualify --model <model>` in the open folder after a NATIVE confirmation (it sends the qualification
+  // cases to the local model). One at a time; never while a run of this host is active. The state channel reports the process and its output lines, never a verdict
+  // of its own: the qualification status is Kriya's (models.list / execution.preflight). See qualify_host.ts.
+  startQualification: 'kriya:host:model:qualify',
+  qualificationState: 'kriya:host:model:qualify-state',
+  cancelQualification: 'kriya:host:model:qualify-cancel',
+  // DESKTOP-CONFIG-001: open the open folder's project Skills folder (<folder>/skills, the source `skills.load_cwd` reads) in Finder. No argument.
+  openSkillsFolder: 'kriya:host:workspace:open-skills',
 } as const;
 /** Main -> renderer notifications (one-way; the preload exposes a subscription, never a send). */
 export const MENU_CHANNEL = 'kriya:host:menu';
@@ -112,6 +123,9 @@ export type KupRequest =
   | { operation: 'workspace.create'; parent: string; name: string }
   | { operation: 'configuration.approval_status'; workspace: string }
   | { operation: 'configuration.approve'; workspace: string; fingerprint: string }
+  | { operation: 'configuration.document'; workspace: string }
+  | { operation: 'configuration.update'; workspace: string; base_digest: string; changes_json?: string; document?: string; validate_only?: boolean }
+  | { operation: 'models.list'; workspace: string }
   | { operation: 'project.recommendation'; workspace?: string }
   | { operation: 'project.initialize'; workspace: string }
   | { operation: 'change_approval.review'; workspace: string; launch_id: string; review_id: string }
@@ -244,6 +258,9 @@ export function validateKupRequest(v: unknown): ValidationResult<KupRequest> {
     case 'project.initialize':
       // Never reachable from the renderer's generic query channel: creating a configuration file is a mutation with its own typed channel (project_setup_host.ts).
       return { ok: false, message: 'project.initialize is not available through the query channel' };
+    case 'configuration.update':
+      // DESKTOP-CONFIG-001: never reachable from the generic query channel: writing the configuration is a mutation with its own typed channel (config_edit_host.ts).
+      return { ok: false, message: 'configuration.update is not available through the query channel' };
     case 'project.recommendation': {
       // DESKTOP-ONBOARDING-001: read-only (what Project Setup would write and whether its models are qualified here). The folder is optional:
       // without one it is the host-level answer the welcome screen's Settings shows; with one it passes the same chosen-folder gate as every read.
@@ -252,6 +269,8 @@ export function validateKupRequest(v: unknown): ValidationResult<KupRequest> {
       return { ok: true, value: { operation: 'project.recommendation' } };
     }
     case 'configuration.approval_status':
+    case 'configuration.document':
+    case 'models.list':
     case 'workspace.status':
     case 'workspace.describe':
     case 'execution.context':
@@ -490,6 +509,35 @@ export function validateApproveConfiguration(v: unknown): ValidationResult<Appro
   const w = validateWorkspacePath(v.workspace); if (!w.ok) return w;
   if (typeof v.fingerprint !== 'string' || !FINGERPRINT_RE.test(v.fingerprint)) return { ok: false, message: 'fingerprint must be the review fingerprint Kriya gave (sha256:<64 hex>)' };
   return { ok: true, value: { workspace: w.value, fingerprint: v.fingerprint } };
+}
+
+/** DESKTOP-CONFIG-001: the one typed configuration write ({workspace, base_digest} + exactly one of changes_json / document, optional validate_only). Kriya validates the
+ * edits themselves; the host only bounds the shape. */
+export type UpdateConfigurationRequest = { workspace: string; base_digest: string; changes_json?: string; document?: string; validate_only?: boolean };
+export const CONFIG_CHANGES_MAX = 65536;
+export const CONFIG_DOCUMENT_MAX = 262144;
+const DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
+export function validateUpdateConfiguration(v: unknown): ValidationResult<UpdateConfigurationRequest> {
+  if (!isObj(v)) return { ok: false, message: 'updateConfiguration takes an object' };
+  const keys = Object.keys(v);
+  if (!keys.every((k) => ['workspace', 'base_digest', 'changes_json', 'document', 'validate_only'].includes(k))) return { ok: false, message: 'updateConfiguration accepts only workspace, base_digest, changes_json, document and validate_only' };
+  const w = validateWorkspacePath(v.workspace); if (!w.ok) return w;
+  if (typeof v.base_digest !== 'string' || !DIGEST_RE.test(v.base_digest)) return { ok: false, message: 'base_digest must be the digest Kriya gave (sha256:<64 hex>)' };
+  const hasChanges = v.changes_json !== undefined; const hasDocument = v.document !== undefined;
+  if (hasChanges === hasDocument) return { ok: false, message: 'send exactly one of changes_json or document' };
+  if (hasChanges && (typeof v.changes_json !== 'string' || v.changes_json.length < 2 || v.changes_json.length > CONFIG_CHANGES_MAX || v.changes_json.includes('\0'))) return { ok: false, message: `changes_json must be a JSON text of at most ${CONFIG_CHANGES_MAX} characters` };
+  if (hasDocument && (typeof v.document !== 'string' || v.document.length > CONFIG_DOCUMENT_MAX || v.document.includes('\0'))) return { ok: false, message: `document must be text of at most ${CONFIG_DOCUMENT_MAX} characters` };
+  if (v.validate_only !== undefined && typeof v.validate_only !== 'boolean') return { ok: false, message: 'validate_only must be a boolean' };
+  return { ok: true, value: { workspace: w.value, base_digest: v.base_digest, ...(hasChanges ? { changes_json: v.changes_json as string } : { document: v.document as string }), ...(v.validate_only !== undefined ? { validate_only: v.validate_only } : {}) } };
+}
+
+/** DESKTOP-CONFIG-001: Qualify one model of the open folder's configuration. The model is an Ollama tag; Kriya refuses a model the configuration does not bind. */
+export const MODEL_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/;
+export function validateStartQualification(v: unknown): ValidationResult<{ workspace: string; model: string }> {
+  if (!isObj(v) || Object.keys(v).sort().join() !== 'model,workspace') return { ok: false, message: 'startQualification takes exactly workspace and model' };
+  const w = validateWorkspacePath(v.workspace); if (!w.ok) return w;
+  if (typeof v.model !== 'string' || !MODEL_NAME_RE.test(v.model)) return { ok: false, message: 'model must be an installed model name' };
+  return { ok: true, value: { workspace: w.value, model: v.model } };
 }
 
 export function validateOpenInIde(v: unknown): ValidationResult<{ path: string; line?: number }> {

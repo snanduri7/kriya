@@ -153,6 +153,8 @@ _REPOSITORY_SAFE_FIELDS: frozenset = frozenset({
     ("autonomy", "brownfield_full_regression_baseline_policy"),
     # S3b (OI-132): sandbox_* / acquisition_* resource bounds are value-bounded, see _VALUE_BOUNDED_FIELDS.
     ("skills", "load_global"), ("skills", "load_cwd"),
+    # DESKTOP-CONFIG-001: a list of skills NOT to load - it can only remove context from a run, never add authority.
+    ("skills", "disabled"),
     ("logging", "level"),
     # Turning log files off removes a capability; logging.directory is
     # value-sensitive - see _SECURITY_AUTHORITY_FIELDS below. (The retired
@@ -660,12 +662,32 @@ def resolve_authority(
         raise ConfigAuthorityError(violations)
 
 
+# DESKTOP-CONFIG-001 (owner GO 2026-12-10, field-level authority for llm_chain): llm_chain stays ONE SECURITY_AUTHORITY merge unit (each entry
+# carries its own endpoint), but what an approval BINDS is each entry's protected part only - the keys whose top-level llm.* twins are
+# SECURITY_AUTHORITY (the endpoint, the runtime adapter, the context/resource ceiling). Model identity and sampling settings (model, temperature,
+# reasoning, max_tokens, extra_body, context_window - REPOSITORY_SAFE for the primary llm.*) are outside the projection, so choosing another
+# fallback model on the approved endpoint needs no re-approval, while adding, removing or reordering an entry, or changing any protected key
+# of one, changes the bound value and asks again. Qualification identity is NOT affected: it binds the exact runtime and inference settings.
+LLM_CHAIN_PROTECTED_KEYS: Tuple[str, ...] = ("base_url", "inference_runtime", "context_policy", "transport")
+
+
+def llm_chain_protected_projection(value: Any) -> Any:
+    """The part of an effective ``llm_chain`` value an approval binds: per entry (order kept), only LLM_CHAIN_PROTECTED_KEYS that the entry
+    sets. Anything that is not a list of mappings is returned unchanged (it is bound whole: fail closed)."""
+    if not isinstance(value, list) or not all(isinstance(entry, dict) for entry in value):
+        return value
+    return [{key: entry[key] for key in LLM_CHAIN_PROTECTED_KEYS if key in entry} for entry in value]
+
+
 def get_field_value(config_dict: Dict[str, Any], top_key: Optional[str], leaf_key: str) -> Any:
     """The effective value load_config() resolved for a given field path,
     read from the fully merged+expanded config_dict - used by SEC-009 P2 to
     build an approval artifact's security subset. Never used for the P1
-    error message (which never includes values)."""
+    error message (which never includes values). ``llm_chain`` is served as
+    its protected projection (llm_chain_protected_projection)."""
     if top_key is None:
+        if leaf_key == "llm_chain":
+            return llm_chain_protected_projection(config_dict.get(leaf_key))
         return config_dict.get(leaf_key)
     section = config_dict.get(top_key)
     if isinstance(section, dict):

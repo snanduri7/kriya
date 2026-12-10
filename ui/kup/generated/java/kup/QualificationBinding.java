@@ -5,7 +5,7 @@ package kup;
 import com.fasterxml.jackson.annotation.*;
 import java.util.List;
 
-public class Binding {
+public class QualificationBinding {
     // Added by generate.mjs: unknown properties are preserved verbatim (P-24).
     private final java.util.Map<String, Object> additionalProperties = new java.util.LinkedHashMap<>();
     @JsonAnyGetter

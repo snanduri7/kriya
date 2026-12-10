@@ -37,6 +37,7 @@ export type ErrorCode =
   | 'REVIEW_DIFF_UNAVAILABLE'
   | 'REVIEW_DIFF_UNVERIFIED'
   | 'REVIEW_COMMAND_UNVERIFIED'
+  | 'CONFIGURATION_STALE'
   | 'HOST_ERROR';
 /**
  * Closed store-state vocabulary reported with STORE_BUSY / READ_ONLY_UNAVAILABLE.
@@ -69,6 +70,9 @@ export interface Envelope {
     | 'tools.approval_state'
     | 'configuration.approval_status'
     | 'configuration.approve'
+    | 'configuration.document'
+    | 'configuration.update'
+    | 'models.list'
     | 'project.recommendation'
     | 'project.initialize'
     | 'change_approval.review'
@@ -1390,6 +1394,119 @@ export interface RuntimeCommandReview {
   expires_at: string;
 }
 
+// ---- ConfigurationDocument (workspace.schema.json#/$defs/ConfigurationDocument) ----
+/**
+ * data of `configuration.document` (DESKTOP-CONFIG-001): the folder's own kriya.yaml (path, digest, text) as Kriya reads it, what a run resolves from it (model bindings, Skills), and each editable field's authority/qualification effect. Read-only.
+ */
+export interface ConfigurationDocument {
+  workspace: string;
+  file: string | null;
+  editable: boolean;
+  not_editable_reason: string | null;
+  not_editable_message?: string | null;
+  digest: string | null;
+  document: string | null;
+  load_error: string | null;
+  runtime_profile?: string | null;
+  admission_enforced?: boolean | null;
+  history_directory?: string;
+  bindings: {
+    role: string;
+    path: string;
+    model: string;
+    temperature: number;
+    max_tokens?: number | null;
+    reasoning: boolean;
+    context_window?: number | null;
+    context_window_path: string;
+    context_ceiling?: number | null;
+    context_ceiling_path: string;
+    inference_runtime?: string | null;
+    endpoint?: string;
+    [k: string]: unknown;
+  }[];
+  skills?: null | {
+    load_global: boolean;
+    load_cwd: boolean;
+    disabled: string[];
+    available: {
+      id: string;
+      name: string;
+      description?: string;
+      scope: string;
+      enabled: boolean;
+      [k: string]: unknown;
+    }[];
+    error?: string | null;
+    project_folder: string;
+    project_folder_exists?: boolean;
+    [k: string]: unknown;
+  };
+  fields: {
+    path: string;
+    classification: string;
+    approval: 'required' | 'not_required';
+    qualification: 'affected' | 'unaffected';
+  }[];
+  [k: string]: unknown;
+}
+
+// ---- ModelsList (workspace.schema.json#/$defs/ModelsList) ----
+/**
+ * data of `models.list` (DESKTOP-CONFIG-001): the installed models of the folder's local Ollama server (one GET /api/tags) and the configured bindings' qualification status (existing records only; no inference).
+ */
+export interface ModelsList {
+  workspace: string;
+  endpoint: string;
+  problem: string | null;
+  note?: string;
+  installed: {
+    name: string;
+    digest: string;
+    size_bytes?: number | null;
+    family?: string | null;
+    parameter_size?: string | null;
+    quantization?: string | null;
+    modified_at?: string | null;
+    configured_as?: string | null;
+    [k: string]: unknown;
+  }[];
+  qualification: ModelQualificationSummary;
+  [k: string]: unknown;
+}
+export interface ModelQualificationSummary {
+  enforced: boolean;
+  all_qualified: boolean;
+  error: string | null;
+  bindings: {
+    role: string;
+    model: string | null;
+    status: string | null;
+    identity?: string | null;
+    reasons: string[];
+    [k: string]: unknown;
+  }[];
+  [k: string]: unknown;
+}
+
+// ---- ConfigurationUpdate (workspace.schema.json#/$defs/ConfigurationUpdate) ----
+/**
+ * data of `configuration.update` (DESKTOP-CONFIG-001): what Kriya saved (or validated), the new digest, which protected settings changed, whether the configuration now needs approval, and the bindings' qualification status under the saved settings.
+ */
+export interface ConfigurationUpdate {
+  workspace: string;
+  file: string;
+  outcome: 'saved' | 'valid' | 'unchanged';
+  previous_digest: string;
+  digest: string;
+  changed_protected_fields: string[];
+  unchanged?: boolean;
+  approval_required?: boolean | null;
+  approval_fields?: string[];
+  history_file?: string | null;
+  qualification?: null | ModelQualificationSummary;
+  [k: string]: unknown;
+}
 // ---- GoalClarificationStatus (workspace.schema.json#/$defs/GoalClarificationStatus) ----
 /**
  * data of `clarification.status` (GOAL-CLARIFICATION-001): the persisted question set of a run that stopped with GOAL_CLARIFICATION_REQUIRED (model-proposed questions the workflow validated; suggestions, never facts) and, once submitted, the person's answers. Read-only.
@@ -2363,6 +2480,37 @@ export type KupRequest =
        * The review identity Kriya gave in launch.status (pending_approval.review_id).
        */
       review_id: string;
+    }
+  | {
+      operation: 'configuration.document';
+      /**
+       * Absolute path without control characters.
+       */
+      workspace: string;
+    }
+  | {
+      operation: 'configuration.update';
+      /**
+       * Absolute path without control characters.
+       */
+      workspace: string;
+      base_digest: string;
+      /**
+       * A JSON list of {path, value} edits (value null removes the key).
+       */
+      changes_json?: string;
+      /**
+       * The whole kriya.yaml (advanced editor).
+       */
+      document?: string;
+      validate_only?: boolean;
+    }
+  | {
+      operation: 'models.list';
+      /**
+       * Absolute path without control characters.
+       */
+      workspace: string;
     }
   | {
       operation: 'clarification.status';

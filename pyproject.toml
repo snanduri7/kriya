@@ -18,6 +18,8 @@ dependencies = [
     "httpx>=0.24.0",
     "numpy>=1.24.0",
     "prompt_toolkit>=3.0.0",
+    # DESKTOP-CONFIG-001: round-trip YAML (comments, order, quoting kept) for the desktop's kriya.yaml editor. MIT, pure Python, no required deps.
+    "ruamel.yaml>=0.19.1",
     # Code Intelligence structural parsing (kriya/code_intel/): concrete
     # syntax trees for Java and Python, MIT-licensed, prebuilt wheels.
     # <0.26: tree-sitter 0.26.0 corrupts memory on CPython 3.14 when Node

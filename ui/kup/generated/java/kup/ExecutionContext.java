@@ -23,7 +23,7 @@ public class ExecutionContext {
     private boolean available;
     private Egress egress;
     private List<Routing> routing;
-    private Skills skills;
+    private ExecutionContextSkills skills;
     private Tools tools;
     private ExecutionContextUnavailableReason unavailableReason;
     private ExecutionContextWorkspace workspace;
@@ -49,9 +49,9 @@ public class ExecutionContext {
     public void setRouting(List<Routing> value) { this.routing = value; }
 
     @JsonProperty("skills")
-    public Skills getSkills() { return skills; }
+    public ExecutionContextSkills getSkills() { return skills; }
     @JsonProperty("skills")
-    public void setSkills(Skills value) { this.skills = value; }
+    public void setSkills(ExecutionContextSkills value) { this.skills = value; }
 
     @JsonProperty("tools")
     public Tools getTools() { return tools; }

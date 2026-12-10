@@ -21,11 +21,13 @@ describe('Electron main (product files) - items 2, 7, 10, 14', () => {
     }
   });
   it('the IPC surface is exactly the typed allowlist - a new channel fails here until it is classified', () => {
-    expect(Object.keys(IPC_CHANNELS).sort()).toEqual(['approveConfiguration', 'cancelRun', 'chooseProjectParent', 'chooseWorkspace', 'clipboardWrite', 'createProject', 'decideApproval', 'decideRuntimeCommand', 'decideVerifierRepair', 'decideVerifierSemantic', 'executionState', 'forgetWorkspace', 'hostInfo', 'initializeProject', 'notifyRun', 'openInIde', 'openTerminal', 'query', 'recentWorkspaces', 'recoverWorkspace', 'rememberWorkspace', 'revealWorkspace', 'settingGet', 'settingSet', 'startRun', 'useBundledBackend']);
+    expect(Object.keys(IPC_CHANNELS).sort()).toEqual(['approveConfiguration', 'cancelQualification', 'cancelRun', 'chooseProjectParent', 'chooseWorkspace', 'clipboardWrite', 'createProject', 'decideApproval', 'decideRuntimeCommand', 'decideVerifierRepair', 'decideVerifierSemantic', 'executionState', 'forgetWorkspace', 'hostInfo', 'initializeProject', 'notifyRun', 'openInIde', 'openSkillsFolder', 'openTerminal', 'qualificationState', 'query', 'recentWorkspaces', 'recoverWorkspace', 'rememberWorkspace', 'revealWorkspace', 'settingGet', 'settingSet', 'startQualification', 'startRun', 'updateConfiguration', 'useBundledBackend']);
     // 23 + decideVerifierRepair (the third approval kind) + decideVerifierSemantic (VERIFIER-SEMANTIC-REVIEW-001, the fourth); pinned as the ONLY two additions in the next test.
     // OLD: 24 channels. NEW INVARIANT: 25, each classified here. The old count was right for its tree; a new review kind needs its own typed channel.
     // + useBundledBackend (self-contained application, owner GO 2026-12-03): argument-less; it can only CLEAR the host-owned override (pinned in the next test).
-    expect(ALLOWED_CHANNELS).toHaveLength(26);
+    // + DESKTOP-CONFIG-001 (owner GO 2026-12-10): updateConfiguration (typed, validated, Kriya writes), start/state/cancelQualification (native confirmation,
+    // fixed argv `model qualify --model <validated name>`), openSkillsFolder (argument-less: <open folder>/skills). 31, pinned in the next test.
+    expect(ALLOWED_CHANNELS).toHaveLength(31);
     const handled = [...read(MAIN, 'main.ts').matchAll(/ipcMain\.handle\(IPC_CHANNELS\.(\w+)/g)].map((m) => m[1]).sort();
     expect(handled).toEqual(Object.keys(IPC_CHANNELS).sort()); // every channel has exactly one handler, and nothing is handled that is not in the allowlist
     expect(read(MAIN, 'main.ts')).not.toMatch(/ipcMain\.(on|once|handleOnce)\(/);
@@ -36,7 +38,10 @@ describe('Electron main (product files) - items 2, 7, 10, 14', () => {
       'executionState', 'forgetWorkspace', 'hostInfo', 'initializeProject', 'notifyRun', 'openInIde', 'openTerminal', 'query', 'recentWorkspaces', 'recoverWorkspace',
       'rememberWorkspace', 'revealWorkspace', 'settingGet', 'settingSet', 'startRun'];
     expect(before.filter((name) => !(name in IPC_CHANNELS))).toEqual([]); // nothing that existed was dropped or renamed
-    expect(Object.keys(IPC_CHANNELS).filter((name) => !before.includes(name))).toEqual(['decideVerifierRepair', 'decideVerifierSemantic', 'useBundledBackend']);
+    expect(Object.keys(IPC_CHANNELS).filter((name) => !before.includes(name))).toEqual(['decideVerifierRepair', 'decideVerifierSemantic', 'useBundledBackend', 'updateConfiguration', 'startQualification', 'qualificationState', 'cancelQualification', 'openSkillsFolder']);
+    expect(IPC_CHANNELS.updateConfiguration).toBe('kriya:host:config:update');
+    expect(IPC_CHANNELS.startQualification).toBe('kriya:host:model:qualify');
+    expect(IPC_CHANNELS.openSkillsFolder).toBe('kriya:host:workspace:open-skills');
     expect(IPC_CHANNELS.useBundledBackend).toBe('kriya:host:backend:use-bundled');
     expect(IPC_CHANNELS.decideVerifierSemantic).toBe('kriya:host:execution:decide-verifier-semantic');
     expect(IPC_CHANNELS.decideVerifierRepair).toBe('kriya:host:execution:decide-verifier-repair');

@@ -144,4 +144,27 @@ class ConfigurationService:
         return _result(state, "approved", artifact.set_digest[:16])
 
 
+    # DESKTOP-CONFIG-001: the folder's own kriya.yaml through Kriya (kriya/application/configuration_edit.py), each under the one working-directory
+    # hold, so discovery, validation and the write all see the same folder.
+    def document(self, ctx: RequestContext, workspace: str) -> Dict[str, Any]:
+        from kriya.application import configuration_edit
+
+        with self._config.inside(ctx):
+            return configuration_edit.document(workspace)
+
+    def update(self, ctx: RequestContext, workspace: str, base_digest: str, *, changes: Optional[List[Dict[str, Any]]] = None,
+               text: Optional[str] = None, validate_only: bool = False) -> Dict[str, Any]:
+        from kriya.application import configuration_edit
+
+        trust_file = self._config.trust_file()
+        with self._config.inside(ctx):
+            return configuration_edit.update(workspace, base_digest, changes=changes, text=text, validate_only=validate_only, trust_file=trust_file)
+
+    def models(self, ctx: RequestContext, workspace: str) -> Dict[str, Any]:
+        from kriya.application import configuration_edit
+
+        with self._config.inside(ctx):
+            return configuration_edit.models(workspace)
+
+
 __all__ = ["ConfigurationService", "NO_VALUES_NOTE", "SCOPE"]

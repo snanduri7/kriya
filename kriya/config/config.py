@@ -187,6 +187,8 @@ class PathsConfig(BaseModel):
 class SkillsConfig(BaseModel):
     load_global: bool = Field(default=True)
     load_cwd: bool = Field(default=True)
+    # DESKTOP-CONFIG-001: skill names (or folder names) not to load, case-insensitive. Only narrows what a run sees (REPOSITORY_SAFE).
+    disabled: List[str] = Field(default_factory=list)
 
 class LoggingConfig(BaseModel):
     """Log locations are owned by kriya/core/logging_setup.py: the directory is

@@ -20,7 +20,7 @@ public class ProjectRecommendation {
     @JsonAnySetter
     public void setAdditionalProperty(String name, Object value) { additionalProperties.put(name, value); }
 
-    private List<Binding> bindings;
+    private List<ProjectRecommendationBinding> bindings;
     private boolean canInitialize;
     private String document;
     private String existingConfiguration;
@@ -34,9 +34,9 @@ public class ProjectRecommendation {
     private String workspace;
 
     @JsonProperty("bindings")
-    public List<Binding> getBindings() { return bindings; }
+    public List<ProjectRecommendationBinding> getBindings() { return bindings; }
     @JsonProperty("bindings")
-    public void setBindings(List<Binding> value) { this.bindings = value; }
+    public void setBindings(List<ProjectRecommendationBinding> value) { this.bindings = value; }
 
     @JsonProperty("can_initialize")
     public boolean getCanInitialize() { return canInitialize; }

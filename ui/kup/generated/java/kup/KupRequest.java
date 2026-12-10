@@ -24,6 +24,10 @@ public class KupRequest {
     private String parent;
     private String launchid;
     private String reviewid;
+    private String baseDigest;
+    private String changesjson;
+    private String document;
+    private Boolean validateOnly;
     private String answersjson;
     private String mrid;
     private String fingerprint;
@@ -125,6 +129,32 @@ public class KupRequest {
     public String getReviewid() { return reviewid; }
     @JsonProperty("review_id")
     public void setReviewid(String value) { this.reviewid = value; }
+
+    @JsonProperty("base_digest")
+    public String getBaseDigest() { return baseDigest; }
+    @JsonProperty("base_digest")
+    public void setBaseDigest(String value) { this.baseDigest = value; }
+
+    /**
+     * A JSON list of {path, value} edits (value null removes the key).
+     */
+    @JsonProperty("changes_json")
+    public String getChangesjson() { return changesjson; }
+    @JsonProperty("changes_json")
+    public void setChangesjson(String value) { this.changesjson = value; }
+
+    /**
+     * The whole kriya.yaml (advanced editor).
+     */
+    @JsonProperty("document")
+    public String getDocument() { return document; }
+    @JsonProperty("document")
+    public void setDocument(String value) { this.document = value; }
+
+    @JsonProperty("validate_only")
+    public Boolean getValidateOnly() { return validateOnly; }
+    @JsonProperty("validate_only")
+    public void setValidateOnly(Boolean value) { this.validateOnly = value; }
 
     /**
      * The person's answers: a JSON list of {question_id, option_id} or {question_id, text}.

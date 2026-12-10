@@ -30,6 +30,11 @@ const api = {
   decideVerifierSemantic: (request: unknown) => ipcRenderer.invoke(IPC_CHANNELS.decideVerifierSemantic, request),
   approveConfiguration: (request: unknown) => ipcRenderer.invoke(IPC_CHANNELS.approveConfiguration, request),
   initializeProject: (request: unknown) => ipcRenderer.invoke(IPC_CHANNELS.initializeProject, request),
+  updateConfiguration: (request: unknown) => ipcRenderer.invoke(IPC_CHANNELS.updateConfiguration, request),
+  startQualification: (request: unknown) => ipcRenderer.invoke(IPC_CHANNELS.startQualification, request),
+  qualificationState: () => ipcRenderer.invoke(IPC_CHANNELS.qualificationState),
+  cancelQualification: () => ipcRenderer.invoke(IPC_CHANNELS.cancelQualification),
+  openSkillsFolder: () => ipcRenderer.invoke(IPC_CHANNELS.openSkillsFolder),
   useBundledBackend: () => ipcRenderer.invoke(IPC_CHANNELS.useBundledBackend),
   notifyRun: (request: unknown) => ipcRenderer.invoke(IPC_CHANNELS.notifyRun, request),
   /** The ONLY inbound channel: a fixed command name from the application menu. The event object and any payload are dropped, never forwarded. */

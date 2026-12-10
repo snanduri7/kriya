@@ -14,7 +14,7 @@ public class ToolElement {
     @JsonAnySetter
     public void setAdditionalProperty(String name, Object value) { additionalProperties.put(name, value); }
 
-    private Approval approval;
+    private ApprovalClass approval;
     private DeclaredCapabilitiesClass declaredCapabilities;
     private ItemHealth health;
     private String id;
@@ -28,9 +28,9 @@ public class ToolElement {
     private String version;
 
     @JsonProperty("approval")
-    public Approval getApproval() { return approval; }
+    public ApprovalClass getApproval() { return approval; }
     @JsonProperty("approval")
-    public void setApproval(Approval value) { this.approval = value; }
+    public void setApproval(ApprovalClass value) { this.approval = value; }
 
     @JsonProperty("declared_capabilities")
     public DeclaredCapabilitiesClass getDeclaredCapabilities() { return declaredCapabilities; }

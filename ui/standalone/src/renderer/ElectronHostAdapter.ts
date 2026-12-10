@@ -1,4 +1,4 @@
-import type { UseBundledBackendResult, CancelRunResult, RecoverWorkspaceResult, ExecutionHostPort, ExecutionState, HostAdapter, HostInfo, HostSettings, KupEnvelope, KupRequest, MenuCommand, DecideApprovalRequest, DecideApprovalResult, DecideRuntimeCommandRequest, DecideVerifierRepairRequest, DecideVerifierSemanticRequest, DecideRuntimeCommandResult, ApproveConfigurationRequest, ApproveConfigurationResult, InitializeProjectRequest, InitializeProjectResult, StartRunRequest, StartRunResult, OpenInIdeRequest, OpenInIdeResult, WorkspaceChoice, WorkspaceHost, ProjectParentChoice, ProjectCreateResult, NotifyRequest, NotifyResult } from '@kriya-ui/shared';
+import type { ConfigHostPort, QualificationStartResult, QualificationState, UpdateConfigurationRequest, UpdateConfigurationResult, UseBundledBackendResult, CancelRunResult, RecoverWorkspaceResult, ExecutionHostPort, ExecutionState, HostAdapter, HostInfo, HostSettings, KupEnvelope, KupRequest, MenuCommand, DecideApprovalRequest, DecideApprovalResult, DecideRuntimeCommandRequest, DecideVerifierRepairRequest, DecideVerifierSemanticRequest, DecideRuntimeCommandResult, ApproveConfigurationRequest, ApproveConfigurationResult, InitializeProjectRequest, InitializeProjectResult, StartRunRequest, StartRunResult, OpenInIdeRequest, OpenInIdeResult, WorkspaceChoice, WorkspaceHost, ProjectParentChoice, ProjectCreateResult, NotifyRequest, NotifyResult } from '@kriya-ui/shared';
 
 export interface KriyaHostBridge {
   query(request: unknown): Promise<unknown>;
@@ -25,6 +25,11 @@ export interface KriyaHostBridge {
   decideVerifierSemantic(request: unknown): Promise<unknown>;
   approveConfiguration(request: unknown): Promise<unknown>;
   initializeProject(request: unknown): Promise<unknown>;
+  updateConfiguration(request: unknown): Promise<unknown>;
+  startQualification(request: unknown): Promise<unknown>;
+  qualificationState(): Promise<unknown>;
+  cancelQualification(): Promise<unknown>;
+  openSkillsFolder(): Promise<unknown>;
   useBundledBackend(): Promise<unknown>;
   notifyRun(request: unknown): Promise<unknown>;
   onMenuCommand(listener: (command: MenuCommand) => void): () => void;
@@ -35,6 +40,7 @@ export interface KriyaHostBridge {
 export class ElectronHostAdapter implements HostAdapter {
   readonly workspace: WorkspaceHost;
   readonly execution: ExecutionHostPort;
+  readonly config: ConfigHostPort;
   constructor(private bridge: KriyaHostBridge, private info: HostInfo) {
     this.workspace = {
       choose: () => bridge.chooseWorkspace() as Promise<WorkspaceChoice>,
@@ -59,6 +65,13 @@ export class ElectronHostAdapter implements HostAdapter {
       approveConfiguration: (request: ApproveConfigurationRequest) => bridge.approveConfiguration(request) as Promise<ApproveConfigurationResult>,
       initializeProject: (request: InitializeProjectRequest) => bridge.initializeProject(request) as Promise<InitializeProjectResult>,
       notify: (request: NotifyRequest) => bridge.notifyRun(request) as Promise<NotifyResult>,
+    };
+    this.config = {
+      updateConfiguration: (request: UpdateConfigurationRequest) => bridge.updateConfiguration(request) as Promise<UpdateConfigurationResult>,
+      startQualification: (request) => bridge.startQualification(request) as Promise<QualificationStartResult>,
+      qualificationState: () => bridge.qualificationState() as Promise<QualificationState>,
+      cancelQualification: () => bridge.cancelQualification() as Promise<{ cancelled: boolean }>,
+      openSkillsFolder: () => bridge.openSkillsFolder() as Promise<{ revealed: boolean; reason: string | null }>,
     };
   }
   static async create(bridge: KriyaHostBridge): Promise<ElectronHostAdapter> {

@@ -552,6 +552,61 @@
       },
       "additionalProperties": true
     },
+    "ConfigurationDocument": {
+      "description": "data of `configuration.document` (DESKTOP-CONFIG-001): the folder's own kriya.yaml (path, digest, text) as Kriya reads it, what a run resolves from it (model bindings, Skills), and each editable field's authority/qualification effect. Read-only.",
+      "type": "object",
+      "required": ["workspace", "file", "editable", "not_editable_reason", "digest", "document", "load_error", "bindings", "fields"],
+      "properties": {
+        "workspace": { "type": "string" }, "file": { "type": ["string", "null"] }, "editable": { "type": "boolean" },
+        "not_editable_reason": { "type": ["string", "null"] }, "not_editable_message": { "type": ["string", "null"] },
+        "digest": { "type": ["string", "null"] }, "document": { "type": ["string", "null"] }, "load_error": { "type": ["string", "null"] },
+        "runtime_profile": { "type": ["string", "null"] }, "admission_enforced": { "type": ["boolean", "null"] }, "history_directory": { "type": "string" },
+        "bindings": { "type": "array", "items": { "type": "object", "required": ["role", "path", "model", "temperature", "reasoning", "context_window_path", "context_ceiling_path"],
+          "properties": { "role": { "type": "string" }, "path": { "type": "string" }, "model": { "type": "string" }, "temperature": { "type": "number" }, "max_tokens": { "type": ["integer", "null"] },
+            "reasoning": { "type": "boolean" }, "context_window": { "type": ["integer", "null"] }, "context_window_path": { "type": "string" }, "context_ceiling": { "type": ["integer", "null"] },
+            "context_ceiling_path": { "type": "string" }, "inference_runtime": { "type": ["string", "null"] }, "endpoint": { "type": "string" } }, "additionalProperties": true } },
+        "skills": { "oneOf": [ { "type": "null" }, { "type": "object", "required": ["load_global", "load_cwd", "disabled", "available", "project_folder"],
+          "properties": { "load_global": { "type": "boolean" }, "load_cwd": { "type": "boolean" }, "disabled": { "type": "array", "items": { "type": "string" } },
+            "available": { "type": "array", "items": { "type": "object", "required": ["id", "name", "scope", "enabled"], "properties": { "id": { "type": "string" }, "name": { "type": "string" }, "description": { "type": "string" }, "scope": { "type": "string" }, "enabled": { "type": "boolean" } }, "additionalProperties": true } },
+            "error": { "type": ["string", "null"] }, "project_folder": { "type": "string" }, "project_folder_exists": { "type": "boolean" } }, "additionalProperties": true } ] },
+        "fields": { "type": "array", "items": { "type": "object", "required": ["path", "classification", "approval", "qualification"],
+          "properties": { "path": { "type": "string" }, "classification": { "type": "string" }, "approval": { "type": "string", "enum": ["required", "not_required"] }, "qualification": { "type": "string", "enum": ["affected", "unaffected"] } }, "additionalProperties": false } }
+      },
+      "additionalProperties": true
+    },
+    "ModelQualificationSummary": {
+      "type": "object",
+      "required": ["enforced", "all_qualified", "bindings", "error"],
+      "properties": {
+        "enforced": { "type": "boolean" }, "all_qualified": { "type": "boolean" }, "error": { "type": ["string", "null"] },
+        "bindings": { "type": "array", "items": { "type": "object", "required": ["role", "model", "status", "reasons"], "properties": { "role": { "type": "string" }, "model": { "type": ["string", "null"] }, "status": { "type": ["string", "null"] }, "identity": { "type": ["string", "null"] }, "reasons": { "type": "array", "items": { "type": "string" } } }, "additionalProperties": true } }
+      },
+      "additionalProperties": true
+    },
+    "ModelsList": {
+      "description": "data of `models.list` (DESKTOP-CONFIG-001): the installed models of the folder's local Ollama server (one GET /api/tags) and the configured bindings' qualification status (existing records only; no inference).",
+      "type": "object",
+      "required": ["workspace", "endpoint", "installed", "problem", "qualification"],
+      "properties": {
+        "workspace": { "type": "string" }, "endpoint": { "type": "string" }, "problem": { "type": ["string", "null"] }, "note": { "type": "string" },
+        "installed": { "type": "array", "items": { "type": "object", "required": ["name", "digest"], "properties": { "name": { "type": "string" }, "digest": { "type": "string" }, "size_bytes": { "type": ["integer", "null"] }, "family": { "type": ["string", "null"] }, "parameter_size": { "type": ["string", "null"] }, "quantization": { "type": ["string", "null"] }, "modified_at": { "type": ["string", "null"] }, "configured_as": { "type": ["string", "null"] } }, "additionalProperties": true } },
+        "qualification": { "$ref": "#/$defs/ModelQualificationSummary" }
+      },
+      "additionalProperties": true
+    },
+    "ConfigurationUpdate": {
+      "description": "data of `configuration.update` (DESKTOP-CONFIG-001): what Kriya saved (or validated), the new digest, which protected settings changed, whether the configuration now needs approval, and the bindings' qualification status under the saved settings.",
+      "type": "object",
+      "required": ["workspace", "file", "outcome", "previous_digest", "digest", "changed_protected_fields"],
+      "properties": {
+        "workspace": { "type": "string" }, "file": { "type": "string" }, "outcome": { "type": "string", "enum": ["saved", "valid", "unchanged"] },
+        "previous_digest": { "type": "string" }, "digest": { "type": "string" }, "changed_protected_fields": { "type": "array", "items": { "type": "string" } },
+        "unchanged": { "type": "boolean" }, "approval_required": { "type": ["boolean", "null"] }, "approval_fields": { "type": "array", "items": { "type": "string" } },
+        "history_file": { "type": ["string", "null"] },
+        "qualification": { "oneOf": [ { "type": "null" }, { "$ref": "#/$defs/ModelQualificationSummary" } ] }
+      },
+      "additionalProperties": true
+    },
     "ConfigurationApprovalStatus": {
       "description": "data of `configuration.approval_status`: which operator-controlled settings of a folder need an approval and whether a current approval covers them, exactly as `kriya authority inspect` reports it. Only the NAMES of the settings are carried; no configuration value is ever sent.",
       "type": "object",

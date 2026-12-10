@@ -86,7 +86,12 @@ describe.skipIf(!available)('Project Setup against real Kriya', () => {
     // 4. the GUI's approval path (the same backend authority path as the CLI) bound to what was reviewed
     expect((await approvals.approve({ workspace: ws, fingerprint: status.fingerprint })).approved).toBe(true);
     expect(await blockers(ws)).not.toContain('CONFIG_AUTHORITY_REFUSED');
-    expect(await blockers(ws)).not.toContain('MODELS_NOT_QUALIFIED'); // a configured folder keeps its own admission contract (its production profile admits at run start)
+    // DESKTOP-CONFIG-001: a configured production folder is assessed by the same admission a run start applies; this HOME qualifies no model, so readiness
+    // says so now (before Start Run), in admission's words, with the Settings -> Qualify hint - the run would have been refused before any model call anyway.
+    const after = (await send({ operation: 'execution.preflight', workspace: ws })).data as Json;
+    expect(after.blockers.map((b: Json) => b.code)).toEqual(['MODELS_NOT_QUALIFIED']);
+    expect(after.blockers[0].message).toMatch(/qwen3-coder:30b-kriya-60a16193a400/);
+    expect(after.blockers[0].message).toMatch(/Open Settings to qualify a model \(Qualify\)/);
     expect(cli(ws, 'inspect').stdout).toContain('is CURRENT and covers all pending fields');
     // 5. a second setup refuses and the file is untouched
     const again = await setup.initialize({ workspace: ws });

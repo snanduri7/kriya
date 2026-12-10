@@ -165,7 +165,9 @@ describe('Open in Finder (host)', () => {
     expect(body.indexOf('if (dev?.captureActive)')).toBeLessThan(body.indexOf('shell.openPath(plan.path)'));
     expect(body).not.toMatch(/if \(dev\)/); // B-walkthrough A3: dev drivers are loaded by every non-packaged build, so `dev != null` is NOT "an evidence capture"
     expect(body).not.toContain('showItemInFolder');
-    expect((main.match(/shell\./g) ?? []).length).toBe(1); // the one use of Electron's shell module, and it is openPath on the planned path only
+    // + DESKTOP-CONFIG-001 Open project Skills folder: the second use, openPath on <planned open folder>/skills (a plain directory, never a symlink)
+    expect((main.match(/shell\./g) ?? []).length).toBe(2);
+    expect(main).toContain('shell.openPath(skills)');
     expect(main).toContain('shell.openPath(plan.path)');
     expect(IPC_CHANNELS.revealWorkspace).toBe('kriya:host:workspace:reveal');
   });

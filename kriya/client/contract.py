@@ -27,7 +27,7 @@ see four different files; removing ``cfg`` needs the request-scoped resolution o
 """
 from __future__ import annotations
 
-from typing import Any, Dict, Mapping, Optional, Protocol, Tuple, runtime_checkable
+from typing import Any, Dict, List, Mapping, Optional, Protocol, Tuple, runtime_checkable
 
 # PRD-001 (OI-47): every annotation resolves at runtime (typing.get_type_hints). The application's value types are named
 # through the PEP 562 package itself: ``_application.<Name>`` imports that name's service module only when the
@@ -65,6 +65,10 @@ class ReviewsPort(Protocol):
 class ConfigurationPort(Protocol):
     def approval_status(self, ctx: "RequestContext", workspace: str) -> Dict[str, Any]: ...
     def approve(self, ctx: "RequestContext", reviewed: str) -> Dict[str, Any]: ...
+    def document(self, ctx: "RequestContext", workspace: str) -> Dict[str, Any]: ...
+    def update(self, ctx: "RequestContext", workspace: str, base_digest: str, *, changes: Optional[List[Dict[str, Any]]] = None,
+               text: Optional[str] = None, validate_only: bool = False) -> Dict[str, Any]: ...
+    def models(self, ctx: "RequestContext", workspace: str) -> Dict[str, Any]: ...
 
 
 class ModelsPort(Protocol):

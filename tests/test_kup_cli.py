@@ -249,6 +249,9 @@ def test_every_error_code_is_producible():
         with patch.dict(os.environ, {"KRIYA_TRUST_FILE": os.path.join(scratch, "trust.json")}):
             reviewed = run_kup_operation(AppConfig(), {"operation": "configuration.approval_status", "workspace": folder})["data"]["fingerprint"]
             produced.add(run_kup_operation(AppConfig(), {"operation": "configuration.approve", "workspace": folder, "fingerprint": reviewed})["error"]["code"])  # APPROVAL_UNAVAILABLE
+        # configuration.update with a digest that is not the file's (DESKTOP-CONFIG-001): another editor's change is never overwritten
+        produced.add(run_kup_operation(AppConfig(), {"operation": "configuration.update", "workspace": folder, "base_digest": "sha256:" + "0" * 64,
+                                                     "changes_json": '[{"path": "llm.temperature", "value": 0.5}]'})["error"]["code"])  # CONFIGURATION_STALE
     # change_approval.review: a review that is not there, one whose diff was never stored, and one whose stored diff does not match its digests
     with tempfile.TemporaryDirectory() as scratch:
         from kriya.context.workspace_identity import canonical_workspace, workspace_identity

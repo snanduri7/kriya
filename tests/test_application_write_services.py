@@ -82,6 +82,8 @@ def scenario(tmp_path, monkeypatch):
     monkeypatch.setattr("kriya.kup.execution.tool_visibility", lambda: [dict(t) for t in TOOLS])
     # Project Setup assesses its qualified profile on the host (DESKTOP-PROJECT-SETUP-UNQUALIFIED-PROFILE-001); tests never probe a model server
     monkeypatch.setattr("kriya.application.project_init._assess_qualification", lambda profile, workspace: ({"QUALIFIED"}, {}, []))
+    # ... and so does the preflight of an unconfigured folder (DESKTOP-ONBOARDING-001): the success golden is a folder whose default models are QUALIFIED
+    monkeypatch.setattr("kriya.qualification.service.assess_with_probe", lambda cfg, workspace_root=None: ({}, {"QUALIFIED"}, []))
     ws = tmp_path / "Work Space"
     ws.mkdir()
     canonical = canonical_workspace(str(ws))
