@@ -31,7 +31,13 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-from kriya.application.services import CONFIG_LOAD_FAILED, CONFIGURATION_STALE, INVALID_REQUEST, WORKSPACE_UNAVAILABLE, ApplicationRefusal
+from kriya.application.services import (
+    CONFIG_LOAD_FAILED,
+    CONFIGURATION_STALE,
+    INVALID_REQUEST,
+    WORKSPACE_UNAVAILABLE,
+    ApplicationRefusal,
+)
 from kriya.foundation.redaction import redact_text, safe_endpoint
 
 CONFIG_FILENAMES = ("kriya.yaml", "kriya.yml")
@@ -236,8 +242,8 @@ def history_directory(workspace: str) -> str:
 
 
 def _keep_history(workspace: str, previous: bytes, digest: str) -> str:
-    from kriya.platform.private_store import ensure_private_directories, ensure_private_directory
     from kriya.config.resolution import ambient_state_directory
+    from kriya.platform.private_store import ensure_private_directories, ensure_private_directory
 
     directory = history_directory(workspace)
     ensure_private_directory(ambient_state_directory(None))
