@@ -154,6 +154,9 @@ export interface ExecutionApi {
   /** GOAL-CLARIFICATION-001: start the NEW run that continues `runId` (stopped for clarification) with the answers the person submitted; Kriya reads the goal and
    * the answers from its own store (nothing is sent from here but the run id). Refused like any start (busy, preflight, folder). */
   continueClarification(runId: string): Promise<void>;
+  /** Stopped runs whose questions the person closed (Cancel) in this window: not offered again here until the window is opened again (nothing is written). */
+  dismissedClarifications: ReadonlySet<string>;
+  dismissClarification(runId: string): void;
   /** This host can cancel a run and the run is in progress (starting or running, including while it waits for a review). */
   canCancel: boolean;
   cancelState: CancelState;
@@ -627,6 +630,8 @@ export function ExecutionProvider({ provider, selection, acquire, intervals = DE
     }
   }, [port, workspace, refreshPreflight]);
   const start = useCallback(async () => { if (workspace !== null) await launch({ workspace, goal }); }, [launch, workspace, goal]);
+  const [dismissedClarifications, setDismissedClarifications] = useState<ReadonlySet<string>>(new Set());
+  const dismissClarification = useCallback((runId: string) => setDismissedClarifications((d) => new Set([...d, runId])), []);
   const continueClarification = useCallback(async (runId: string) => { if (workspace !== null) await launch({ workspace, continue_clarification: runId }); }, [launch, workspace]);
 
   // Follow the launch. One chain of timeouts per launch id; it ends the moment the outcome is durable.
@@ -800,7 +805,7 @@ export function ExecutionProvider({ provider, selection, acquire, intervals = DE
   const shownDecision = useMemo<DecisionState>(() => (decision.state === 'idle' || (run?.review && decision.reviewId !== run.review.review_id) ? { state: 'idle' } : decision), [decision, run]);
   const shownVerifierDecision = useMemo<RuntimeDecisionState>(() => (verifierDecision.state === 'idle' || (run?.verifierReview && verifierDecision.reviewId !== run.verifierReview.review_id) ? { state: 'idle' } : verifierDecision), [verifierDecision, run]);
   const shownSemanticDecision = useMemo<SemanticDecisionState>(() => (semanticDecision.state === 'idle' || (run?.semanticReview && semanticDecision.reviewId !== run.semanticReview.review_id) ? { state: 'idle' } : semanticDecision), [semanticDecision, run]);
-  const value = useMemo<ExecutionApi>(() => ({ canDecideVerifierSemantic, semanticDecision: shownSemanticDecision, decideVerifierSemantic, available: port !== null, goal, setGoal, preflight, refreshPreflight, preflightStale, canApproveConfiguration, approveConfiguration, canInitializeProject, initializeProject, starting, refusal, start, run, locked, dismiss, newGoal, runAgain, rerun, continueClarification, canCancel: Boolean(port?.cancelRun) && run !== null && run.stage !== 'finished' && cancel.phase === 'idle', cancelState: cancel, cancelRun, canRecover: typeof provider.desktop?.recoverWorkspace === 'function', recoverProject, recoverState, decision: shownDecision, decide, canDecideRuntimeCommand, runtimeDecision: shownRuntimeDecision, decideRuntimeCommand, canDecideVerifierRepair, verifierDecision: shownVerifierDecision, decideVerifierRepair }),
-    [canDecideVerifierSemantic, shownSemanticDecision, decideVerifierSemantic, port, goal, preflight, refreshPreflight, preflightStale, canApproveConfiguration, approveConfiguration, canInitializeProject, initializeProject, starting, refusal, start, run, locked, dismiss, newGoal, runAgain, rerun, continueClarification, cancel, cancelRun, recoverProject, recoverState, provider, shownDecision, decide, canDecideRuntimeCommand, shownRuntimeDecision, decideRuntimeCommand, canDecideVerifierRepair, shownVerifierDecision, decideVerifierRepair]);
+  const value = useMemo<ExecutionApi>(() => ({ canDecideVerifierSemantic, semanticDecision: shownSemanticDecision, decideVerifierSemantic, available: port !== null, goal, setGoal, preflight, refreshPreflight, preflightStale, canApproveConfiguration, approveConfiguration, canInitializeProject, initializeProject, starting, refusal, start, run, locked, dismiss, newGoal, runAgain, rerun, continueClarification, dismissedClarifications, dismissClarification, canCancel: Boolean(port?.cancelRun) && run !== null && run.stage !== 'finished' && cancel.phase === 'idle', cancelState: cancel, cancelRun, canRecover: typeof provider.desktop?.recoverWorkspace === 'function', recoverProject, recoverState, decision: shownDecision, decide, canDecideRuntimeCommand, runtimeDecision: shownRuntimeDecision, decideRuntimeCommand, canDecideVerifierRepair, verifierDecision: shownVerifierDecision, decideVerifierRepair }),
+    [canDecideVerifierSemantic, shownSemanticDecision, decideVerifierSemantic, port, goal, preflight, refreshPreflight, preflightStale, canApproveConfiguration, approveConfiguration, canInitializeProject, initializeProject, starting, refusal, start, run, locked, dismiss, newGoal, runAgain, rerun, continueClarification, dismissedClarifications, dismissClarification, cancel, cancelRun, recoverProject, recoverState, provider, shownDecision, decide, canDecideRuntimeCommand, shownRuntimeDecision, decideRuntimeCommand, canDecideVerifierRepair, shownVerifierDecision, decideVerifierRepair]);
   return <ExecutionContext.Provider value={value}>{children}</ExecutionContext.Provider>;
 }

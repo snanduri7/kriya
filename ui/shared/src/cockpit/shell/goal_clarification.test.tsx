@@ -5,7 +5,7 @@
  * (`clarification.pending`), and submitted answers are offered as Continue - never submitted twice. The scripted fixture host stands for the real one; the backend rules
  * are pinned in tests/test_goal_clarification_001.py.
  */
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { clarificationAnswers, deriveOutcome } from '../core';
 import type { LaunchStatus } from '../../model/kup';
@@ -61,22 +61,30 @@ describe('Clarification Required', () => {
     expect(screen.queryByTestId('goal-clarification')).toBeNull();
   });
 
-  it('after the window lost the run, Kriya\'s records bring the questions back; Cancel there only hides them and writes nothing', async () => {
+  it('Cancel closes the questions in this window and writes nothing; a window opened again (an application restart) brings them back from Kriya\'s records', async () => {
     const { host, card } = await stopForClarification();
     fireEvent.click(within(card).getByRole('button', { name: 'Cancel' }));
-    const restored = await screen.findByTestId('pending-clarification');      // read from clarification.pending (Kriya's store), not window memory
-    expect(restored).toHaveAttribute('data-run', LAUNCH_ID);
-    expect(await within(restored).findByTestId('goal-clarification')).toHaveAttribute('data-state', 'open');   // after Kriya's questions are read
-    fireEvent.click(within(restored).getByRole('button', { name: 'Cancel' }));
-    expect(screen.queryByTestId('pending-clarification')).toBeNull();          // Cancel hides it for this window; it wrote nothing
+    expect(await screen.findByRole('textbox', { name: 'Engineering goal' })).toBeInTheDocument();
+    expect(screen.queryByTestId('pending-clarification')).toBeNull();          // not offered again in this window
     expect(host.exec!.clarificationSubmissions).toEqual([]);
     expect(host.exec!.starts).toHaveLength(1);
+    cleanup();                                                                 // the window goes away; Kriya's records stay
+    renderWorkspaceShell({ host, fixture: { workspace: WS, execution: { outcome: 'clarification' } } });
+    await screen.findByRole('navigation', { name: 'Destinations' });
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Destinations' })).getByRole('button', { name: 'Project' }));
+    const restored = await screen.findByTestId('pending-clarification');      // read from clarification.pending, not window memory
+    expect(restored).toHaveAttribute('data-run', LAUNCH_ID);
+    expect(await within(restored).findByTestId('goal-clarification')).toHaveAttribute('data-state', 'open');
+    expect(within(restored).getByTestId('clarification-goal')).toHaveTextContent(GOAL);
   });
 
-  it('a restored card whose answers Kriya already holds shows them and continues without a second submission', async () => {
-    const { host, card } = await stopForClarification();
+  it('after a restart, answers Kriya already holds are shown with Continue and continue without a second submission', async () => {
+    const { host } = await stopForClarification();
     expect('data' in host.exec!.clarificationAnswer(LAUNCH_ID, JSON.stringify([{ question_id: 'd1', option_id: 'o1' }, { question_id: 'd2', text: 'out.txt' }]))).toBe(true);
-    fireEvent.click(within(card).getByRole('button', { name: 'Cancel' }));
+    cleanup();
+    renderWorkspaceShell({ host, fixture: { workspace: WS, execution: { outcome: 'clarification' } } });
+    await screen.findByRole('navigation', { name: 'Destinations' });
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Destinations' })).getByRole('button', { name: 'Project' }));
     const restored = await screen.findByTestId('pending-clarification');
     const submitted = await within(restored).findByTestId('clarification-submitted');
     expect(submitted).toHaveTextContent('Plain text');

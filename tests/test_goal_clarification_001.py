@@ -335,3 +335,87 @@ def test_a_launched_stop_reaches_the_desktop_as_kriya_typed_launch_state_and_its
     questions = run_kup_operation(AppConfig(), {"operation": "clarification.status", "workspace": str(ws), "run_id": lid})
     assert questions["error"] is None and questions["data"]["questions"]["goal"] == GOAL
     assert [q["id"] for q in questions["data"]["questions"]["questions"]] == ["q1"]
+
+
+def _bound_continuation(ws):
+    """The stopped run's answered decision, bound exactly as the continuation CLI binds it."""
+    stop = gc.GoalClarificationRequired(gc.assess_goal_understanding(_plan_text([_decision()]), goal=TERMINAL_GOAL, requirement_ids=["REQ-1"]), round=1)
+    gc.save_question_set(ws, "run-1", TERMINAL_GOAL, stop, None)
+    gc.submit_answers(ws, "run-1", [{"question_id": "q1", "option_id": "mem"}])
+    return gc.bind_continuation(ws, "run-1")
+
+
+TERMINAL_GOAL = "Add a cache to the user lookup service in a.py."
+
+
+@pytest.mark.usefixtures("bound_workspace")
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome, truth", [(None, "OPEN_REQUIREMENTS"), ("closed_by_evidence", "ALL_VERIFIED")], ids=["no_evidence", "evidence"])
+async def test_a_continued_run_reaches_the_terminal_with_its_answer_judged_exactly_like_the_goals_own_requirement(tmp_path, outcome, truth):
+    """The continuation past planning, through the REAL enforce terminal (requirement derivation, sealed verification contract, terminal gates, commit,
+    requirement truth; only the Planner and the unit scripted - tests/test_e12_enforce_characterization.py): REQ-C is a requirement of the run with the
+    same claim class and closer as the goal's own statement, it is served by the unit, and the evidence that closes REQ-1 closes it too - an answered
+    decision never makes a run harder (or easier) to verify than the goal itself."""
+    from test_e12_enforce_characterization import _enforce, _enforce_engine, _plan_of, _unit
+    from test_enforce_terminal_requirement_truth_001 import _outcome_patches
+
+    from kriya.control.run_coordinator import begin_mutating_run
+    from kriya.workflow.requirements import RequirementOutcome
+
+    we = _enforce_engine(tmp_path)
+    we.goal_clarifications = _bound_continuation(str(tmp_path))
+    patches = _outcome_patches(RequirementOutcome(outcome) if outcome else None)
+    for item in patches:
+        item.start()
+    try:
+        with begin_mutating_run(str(tmp_path)):
+            result, _calls = await _enforce(we, tmp_path, _plan_of(_unit("s1", requirement_ids=["REQ-1", "REQ-C1"])), goal=TERMINAL_GOAL)
+    finally:
+        for item in patches:
+            item.stop()
+    legacy = result.legacy_result
+    request = we.planner.run.await_args_list[0].args[0]
+    assert "REQ-C1: Q: Where should cached entries live?  A: In memory, per process" in request
+    rows = {row["id"]: row for row in legacy["requirements"]["requirements"]}
+    assert set(rows) == {"REQ-1", "REQ-C1"} and rows["REQ-C1"]["source"] == "clarification"
+    outcomes = legacy["requirements"]["outcomes"]
+    assert outcomes["REQ-C1"] == outcomes["REQ-1"]                          # judged exactly like the goal's own requirement
+    assert legacy["requirement_truth"]["status"] == truth and legacy["requirement_truth"]["total"] == 2
+    assert legacy["continues_from"] == "run-1" and legacy["goal_clarification"]["status"] == "ANSWERED"
+    assert legacy["requirements"]["goal_digest"] == goal_identity(TERMINAL_GOAL, we.goal_clarifications.statements) != goal_identity(TERMINAL_GOAL)
+    from kriya.workflow.requirement_scopes import statement_scope
+    from kriya.workflow.requirements import statement_origins
+    origins = statement_origins(TERMINAL_GOAL, we.goal_clarifications.statements)
+    scopes = {rid: statement_scope(rid, row["text"], origin=origins[rid], test_files=[]) for rid, row in rows.items()}
+    assert (scopes["REQ-C1"].scopes, scopes["REQ-C1"].claims) == (scopes["REQ-1"].scopes, scopes["REQ-1"].claims) == (("BEHAVIOR",), ("BEHAVIOR",))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason", [gc.NOT_ASKED_REQUIREMENT_CONTRACT, gc.NOT_ASKED_VERIFICATION_AUTHORITY, gc.NOT_ASKED_REQUIREMENT_DISPOSITIONS,
+                                    gc.NOT_ASKED_ACCEPTANCE])
+async def test_a_run_bound_to_the_goals_exact_identity_never_stops_and_discloses_what_it_did_not_ask(tmp_path, monkeypatch, reason):
+    """Explicit dispositions (GO D): answers would change the effective goal identity these artifacts are bound to, so a continuation could
+    never bind them - such a run proceeds on the goal as written (the pre-0.0.14 behaviour) and names the REQUIRED decisions it did not ask,
+    with the closed reason; it never stops on a question it cannot continue from. (kriya fix and --from-milestones never reach the gate: fix
+    runs run_generation_workflow directly and milestones plan through the milestone planner; a resumed run is never assessed.)"""
+    real = dict(gc._identity_bindings())
+    monkeypatch.setattr(gc, "_identity_bindings", lambda: tuple((r, (lambda engine: object()) if r == reason else real[r]) for r in real))
+    we, result = await _controller_run(tmp_path, [_plan_text([_decision()]), BOUNDARY])
+    assert result is None and we.planner.run.await_count == 2                  # no stop: the run went on to its ordinary plan repair
+    disclosure = we.goal_clarification_disclosure
+    assert disclosure["asked"] == [] and disclosure["not_asked"]["reason"] == reason
+    assert [q["id"] for q in disclosure["not_asked"]["questions"]] == ["q1"]
+    assert gc.pending_clarifications(str(tmp_path / "ws")) == []               # nothing persisted to answer
+
+
+def test_an_mr_part_is_never_asked_and_an_unbound_run_may_be():
+    from kriya.workflow.acceptance_oracle import bound_acceptance
+    from kriya.workflow.authority_bundle import bound_authority_bundle
+    from kriya.workflow.requirement_contract import bound_requirement_contract
+    from kriya.workflow.requirement_disposition import bound_dispositions
+    # the gate consults exactly the four accessors that bind an artifact to the goal's exact identity (no copy of their rules)
+    assert gc._identity_bindings() == ((gc.NOT_ASKED_REQUIREMENT_CONTRACT, bound_requirement_contract), (gc.NOT_ASKED_VERIFICATION_AUTHORITY, bound_authority_bundle),
+                                       (gc.NOT_ASKED_REQUIREMENT_DISPOSITIONS, bound_dispositions), (gc.NOT_ASKED_ACCEPTANCE, bound_acceptance))
+    engine = SimpleNamespace()
+    assert gc.asking_suppressed(engine, "prepare") == gc.NOT_ASKED_MULTI_REPOSITORY
+    assert gc.asking_suppressed(engine, None) is None

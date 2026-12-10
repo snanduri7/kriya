@@ -241,7 +241,7 @@ export function CurrentRun() {
       {!finished && !run.review && !run.runtimeReview && !run.verifierReview && run.status?.launch.phase === 'RUNNING' && decided === 'REJECTED' ? <div role="note"><strong>Your rejection was recorded.</strong> {pendingKind === 'verifier_defect_repair_authorization' ? 'Kriya will not repair the verifier; the run continues.' : pendingKind === 'runtime_command' ? 'Kriya will not run those commands.' : 'Kriya is ending the run; nothing will be applied.'}</div> : null}
       {cancelled ? <CancelledCard /> : null}
       {finished && !cancelled && phase.state === 'COMPLETED' ? <Completed phase={phase} /> : null}
-      {finished && !cancelled && asking ? <GoalClarificationCard workspace={run.workspace} runId={run.launchId} onCancel={ex.newGoal} /> : null}
+      {finished && !cancelled && asking ? <GoalClarificationCard workspace={run.workspace} runId={run.launchId} onCancel={() => { ex.dismissClarification(run.launchId); ex.newGoal(); }} /> : null}
       {finished && !cancelled && phase.state !== 'COMPLETED' && !asking ? <Stopped phase={phase} /> : null}
       <details className="ck-tech">
         <summary>Technical status</summary>

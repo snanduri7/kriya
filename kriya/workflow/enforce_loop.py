@@ -66,10 +66,12 @@ from kriya.workflow.execution_units import select_execution_units
 from kriya.workflow.failure import Failure
 from kriya.workflow.goal_clarification import (
     PLAN_CLARIFICATION_UNSERVED,
+    asking_suppressed,
     authoritative_decisions_block,
     bound_clarifications,
     clarification_gate,
     clarification_statements,
+    disclosure_for,
     grounded_goal,
     unserved_clarifications,
 )
@@ -1018,13 +1020,16 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
             # GOAL-CLARIFICATION-001: the goal's open decisions, from the SAME response (no extra call). Validated REQUIRED questions stop the run
             # here - after the one Planner call, before any plan admission or file generation (GoalClarificationRequired, mapped by the controller).
             # A resumed run was admitted with its goal already understood and is never stopped for questions.
+            # A run whose requirements/verification are bound to the goal's exact identity (or an MR part) never stops: it proceeds on the goal
+            # as written and discloses what it did not ask (asking_suppressed).
             if not (legacy_kwargs.get("resume") or legacy_kwargs.get("resume_id")):
+                not_asked = asking_suppressed(deps.workflow_engine, mr_mode)
                 clarification_assessment = clarification_gate(plan_text, goal=goal, requirement_ids=list(requirement_set.ids),
-                                                              bound=run_clarifications)
+                                                              bound=run_clarifications, not_asked=not_asked)
                 if clarification_assessment.proposed:   # a clear goal ([]) records nothing; disclosed defaults/rejections are recorded and reported
-                    ledger.record_and_persist(workspace_path, "goal_clarification.assessed", run_id=run_id,
-                                              **clarification_assessment.disclosure())
-                    deps.workflow_engine.goal_clarification_disclosure = clarification_assessment.disclosure()
+                    clarification_disclosure = disclosure_for(clarification_assessment, not_asked)
+                    ledger.record_and_persist(workspace_path, "goal_clarification.assessed", run_id=run_id, **clarification_disclosure)
+                    deps.workflow_engine.goal_clarification_disclosure = clarification_disclosure
         # MODEL-EVIDENCE-HARDENING-001: the model that answered (escalation
         # may have used a chain model); each response's typed outcome is
         # charged to it below.

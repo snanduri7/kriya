@@ -7,7 +7,7 @@
  * answers Kriya reads from its own store. An answer is never a security approval and never proof that anything is satisfied.
  *
  * The card restores itself from Kriya's records after a restart (`PendingClarifications`): a submitted answer set is shown as submitted, with Continue - never
- * offered for submission twice.
+ * offered for submission twice. Cancel closes the questions for this window (nothing is written); a window opened again offers them again from Kriya's records.
  */
 import { useEffect, useState } from 'react';
 import type { GoalClarificationStatus } from '../../model/kup';
@@ -163,7 +163,6 @@ export function PendingClarifications() {
   const ex = useExecution();
   const workspace = useWorkspace().current?.path ?? null;
   const [pending, setPending] = useState<{ workspace: string; runIds: string[] } | null>(null);
-  const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => {
     if (workspace === null) return undefined;
     const ac = new AbortController();
@@ -173,12 +172,12 @@ export function PendingClarifications() {
     return () => ac.abort();
   }, [provider, workspace, ex.run]);
   if (workspace === null || ex.run !== null || pending === null || pending.workspace !== workspace) return null;
-  const open = pending.runIds.filter((id) => !hidden.has(id));
+  const open = pending.runIds.filter((id) => !ex.dismissedClarifications.has(id));
   if (!open.length) return null;
   const runId = open[0]!;
   return (
     <div data-testid="pending-clarification" data-run={runId}>
-      <GoalClarificationCard workspace={workspace} runId={runId} onCancel={() => setHidden((h) => new Set([...h, runId]))} />
+      <GoalClarificationCard workspace={workspace} runId={runId} onCancel={() => ex.dismissClarification(runId)} />
       {open.length > 1 ? <p className="muted small">{open.length - 1} more earlier run{open.length === 2 ? '' : 's'} also wait{open.length === 2 ? 's' : ''} on your answers.</p> : null}
     </div>
   );

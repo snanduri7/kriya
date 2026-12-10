@@ -367,11 +367,46 @@ class GoalClarificationRequired(Exception):
         super().__init__(f"{self.reason_code}: {len(assessment.required)} required decision(s) of the goal are open")
 
 
-def clarification_gate(plan_text: str, *, goal: str, requirement_ids: Sequence[str], bound: Optional[BoundClarifications]) -> ClarificationAssessment:
-    """Assess one initial Planner response; raise ``GoalClarificationRequired`` when REQUIRED questions remain. Returns the assessment otherwise
-    (its defaults and rejections are disclosed by the caller)."""
+# Why a run may not stop for questions (closed): its requirements or verification are bound to the goal's EXACT identity by an artifact
+# the person prepared - answers would change that identity, so a continuation could never bind it - or it is one part of a multi-repository
+# change (its own run; no continuation). Such a run proceeds on the goal as written (the behaviour before GOAL-CLARIFICATION-001) and
+# discloses the decisions it did not ask.
+NOT_ASKED_REQUIREMENT_CONTRACT = "REQUIREMENT_CONTRACT_BOUND"
+NOT_ASKED_VERIFICATION_AUTHORITY = "VERIFICATION_AUTHORITY_BOUND"
+NOT_ASKED_REQUIREMENT_DISPOSITIONS = "REQUIREMENT_DISPOSITIONS_BOUND"
+NOT_ASKED_ACCEPTANCE = "ACCEPTANCE_BOUND"
+NOT_ASKED_MULTI_REPOSITORY = "MULTI_REPOSITORY_PART"
+NOT_ASKED_REASONS = (NOT_ASKED_REQUIREMENT_CONTRACT, NOT_ASKED_VERIFICATION_AUTHORITY, NOT_ASKED_REQUIREMENT_DISPOSITIONS,
+                     NOT_ASKED_ACCEPTANCE, NOT_ASKED_MULTI_REPOSITORY)
+
+
+def _identity_bindings() -> Tuple[Tuple[str, Any], ...]:
+    """Each artifact bound to the goal's exact identity, as (reason, the one accessor that reads it off the engine)."""
+    from kriya.workflow.acceptance_oracle import bound_acceptance
+    from kriya.workflow.authority_bundle import bound_authority_bundle
+    from kriya.workflow.requirement_contract import bound_requirement_contract
+    from kriya.workflow.requirement_disposition import bound_dispositions
+
+    return ((NOT_ASKED_REQUIREMENT_CONTRACT, bound_requirement_contract), (NOT_ASKED_VERIFICATION_AUTHORITY, bound_authority_bundle),
+            (NOT_ASKED_REQUIREMENT_DISPOSITIONS, bound_dispositions), (NOT_ASKED_ACCEPTANCE, bound_acceptance))
+
+
+def asking_suppressed(engine: Any, mr_mode: Optional[str]) -> Optional[str]:
+    """The closed reason this run may not stop for questions, or None when it may."""
+    if mr_mode is not None:
+        return NOT_ASKED_MULTI_REPOSITORY
+    for reason, bound in _identity_bindings():
+        if bound(engine) is not None:
+            return reason
+    return None
+
+
+def clarification_gate(plan_text: str, *, goal: str, requirement_ids: Sequence[str], bound: Optional[BoundClarifications],
+                       not_asked: Optional[str] = None) -> ClarificationAssessment:
+    """Assess one initial Planner response; raise ``GoalClarificationRequired`` when REQUIRED questions remain and this run may ask
+    (``not_asked`` is None). Returns the assessment otherwise (its defaults, rejections and un-asked decisions are disclosed by the caller)."""
     assessment = assess_goal_understanding(plan_text, goal=goal, requirement_ids=requirement_ids, answered=bound)
-    if assessment.required:
+    if assessment.required and not_asked is None:
         round_ = (bound.round if bound is not None else 0) + 1
         raise GoalClarificationRequired(assessment, round=round_, limit_reached=round_ > MAX_CLARIFICATION_ROUNDS)
     return assessment
@@ -663,3 +698,13 @@ def goal_clarification_fields(engine: Any, result: Mapping[str, Any]) -> Dict[st
             **(disclosure if isinstance(disclosure, dict) else {}),
         }
     return fields
+
+
+def disclosure_for(assessment: ClarificationAssessment, not_asked: Optional[str]) -> Dict[str, Any]:
+    """The recorded/reported disclosure of one assessment; REQUIRED decisions a run may not ask are named with the closed reason, never
+    reported as asked or as defaulted."""
+    disclosure = assessment.disclosure()
+    if not_asked is not None and assessment.required:
+        disclosure["not_asked"] = {"reason": not_asked, "questions": disclosure.pop("asked")}
+        disclosure["asked"] = []
+    return disclosure
