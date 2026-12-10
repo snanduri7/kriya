@@ -14,10 +14,10 @@
   },
   "kriya_wheel": {
     "file": "kriya-0.1.0-py3-none-any.whl",
-    "sha256": "f7d360cb9d898e46d6ff55a76e49f9bb2b04a9ec6fb65e753c5c871dd6121c5d",
-    "commit": "df22451",
-    "tree": "0e14d0b64cd2",
-    "accepted": "CANDIDATE (owner GO 2026-12-08 INTELLIGENT GOAL CLARIFICATION END TO END: GOAL-CLARIFICATION-001 c9f990a + review fixes 642cb2a + goldens df22451, on top of 1872cc9); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: 1872cc9 tree ad7357c77ccd sha256 5d0d602c... (0.0.13)"
+    "sha256": "728653712e77d2da46eeb05a60952192b22c28b727d6c71355eed32ee5bb013e",
+    "commit": "e8e460f",
+    "tree": "2c4bfc1eb2ef",
+    "accepted": "CANDIDATE (owner GO 2026-12-10 DESKTOP CONFIGURATION, MODEL SWITCHING AND SKILLS MANAGEMENT: DESKTOP-CONFIG-001 d18354f + ef07ed2 + e8e460f, on top of 0cacccb); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: df22451 tree 0e14d0b64cd2 sha256 f7d360cb... (0.0.14)"
   },
   "requirements": {
     "file": "tests/certification/requirements.release.hashes.txt",
