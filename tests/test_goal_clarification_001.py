@@ -350,29 +350,20 @@ TERMINAL_GOAL = "Add a cache to the user lookup service in a.py."
 
 @pytest.mark.usefixtures("bound_workspace")
 @pytest.mark.asyncio
-@pytest.mark.parametrize("outcome, truth", [(None, "OPEN_REQUIREMENTS"), ("closed_by_evidence", "ALL_VERIFIED")], ids=["no_evidence", "evidence"])
-async def test_a_continued_run_reaches_the_terminal_with_its_answer_judged_exactly_like_the_goals_own_requirement(tmp_path, outcome, truth):
+async def test_a_continued_run_reaches_the_terminal_with_its_answer_judged_exactly_like_the_goals_own_requirement(tmp_path):
     """The continuation past planning, through the REAL enforce terminal (requirement derivation, sealed verification contract, terminal gates, commit,
-    requirement truth; only the Planner and the unit scripted - tests/test_e12_enforce_characterization.py): REQ-C is a requirement of the run with the
-    same claim class and closer as the goal's own statement, it is served by the unit, and the evidence that closes REQ-1 closes it too - an answered
-    decision never makes a run harder (or easier) to verify than the goal itself."""
+    the real requirement_outcomes reader and requirement truth; only the Planner and the unit scripted - tests/test_e12_enforce_characterization.py):
+    REQ-C is a requirement of the run with the same claim class and closer as the goal's own statement and the same outcome under the same (here: no)
+    closure evidence. How it closes on its OWN evidence is proven on the real ledger below."""
     from test_e12_enforce_characterization import _enforce, _enforce_engine, _plan_of, _unit
-    from test_enforce_terminal_requirement_truth_001 import _outcome_patches
 
     from kriya.control.run_coordinator import begin_mutating_run
-    from kriya.workflow.requirements import RequirementOutcome
 
     we = _enforce_engine(tmp_path)
     we.goal_clarifications = _bound_continuation(str(tmp_path))
-    patches = _outcome_patches(RequirementOutcome(outcome) if outcome else None)
-    for item in patches:
-        item.start()
-    try:
-        with begin_mutating_run(str(tmp_path)):
-            result, _calls = await _enforce(we, tmp_path, _plan_of(_unit("s1", requirement_ids=["REQ-1", "REQ-C1"])), goal=TERMINAL_GOAL)
-    finally:
-        for item in patches:
-            item.stop()
+    truth = "OPEN_REQUIREMENTS"
+    with begin_mutating_run(str(tmp_path)):
+        result, _calls = await _enforce(we, tmp_path, _plan_of(_unit("s1", requirement_ids=["REQ-1", "REQ-C1"])), goal=TERMINAL_GOAL)
     legacy = result.legacy_result
     request = we.planner.run.await_args_list[0].args[0]
     assert "REQ-C1: Q: Where should cached entries live?  A: In memory, per process" in request
@@ -419,3 +410,31 @@ def test_an_mr_part_is_never_asked_and_an_unbound_run_may_be():
     engine = SimpleNamespace()
     assert gc.asking_suppressed(engine, "prepare") == gc.NOT_ASKED_MULTI_REPOSITORY
     assert gc.asking_suppressed(engine, None) is None
+
+
+def test_reqc_closes_only_on_its_own_closure_evidence_through_the_one_requirement_reader():
+    """Non-circular closure proof on the real ledger and the real requirement_outcomes: REQ-C1 is closed by deterministic closure evidence recorded
+    for REQ-C1 itself, exactly as REQ-1 is - REQ-1's evidence never closes it, and the answer is never a verdict or proof by itself."""
+    from kriya.workflow.obligations import ObligationLedger
+    from kriya.workflow.requirements import (
+        RequirementOutcome,
+        derive_requirements,
+        record_requirement_closure,
+        record_requirement_verdicts,
+        requirement_obligation_id,
+        requirement_outcomes,
+    )
+
+    reqs = derive_requirements(TERMINAL_GOAL, ("User decision - Where should cached entries live? Answer: In memory, per process",))
+    ledger = ObligationLedger()
+    record_requirement_verdicts(ledger, reqs, {r.id: (RequirementOutcome.UNVERIFIED, "judged") for r in reqs.requirements},
+                                revision="r1", evidence_fingerprint="fp1", source="test")
+    assert requirement_outcomes(ledger, reqs) == {"REQ-1": RequirementOutcome.UNVERIFIED, "REQ-C1": RequirementOutcome.UNVERIFIED}
+
+    def close(rid):
+        record_requirement_closure(ledger, reqs, rid, evidence_id=ledger.current(requirement_obligation_id(rid)).evidence["evidence_id"],
+                                   method="test", detail={}, source="test", revision="r1")
+    close("REQ-1")
+    assert requirement_outcomes(ledger, reqs) == {"REQ-1": RequirementOutcome.CLOSED_BY_EVIDENCE, "REQ-C1": RequirementOutcome.UNVERIFIED}
+    close("REQ-C1")
+    assert requirement_outcomes(ledger, reqs) == {"REQ-1": RequirementOutcome.CLOSED_BY_EVIDENCE, "REQ-C1": RequirementOutcome.CLOSED_BY_EVIDENCE}
