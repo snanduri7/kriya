@@ -70,6 +70,12 @@ Relative `paths.*` and `plugins.directory` values are resolved against the direc
 - **Preflight:** a CONFIGURED folder whose configuration enforces admission (production profile) gets `run_admission`'s refusal as a
   `MODELS_NOT_QUALIFIED` blocker (`kriya/application/run.py::_configured_model_blocker`, fail-closed on errors), with the Settings -> Qualify hint.
 - **Desktop:** typed IPC `updateConfiguration` (host `config_edit_host.ts`; refused for a folder other than the open one and during a run, except validate_only),
-  `start/qualificationState/cancelQualification` (`qualify_host.ts`: native confirmation, then fixed argv `model qualify --model <name>`, no shell, one at a time,
-  never during a run; the verdict is always Kriya's, read again), `openSkillsFolder` (`<open folder>/skills`, created if missing, a symlink is refused).
+  `start/qualificationState/cancelQualification` (`qualify_host.ts`: request `{workspace, models[1..8]}` (distinct, each matching `MODEL_NAME_RE`); ONE native
+  confirmation naming every model, then fixed argv `model qualify --model <name>` per model IN ORDER, no shell, one process at a time, never during a run; Cancel ends
+  the sequence, and a run starting or the open folder changing stops it before the next model; state carries `models` and per-model `results`; the verdict is always
+  Kriya's, read again), `openSkillsFolder` (`<open folder>/skills`, created if missing, a symlink is refused).
+- **Desktop UI (0.0.16, owner report 2026-12-10):** Settings shows the editor first, with a sticky save bar that is always rendered. Qualify is shown disabled, with
+  the reason, while edits are unsaved (never hidden). "Qualify all" covers every model `models.list` reports not QUALIFIED. On the Project page,
+  `MODELS_NOT_QUALIFIED` for a configured folder on a host with Qualify is an action card (`modules/workspace/ModelQualificationCard.tsx`): each model once, one
+  Qualify button, and Kriya's raw message under Details. The shared hook and progress view are in `cockpit/core/modelQualification.tsx`.
 - Tests: `tests/test_desktop_config_001.py`, `ui/standalone/test/config_hosts.test.ts`, `ui/shared/src/cockpit/modules/settings/configuration_editor.test.tsx`.
