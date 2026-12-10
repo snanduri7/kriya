@@ -1,0 +1,665 @@
+"""GOAL-CLARIFICATION-001 (owner GO 2026-12-08, Kriya 0.0.14): goal understanding and clarification before any code is generated.
+
+The ONE owner of: what the Planner proposed about the goal's open decisions (``goal_understanding`` in its existing response - no extra model call),
+which of those proposals the workflow accepts (a closed, deterministic validation; the model proposes, this module decides), the typed
+``GOAL_CLARIFICATION_REQUIRED`` stop, the persisted question set and the person's answers, and the binding of those answers to a continuation run.
+
+Authority, stated once:
+
+* A model-proposed question is an untrusted PROPOSAL. It is asked only when it is anchored in the goal (``goal_quote`` is the goal's own words), is
+  a REQUIRED decision, was not answered before and fits the per-round bound. Every proposal that is not asked and not a disclosed default is
+  recorded as REJECTED with a closed reason code - never silently treated as resolved.
+* An ANSWER is the person's decision: the option they selected (its label, shown to them verbatim) or their own text. It becomes a goal
+  requirement (``REQ-C<n>``, ``derive_requirements(goal, clarifications)``), exactly as if the person had written it into the goal: it is
+  verified like every goal statement, it is never a security approval, never a disposition, never evidence that anything is satisfied.
+* An OPTIONAL decision with a default is a DISCLOSED ASSUMPTION of this run (reported, never a requirement: no human authority stands behind it).
+  A REQUIRED decision is never defaulted.
+* Answers change the EFFECTIVE goal identity (``requirements.goal_identity(goal, clarifications)``): every authority sealed to the unanswered
+  goal is refused by its own binder (identity drift), never transferred.
+
+Lifecycle (no in-memory pause; restart-safe by construction): run R1 stops with ``GOAL_CLARIFICATION_REQUIRED`` after its one Planner call and
+before any file is generated; the question set is written once to the human-decision store (``<authority home>/launches/<workspace identity>/``,
+ownership-stamped, 0600, outside the repository). The person submits answers once (exclusive write: a second, different submission is refused,
+an identical one is idempotent). A NEW run (new immutable id, ``continues_from`` = R1) re-derives the requirements from the original goal plus the
+answers BEFORE admission and planning. A continuation may stop again only for genuinely new questions, and at most ``MAX_CLARIFICATION_ROUNDS``
+rounds are ever asked (then ``GOAL_CLARIFICATION_ROUND_LIMIT``, a typed stop - never an unbounded loop, never a silent default).
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+
+from kriya.workflow.requirements import goal_identity
+
+QUESTIONS_FORMAT = "kriya.goal_clarification.questions/1"
+ANSWERS_FORMAT = "kriya.goal_clarification.answers/1"
+CONTINUED_FORMAT = "kriya.goal_clarification.continued/1"
+MAX_PENDING = 5
+
+CLASS_RESOLVED = "RESOLVED"
+CLASS_REQUIRED = "REQUIRED"
+CLASS_OPTIONAL = "OPTIONAL"
+CLASSIFICATIONS = (CLASS_RESOLVED, CLASS_REQUIRED, CLASS_OPTIONAL)
+
+# Typed stops (the run's failure_type and the launch record's goal_clarification.status).
+GOAL_CLARIFICATION_REQUIRED = "GOAL_CLARIFICATION_REQUIRED"
+GOAL_CLARIFICATION_ROUND_LIMIT = "GOAL_CLARIFICATION_ROUND_LIMIT"
+
+# Closed table: why a proposal was not asked (and not a disclosed default).
+REJECT_QUOTE_NOT_IN_GOAL = "QUOTE_NOT_IN_GOAL"            # not anchored in the goal's own words: not a demonstrated ambiguity of THIS goal
+REJECT_QUESTION_MISSING = "QUESTION_MISSING"              # a REQUIRED/OPTIONAL entry without a question
+REJECT_ALREADY_ANSWERED = "ALREADY_ANSWERED"              # the person already decided it (same quote or same question)
+REJECT_DUPLICATE = "DUPLICATE"                            # the same question twice in one response
+REJECT_OVER_LIMIT = "OVER_LIMIT"                          # beyond MAX_REQUIRED_QUESTIONS in one round
+REJECT_OPTIONAL_WITHOUT_DEFAULT = "OPTIONAL_WITHOUT_DEFAULT"  # OPTIONAL needs a safe default to be disclosed; none was given
+REJECT_MALFORMED = "MALFORMED"                            # not an object / unknown classification
+REJECTION_REASONS = (REJECT_QUOTE_NOT_IN_GOAL, REJECT_QUESTION_MISSING, REJECT_ALREADY_ANSWERED, REJECT_DUPLICATE,
+                     REJECT_OVER_LIMIT, REJECT_OPTIONAL_WITHOUT_DEFAULT, REJECT_MALFORMED)
+
+# Closed table: why a submission or a continuation is refused.
+ANSWERS_INVALID = "CLARIFICATION_ANSWERS_INVALID"
+ANSWERS_ALREADY_SUBMITTED = "CLARIFICATION_ANSWERS_ALREADY_SUBMITTED"
+QUESTIONS_NOT_FOUND = "CLARIFICATION_QUESTIONS_NOT_FOUND"
+ANSWERS_NOT_FOUND = "CLARIFICATION_ANSWERS_NOT_FOUND"
+RECORD_UNTRUSTED = "CLARIFICATION_RECORD_UNTRUSTED"
+
+SOURCE_SELECTED_OPTION = "selected_option"
+SOURCE_FREE_TEXT = "free_text"
+
+MAX_REQUIRED_QUESTIONS = 3
+MAX_CLARIFICATION_ROUNDS = 2
+MAX_OPTIONS = 6
+MAX_TEXT = 600
+MAX_ANSWER = 2000
+_MIN_QUOTE = 3
+
+_FENCED_JSON = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
+_RUN_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+
+
+class ClarificationError(ValueError):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(f"{code}: {message}")
+        self.code, self.message = code, message
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _text(value: Any, limit: int = MAX_TEXT) -> str:
+    return re.sub(r"\s+", " ", value).strip()[:limit] if isinstance(value, str) else ""
+
+
+def _norm(value: str) -> str:
+    return re.sub(r"\s+", " ", value).strip().lower()
+
+
+def _digest(payload: Any) -> str:
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+# -- the validated assessment of one Planner response ------------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class ClarificationOption:
+    id: str
+    label: str
+
+
+@dataclass(frozen=True)
+class ClarificationQuestion:
+    id: str
+    question: str
+    why: str
+    goal_quote: str
+    requirement_ids: Tuple[str, ...] = ()
+    options: Tuple[ClarificationOption, ...] = ()
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {"id": self.id, "question": self.question, "why": self.why, "goal_quote": self.goal_quote,
+                "requirement_ids": list(self.requirement_ids), "options": [asdict(o) for o in self.options]}
+
+
+@dataclass(frozen=True)
+class DisclosedDefault:
+    id: str
+    decision: str
+    default: str
+    why: str
+    goal_quote: str
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class RejectedProposal:
+    id: str
+    classification: str
+    reason_code: str
+    question: str
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class ClarificationAssessment:
+    """What the workflow accepted of one Planner response's ``goal_understanding``."""
+
+    required: Tuple[ClarificationQuestion, ...] = ()
+    defaults: Tuple[DisclosedDefault, ...] = ()
+    resolved: int = 0
+    rejected: Tuple[RejectedProposal, ...] = ()
+    proposed: int = 0
+
+    def disclosure(self) -> Dict[str, Any]:
+        """The run's report of the goal-understanding step (result / event): never the questions' authority, only what happened."""
+        return {"asked": [q.to_dict() for q in self.required], "assumptions": [d.to_dict() for d in self.defaults],
+                "resolved": self.resolved, "rejected": [r.to_dict() for r in self.rejected], "proposed": self.proposed}
+
+
+def proposed_decisions(plan_text: str) -> List[Any]:
+    """The raw ``goal_understanding`` entries of one Planner response, read leniently (a plan that fails its own schema still carries its
+    questions). Never raises; ``[]`` when there is none."""
+    if not isinstance(plan_text, str) or not plan_text.strip():
+        return []
+    fenced = _FENCED_JSON.findall(plan_text)
+    candidate = fenced[-1] if fenced else plan_text.strip()
+    try:
+        parsed = json.loads(candidate)
+    except ValueError:
+        start, end = candidate.find("{"), candidate.rfind("}")
+        if start < 0 or end <= start:
+            return []
+        try:
+            parsed = json.loads(candidate[start:end + 1])
+        except ValueError:
+            return []
+    entries = parsed.get("goal_understanding") if isinstance(parsed, dict) else None
+    return list(entries) if isinstance(entries, list) else []
+
+
+def _options(raw: Any) -> Tuple[ClarificationOption, ...]:
+    options: List[ClarificationOption] = []
+    seen: set = set()
+    for index, item in enumerate(raw if isinstance(raw, list) else [], start=1):
+        label = _text(item.get("label")) if isinstance(item, dict) else _text(item)
+        if not label or _norm(label) in seen:
+            continue
+        seen.add(_norm(label))
+        oid = _text(item.get("id"), 40) if isinstance(item, dict) else ""
+        options.append(ClarificationOption(id=oid if re.fullmatch(r"[A-Za-z0-9_-]+", oid or "") and oid not in {o.id for o in options}
+                                           else f"o{index}", label=label))
+    # One option is not a choice: the question is asked as free text only (the person can still write that option).
+    return tuple(options[:MAX_OPTIONS]) if len(options) >= 2 else ()
+
+
+def assess_goal_understanding(plan_text: str, *, goal: str, requirement_ids: Sequence[str],
+                              answered: Optional["BoundClarifications"] = None) -> ClarificationAssessment:
+    """The deterministic validation of the Planner's proposed decisions (the model proposes, this decides).
+
+    REQUIRED is asked only when anchored in the goal's own words, not answered before, not a duplicate, and within MAX_REQUIRED_QUESTIONS;
+    OPTIONAL with a default becomes a disclosed assumption; RESOLVED is counted. Everything else is REJECTED with its closed reason."""
+    entries = proposed_decisions(plan_text)
+    goal_norm = _norm(goal)
+    known_ids = set(requirement_ids)
+    answered_quotes = {_norm(a.goal_quote) for a in (answered.answers if answered else ()) if a.goal_quote}
+    answered_questions = {_norm(a.question) for a in (answered.answers if answered else ())}
+    required: List[ClarificationQuestion] = []
+    defaults: List[DisclosedDefault] = []
+    rejected: List[RejectedProposal] = []
+    resolved = 0
+    seen_questions: set = set()
+    used_ids: set = set()
+    for index, raw in enumerate(entries, start=1):
+        if not isinstance(raw, dict) or raw.get("classification") not in CLASSIFICATIONS:
+            rejected.append(RejectedProposal(f"d{index}", str(raw.get("classification") if isinstance(raw, dict) else "")[:20],
+                                             REJECT_MALFORMED, _text(raw.get("question")) if isinstance(raw, dict) else ""))
+            continue
+        classification = raw["classification"]
+        if classification == CLASS_RESOLVED:
+            resolved += 1
+            continue
+        raw_id = _text(raw.get("id"), 40)
+        qid = raw_id if re.fullmatch(r"[A-Za-z0-9_-]+", raw_id or "") and raw_id not in used_ids else f"q{index}"
+        used_ids.add(qid)
+        question, quote = _text(raw.get("question")), _text(raw.get("goal_quote"))
+
+        def reject(code: str, qid: str = qid, classification: str = classification, question: str = question) -> None:
+            rejected.append(RejectedProposal(qid, classification, code, question))
+
+        if not question:
+            reject(REJECT_QUESTION_MISSING)
+            continue
+        if len(_norm(quote)) < _MIN_QUOTE or _norm(quote) not in goal_norm:
+            reject(REJECT_QUOTE_NOT_IN_GOAL)
+            continue
+        if _norm(question) in answered_questions or (classification == CLASS_REQUIRED and _norm(quote) in answered_quotes):
+            reject(REJECT_ALREADY_ANSWERED)
+            continue
+        if _norm(question) in seen_questions:
+            reject(REJECT_DUPLICATE)
+            continue
+        seen_questions.add(_norm(question))
+        why = _text(raw.get("why"))
+        if classification == CLASS_OPTIONAL:
+            default = _text(raw.get("default"))
+            if not default:
+                reject(REJECT_OPTIONAL_WITHOUT_DEFAULT)
+                continue
+            defaults.append(DisclosedDefault(qid, question, default, why, quote))
+            continue
+        if len(required) >= MAX_REQUIRED_QUESTIONS:
+            reject(REJECT_OVER_LIMIT)
+            continue
+        req_ids = tuple(r for r in (raw.get("requirement_ids") if isinstance(raw.get("requirement_ids"), list) else [])
+                        if isinstance(r, str) and r in known_ids)
+        required.append(ClarificationQuestion(qid, question, why, quote, req_ids, _options(raw.get("options"))))
+    return ClarificationAssessment(tuple(required), tuple(defaults), resolved, tuple(rejected), len(entries))
+
+
+# -- answers bound to a continuation run ----------------------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class ClarificationAnswer:
+    question_id: str
+    question: str
+    answer: str
+    source: str
+    goal_quote: str = ""
+    option_id: Optional[str] = None
+    round: int = 1
+
+    def statement(self) -> str:
+        """The REQ-C requirement text: the person's decision with the question it answers (the question they saw and answered; the answer is
+        theirs). One canonical rendering - the Planner, Developer, Reviewer and recovery requests all see it through the requirements."""
+        return f"User decision - {self.question} Answer: {self.answer}"
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class BoundClarifications:
+    """The answered decisions a continuation run is bound to (cumulative over rounds)."""
+
+    origin_run_id: str
+    goal: str
+    goal_sha256: str
+    answers: Tuple[ClarificationAnswer, ...]
+    round: int
+    answers_digest: str
+    defaults: Tuple[Dict[str, Any], ...] = field(default_factory=tuple)
+
+    @property
+    def statements(self) -> Tuple[str, ...]:
+        return tuple(a.statement() for a in self.answers)
+
+    @property
+    def effective_goal_sha256(self) -> str:
+        return goal_identity(self.goal, self.statements)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {"continues_from": self.origin_run_id, "round": self.round, "answers_digest": self.answers_digest,
+                "goal_sha256": self.goal_sha256, "effective_goal_sha256": self.effective_goal_sha256,
+                "answers": [a.to_dict() for a in self.answers]}
+
+
+def bound_clarifications(engine: Any) -> Optional[BoundClarifications]:
+    value = getattr(engine, "goal_clarifications", None)
+    return value if isinstance(value, BoundClarifications) else None
+
+
+def clarification_statements(engine: Any) -> Tuple[str, ...]:
+    """The REQ-C texts of the run's bound answers (``()`` when none): what every ``requirement_set_for`` call of the run passes."""
+    bound = bound_clarifications(engine)
+    return bound.statements if bound is not None else ()
+
+
+def authoritative_decisions_block(bound: Optional[BoundClarifications]) -> str:
+    """The labelled Planner-request section of the person's decisions (GO item 14): authoritative, beside the original goal. Empty when none."""
+    if bound is None or not bound.answers:
+        return ""
+    lines = ["=== Authoritative user decisions (goal clarification; the person's own answers - binding) ===",
+             "The person answered these open decisions of the goal. Plan exactly within them: never re-ask, reinterpret, or contradict an "
+             "answer; each is also a requirement (REQ-C<n>) that a subtask must serve."]
+    for index, answer in enumerate(bound.answers, start=1):
+        lines.append(f"REQ-C{index}: Q: {answer.question}  A: {answer.answer}")
+    return "\n".join(lines)
+
+
+PLAN_CLARIFICATION_UNSERVED = "PLAN_CLARIFICATION_UNSERVED"
+
+
+def unserved_clarifications(plan: Any, requirement_ids: Sequence[str]) -> List[str]:
+    """GO item 16: the answered decisions (REQ-C<n>) no subtask of ``plan`` claims to serve. A plan that leaves one unserved is refused into the
+    run's EXISTING bounded plan repair (reason PLAN_CLARIFICATION_UNSERVED), never accepted silently. Whether the code then honours the decision
+    is judged like every requirement (REQ-C is a mandatory requirement), never by this structural check."""
+    claimed: set = set()
+    for subtask in getattr(plan, "subtasks", ()) or ():
+        claimed.update(getattr(subtask, "requirement_ids", ()) or ())
+        for target in getattr(subtask, "mutation_targets", ()) or ():
+            claimed.update(getattr(target, "requirement_ids", ()) or ())
+    return [rid for rid in requirement_ids if rid.startswith("REQ-C") and rid not in claimed]
+
+
+def grounded_goal(goal: str, bound: Optional[BoundClarifications]) -> str:
+    """The AUTHORITATIVE goal text every Developer, spec-compliance and recovery request of the run is grounded in (GO item 15): the original
+    goal, followed by the person's decisions - the canonical goal context, never a Planner summary. Unchanged when nothing was answered."""
+    block = authoritative_decisions_block(bound)
+    return f"{goal}\n\n{block}" if block else goal
+
+
+class GoalClarificationRequired(Exception):
+    """The typed stop: validated REQUIRED questions exist (or the round limit was reached) - raised after the Planner call, before any file is
+    generated. Carries the assessment; the controller persists the question set and shapes the result."""
+
+    def __init__(self, assessment: ClarificationAssessment, *, round: int, limit_reached: bool = False) -> None:
+        self.assessment, self.round, self.limit_reached = assessment, round, limit_reached
+        self.reason_code = GOAL_CLARIFICATION_ROUND_LIMIT if limit_reached else GOAL_CLARIFICATION_REQUIRED
+        super().__init__(f"{self.reason_code}: {len(assessment.required)} required decision(s) of the goal are open")
+
+
+def clarification_gate(plan_text: str, *, goal: str, requirement_ids: Sequence[str], bound: Optional[BoundClarifications]) -> ClarificationAssessment:
+    """Assess one initial Planner response; raise ``GoalClarificationRequired`` when REQUIRED questions remain. Returns the assessment otherwise
+    (its defaults and rejections are disclosed by the caller)."""
+    assessment = assess_goal_understanding(plan_text, goal=goal, requirement_ids=requirement_ids, answered=bound)
+    if assessment.required:
+        round_ = (bound.round if bound is not None else 0) + 1
+        raise GoalClarificationRequired(assessment, round=round_, limit_reached=round_ > MAX_CLARIFICATION_ROUNDS)
+    return assessment
+
+
+# -- persistence (the human-decision store: ownership-stamped, outside the repository) -----------------------------------------------
+
+def _paths(workspace: str, run_id: str) -> Tuple[str, str]:
+    from kriya.control.human_decision_store import human_decision_path
+
+    if not isinstance(run_id, str) or not _RUN_ID.match(run_id):
+        raise ClarificationError(ANSWERS_INVALID, "run id outside the grammar")
+    return (human_decision_path(workspace, f"{run_id}.clarification-questions.json"),
+            human_decision_path(workspace, f"{run_id}.clarification-answers.json"))
+
+
+def _load(workspace: str, path: str) -> Optional[Dict[str, Any]]:
+    from kriya.context.workspace_identity import WorkspaceOwnershipError, validate_ownership
+
+    try:
+        with open(path, "rb") as handle:
+            payload = json.loads(handle.read().decode("utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as error:
+        raise ClarificationError(RECORD_UNTRUSTED, f"{path} cannot be read ({type(error).__name__})") from error
+    if not isinstance(payload, dict) or "_workspace" not in payload:
+        raise ClarificationError(RECORD_UNTRUSTED, f"{path} is not an ownership-stamped document")
+    try:
+        validate_ownership(workspace, payload, path)
+    except WorkspaceOwnershipError as error:
+        raise ClarificationError(RECORD_UNTRUSTED, f"{path} belongs to another workspace") from error
+    return payload
+
+
+def save_question_set(workspace: str, run_id: str, goal: str, error: GoalClarificationRequired,
+                      bound: Optional[BoundClarifications]) -> Dict[str, Any]:
+    """Writes the run's question set ONCE (exclusive) and returns it. The goal text is kept here (not on the launch record) so a continuation
+    after an application restart has the exact original goal."""
+    from kriya.control.human_decision_store import write_document
+
+    questions = [q.to_dict() for q in error.assessment.required]
+    body = {
+        "format": QUESTIONS_FORMAT, "run_id": run_id, "goal": goal, "goal_sha256": goal_identity(goal),
+        "round": error.round, "status": error.reason_code,
+        "continues_from": bound.origin_run_id if bound is not None else None,
+        "prior_answers": [a.to_dict() for a in bound.answers] if bound is not None else [],
+        "questions": questions if not error.limit_reached else [],
+        "unasked": questions if error.limit_reached else [],
+        "assumptions": [d.to_dict() for d in error.assessment.defaults],
+        "rejected": [r.to_dict() for r in error.assessment.rejected],
+        "created_at": _now(),
+    }
+    body["questions_digest"] = _digest({k: body[k] for k in ("run_id", "goal_sha256", "round", "questions", "prior_answers")})
+    questions_path, _ = _paths(workspace, run_id)
+    write_document(workspace, questions_path, body, exclusive=True)
+    return body
+
+
+def load_question_set(workspace: str, run_id: str) -> Optional[Dict[str, Any]]:
+    questions_path, _ = _paths(workspace, run_id)
+    document = _load(workspace, questions_path)
+    if document is not None and document.get("format") != QUESTIONS_FORMAT:
+        raise ClarificationError(RECORD_UNTRUSTED, "not a goal clarification question set")
+    return document
+
+
+def load_answers(workspace: str, run_id: str) -> Optional[Dict[str, Any]]:
+    _, answers_path = _paths(workspace, run_id)
+    document = _load(workspace, answers_path)
+    if document is not None and document.get("format") != ANSWERS_FORMAT:
+        raise ClarificationError(RECORD_UNTRUSTED, "not a goal clarification answer set")
+    return document
+
+
+def _continued_path(workspace: str, run_id: str) -> str:
+    from kriya.control.human_decision_store import human_decision_path
+
+    _paths(workspace, run_id)   # the run-id grammar
+    return human_decision_path(workspace, f"{run_id}.clarification-continued.json")
+
+
+def load_continuation(workspace: str, run_id: str) -> Optional[Dict[str, Any]]:
+    document = _load(workspace, _continued_path(workspace, run_id))
+    if document is not None and document.get("format") != CONTINUED_FORMAT:
+        raise ClarificationError(RECORD_UNTRUSTED, "not a goal clarification continuation record")
+    return {k: v for k, v in document.items() if k != "_workspace"} if document is not None else None
+
+
+def mark_continued(workspace: str, origin_run_id: str, continued_by: str) -> None:
+    """Records that a NEW run continued ``origin_run_id`` (informational: the restarted desktop no longer offers it as pending). Never a lock -
+    a continuation that was refused before it started can be launched again with the same answers."""
+    from kriya.control.human_decision_store import write_document
+
+    if not isinstance(continued_by, str) or not _RUN_ID.match(continued_by):
+        raise ClarificationError(ANSWERS_INVALID, "continuation run id outside the grammar")
+    existing = load_continuation(workspace, origin_run_id)
+    runs = [r for r in (existing or {}).get("continued_by") or [] if isinstance(r, str)]
+    if continued_by not in runs:
+        runs.append(continued_by)
+    write_document(workspace, _continued_path(workspace, origin_run_id),
+                   {"format": CONTINUED_FORMAT, "run_id": origin_run_id, "continued_by": runs[-20:], "updated_at": _now()})
+
+
+def clarification_status(workspace: str, run_id: str) -> Dict[str, Any]:
+    """What the desktop shows for a stopped run (``kriya clarify show``): the questions, the submitted answers when they exist, and the runs
+    that continued it."""
+    questions = load_question_set(workspace, run_id)
+    if questions is None:
+        raise ClarificationError(QUESTIONS_NOT_FOUND, f"run {run_id} has no goal clarification question set")
+    answers = load_answers(workspace, run_id)
+    view = {k: v for k, v in questions.items() if k != "_workspace"}
+    return {"run_id": run_id, "status": "ANSWERED" if answers is not None else questions["status"], "questions": view,
+            "answers": {k: v for k, v in answers.items() if k != "_workspace"} if answers is not None else None,
+            "continuation": load_continuation(workspace, run_id)}
+
+
+def pending_clarifications(workspace: str, limit: int = MAX_PENDING) -> List[Dict[str, Any]]:
+    """The stopped runs of this workspace that still wait on the person (open questions, no continuation started), newest first - how a
+    restarted desktop finds them again. A record that is not trustworthy is listed with its refusal, never silently dropped."""
+    from kriya.control.human_decision_store import human_decision_dir
+
+    suffix = ".clarification-questions.json"
+    try:
+        names = sorted(n for n in os.listdir(human_decision_dir(workspace)) if n.endswith(suffix))
+    except FileNotFoundError:
+        return []
+    pending: List[Dict[str, Any]] = []
+    for name in names:
+        run_id = name[: -len(suffix)]
+        if not _RUN_ID.match(run_id):
+            continue
+        try:
+            questions = load_question_set(workspace, run_id)
+            if questions is None or questions.get("status") != GOAL_CLARIFICATION_REQUIRED or not questions.get("questions"):
+                continue
+            if load_continuation(workspace, run_id) is not None:
+                continue
+            answered = load_answers(workspace, run_id) is not None
+        except ClarificationError as error:
+            pending.append({"run_id": run_id, "created_at": None, "round": None, "question_count": 0, "answered": False,
+                            "goal_excerpt": "", "error": {"code": error.code, "message": error.message}})
+            continue
+        goal = str(questions.get("goal") or "")
+        pending.append({"run_id": run_id, "created_at": questions.get("created_at"), "round": questions.get("round"),
+                        "question_count": len(questions.get("questions") or []), "answered": answered,
+                        "goal_excerpt": goal if len(goal) <= 240 else goal[:239] + "\u2026", "error": None})
+    pending.sort(key=lambda p: (p["created_at"] or "", p["run_id"]), reverse=True)
+    return pending[: max(1, int(limit))]
+
+
+def _answers_from(questions: Mapping[str, Any], raw: Any) -> List[ClarificationAnswer]:
+    if not isinstance(raw, list):
+        raise ClarificationError(ANSWERS_INVALID, "answers must be a list of {question_id, option_id | text}")
+    asked = {q["id"]: q for q in questions.get("questions") or []}
+    given: Dict[str, ClarificationAnswer] = {}
+    for item in raw:
+        if not isinstance(item, dict) or set(item) - {"question_id", "option_id", "text"}:
+            raise ClarificationError(ANSWERS_INVALID, "every answer has only question_id, option_id and text")
+        qid = item.get("question_id")
+        if qid not in asked:
+            raise ClarificationError(ANSWERS_INVALID, f"unknown question {qid!r}")
+        if qid in given:
+            raise ClarificationError(ANSWERS_INVALID, f"question {qid!r} answered twice")
+        question = asked[qid]
+        option_id, text = item.get("option_id"), item.get("text")
+        if option_id is not None and text not in (None, ""):
+            raise ClarificationError(ANSWERS_INVALID, f"question {qid!r}: choose an option OR write an answer, not both")
+        if option_id is not None:
+            labels = {o["id"]: o["label"] for o in question.get("options") or []}
+            if option_id not in labels:
+                raise ClarificationError(ANSWERS_INVALID, f"question {qid!r}: unknown option {option_id!r}")
+            given[qid] = ClarificationAnswer(qid, question["question"], labels[option_id], SOURCE_SELECTED_OPTION, question.get("goal_quote", ""),
+                                             option_id, int(questions["round"]))
+            continue
+        answer = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", text).strip() if isinstance(text, str) else ""
+        if not answer:
+            raise ClarificationError(ANSWERS_INVALID, f"question {qid!r} has no answer")
+        if len(answer) > MAX_ANSWER:
+            raise ClarificationError(ANSWERS_INVALID, f"question {qid!r}: the answer is longer than {MAX_ANSWER} characters")
+        given[qid] = ClarificationAnswer(qid, question["question"], re.sub(r"\s+", " ", answer), SOURCE_FREE_TEXT,
+                                         question.get("goal_quote", ""), None, int(questions["round"]))
+    missing = [qid for qid in asked if qid not in given]
+    if missing:
+        raise ClarificationError(ANSWERS_INVALID, f"every required question needs an answer; unanswered: {', '.join(missing)}")
+    return [given[qid] for qid in asked]
+
+
+def submit_answers(workspace: str, run_id: str, raw_answers: Any) -> Dict[str, Any]:
+    """Validates the person's answers against the persisted question set and writes them ONCE (exclusive). An identical re-submission returns
+    the stored answers (no duplicate); a different one is refused."""
+    from kriya.control.human_decision_store import write_document
+
+    questions = load_question_set(workspace, run_id)
+    if questions is None:
+        raise ClarificationError(QUESTIONS_NOT_FOUND, f"run {run_id} has no goal clarification question set")
+    if questions.get("status") != GOAL_CLARIFICATION_REQUIRED or not questions.get("questions"):
+        raise ClarificationError(ANSWERS_INVALID, f"run {run_id} has no open questions to answer ({questions.get('status')})")
+    new = _answers_from(questions, raw_answers)
+    prior = [ClarificationAnswer(**a) for a in questions.get("prior_answers") or []]
+    cumulative = [a.to_dict() for a in (*prior, *new)]
+    body = {"format": ANSWERS_FORMAT, "run_id": run_id, "questions_digest": questions["questions_digest"],
+            "goal_sha256": questions["goal_sha256"], "round": questions["round"], "answers": cumulative,
+            "assumptions": questions.get("assumptions") or []}
+    body["answers_digest"] = _digest({k: body[k] for k in ("run_id", "questions_digest", "goal_sha256", "round", "answers")})
+    _, answers_path = _paths(workspace, run_id)
+    existing = load_answers(workspace, run_id)
+    if existing is not None and existing.get("answers_digest") == body["answers_digest"]:
+        return {k: v for k, v in existing.items() if k != "_workspace"}   # the same submission again (a double click, a restart): no duplicate
+    body["submitted_at"] = _now()   # the exclusive write below is the one guard against a second, different submission
+    try:
+        write_document(workspace, answers_path, body, exclusive=True)
+    except FileExistsError:
+        existing = load_answers(workspace, run_id)
+        if existing is not None and existing.get("answers_digest") == body["answers_digest"]:
+            return {k: v for k, v in existing.items() if k != "_workspace"}
+        raise ClarificationError(ANSWERS_ALREADY_SUBMITTED, f"answers for run {run_id} were already submitted; they are not replaced") from None
+    return body
+
+
+def bind_continuation(workspace: str, origin_run_id: str, *, continued_by: Optional[str] = None) -> BoundClarifications:
+    """The continuation run's binding: the stopped run's question set and the submitted answers, both stamped, consistent and for the same goal.
+    The original goal comes from the question set (exact bytes, identity re-checked). ``continued_by`` (the new run's id) is recorded once the
+    binding is proved (``mark_continued``)."""
+    questions = load_question_set(workspace, origin_run_id)
+    if questions is None:
+        raise ClarificationError(QUESTIONS_NOT_FOUND, f"run {origin_run_id} has no goal clarification question set")
+    answers = load_answers(workspace, origin_run_id)
+    if answers is None:
+        raise ClarificationError(ANSWERS_NOT_FOUND, f"run {origin_run_id} has no submitted answers yet")
+    goal = questions.get("goal")
+    if not isinstance(goal, str) or goal_identity(goal) != questions.get("goal_sha256") or answers.get("goal_sha256") != questions["goal_sha256"]:
+        raise ClarificationError(RECORD_UNTRUSTED, "the question set and the answers are not for the same goal")
+    if answers.get("questions_digest") != questions.get("questions_digest"):
+        raise ClarificationError(RECORD_UNTRUSTED, "the answers were submitted for another question set")
+    recomputed = _digest({k: answers.get(k) for k in ("run_id", "questions_digest", "goal_sha256", "round", "answers")})
+    if recomputed != answers.get("answers_digest"):
+        raise ClarificationError(RECORD_UNTRUSTED, "the answer set does not match its digest")
+    try:
+        parsed = tuple(ClarificationAnswer(**a) for a in answers["answers"])
+    except TypeError as error:
+        raise ClarificationError(RECORD_UNTRUSTED, f"malformed answer ({error})") from error
+    bound = BoundClarifications(origin_run_id=origin_run_id, goal=goal, goal_sha256=questions["goal_sha256"], answers=parsed,
+                                round=int(answers["round"]), answers_digest=answers["answers_digest"],
+                                defaults=tuple(answers.get("assumptions") or ()))
+    if continued_by is not None:
+        mark_continued(workspace, origin_run_id, continued_by)
+    return bound
+
+
+def stop_result(error: GoalClarificationRequired, *, run_id: str, record: Optional[Dict[str, Any]], record_error: Optional[str],
+                bound: Optional[BoundClarifications]) -> Dict[str, Any]:
+    """The run's typed result for the stop (no file was generated)."""
+    limit = error.limit_reached
+    message = (f"Kriya needs {len(error.assessment.required)} decision(s) from you before it can plan this goal."
+               if not limit else
+               f"The goal still has open decisions after {MAX_CLARIFICATION_ROUNDS} clarification rounds; restate the goal with these decisions "
+               "made explicit.")
+    return {
+        "status": "clarification_required" if not limit else "failure",
+        "quality_gates_passed": False, "files": [],
+        "failure_type": error.reason_code, "failure_category": error.reason_code, "reason_codes": [error.reason_code],
+        "error": message if record_error is None else f"{message} (the questions could not be saved: {record_error})",
+        "goal_clarification": {
+            "status": error.reason_code if record_error is None else RECORD_UNTRUSTED, "run_id": run_id, "round": error.round,
+            "question_count": len(error.assessment.required), "questions_digest": (record or {}).get("questions_digest"),
+            "continues_from": bound.origin_run_id if bound is not None else None,
+            **error.assessment.disclosure(),
+        },
+        "run_id": run_id,
+    }
+
+
+def goal_clarification_fields(engine: Any, result: Mapping[str, Any]) -> Dict[str, Any]:
+    """Additive terminal-result fields: ``continues_from`` / ``goal_clarification`` for a continuation and the disclosed goal-understanding
+    outcome of this run's Planner response. ``{}`` for an unclarified clear-goal run (its result is unchanged). A stop result already carries
+    its own ``goal_clarification``; only ``continues_from`` is added to it."""
+    bound = bound_clarifications(engine)
+    disclosure = getattr(engine, "goal_clarification_disclosure", None)
+    fields: Dict[str, Any] = {}
+    if bound is not None:
+        fields["continues_from"] = bound.origin_run_id
+    if isinstance(result.get("goal_clarification"), dict):
+        return fields
+    if bound is not None or isinstance(disclosure, dict):
+        fields["goal_clarification"] = {
+            "status": "ANSWERED" if bound is not None else "UNDERSTOOD",
+            **({"bound": bound.to_dict()} if bound is not None else {}),
+            **(disclosure if isinstance(disclosure, dict) else {}),
+        }
+    return fields

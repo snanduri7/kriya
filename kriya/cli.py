@@ -2816,12 +2816,16 @@ def _mark_run_in_progress(cfg: AppConfig, run_id: Optional[str], goal: str) -> N
 @click.option('--mr-write-path', 'mr_write_paths', multiple=True,
               help="MR-2: one repository-relative path of this repository's operator-authorized write scope (the MR manifest's write_paths; "
                    "repeatable). Plan validation refuses a plan that changes anything outside it. Set by `kriya mr`; requires --mr-mode.")
+@click.option('--continue-clarification', 'continue_clarification', default=None, metavar='RUN_ID',
+              help="GOAL-CLARIFICATION-001: continue a run that stopped with GOAL_CLARIFICATION_REQUIRED, after its answers were submitted "
+                   "(`kriya clarify answer`). A NEW run: its goal is the stopped run's own (GOAL/--file are refused), its requirements are "
+                   "re-derived from the goal plus the answers (REQ-C<n>) before planning, and it records continues_from=RUN_ID.")
 @click.option('--launch-id', 'launch_id', default=None, hidden=True,
               help="GUI M6 (desktop host): run this goal as a recorded launch with this id. The goal is read from stdin; the run is non-interactive "
                    "(knowledge-policy strict, no auto-approval) and the launch is recorded in the workspace (kriya/control/launch.py). Requires --json.")
 @click.pass_context
 def generate(ctx: click.Context, goal: Optional[str], file: Optional[str], yes: bool, knowledge_policy: str, ack_knowledge_gap: tuple, resume: bool, resume_id: Optional[str], json_output: bool, from_milestones: Optional[str], acceptance: Optional[str], acceptance_approval: Optional[str], requirements_file: Optional[str], requirement_disposition: Optional[str], verification_authority: Optional[str], mr_mode: Optional[str] = None, mr_set_digest: Optional[str] = None, launch_id: Optional[str] = None,
-             mr_write_paths: Tuple[str, ...] = ()) -> None:
+             mr_write_paths: Tuple[str, ...] = (), continue_clarification: Optional[str] = None) -> None:
     """Run autonomous multi-agent pipeline to satisfy a goal."""
     if mr_write_paths and mr_mode is None:
         click.secho("Refused: --mr-write-path is the write scope of an MR run and requires --mr-mode.", fg="red", err=True)
@@ -2831,19 +2835,32 @@ def generate(ctx: click.Context, goal: Optional[str], file: Optional[str], yes: 
     if mr and (launch_id is not None or resume or resume_id or from_milestones):
         click.secho("Refused: --mr-mode is its own run (no --launch-id, --resume, --resume-id or --from-milestones).", fg="red", err=True)
         sys.exit(2)
+    if continue_clarification is not None:
+        # GOAL-CLARIFICATION-001 dispositions: the goal is the stopped run's own; a closed requirement contract takes no clarification answers;
+        # a milestone plan and an MR part are their own runs. --resume is allowed (a continuation that was interrupted resumes with the SAME
+        # answers - the same effective goal identity the checkpoint bound).
+        conflicts = [name for name, value in (("GOAL", goal if launch_id is None else None), ("--file", file), ("--from-milestones", from_milestones),
+                                              ("--requirements", requirements_file), ("--mr-mode", mr_mode)) if value]
+        if conflicts:
+            click.secho(f"Refused: --continue-clarification cannot be combined with {', '.join(conflicts)} (the goal and its requirements come "
+                        "from the stopped run and its answers).", fg="red", err=True)
+            sys.exit(2)
     if launch_id is not None:
         _launched_generate(ctx, launch_id, goal, file, yes, knowledge_policy, ack_knowledge_gap, resume, resume_id, json_output, from_milestones,
-                           acceptance, acceptance_approval, requirements_file, requirement_disposition, verification_authority)
+                           acceptance, acceptance_approval, requirements_file, requirement_disposition, verification_authority,
+                           continue_clarification=continue_clarification)
         return
     with GenerateOutput(json_output) as output:
         _generate_impl(ctx, goal, file, yes, knowledge_policy, ack_knowledge_gap,
                        resume, resume_id, json_output, from_milestones, output, acceptance=acceptance,
                        acceptance_approval=acceptance_approval, requirements_file=requirements_file,
-                       verification_authority=verification_authority, requirement_disposition=requirement_disposition, mr=mr)
+                       verification_authority=verification_authority, requirement_disposition=requirement_disposition, mr=mr,
+                       continue_clarification=continue_clarification)
 
 
 def _launched_generate(ctx, launch_id, goal, file, yes, knowledge_policy, ack_knowledge_gap, resume, resume_id, json_output, from_milestones,
-                       acceptance, acceptance_approval, requirements_file, requirement_disposition, verification_authority) -> None:
+                       acceptance, acceptance_approval, requirements_file, requirement_disposition, verification_authority,
+                       continue_clarification: Optional[str] = None) -> None:
     """GUI M6: `kriya generate` as a RECORDED, NON-INTERACTIVE launch for the desktop host.
 
     The real path is unchanged (`_generate_impl`); this adds only what a desktop launch needs around it: the goal comes from stdin (never argv),
@@ -2876,14 +2893,30 @@ def _launched_generate(ctx, launch_id, goal, file, yes, knowledge_policy, ack_kn
     with GenerateOutput(True) as output:
         session = None
         try:
-            goal_text = validate_goal(sys.stdin.read(16001))
             workspace = canonical_workspace(os.getcwd())
+            if continue_clarification is not None:
+                # GOAL-CLARIFICATION-001: the continuation's goal is the stopped run's own, read from the human-decision store (a host restarted
+                # since the stop does not have it); stdin is not read.
+                from kriya.workflow.goal_clarification import ClarificationError, bind_continuation
+                try:
+                    goal_text = validate_goal(bind_continuation(workspace, continue_clarification).goal)
+                except ClarificationError as refused:
+                    raise LaunchRefused(refused.code, refused.message) from refused
+            else:
+                goal_text = validate_goal(sys.stdin.read(16001))
             preflight = RunService().build_preflight(RequestContext.local(workspace, request_id=launch_id), workspace, None,
                                                      tool_visibility=kup_execution.tool_visibility)
             session = LaunchSession(workspace, workspace_identity(workspace), launch_id, goal_text, preflight,
                                     {"knowledge_policy": KNOWLEDGE_POLICY, "interactive": False})
             session.attach_review_channel(review_channel)
             session.open()
+            if continue_clarification is not None:
+                # Recorded only once the continuation's launch is open (a refused launch leaves the stopped run offered as pending).
+                from kriya.workflow.goal_clarification import ClarificationError, mark_continued
+                try:
+                    mark_continued(workspace, continue_clarification, launch_id)
+                except (ClarificationError, OSError) as unmarked:   # informational record only: the run itself is unaffected
+                    logger.warning(f"goal clarification: continuation of {continue_clarification} not recorded: {unmarked}")
         except LaunchRefused as refusal:
             output.result = {"status": "refused", "quality_gates_passed": False, "code": refusal.code, "error": refusal.message, "launch_id": launch_id}
             sys.exit(2)
@@ -2895,7 +2928,8 @@ def _launched_generate(ctx, launch_id, goal, file, yes, knowledge_policy, ack_kn
             sys.exit(2)
         exit_code, failure = 0, None
         try:
-            _generate_impl(ctx, goal_text, None, False, KNOWLEDGE_POLICY, (), False, None, True, None, output)
+            _generate_impl(ctx, goal_text, None, False, KNOWLEDGE_POLICY, (), False, None, True, None, output,
+                           continue_clarification=continue_clarification)
         except SystemExit as stop:
             exit_code = stop.code if isinstance(stop.code, int) else (0 if stop.code is None else 1)
             raise
@@ -2917,7 +2951,7 @@ def _bind_requirement_contract(cfg: AppConfig, contract_path: str, requirement_g
                                      workspace=os.getcwd())
 
 
-def _bind_acceptance(cfg: AppConfig, acceptance_path: str, requirement_goal: str, contract: Any = None) -> Any:
+def _bind_acceptance(cfg: AppConfig, acceptance_path: str, requirement_goal: str, contract: Any = None, clarifications: Tuple[str, ...] = ()) -> Any:
     """FS-1C2 B2-a: reads, validates and stores the operator's acceptance file
     before any model call, bound to the requirements derived from
     ``requirement_goal`` (the goal the run verifies: the direct goal, or a
@@ -2926,7 +2960,7 @@ def _bind_acceptance(cfg: AppConfig, acceptance_path: str, requirement_goal: str
     from kriya.workflow.acceptance_oracle import load_acceptance
     from kriya.workflow.requirement_contract import requirement_set_for
 
-    return load_acceptance(acceptance_path, requirement_set_for(requirement_goal, contract),
+    return load_acceptance(acceptance_path, requirement_set_for(requirement_goal, contract, clarifications),
                            resolve_state_directory(cfg)[0])
 
 
@@ -2954,7 +2988,7 @@ def _verification_authority_selection(cfg: Any, cli_path: Optional[str]) -> Opti
 
 
 def _bind_verification_authority(cfg: AppConfig, authority_path: str, requirement_goal: str, workspace: str,
-                                 contract: Any = None, *, expected_sha256: Optional[str] = None) -> Any:
+                                 contract: Any = None, *, expected_sha256: Optional[str] = None, clarifications: Tuple[str, ...] = ()) -> Any:
     """VERIFICATION-CONTRACT-003 (D2): reads, validates and stores the
     operator's sealed external verification authority before any model call,
     bound to the goal, the authoritative requirement set, the workspace's
@@ -2967,7 +3001,7 @@ def _bind_verification_authority(cfg: AppConfig, authority_path: str, requiremen
     from kriya.workflow.workflow import _project_language, _workspace_head, admission_tracked_workspace_paths
 
     return load_authority_bundle(
-        authority_path, requirement_set_for(requirement_goal, contract), requirement_goal,
+        authority_path, requirement_set_for(requirement_goal, contract, clarifications), requirement_goal,
         state_root=resolve_state_directory(cfg)[0], workspace=workspace, base_revision=_workspace_head(workspace),
         project_language=_project_language(admission_tracked_workspace_paths(workspace)),
         expected_sha256=expected_sha256,
@@ -2975,7 +3009,7 @@ def _bind_verification_authority(cfg: AppConfig, authority_path: str, requiremen
 
 
 def _bind_approval(cfg: AppConfig, approval_path: str, requirement_goal: str, acceptance: Any,
-                   contract: Any = None) -> Any:
+                   contract: Any = None, clarifications: Tuple[str, ...] = ()) -> Any:
     """FS-1C2 B3: reads, validates and stores the operator's approval before
     any model call, bound to this goal's requirements, the bound acceptance
     artifact and the workspace's base revision. Raises AcceptanceError."""
@@ -2989,12 +3023,12 @@ def _bind_approval(cfg: AppConfig, approval_path: str, requirement_goal: str, ac
         base_revision = git_read_lines(workspace, "rev-parse", "HEAD")[0]
     except Exception:  # no repository: no base to bind; load_approval refuses
         base_revision = None
-    return load_approval(approval_path, requirement_set_for(requirement_goal, contract), acceptance,
+    return load_approval(approval_path, requirement_set_for(requirement_goal, contract, clarifications), acceptance,
                          state_root=resolve_state_directory(cfg)[0], workspace=workspace, base_revision=base_revision)
 
 
 def _bind_requirement_disposition(cfg: AppConfig, disposition_path: str, requirement_goal: str, workspace: str,
-                                  contract: Any = None) -> Any:
+                                  contract: Any = None, clarifications: Tuple[str, ...] = ()) -> Any:
     """BACKEND-READINESS-004 (D3): reads, validates and stores the operator's
     sealed requirement disposition before any model call, bound to the goal,
     the authoritative requirement set, each statement's exact text and the
@@ -3005,7 +3039,7 @@ def _bind_requirement_disposition(cfg: AppConfig, disposition_path: str, require
     from kriya.workflow.workflow import _workspace_head
 
     return load_requirement_dispositions(
-        disposition_path, requirement_set_for(requirement_goal, contract), requirement_goal,
+        disposition_path, requirement_set_for(requirement_goal, contract, clarifications), requirement_goal,
         state_root=resolve_state_directory(cfg)[0], workspace=workspace, base_revision=_workspace_head(workspace),
     )
 
@@ -3013,6 +3047,75 @@ def _bind_requirement_disposition(cfg: AppConfig, disposition_path: str, require
 def _delivered(res: Dict[str, Any]) -> list:
     """The files a result says the workspace now holds: an enforce result's ``delivered_files`` (RUN5-RESULT-FILES-TRUTH-001), a direct result's ``files``."""
     return list(res["delivered_files"] if "delivered_files" in res else res.get("files") or [])
+
+
+@main.group(name="clarify")
+def clarify_group() -> None:
+    """GOAL-CLARIFICATION-001: show and answer the questions of a run that stopped with GOAL_CLARIFICATION_REQUIRED."""
+
+
+@clarify_group.command(name="show")
+@click.argument("run_id")
+@click.option("--workspace", default=None, help="The workspace (default: the current directory).")
+@click.option("--json", "json_output", is_flag=True, default=False, help="Print the question set (and submitted answers) as JSON.")
+def clarify_show(run_id: str, workspace: Optional[str], json_output: bool) -> None:
+    from kriya.context.workspace_identity import canonical_workspace
+    from kriya.workflow.goal_clarification import ClarificationError, clarification_status
+
+    try:
+        view = clarification_status(canonical_workspace(workspace or os.getcwd()), run_id)
+    except ClarificationError as error:
+        click.secho(f"[Goal clarification] {error}", fg="red", err=True)
+        sys.exit(1)
+    if json_output:
+        click.echo(json.dumps(view, indent=2, sort_keys=True))
+        return
+    _echo_goal_clarification({"failure_type": view["questions"]["status"], "run_id": run_id,
+                              "goal_clarification": {"asked": view["questions"]["questions"]}, "error": f"Status: {view['status']}"})
+
+
+@clarify_group.command(name="answer")
+@click.argument("run_id")
+@click.option("--answers", "answers_path", required=True, type=click.Path(dir_okay=False, allow_dash=True),
+              help="JSON list of {question_id, option_id} or {question_id, text}; '-' reads stdin. Every question needs exactly one answer.")
+@click.option("--workspace", default=None, help="The workspace (default: the current directory).")
+def clarify_answer(run_id: str, answers_path: str, workspace: Optional[str]) -> None:
+    """Records the answers ONCE (the person's decisions; never a security approval). Then: kriya generate --continue-clarification RUN_ID."""
+    from kriya.context.workspace_identity import canonical_workspace
+    from kriya.workflow.goal_clarification import ClarificationError, submit_answers
+
+    try:
+        raw = sys.stdin.read() if answers_path == "-" else open(answers_path, encoding="utf-8").read()
+        answers = json.loads(raw)
+    except (OSError, ValueError) as error:
+        click.secho(f"[Goal clarification] the answers could not be read: {error}", fg="red", err=True)
+        sys.exit(1)
+    try:
+        stored = submit_answers(canonical_workspace(workspace or os.getcwd()), run_id, answers)
+    except ClarificationError as error:
+        click.secho(f"[Goal clarification] {error}", fg="red", err=True)
+        sys.exit(1)
+    click.secho(f"Answers recorded for run {run_id} (sha256 {stored['answers_digest'][:12]}). "
+                f"Continue with: kriya generate --continue-clarification {run_id}", fg="green")
+
+
+def _echo_goal_clarification(res: Dict[str, Any]) -> None:
+    """GOAL-CLARIFICATION-001: the typed stop - nothing was generated; the questions, and how to answer and continue."""
+    info = res.get("goal_clarification") or {}
+    click.secho(f"Result: {res.get('failure_type')} - nothing was generated or changed.", bold=True, fg="yellow")
+    click.echo(str(res.get("error") or ""))
+    for question in info.get("asked") or []:
+        click.secho(f"\n  [{question.get('id')}] {question.get('question')}", bold=True)
+        if question.get("why"):
+            click.echo(f"      why: {question['why']}")
+        if question.get("goal_quote"):
+            click.echo(f"      about: \"{question['goal_quote']}\"")
+        for option in question.get("options") or []:
+            click.echo(f"      option {option.get('id')}: {option.get('label')}  (suggested by the model)")
+    if res.get("failure_type") == "GOAL_CLARIFICATION_REQUIRED" and res.get("run_id"):
+        click.secho(f"\nAnswer with: kriya clarify answer {res['run_id']} --answers <answers.json>   "
+                    "([{\"question_id\": \"q1\", \"option_id\": \"o1\"} | {\"question_id\": \"q1\", \"text\": \"...\"}])", fg="cyan")
+        click.secho(f"Then continue with: kriya generate --continue-clarification {res['run_id']}", fg="cyan")
 
 
 def _echo_needs_review(res: Dict[str, Any]) -> None:
@@ -3264,8 +3367,23 @@ def _verifier_semantic_decision(subject: Any, yes: bool) -> Any:
 def _generate_impl(ctx, goal, file, yes, knowledge_policy, ack_knowledge_gap,
                    resume, resume_id, json_output, from_milestones, output, acceptance=None,
                    acceptance_approval=None, requirements_file=None, verification_authority=None,
-                   requirement_disposition=None, mr=None):
-    mr_options = dict(mr or {})     # MR-2: mr_mode / mr_set_digest, handed to the enforce run unchanged (kriya/workflow/mr_prepare.py)
+                   requirement_disposition=None, mr=None, continue_clarification=None):
+    mr_options = dict(mr or {})
+    # GOAL-CLARIFICATION-001: a continuation is bound BEFORE anything else: its goal and answers are the stopped run's, and every authority below
+    # binds the EFFECTIVE goal identity (goal + answers).
+    clarifications = None
+    if continue_clarification is not None:
+        from kriya.workflow.goal_clarification import ClarificationError, bind_continuation
+        try:
+            clarifications = bind_continuation(os.getcwd(), continue_clarification)
+        except ClarificationError as e:
+            click.secho(f"[Goal clarification refused] {e}", bold=True, fg="red")
+            output.fail_with(e)
+            sys.exit(1)
+        goal, file = clarifications.goal, None
+        click.secho(f"Continuing run {continue_clarification} with {len(clarifications.answers)} answered decision(s) "
+                    f"(round {clarifications.round}; answers sha256 {clarifications.answers_digest[:12]})", dim=True, err=True)
+    clarification_texts = clarifications.statements if clarifications is not None else ()     # MR-2: mr_mode / mr_set_digest, handed to the enforce run unchanged (kriya/workflow/mr_prepare.py)
     if from_milestones:
         pass  # goal text lives inside the milestone plan file - nothing to resolve here
     elif file:
@@ -3320,10 +3438,10 @@ def _generate_impl(ctx, goal, file, yes, knowledge_policy, ack_knowledge_gap,
     if acceptance:
         from kriya.workflow.acceptance_oracle import AcceptanceError
         try:
-            acceptance_artifact = _bind_acceptance(cfg, acceptance, requirement_goal, contract_artifact)
+            acceptance_artifact = _bind_acceptance(cfg, acceptance, requirement_goal, contract_artifact, clarification_texts)
             if acceptance_approval:
                 approval_artifact = _bind_approval(cfg, acceptance_approval, requirement_goal, acceptance_artifact,
-                                                   contract_artifact)
+                                                   contract_artifact, clarification_texts)
         except (AcceptanceError, OSError, ValueError, KeyError) as e:
             click.secho(f"[Acceptance file refused] {e}", bold=True, fg="red")
             output.fail_with(e)
@@ -3339,7 +3457,8 @@ def _generate_impl(ctx, goal, file, yes, knowledge_policy, ack_knowledge_gap,
         authority_selection = _verification_authority_selection(cfg, verification_authority)
         if authority_selection is not None:
             authority_bundle = _bind_verification_authority(cfg, authority_selection[0], requirement_goal or "", os.getcwd(),
-                                                            contract_artifact, expected_sha256=authority_selection[1])
+                                                            contract_artifact, expected_sha256=authority_selection[1],
+                                                            clarifications=clarification_texts)
     except AuthorityBundleError as e:
         click.secho(f"[Verification authority refused] {e}", bold=True, fg="red")
         output.fail_with(e)
@@ -3355,7 +3474,7 @@ def _generate_impl(ctx, goal, file, yes, knowledge_policy, ack_knowledge_gap,
         from kriya.workflow.requirement_disposition import RequirementDispositionError
         try:
             dispositions = _bind_requirement_disposition(cfg, requirement_disposition, requirement_goal or "",
-                                                         os.getcwd(), contract_artifact)
+                                                         os.getcwd(), contract_artifact, clarification_texts)
         except RequirementDispositionError as e:
             click.secho(f"[Requirement disposition refused] {e}", bold=True, fg="red")
             output.fail_with(e)
@@ -3373,6 +3492,8 @@ def _generate_impl(ctx, goal, file, yes, knowledge_policy, ack_knowledge_gap,
                                                requirement_dispositions=dispositions, verification_authority_bundle=authority_bundle),
                                   RunServiceDeps(LLMClient=LLMClient, Kernel=Kernel, WorkflowEngine=WorkflowEngine))  # the patched names, looked up now
     llm, kernel, we = composed.llm, composed.kernel, composed.engine
+    if clarifications is not None:
+        we.goal_clarifications = clarifications   # GOAL-CLARIFICATION-001: every requirement_set_for of the run derives REQ-C from these answers
     if approval_artifact is not None:
         click.secho(f"Acceptance approval bound: {approval_artifact.source_name} sha256 {approval_artifact.digest[:12]} "
                     f"(human acceptance authority for {', '.join(sorted(approval_artifact.entries))}; not a proof)",
@@ -3776,6 +3897,8 @@ def _generate_impl(ctx, goal, file, yes, knowledge_policy, ack_knowledge_gap,
                 click.secho(f"[SKILL STALENESS] {warning}", fg="yellow")
         if res.get("status") == "needs_review":
             _echo_needs_review(res)
+        elif res.get("failure_type") in ("GOAL_CLARIFICATION_REQUIRED", "GOAL_CLARIFICATION_ROUND_LIMIT"):
+            _echo_goal_clarification(res)
         elif res.get("status") == "applied_requirements_open":
             # S6 (C-02): the change is applied and its requirement truth is not resolved - never "PASSED", never "not applied".
             for line in applied_requirements_open_lines(res):

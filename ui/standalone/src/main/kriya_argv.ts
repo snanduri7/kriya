@@ -69,6 +69,9 @@ export function buildKriyaArgv(request: KupRequest): string[] {
     case 'configuration.approve':
     case 'change_approval.review':
     case 'runtime_command.review':
+    case 'clarification.status':
+    case 'clarification.pending':
+    case 'clarification.answer':
     case 'project.recommendation':
     case 'project.initialize':
     case 'execution.context':

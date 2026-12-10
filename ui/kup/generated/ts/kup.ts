@@ -73,6 +73,9 @@ export interface Envelope {
     | 'project.initialize'
     | 'change_approval.review'
     | 'runtime_command.review'
+    | 'clarification.status'
+    | 'clarification.pending'
+    | 'clarification.answer'
     | 'mr.list'
     | 'mr.status'
     | 'snapshot.acquire'
@@ -828,6 +831,28 @@ export interface LaunchStatus {
       trace_run_id: string | null;
       error: string | null;
       note: string;
+      /**
+       * GOAL-CLARIFICATION-001: the stopped run this run continues (with the person's answers).
+       */
+      continues_from?: string;
+      /**
+       * GOAL-CLARIFICATION-001: the run's typed goal-clarification state, identities and counts only; the questions are served by clarification.status.
+       */
+      goal_clarification?: {
+        status:
+          | 'GOAL_CLARIFICATION_REQUIRED'
+          | 'GOAL_CLARIFICATION_ROUND_LIMIT'
+          | 'CLARIFICATION_RECORD_UNTRUSTED'
+          | 'ANSWERED'
+          | 'UNDERSTOOD';
+        run_id?: string | null;
+        round?: number | null;
+        question_count?: number;
+        questions_digest?: string | null;
+        assumptions?: number;
+        rejected?: number;
+        [k: string]: unknown;
+      };
       [k: string]: unknown;
     } | null;
     history: {
@@ -1365,6 +1390,98 @@ export interface RuntimeCommandReview {
   expires_at: string;
 }
 
+// ---- GoalClarificationStatus (workspace.schema.json#/$defs/GoalClarificationStatus) ----
+/**
+ * data of `clarification.status` (GOAL-CLARIFICATION-001): the persisted question set of a run that stopped with GOAL_CLARIFICATION_REQUIRED (model-proposed questions the workflow validated; suggestions, never facts) and, once submitted, the person's answers. Read-only.
+ */
+export interface GoalClarificationStatus {
+  run_id: string;
+  status: string;
+  questions: {
+    run_id: string;
+    goal: string;
+    round: number;
+    status?: string;
+    continues_from?: string | null;
+    questions: GoalClarificationQuestion[];
+    unasked?: GoalClarificationQuestion[];
+    assumptions?: {
+      [k: string]: unknown;
+    }[];
+    rejected?: {
+      [k: string]: unknown;
+    }[];
+    prior_answers?: GoalClarificationAnswer[];
+    questions_digest: string;
+    [k: string]: unknown;
+  };
+  answers: null | GoalClarificationAnswerSet;
+  continuation?: {
+    [k: string]: unknown;
+  } | null;
+  [k: string]: unknown;
+}
+export interface GoalClarificationQuestion {
+  id: string;
+  question: string;
+  why: string;
+  goal_quote: string;
+  requirement_ids?: string[];
+  options: {
+    id: string;
+    label: string;
+  }[];
+  [k: string]: unknown;
+}
+export interface GoalClarificationAnswer {
+  question_id: string;
+  question: string;
+  answer: string;
+  source: 'selected_option' | 'free_text';
+  option_id?: string | null;
+  goal_quote?: string;
+  round?: number;
+  [k: string]: unknown;
+}
+/**
+ * data of `clarification.answer` (and `clarification.status`.answers): the person's answers as written ONCE, cumulative over rounds.
+ */
+export interface GoalClarificationAnswerSet {
+  run_id: string;
+  round: number;
+  answers_digest: string;
+  questions_digest?: string;
+  answers: GoalClarificationAnswer[];
+  submitted_at?: string;
+  [k: string]: unknown;
+}
+
+// ---- GoalClarificationPending (workspace.schema.json#/$defs/GoalClarificationPending) ----
+/**
+ * data of `clarification.pending` (GOAL-CLARIFICATION-001): this workspace's stopped runs still waiting on the person (open questions, no continuation started), newest first. Read-only.
+ */
+export interface GoalClarificationPending {
+  pending: {
+    run_id: string;
+    created_at: string | null;
+    round: number | null;
+    question_count: number;
+    answered: boolean;
+    goal_excerpt: string;
+    error: null | {
+      code: string;
+      message: string;
+      [k: string]: unknown;
+    };
+    [k: string]: unknown;
+  }[];
+  [k: string]: unknown;
+}
+
+// ---- GoalClarificationAnswerSet (workspace.schema.json#/$defs/GoalClarificationAnswerSet) ----
+/**
+ * data of `clarification.answer` (and `clarification.status`.answers): the person's answers as written ONCE, cumulative over rounds.
+ */
 // ---- ProjectRecommendation (workspace.schema.json#/$defs/ProjectRecommendation) ----
 /**
  * data of `project.recommendation` (read-only): what Project Setup would write - Kriya's qualified profile, the exact document, each role binding's fresh qualification status on this host and whether the model server answered. A preview only: project.initialize assesses again and writes only if still qualified.
@@ -2248,6 +2365,39 @@ export type KupRequest =
       review_id: string;
     }
   | {
+      operation: 'clarification.status';
+      /**
+       * Absolute path without control characters.
+       */
+      workspace: string;
+      /**
+       * The run that stopped with GOAL_CLARIFICATION_REQUIRED (a desktop run id is its launch id).
+       */
+      run_id: string;
+    }
+  | {
+      operation: 'clarification.pending';
+      /**
+       * Absolute path without control characters.
+       */
+      workspace: string;
+    }
+  | {
+      operation: 'clarification.answer';
+      /**
+       * Absolute path without control characters.
+       */
+      workspace: string;
+      /**
+       * The run that stopped with GOAL_CLARIFICATION_REQUIRED (a desktop run id is its launch id).
+       */
+      run_id: string;
+      /**
+       * The person's answers: a JSON list of {question_id, option_id} or {question_id, text}. Written once; never a security approval.
+       */
+      answers_json: string;
+    }
+  | {
       operation: 'mr.list';
     }
   | {
@@ -2455,7 +2605,11 @@ export interface StartRunRequest {
    * Absolute path without control characters.
    */
   workspace: string;
-  goal: string;
+  goal?: string;
+  /**
+   * GOAL-CLARIFICATION-001: start the continuation of this stopped run (a NEW run; its goal and the person's submitted answers come from Kriya's human-decision store). Exactly one of goal / continue_clarification.
+   */
+  continue_clarification?: string;
 }
 
 // ---- StartRunResult (host-contract.schema.json#/$defs/StartRunResult) ----

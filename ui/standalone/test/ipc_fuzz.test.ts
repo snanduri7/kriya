@@ -75,7 +75,7 @@ describe('validators never throw and accept only the grammar', () => {
     for (let i = 0; i < N; i += 1) {
       const input = rand() < 0.3 ? value() : { workspace: rand() < 0.5 ? '/tmp/' + str(10) : str(10), goal: str(30), ...(rand() < 0.2 ? { extra: 1 } : {}) };
       const r = validateStartRun(input);
-      if (r.ok) { expect(Object.keys(r.value).sort()).toEqual(['goal', 'workspace']); expect(r.value.goal.trim().length).toBeGreaterThan(0); expect(r.value.goal).not.toContain('\u0000'); expect(r.value.workspace.startsWith('/')).toBe(true); }
+      if (r.ok) { expect(Object.keys(r.value).sort()).toEqual(['goal', 'workspace']); expect((r.value.goal ?? '').trim().length).toBeGreaterThan(0); expect(r.value.goal).not.toContain('\u0000'); expect(r.value.workspace.startsWith('/')).toBe(true); }
       const d = validateDecideApproval(rand() < 0.3 ? value() : { workspace: '/w/' + str(5), launch_id: rand() < 0.5 ? '20261010T101010-abcdef01' : str(20), review_id: rand() < 0.5 ? 'ra-' + 'a1'.repeat(12) : str(27), candidate_digest: rand() < 0.5 ? 'sha256:' + 'b2'.repeat(32) : str(71), decision: pick(['approve', 'reject', 'approve-always', 'Approve', '', 1, null]) });
       if (d.ok) {
         expect(Object.keys(d.value).sort()).toEqual(['candidate_digest', 'decision', 'launch_id', 'review_id', 'workspace']);

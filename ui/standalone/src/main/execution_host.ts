@@ -76,9 +76,12 @@ export interface ExecutionState {
 const IDLE: ExecutionState = { phase: 'idle', launch_id: null, workspace: null, started_at: null, ended_at: null, exit: null, diagnostic: null };
 
 /** The ONE command line an execution process ever gets. Pure and exported so the hardening test pins it. */
-export function executionArgv(launchId: string): string[] {
+export function executionArgv(launchId: string, continueClarification?: string): string[] {
   if (!LAUNCH_ID_RE.test(launchId)) throw new Error('launch id outside the grammar');
-  return ['generate', '--json', '--launch-id', launchId];
+  if (continueClarification === undefined) return ['generate', '--json', '--launch-id', launchId];
+  // GOAL-CLARIFICATION-001: a NEW run continuing a stopped one; Kriya reads the goal and the person's answers from its human-decision store (nothing on stdin).
+  if (!LAUNCH_ID_RE.test(continueClarification) || continueClarification === launchId) throw new Error('continued run id outside the grammar');
+  return ['generate', '--json', '--launch-id', launchId, `--continue-clarification=${continueClarification}`];
 }
 
 function isEnvelope(value: unknown): value is { error: { code?: unknown; message?: unknown } | null; data: unknown } {
@@ -114,7 +117,9 @@ export class ExecutionHost {
     const prepared = this.deps.prepare();
     if (prepared === null) return this.refuse('EXECUTION_UNAVAILABLE', 'this build has no Kriya execution backend (fixture mode)');
     if (!prepared.ok) return this.refuse('HOST_ERROR', `kriya not launched: ${prepared.message}`);
-    const { workspace, goal } = request.value;
+    const { workspace } = request.value;
+    const goal = request.value.goal ?? '';
+    const continueClarification = request.value.continue_clarification;
     if (this.deps.currentWorkspace() !== workspace) return this.refuse('WORKSPACE_NOT_OPEN', 'that folder is not the workspace currently open; open it with Open Folder first');
     this.reserving = true;
     try {
@@ -139,7 +144,7 @@ export class ExecutionHost {
       const launchId = this.deps.mintLaunchId();
       let argv: string[];
       try {
-        argv = executionArgv(launchId);
+        argv = executionArgv(launchId, continueClarification);
       } catch (error) {
         return this.refuse('HOST_ERROR', error instanceof Error ? error.message : String(error));
       }
@@ -171,7 +176,7 @@ export class ExecutionHost {
       child.stdout?.on('data', (chunk) => { this.stdoutBytes += chunk.length; });
       child.stderr?.on('data', (chunk) => { this.stderrBytes += chunk.length; });
       child.stdin?.on('error', () => undefined); // an early exit closes the pipe; the exit event reports it
-      child.stdin?.write(goal);
+      if (continueClarification === undefined) child.stdin?.write(goal);
       child.stdin?.end();
       this.current = { ...this.current, phase: 'running' };
       this.deps.log?.(`execution ${launchId} started (pid ${child.pid ?? 'unknown'})`);

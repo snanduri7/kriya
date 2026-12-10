@@ -30,6 +30,8 @@ from kriya.workflow.plan_schema import (
     AcceptanceCriterion,
     EngineeringPlan,
     GlobalInvariant,
+    GoalDecision,
+    GoalDecisionOption,
     IntegrationRelationship,
     MutationTarget,
     PlannedFile,
@@ -57,10 +59,21 @@ ACCEPTED = sorted(FIXTURES.glob("accepted_stage_a_run1_*.json"))
 MODELS = {
     "PlannerStructuredOutput": PlannerStructuredOutput, "GlobalInvariant": GlobalInvariant, "Subtask": Subtask, "PlannedFile": PlannedFile,
     "VerificationMethod": VerificationMethod, "AcceptanceCriterion": AcceptanceCriterion, "IntegrationRelationship": IntegrationRelationship,
-    "MutationTarget": MutationTarget,
+    "MutationTarget": MutationTarget, "GoalDecision": GoalDecision, "GoalDecisionOption": GoalDecisionOption,
 }
 # The prompt's bytes at e350b7e, before its two example objects were rendered from the canonical shape: the correction changes the schema, not the prompt.
-PROMPT_SHA256_BEFORE_THE_CORRECTION = "ddb10c53d6385de488a00f72f6f240e6f79bd23621ab1a25488e3708a8f0034c"
+# (ddb10c53d6385de488a00f72f6f240e6f79bd23621ab1a25488e3708a8f0034c at e350b7e; GOAL-CLARIFICATION-001 then added the goal-understanding rule and the
+# example's leading ``"goal_understanding": []`` - a deliberate prompt change, re-pinned here.)
+PROMPT_SHA256_BEFORE_THE_CORRECTION = "9afb53aca09f3a589cb9fd32b72be7bcd203f54418aa740167aa484f6f961f5e"
+
+
+def _current_contract_text(text):
+    """A sealed answer's bytes (the fixtures pre-date GOAL-CLARIFICATION-001) under today's wire contract: the one key that contract added,
+    ``goal_understanding`` (wire-required and written FIRST), prepended; the answer's own bytes and key order are untouched."""
+    assert text.lstrip().startswith("{")
+    body = text.lstrip()[1:]
+    return '{"goal_understanding": [], ' + body if body.strip() != "}" else '{"goal_understanding": []}'
+
 
 
 # ---------------------------------------------------------------- the measured decoder rule, as an acceptor
@@ -156,8 +169,9 @@ def test_the_run_2_answer_cannot_be_written_under_the_wire_schema(path):
     text = path.read_text(encoding="utf-8")
     assert list(json.loads(text)) == ["global_invariants", "integration_relationships"]
     schema = planner_output_json_schema()
-    assert "$: required key 'subtasks' is missing" in _writable(schema, text)
-    errors = list(jsonschema.Draft202012Validator(schema).iter_errors(json.loads(text)))
+    current = _current_contract_text(text)
+    assert "$: required key 'subtasks' is missing" in _writable(schema, current)
+    errors = list(jsonschema.Draft202012Validator(schema).iter_errors(json.loads(current)))
     assert [(list(error.absolute_path), error.validator, error.message) for error in errors] == [([], "required", "'subtasks' is a required property")]
     # the parser keeps its own contract: the answer still parses, to a plan with no subtask, and no plan is built from it (STRUCTURED_PLAN_EMPTY)
     output, reason = parse_planner_structured_output(text)
@@ -175,9 +189,11 @@ def test_the_prompt_example_can_be_written_under_the_wire_schema():
 
 
 def test_the_plan_the_product_accepted_can_be_written_exactly_as_it_was():
-    text = ACCEPTED[0].read_text(encoding="utf-8")
+    sealed = ACCEPTED[0].read_text(encoding="utf-8")
     schema = planner_output_json_schema()
-    assert _writable(schema, text) == []                    # byte for byte the stage A answer, key order included
+    assert _writable(schema, sealed) == ["$: required key 'goal_understanding' is missing"]      # as sealed: only the key GOAL-CLARIFICATION-001 added
+    text = _current_contract_text(sealed)
+    assert _writable(schema, text) == []                    # byte for byte the stage A answer, key order included, after that one leading key
     plan = json.loads(text)
     assert not list(jsonschema.Draft202012Validator(schema).iter_errors(plan))
     output, reason = parse_planner_structured_output(text)
@@ -204,6 +220,8 @@ def test_a_plan_using_every_key_can_be_written_in_canonical_order():
              "execution_method": "tool", "description": "d", "id": "s2"},
         ],
         "global_invariants": [{"statement": "s", "id": "gi1"}],
+        "goal_understanding": [{"default": None, "options": [{"label": "Text", "id": "o1"}, {"label": "JSON", "id": "o2"}], "requirement_ids": ["REQ-1"],
+                                "why": "w", "question": "q?", "goal_quote": "the output", "id": "d1", "classification": "REQUIRED"}],
     }
     schema = planner_output_json_schema()
     assert _writable(schema, json.dumps(full))               # as given (every object reversed) it cannot be written
@@ -232,7 +250,7 @@ def _keys_used(value, fragment, root):
 
 @pytest.mark.parametrize("path", RUN1_ILLEGAL_ENUM, ids=lambda p: p.name)
 def test_the_run_1_answers_stay_outside_the_wire_schema_for_their_one_illegal_value(path):
-    plan = json.loads(path.read_text(encoding="utf-8"))
+    plan = json.loads(_current_contract_text(path.read_text(encoding="utf-8")))
     [error] = jsonschema.Draft202012Validator(planner_output_json_schema()).iter_errors(plan)
     assert list(error.absolute_path)[-1] == "execution_method" and error.validator == "enum" and error.instance == "verification"
 
@@ -271,7 +289,7 @@ def test_only_the_order_and_the_contract_mandatory_keys_differ_from_the_generate
         if added:
             extra[name] = added
     assert extra == {name: set(keys) for name, keys in PLANNER_WIRE_REQUIRED.items()} == {
-        "PlannerStructuredOutput": {"global_invariants", "subtasks"}, "IntegrationRelationship": {"producer_subtask_ids", "consumer_subtask_ids"},
+        "PlannerStructuredOutput": {"goal_understanding", "global_invariants", "subtasks"}, "IntegrationRelationship": {"producer_subtask_ids", "consumer_subtask_ids"},
     }
     for name, definition in generated["$defs"].items():       # the closed vocabularies are untouched
         if "properties" not in definition:
@@ -332,7 +350,7 @@ def test_every_object_the_prompt_shows_is_rendered_from_the_canonical_shape_and_
     assert _written_order_problems(schema, schema, shown[0][1]) == []
     assert _written_order_problems(schema, schema["$defs"]["IntegrationRelationship"], shown[1][1]) == []
     assert [key for key, _ in shown[0][1]] == [key for key in PLANNER_CANONICAL_KEY_ORDER["PlannerStructuredOutput"] if key in PLANNER_EXAMPLE_PLAN]
-    assert [key for key, _ in shown[0][1]][:2] == ["global_invariants", "subtasks"]
+    assert [key for key, _ in shown[0][1]][:3] == ["goal_understanding", "global_invariants", "subtasks"]
 
 
 def _reversed_keys(value):
@@ -409,7 +427,7 @@ def test_an_example_with_a_key_its_object_does_not_have_is_refused():
 def test_the_canonical_order_and_required_keys_reach_the_native_provider():
     server = _NativeServer()
     try:
-        server.reply["message"]["content"] = '{"global_invariants": [], "subtasks": []}'
+        server.reply["message"]["content"] = '{"goal_understanding": [], "global_invariants": [], "subtasks": []}'
 
         async def plan():
             llm = LLMClient(_config(server.url))
@@ -424,7 +442,7 @@ def test_the_canonical_order_and_required_keys_reach_the_native_provider():
     finally:
         server.close()
     sent = body["format"]                                    # parsed from the request bytes: key order is the order on the wire
-    assert list(sent["properties"]) == list(PLANNER_CANONICAL_KEY_ORDER["PlannerStructuredOutput"]) and sent["required"] == ["global_invariants", "subtasks"]
+    assert list(sent["properties"]) == list(PLANNER_CANONICAL_KEY_ORDER["PlannerStructuredOutput"]) and sent["required"] == ["goal_understanding", "global_invariants", "subtasks"]
     for name in MODELS:
         if name != "PlannerStructuredOutput":
             assert tuple(sent["$defs"][name]["properties"]) == PLANNER_CANONICAL_KEY_ORDER[name], name

@@ -1247,7 +1247,11 @@ def compile_run_contract(engine: Any, requirement_goal: Optional[str], goal: str
     from kriya.workflow.requirement_disposition import bound_dispositions
 
     tracked = authoritative_tracked_workspace_paths(workspace_path)
-    origins = statement_origins(requirement_goal) if (requirement_goal and requirement_set.contract_digest is None) else {}
+    from kriya.workflow.goal_clarification import clarification_statements
+
+    # GOAL-CLARIFICATION-001: REQ-C<n> (the person's answers) get their own origin, aligned with derive_requirements.
+    origins = (statement_origins(requirement_goal, clarification_statements(engine))
+               if (requirement_goal and requirement_set.contract_digest is None) else {})
     authorities = list(bound_external_authorities(engine))
     # The goal's own example lines, compiled deterministically into a sealed
     # acceptance module (EXACT behaviour authority; B2-COV applies). Bound
@@ -1836,6 +1840,10 @@ class WorkflowEngine:
         # GR-R1A: the operator's explicit requirement contract, bound by the CLI
         # before any model call (kriya/workflow/requirement_contract.py).
         self.requirement_contract: Any = None
+        # GOAL-CLARIFICATION-001: the person's bound answers (goal_clarification.BoundClarifications) of a continuation run, and the
+        # disclosed goal-understanding outcome (assumptions, rejected proposals) of this run's Planner response.
+        self.goal_clarifications: Any = None
+        self.goal_clarification_disclosure: Any = None
         # BACKEND-READINESS-004 (D3): the operator's sealed requirement dispositions
         # (`--requirement-disposition`), bound by the CLI before any model call
         # (kriya/workflow/requirement_disposition.py); None = none.
@@ -2699,7 +2707,9 @@ class WorkflowEngine:
         requirement_goal = getattr(work_unit, "requirement_goal", None) if requirements_from_goal else None
         # GR-R1A: the operator's explicit, closed requirement contract when one
         # is bound (never merged with requirements derived from the goal).
-        requirement_set = (requirement_set_for(requirement_goal, bound_requirement_contract(self))
+        from kriya.workflow.goal_clarification import clarification_statements
+
+        requirement_set = (requirement_set_for(requirement_goal, bound_requirement_contract(self), clarification_statements(self))
                            if requirement_goal else None)
         # VERIFICATION-CONTRACT-003: the run's verification contract, compiled
         # from the set and the repository before any model call; its digest

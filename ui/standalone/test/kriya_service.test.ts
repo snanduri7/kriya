@@ -62,13 +62,24 @@ describe('allowlist (nothing but typed KUP requests reaches the child)', () => {
     expect(() => toServiceRequest('q1', { operation: 'history.list', snapshot_id: SID, shell: 'x' } as unknown as KupRequest)).toThrow(/does not take: shell/);
   });
   it('the table covers exactly the operations the host validator accepts', () => {
-    const accepted = ['change_approval.review', 'runtime_command.review', 'run.log', 'capabilities', 'snapshot.acquire', 'snapshot.list', 'snapshot.prune', 'snapshot.verify', 'history.list', 'history.detail', 'history.prompt', 'workspace.status', 'workspace.describe', 'execution.preflight', 'execution.context', 'execution.model_probe', 'skills.list', 'skills.describe', 'tools.list', 'tools.describe', 'tools.approval_state', 'launch.status', 'evidence.manifest', 'evidence.verify', 'evidence.records', 'evidence.change_content', 'evidence.call_content', 'configuration.approval_status', 'mr.list', 'mr.status', 'project.recommendation'];
+    const accepted = ['change_approval.review', 'runtime_command.review', 'run.log', 'capabilities', 'snapshot.acquire', 'snapshot.list', 'snapshot.prune', 'snapshot.verify', 'history.list', 'history.detail', 'history.prompt', 'workspace.status', 'workspace.describe', 'execution.preflight', 'execution.context', 'execution.model_probe', 'skills.list', 'skills.describe', 'tools.list', 'tools.describe', 'tools.approval_state', 'launch.status', 'evidence.manifest', 'evidence.verify', 'evidence.records', 'evidence.change_content', 'evidence.call_content', 'configuration.approval_status', 'mr.list', 'mr.status', 'project.recommendation', 'clarification.status', 'clarification.pending', 'clarification.answer'];
     // workspace.create, configuration.approve and project.initialize are in the SERVICE table (the host's own token-gated flows send them) but are NEVER accepted from the renderer's query channel.
     expect(Object.keys(SERVICE_ARGUMENTS).sort()).toEqual([...accepted, 'workspace.create', 'configuration.approve', 'project.initialize'].sort());
     expect(validateKupRequest({ operation: 'workspace.create', parent: '/tmp', name: 'x' }).ok).toBe(false);
     expect(validateKupRequest({ operation: 'configuration.approve', workspace: '/tmp', fingerprint: 'sha256:' + 'a'.repeat(64) }).ok).toBe(false);
     expect(validateKupRequest({ operation: 'project.initialize', workspace: '/tmp' }).ok).toBe(false);
     expect(validateKupRequest({ operation: 'configuration.approval_status', workspace: '/tmp' }).ok).toBe(true);
+    // GOAL-CLARIFICATION-001: the stopped run's questions (read), the folder's pending list (read) and the person's answers (written ONCE by Kriya, never an approval).
+    const RUN = '20261210T101010-abcdef01';
+    expect(validateKupRequest({ operation: 'clarification.status', workspace: '/tmp', run_id: RUN }).ok).toBe(true);
+    expect(validateKupRequest({ operation: 'clarification.pending', workspace: '/tmp' }).ok).toBe(true);
+    expect(validateKupRequest({ operation: 'clarification.answer', workspace: '/tmp', run_id: RUN, answers_json: '[{"question_id":"d1","text":"JSON"}]' }).ok).toBe(true);
+    for (const bad of [{ operation: 'clarification.status', workspace: '/tmp', run_id: '../x' }, { operation: 'clarification.status', workspace: '/tmp' },
+      { operation: 'clarification.pending', workspace: '/tmp', run_id: RUN }, { operation: 'clarification.answer', workspace: '/tmp', run_id: RUN },
+      { operation: 'clarification.answer', workspace: '/tmp', run_id: RUN, answers_json: 'x'.repeat(32769) }, { operation: 'clarification.answer', workspace: 'relative', run_id: RUN, answers_json: '[]' },
+      { operation: 'clarification.answer', workspace: '/tmp', run_id: RUN, answers_json: '[]', approve: true }]) {
+      expect(validateKupRequest(bad).ok, JSON.stringify(bad).slice(0, 80)).toBe(false);
+    }
     // mr.list / mr.status (MR cockpit): READS of the coordinator's records; mr.list takes nothing, mr.status exactly a 64-hex mr_id.
     expect(validateKupRequest({ operation: 'mr.list' }).ok).toBe(true);
     expect(validateKupRequest({ operation: 'mr.list', workspace: '/tmp' }).ok).toBe(false);

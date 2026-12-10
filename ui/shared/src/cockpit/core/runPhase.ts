@@ -47,7 +47,7 @@ const STEP_ORDER = ['planning', 'editing', 'validating', 'finished'] as const;
 /** The roles whose model calls are Kriya checking a candidate rather than producing one. */
 const CHECKING_ROLES = new Set(['reviewer', 'run_verifier', 'spec_compliance']);
 const GATE_KINDS = new Set(['gate.result', 'mirror.gate_outcome']);
-const STOPPED_OUTCOMES = new Set(['rejected', 'review_expired', 'approval_required']);
+const STOPPED_OUTCOMES = new Set(['rejected', 'review_expired', 'approval_required', 'clarification_required']);
 
 /** The global step of each staged lifecycle state. NEW / RUNNING (not staged yet) and the terminal states (the outcome decides those) have none. */
 const LIFECYCLE_RANK: Readonly<Record<string, 1 | 2 | 3>> = { PLANNING: 1, CANDIDATE: 2, VERIFYING: 3, COMMIT_ELIGIBLE: 3, COMMITTED: 3 };

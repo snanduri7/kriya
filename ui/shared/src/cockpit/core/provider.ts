@@ -4,7 +4,7 @@
  * which one it holds, and never contains separate "real" and "fake" logic.
  */
 import type {
-  Capabilities, EvidenceCallContent, EvidenceChangeContent, EvidenceManifest, EvidenceRecords, EvidenceVerify, HistoryList, RunDetail, SnapshotAcquireResult, SnapshotList, SnapshotVerify, WorkspaceDescribe, WorkspaceStatus, ExecutionPreflight, LaunchStatus, RunLog, ExecutionContext, ExecutionModelProbe, ConfigurationApprovalStatus, ChangeApprovalReview, RuntimeCommandReview, SkillsList, SkillsDescribe, ToolsList, ToolsDescribe, ToolsApprovalState, MrList, MrStatus, ProjectRecommendation,
+  Capabilities, EvidenceCallContent, EvidenceChangeContent, EvidenceManifest, EvidenceRecords, EvidenceVerify, HistoryList, RunDetail, SnapshotAcquireResult, SnapshotList, SnapshotVerify, WorkspaceDescribe, WorkspaceStatus, ExecutionPreflight, LaunchStatus, RunLog, ExecutionContext, ExecutionModelProbe, ConfigurationApprovalStatus, ChangeApprovalReview, RuntimeCommandReview, GoalClarificationStatus, GoalClarificationPending, GoalClarificationAnswerSet, SkillsList, SkillsDescribe, ToolsList, ToolsDescribe, ToolsApprovalState, MrList, MrStatus, ProjectRecommendation,
 } from '../../model/kup';
 import type { BackendProvenance, ExecutionHostPort, HostSettings, OpenInIdeResult, UseBundledBackendResult, WorkspaceHost } from '../../host/HostAdapter';
 import type { Provenance } from './evidence';
@@ -32,6 +32,9 @@ export interface ChangeContentQuery {
   part: string;
 }
 
+/** One answer as the person gave it: a suggested option (by the id Kriya gave it) or their own words - never both. */
+export type ClarificationAnswerInput = { question_id: string; option_id: string } | { question_id: string; text: string };
+
 export interface UIProvider {
   readonly kind: ProviderKind;
   capabilities(signal?: AbortSignal): Promise<ProviderResult<Capabilities>>;
@@ -52,6 +55,12 @@ export interface UIProvider {
   changeApprovalReview(workspace: string, launchId: string, reviewId: string, signal?: AbortSignal): Promise<ProviderResult<ChangeApprovalReview>>;
   /** The EXACT recorded command set of one runtime-command review (commands in order, where they run, input channel), re-proved by Kriya against the command fingerprint the review is bound to. A refusal is a typed error and no command is shown. */
   runtimeCommandReview(workspace: string, launchId: string, reviewId: string, signal?: AbortSignal): Promise<ProviderResult<RuntimeCommandReview>>;
+  /** GOAL-CLARIFICATION-001: the validated questions a run stopped for (model-proposed SUGGESTIONS, never facts) and, once submitted, the person's answers. Read-only. */
+  clarificationStatus(workspace: string, runId: string, signal?: AbortSignal): Promise<ProviderResult<GoalClarificationStatus>>;
+  /** GOAL-CLARIFICATION-001: this folder's stopped runs still waiting on the person (Kriya's durable records - how a restarted window finds them). Read-only. */
+  clarificationPending(workspace: string, signal?: AbortSignal): Promise<ProviderResult<GoalClarificationPending>>;
+  /** GOAL-CLARIFICATION-001: the person's answers, written ONCE by Kriya after it validated every one against the persisted questions. Never a security approval; starts nothing. */
+  clarificationAnswer(workspace: string, runId: string, answers: ClarificationAnswerInput[]): Promise<ProviderResult<GoalClarificationAnswerSet>>;
   /** The Skills, tools and per-role model routing a run in this folder would have (configuration/file-derived; starts nothing). */
   executionContext(workspace: string, signal?: AbortSignal): Promise<ProviderResult<ExecutionContext>>;
   /** One bounded probe of the configured local model server(s): is it answering, and does it serve each configured model. */

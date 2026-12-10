@@ -45,7 +45,8 @@ def _ready_preflight(monkeypatch):
 
 def _install_workflow(monkeypatch, seen):
     """A controlled workflow body: it asks the launch for a change review exactly as the change gate does, and records the outcome."""
-    def fake(ctx, goal, file, yes, knowledge_policy, ack, resume, resume_id, json_output, from_milestones, output):
+    def fake(ctx, goal, file, yes, knowledge_policy, ack, resume, resume_id, json_output, from_milestones, output, continue_clarification=None):
+        assert continue_clarification is None   # a plain launch: no goal-clarification continuation (GOAL-CLARIFICATION-001)
         awaiting = launch_module.request_change_approval(FILES, "reason")
         seen["awaitable"] = awaiting is not None
         seen["outcome"] = asyncio.run(awaiting) if awaiting is not None else ApprovalOutcome.unavailable_because(APPROVAL_LAUNCH_CANNOT_ASK)

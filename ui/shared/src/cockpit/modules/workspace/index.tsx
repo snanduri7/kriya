@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { INSPECTOR_DRAWER_BELOW, INSPECTOR_NARROW_BELOW, hasData, useExecution, useViewportWidth, useWorkspace, useWorkspaceUi, type ModuleDefinition } from '../../core';
+import { PendingClarifications, INSPECTOR_DRAWER_BELOW, INSPECTOR_NARROW_BELOW, hasData, useExecution, useViewportWidth, useWorkspace, useWorkspaceUi, type ModuleDefinition } from '../../core';
 import { CONFIG_APPROVAL_BLOCKER } from './ConfigApproval';
 import { CurrentRun } from './CurrentRun';
 import { ProjectSetupCard } from './ProjectSetup';
@@ -55,6 +55,7 @@ function ProjectHome() {
       <ProjectBar name={f.name} path={f.workspace} pre={pre} probe={probe} composed={composed} inspectorOpen={inspectorOpen} verdict={verdict} />
       <div className="ck-ws-body">
         <main className="ck-ws-main" aria-label="Current task">
+          {!ex.run && ex.available ? <PendingClarifications /> : null}
           {ex.run ? <CurrentRun /> : ex.available ? <GoalComposer summary={summary} onDetails={showDetails} onRecheck={recheck} /> : <section aria-label="Start a run"><h2>Enter a goal</h2><p className="muted" role="status">This host cannot start a run.</p></section>}
           {unconfigured ? <ProjectSetupCard workspace={open.path} onCreated={recheck} /> : null}
         </main>

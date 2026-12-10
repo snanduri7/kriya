@@ -192,6 +192,13 @@ from kriya.workflow.edit_safety import (
     read_file_revision,
 )
 from kriya.workflow.execution_plan import PlanSourceKind
+from kriya.workflow.goal_clarification import (
+    GoalClarificationRequired,
+    bound_clarifications,
+    goal_clarification_fields,
+    save_question_set,
+)
+from kriya.workflow.goal_clarification import stop_result as clarification_stop_result
 from kriya.workflow.graph_retrieval import localization_candidates, render_localization_candidates
 from kriya.workflow.migration import (
     MigrationResolution,
@@ -1522,6 +1529,19 @@ class WorkflowController:
                 # under the sealed authorities - a success without a model call.
                 logger.info(f"WorkflowController enforce run {run_id!r}: {decision}")
                 legacy_result = {**decision.result(), "run_id": run_id}
+            except GoalClarificationRequired as stop:
+                # GOAL-CLARIFICATION-001: validated REQUIRED decisions of the goal are open - after the one Planner call, before any plan
+                # admission or file generation. The question set is persisted ONCE in the human-decision store (outside the repository); the
+                # person answers it and a NEW run (continues_from = this run) re-derives the requirements from the goal plus the answers.
+                logger.info(f"WorkflowController enforce run {run_id!r}: {stop}")
+                bound = bound_clarifications(self.workflow_engine)
+                record, record_error = None, None
+                try:
+                    record = save_question_set(workspace_path, run_id, goal, stop, bound)
+                except Exception as error:   # a question set that cannot be saved is reported in the typed result, never a silent success
+                    record_error = f"{type(error).__name__}: {error}"
+                    logger.error(f"WorkflowController enforce run {run_id!r}: goal clarification questions not saved: {record_error}")
+                legacy_result = clarification_stop_result(stop, run_id=run_id, record=record, record_error=record_error, bound=bound)
             except AdmissionRefusal as e:
                 # VERIFICATION-CONTRACT-003 (D3): GoalAdmissionError or VerificationAuthorityRequired,
                 # both before any retrieval, planning or model call.
@@ -1613,6 +1633,9 @@ class WorkflowController:
             terminal_category = _shadow_mode().enforce_terminal_category(legacy_result)
             if terminal_category is not None:
                 legacy_result.setdefault("failure_category", terminal_category)
+            # GOAL-CLARIFICATION-001: every terminal result of a continuation names the run it continues and the answers it was bound to, and
+            # discloses the goal-understanding outcome (OPTIONAL defaults assumed, proposals rejected) - additive, never an outcome.
+            legacy_result.update(goal_clarification_fields(self.workflow_engine, legacy_result))
             self._write_enforce_trace(run_id, goal, legacy_result, enforce_started)
 
             # Enforce mode is authoritative: repository progress without a

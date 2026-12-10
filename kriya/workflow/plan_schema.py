@@ -826,6 +826,33 @@ class EngineeringPlan(BaseModel):
         return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
+class GoalDecisionOption(BaseModel):
+    """GOAL-CLARIFICATION-001: one model-suggested answer to an open goal decision (a suggestion, never a fact)."""
+
+    id: str = ""
+    label: str = ""
+
+
+class GoalDecisionClassification(str, Enum):
+    RESOLVED = "RESOLVED"
+    REQUIRED = "REQUIRED"
+    OPTIONAL = "OPTIONAL"
+
+
+class GoalDecision(BaseModel):
+    """GOAL-CLARIFICATION-001: one decision of the goal the Planner identified before decomposing it. A PROPOSAL: the workflow's own validation
+    (kriya/workflow/goal_clarification.py) decides what is asked; nothing here is authority."""
+
+    id: str = ""
+    classification: GoalDecisionClassification
+    goal_quote: str = ""
+    question: str = ""
+    why: str = ""
+    requirement_ids: List[str] = Field(default_factory=list)
+    options: List[GoalDecisionOption] = Field(default_factory=list)
+    default: Optional[str] = None
+
+
 class PlannerStructuredOutput(BaseModel):
     """MA6.3 Stage A - the JSON block PlannerAgent (kriya/agents/agent.py)
     is asked to emit ALONGSIDE its existing prose plan, extracted by
@@ -855,6 +882,9 @@ class PlannerStructuredOutput(BaseModel):
     # that omits it (every one that predates this field) degrades to "no
     # asserted cross-subtask relationship," identical to today's behavior.
     integration_relationships: List[IntegrationRelationship] = Field(default_factory=list)
+    # GOAL-CLARIFICATION-001: the goal's open decisions, identified in the SAME response (no extra model call). Written first on the wire so
+    # the model settles the goal before decomposing it; an empty list for a clear goal. Read by goal_clarification.assess_goal_understanding.
+    goal_understanding: List[GoalDecision] = Field(default_factory=list)
 
 
 # PLANNER-WIRE-SCHEMA-ORDER-001 (owner ruling 2026-11-18): the ONE canonical ordered shape of the authoritative Planner's answer. Both the wire schema
@@ -870,8 +900,11 @@ class PlannerStructuredOutput(BaseModel):
 # ordered here or nothing is sent).
 PLANNER_CANONICAL_KEY_ORDER: Dict[str, Tuple[str, ...]] = {
     "PlannerStructuredOutput": (
-        "global_invariants", "subtasks", "acceptance_criteria", "extension_points", "refactor_baseline", "integration_relationships",
+        "goal_understanding", "global_invariants", "subtasks", "acceptance_criteria", "extension_points", "refactor_baseline",
+        "integration_relationships",
     ),
+    "GoalDecision": ("classification", "id", "goal_quote", "question", "why", "requirement_ids", "options", "default"),
+    "GoalDecisionOption": ("id", "label"),
     "GlobalInvariant": ("id", "statement"),
     "Subtask": (
         "id", "description", "execution_method", "execution_role", "tool_name", "tool_arguments", "depends_on", "planned_files", "provides", "requires",
@@ -894,7 +927,7 @@ PLANNER_CANONICAL_KEY_ORDER: Dict[str, Tuple[str, ...]] = {
 #   producer/consumer ids - IntegrationRelationship._non_empty_ids refuses an empty list of either.
 # The parsing model itself is unchanged (the prose Planner's "a missing block degrades" contract stays), and the parser and plan validators still judge every answer.
 PLANNER_WIRE_REQUIRED: Dict[str, Tuple[str, ...]] = {
-    "PlannerStructuredOutput": ("global_invariants", "subtasks"),
+    "PlannerStructuredOutput": ("goal_understanding", "global_invariants", "subtasks"),
     "IntegrationRelationship": ("producer_subtask_ids", "consumer_subtask_ids"),
 }
 

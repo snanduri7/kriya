@@ -80,6 +80,9 @@ export class BrowserFixtureHost implements HostAdapter {
       case 'configuration.approve':
       case 'change_approval.review':
       case 'runtime_command.review':
+      case 'clarification.status':
+      case 'clarification.pending':
+      case 'clarification.answer':
       case 'project.initialize':
       case 'execution.context':
       case 'execution.model_probe':

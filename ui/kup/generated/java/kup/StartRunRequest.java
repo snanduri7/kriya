@@ -18,8 +18,19 @@ public class StartRunRequest {
     @JsonAnySetter
     public void setAdditionalProperty(String name, Object value) { additionalProperties.put(name, value); }
 
+    private String continueClarification;
     private String goal;
     private String workspace;
+
+    /**
+     * GOAL-CLARIFICATION-001: start the continuation of this stopped run (a NEW run; its goal
+     * and the person's submitted answers come from Kriya's human-decision store). Exactly one
+     * of goal / continue_clarification.
+     */
+    @JsonProperty("continue_clarification")
+    public String getContinueClarification() { return continueClarification; }
+    @JsonProperty("continue_clarification")
+    public void setContinueClarification(String value) { this.continueClarification = value; }
 
     @JsonProperty("goal")
     public String getGoal() { return goal; }

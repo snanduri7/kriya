@@ -76,7 +76,6 @@ from kriya.workflow.requirements import (
     REGRESSION_PRESERVATION,
     RequirementOutcome,
     RequirementSet,
-    goal_identity,
     judge_gave_no_verdict,
     record_requirement_claim,
     requirement_obligation_id,
@@ -335,7 +334,7 @@ def load_authority_bundle(
         raise _refuse(AUTHORITY_INVALID, f"format must be {AUTHORITY_FORMAT!r} and type {AUTHORITY_TYPE!r}")
     if not isinstance(manifest["authority_id"], str) or not manifest["authority_id"].strip():
         raise _refuse(AUTHORITY_INVALID, "authority_id must be a non-empty string")
-    if manifest["goal_sha256"] != goal_identity(goal) or manifest["goal_sha256"] != requirement_set.goal_digest:
+    if manifest["goal_sha256"] != requirement_set.goal_digest:  # GOAL-CLARIFICATION-001: the effective goal identity
         raise _refuse(AUTHORITY_GOAL_MISMATCH, "the authority was made for another goal")
     if manifest["requirement_set_sha256"] != requirement_set.digest:
         raise _refuse(AUTHORITY_REQUIREMENT_SET_MISMATCH, "the authority was made for another requirement set")
@@ -761,7 +760,7 @@ def authority_template(bundle_dir: str, requirement_set: RequirementSet, goal: s
             with open(full, "rb") as handle:
                 assets[rel] = _sha256(handle.read())
     return {"format": AUTHORITY_FORMAT, "authority_id": authority_id, "type": AUTHORITY_TYPE,
-            "goal_sha256": goal_identity(goal), "requirement_set_sha256": requirement_set.digest,
+            "goal_sha256": requirement_set.goal_digest, "requirement_set_sha256": requirement_set.digest,
             "base_revision": base_revision, "assets": assets, "prepare": list(prepare) if prepare else None,
             "verify": list(verify), "timeout_seconds": timeout_seconds,
             "toolchain": {"language": language, "build_tool": build_tool}, "verdict_protocol": "exit_code",

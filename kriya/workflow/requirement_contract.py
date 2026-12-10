@@ -32,7 +32,7 @@ import os
 import re
 import uuid
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
 from kriya.workflow.requirements import (
     REQUIREMENT_DERIVATION_VERSION,
@@ -46,6 +46,7 @@ CONTRACT_FORMAT = "kriya.requirements/1"
 CONTRACT_SOURCE = "operator_contract"
 REQUIREMENT_CONTRACT_INVALID = "REQUIREMENT_CONTRACT_INVALID"
 REQUIREMENT_CONTRACT_GOAL_MISMATCH = "REQUIREMENT_CONTRACT_GOAL_MISMATCH"
+REQUIREMENT_CONTRACT_CLARIFIED = "REQUIREMENT_CONTRACT_CLARIFIED"  # GOAL-CLARIFICATION-001: a closed contract never takes clarification answers
 REQUIREMENT_KINDS = ("requirement", "constraint")
 _ENTRY_FIELDS = frozenset({"id", "text", "kind"})
 _ID = re.compile(r"^REQ-[1-9]\d*$")
@@ -125,12 +126,20 @@ def bound_requirement_contract(engine: Any) -> Optional[RequirementContract]:
     return contract if isinstance(contract, RequirementContract) else None
 
 
-def requirement_set_for(goal: str, contract: Optional[RequirementContract]) -> RequirementSet:
+def requirement_set_for(goal: str, contract: Optional[RequirementContract],
+                        clarifications: Sequence[str] = ()) -> RequirementSet:
     """The one authoritative requirement set for ``goal``: the operator's
     closed contract when one is bound (refused when it was bound to another
-    goal), else the set derived from the goal (unchanged auto mode)."""
+    goal), else the set derived from the goal and its accepted clarification
+    answers (GOAL-CLARIFICATION-001, REQ-C<n>). A closed contract never takes
+    clarifications: the operator's set is complete by definition, so the
+    combination is refused rather than silently dropping either."""
     if contract is None:
-        return derive_requirements(goal)
+        return derive_requirements(goal, clarifications)
+    if clarifications:
+        raise RequirementContractError(REQUIREMENT_CONTRACT_CLARIFIED,
+                                       "a bound requirement contract is a closed set; put the clarified decisions into the contract "
+                                       "instead of answering goal clarification questions")
     if contract.requirement_set.goal_digest != goal_identity(goal):
         raise RequirementContractError(REQUIREMENT_CONTRACT_GOAL_MISMATCH,
                                        "the requirement contract was bound to another goal")

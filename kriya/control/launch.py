@@ -311,6 +311,7 @@ class LaunchSession:
             **_run_recipe_field(result),
             **_requirement_truth_field(result),
             **_runtime_observation_field(result),
+            **_goal_clarification_field(result),
         })
         if self.review_channel is not None:
             self.review_channel.close()
@@ -382,6 +383,28 @@ def _requirement_truth_field(result: Dict[str, Any]) -> Dict[str, Any]:
             for row in (truth.get("unresolved") if isinstance(truth.get("unresolved"), list) else [])[:REQUIREMENT_TRUTH_MAX_ROWS]
             if isinstance(row, dict) and isinstance(row.get("id"), str) and isinstance(row.get("text"), str)]
     return {"requirement_truth": {"status": truth["status"], "verified": verified, "accepted": accepted, "total": total, "unresolved": rows}}
+
+
+GOAL_CLARIFICATION_STATUSES = ("GOAL_CLARIFICATION_REQUIRED", "GOAL_CLARIFICATION_ROUND_LIMIT", "CLARIFICATION_RECORD_UNTRUSTED", "ANSWERED", "UNDERSTOOD")
+
+
+def _goal_clarification_field(result: Dict[str, Any]) -> Dict[str, Any]:
+    """GOAL-CLARIFICATION-001: the run's typed goal-clarification state, identities and counts only (the questions themselves are in the human-decision
+    store, served by ``clarification.status``): what the desktop reads to show the Clarification Required view, after a restart too. Plus the run this
+    one continues. ``{}`` when the result carries neither. Additive on ``ended``."""
+    info = result.get("goal_clarification")
+    field: Dict[str, Any] = {}
+    if isinstance(result.get("continues_from"), str):
+        field["continues_from"] = result["continues_from"][:128]
+    if isinstance(info, dict) and info.get("status") in GOAL_CLARIFICATION_STATUSES:
+        count = info.get("question_count")
+        field["goal_clarification"] = {
+            "status": info["status"], "run_id": _text(info.get("run_id")), "round": info.get("round") if isinstance(info.get("round"), int) else None,
+            "question_count": count if isinstance(count, int) and not isinstance(count, bool) else len(info.get("asked") or []),
+            "questions_digest": _text(info.get("questions_digest")),
+            "assumptions": len(info.get("assumptions") or []), "rejected": len(info.get("rejected") or []),
+        }
+    return field
 
 
 def _runtime_observation_field(result: Dict[str, Any]) -> Dict[str, Any]:

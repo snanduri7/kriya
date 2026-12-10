@@ -492,6 +492,7 @@ VERIFIER_SCOPE_DIRECTIVE = (
 # plan_schema's canonical order, applied by ``render_planner_example``, the same order the wire schema declares - so the shape the model is shown is always a shape
 # the schema-enforcing decoder lets it write.
 PLANNER_EXAMPLE_PLAN: Dict[str, Any] = {
+    "goal_understanding": [],
     "subtasks": [{
         "id": "s1", "description": "...", "execution_method": "model", "execution_role": "implementation", "depends_on": [],
         "planned_files": [{
@@ -513,11 +514,23 @@ PLANNER_EXAMPLE_RELATIONSHIP: Dict[str, Any] = {
     "id": "ir1", "kind": "uses", "relationship_statement": "...", "producer_subtask_ids": ["s3"], "consumer_subtask_ids": ["s2"],
 }
 
+# GOAL-CLARIFICATION-001: how the Planner reports the goal's open decisions in the SAME response (no extra call). The workflow validates every
+# entry (kriya/workflow/goal_clarification.py); nothing here is authority. Generic: no language, framework or goal-specific wording.
+GOAL_UNDERSTANDING_RULE = (
+    "GOAL UNDERSTANDING (goal_understanding, written first): [] for a clear goal - the normal case. Otherwise at most 5 decisions "
+    "whose choices would change the implementation materially, {classification, id, goal_quote (the goal's exact words), question, "
+    "why, requirement_ids, options [{id, label}], default}: REQUIRED only when neither the goal, repository, configuration, skills nor "
+    "an Authoritative user decision settles it and no safe reversible default exists (offer 2-4 options when they exist); OPTIONAL "
+    "when one exists (set default and plan with it); RESOLVED when already settled (no question). Never ask what is already answered. "
+    "Always return the complete plan."
+)
+
 AUTHORITATIVE_PLANNER_SYSTEM_PROMPT = (
     "You are Kriya's authoritative structured Planner. Return exactly one valid JSON object and "
     "nothing else: no Markdown, code fences, prose, or rationale. Decompose the request into the "
     "smallest safe set of bounded implementation subtasks. Use this top-level shape: "
     + render_planner_example("PlannerStructuredOutput", PLANNER_EXAMPLE_PLAN) + ". "
+    + GOAL_UNDERSTANDING_RULE + " "
     "Each global invariant has a short stable id and a human-readable statement; a subtask "
     "references it via relevant_global_invariant_ids using that exact id, never by restating or "
     "paraphrasing the statement text - a subtask relevant to only PART of a compound invariant "

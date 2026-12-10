@@ -250,11 +250,13 @@ def _goal_digest(goal: str) -> str:
     return hashlib.sha256(goal.encode("utf-8")).hexdigest()
 
 
-def goal_identity(goal: str) -> str:
-    """The goal digest a requirement set derived from ``goal`` (with no
-    clarifications) carries - the identity an explicit requirement contract
-    binds (GR-R1A)."""
-    return _goal_digest(goal + "\x00")
+def goal_identity(goal: str, clarifications: Sequence[str] = ()) -> str:
+    """The goal digest a requirement set derived from ``goal`` and
+    ``clarifications`` carries - the EFFECTIVE goal identity. With no
+    clarification it is the identity an explicit requirement contract binds
+    (GR-R1A); GOAL-CLARIFICATION-001: an accepted answer changes it, so every
+    authority sealed to the unanswered goal is refused (identity drift)."""
+    return _goal_digest(goal + "\x00" + "\x00".join(clarifications))
 
 
 def _clean(text: str) -> str:
@@ -432,7 +434,7 @@ def statement_origins(goal: str, clarifications: Sequence[str] = ()) -> Dict[str
 
 def derive_requirements(goal: str, clarifications: Sequence[str] = ()) -> RequirementSet:
     """The immutable requirement set of ``goal`` (plus accepted human
-    clarifications, which no producer supplies yet). Pure: the same inputs
+    clarifications: GOAL-CLARIFICATION-001's answered decisions, REQ-C<n>). Pure: the same inputs
     always give the same ids and text. A goal with no separable statements
     is one requirement, the whole goal."""
     statements = _segments(goal) or ([_clean(goal)] if _meaningful(goal) else [])
@@ -452,7 +454,7 @@ def derive_requirements(goal: str, clarifications: Sequence[str] = ()) -> Requir
                 source="clarification", ordinal=len(statements) + index,
             ))
     return RequirementSet(
-        goal_digest=_goal_digest(goal + "\x00" + "\x00".join(clarifications)),
+        goal_digest=goal_identity(goal, clarifications),
         version=REQUIREMENT_DERIVATION_VERSION,
         requirements=tuple(requirements),
     )

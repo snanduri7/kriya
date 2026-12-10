@@ -116,6 +116,9 @@ export type KupRequest =
   | { operation: 'project.initialize'; workspace: string }
   | { operation: 'change_approval.review'; workspace: string; launch_id: string; review_id: string }
   | { operation: 'runtime_command.review'; workspace: string; launch_id: string; review_id: string }
+  | { operation: 'clarification.status'; workspace: string; run_id: string }
+  | { operation: 'clarification.pending'; workspace: string }
+  | { operation: 'clarification.answer'; workspace: string; run_id: string; answers_json: string }
   | { operation: 'execution.context'; workspace: string }
   | { operation: 'execution.model_probe'; workspace: string }
   | { operation: 'skills.list'; workspace: string }
@@ -269,6 +272,24 @@ export function validateKupRequest(v: unknown): ValidationResult<KupRequest> {
       const id = validateCatalogId(v[idKey], idKey); if (!id.ok) return id;
       return { ok: true, value: (v.operation === 'skills.describe' ? { operation: v.operation, workspace: w.value, skill_id: id.value } : { operation: v.operation, workspace: w.value, tool_id: id.value }) as KupRequest };
     }
+    case 'clarification.pending': {
+      // GOAL-CLARIFICATION-001: a READ of the open folder's stopped runs still waiting on the person.
+      if (keys.join() !== 'operation,workspace') return { ok: false, message: 'clarification.pending takes exactly workspace' };
+      const w = validateWorkspacePath(v.workspace); if (!w.ok) return w;
+      return { ok: true, value: { operation: 'clarification.pending', workspace: w.value } };
+    }
+    case 'clarification.status':
+    case 'clarification.answer': {
+      // GOAL-CLARIFICATION-001: the READ of a stopped run's validated questions, or the person's answers written ONCE (Kriya validates every answer against the
+      // persisted questions; an answer is never a security approval). The run id is the launch id Kriya gave the stopped run.
+      const want = v.operation === 'clarification.answer' ? 'answers_json,operation,run_id,workspace' : 'operation,run_id,workspace';
+      if (keys.join() !== want) return { ok: false, message: `${v.operation} takes exactly ${v.operation === 'clarification.answer' ? 'workspace, run_id and answers_json' : 'workspace and run_id'}` };
+      const w = validateWorkspacePath(v.workspace); if (!w.ok) return w;
+      if (typeof v.run_id !== 'string' || !LAUNCH_ID_RE.test(v.run_id)) return { ok: false, message: 'run_id must have the shape YYYYMMDDTHHMMSS-xxxxxxxx' };
+      if (v.operation === 'clarification.status') return { ok: true, value: { operation: 'clarification.status', workspace: w.value, run_id: v.run_id } };
+      if (typeof v.answers_json !== 'string' || v.answers_json.length < 2 || v.answers_json.length > CLARIFICATION_ANSWERS_MAX || v.answers_json.includes('\0')) return { ok: false, message: `answers_json must be a JSON text of at most ${CLARIFICATION_ANSWERS_MAX} characters` };
+      return { ok: true, value: { operation: 'clarification.answer', workspace: w.value, run_id: v.run_id, answers_json: v.answers_json } };
+    }
     case 'mr.list':
       // A READ of the recorded multi-repository changes (the coordinator's durable records); no folder, no configuration, nothing started.
       if (keys.join() !== 'operation') return { ok: false, message: 'mr.list takes no arguments' };
@@ -342,11 +363,20 @@ function validateEvidenceRecords(v: Record<string, unknown>, keys: string[]): Va
   return { ok: true, value: out };
 }
 
-export interface StartRunRequest { workspace: string; goal: string }
+/** The bound of a clarification answer set (kriya/kup/clarification_ops.py refuses more, again). */
+export const CLARIFICATION_ANSWERS_MAX = 32768;
+/** Exactly one of `goal` (a new run) or `continue_clarification` (GOAL-CLARIFICATION-001: a NEW run continuing a stopped run with the person's submitted answers;
+ * the goal and the answers come from Kriya's human-decision store, never from the renderer). */
+export type StartRunRequest = { workspace: string; goal: string; continue_clarification?: undefined } | { workspace: string; continue_clarification: string; goal?: undefined };
 
 /** Start Run: exactly {workspace, goal}. Any other key is refused - there are no options to carry (a launch is non-interactive and cannot widen anything). */
 export function validateStartRun(v: unknown): ValidationResult<StartRunRequest> {
-  if (!isObj(v) || Object.keys(v).sort().join() !== 'goal,workspace') return { ok: false, message: 'startRun takes exactly workspace and goal' };
+  if (isObj(v) && Object.keys(v).sort().join() === 'continue_clarification,workspace') {
+    const cw = validateWorkspacePath(v.workspace); if (!cw.ok) return cw;
+    if (typeof v.continue_clarification !== 'string' || !LAUNCH_ID_RE.test(v.continue_clarification)) return { ok: false, message: 'continue_clarification must be the run id of the stopped run (YYYYMMDDTHHMMSS-xxxxxxxx)' };
+    return { ok: true, value: { workspace: cw.value, continue_clarification: v.continue_clarification } };
+  }
+  if (!isObj(v) || Object.keys(v).sort().join() !== 'goal,workspace') return { ok: false, message: 'startRun takes exactly workspace and goal (or workspace and continue_clarification)' };
   const w = validateWorkspacePath(v.workspace); if (!w.ok) return w;
   if (typeof v.goal !== 'string' || !v.goal.trim().length) return { ok: false, message: 'an engineering goal is required' };
   if (v.goal.length > LIMITS.goalMax) return { ok: false, message: `the goal is ${v.goal.length} characters; the limit is ${LIMITS.goalMax}` };

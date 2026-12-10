@@ -52,6 +52,17 @@ function make(over: Partial<ExecutionDeps> & { workspace?: string | null } = {})
 const request = (over: Record<string, unknown> = {}) => ({ workspace: WS, goal: 'Add a clamp function with tests.', ...over });
 
 describe('the launch contract', () => {
+  it('GOAL-CLARIFICATION-001: a continuation launches the same command plus the stopped run id, with NOTHING on stdin (Kriya reads the goal and answers itself)', async () => {
+    const { host, invocations, children } = make();
+    const stopped = '20261010T090909-00000001';
+    expect(await host.start({ workspace: WS, continue_clarification: stopped })).toEqual({ started: true, launch_id: LAUNCH, refusal: null });
+    expect(invocations).toEqual([{ executable: '/opt/kriya/bin/kriya', argv: ['generate', '--json', '--launch-id', LAUNCH, `--continue-clarification=${stopped}`], cwd: WS, env: ENV }]);
+    expect(children[0]!.written).toBe('');
+    expect(children[0]!.ended).toBe(true);
+    for (const bad of [{ workspace: WS, continue_clarification: '../x' }, { workspace: WS, continue_clarification: stopped, goal: 'g' }, { workspace: WS, continue_clarification: stopped, extra: 1 }]) {
+      expect((await make().host.start(bad)).refusal?.code, JSON.stringify(bad)).toBe('INVALID_REQUEST');
+    }
+  });
   it('launches exactly `generate --json --launch-id <id>` in the workspace, with the goal on stdin and the host\'s environment - nothing else', async () => {
     const { host, invocations, children, asked } = make();
     const result = await host.start(request());
@@ -65,6 +76,9 @@ describe('the launch contract', () => {
 
   it('no option, flag or configuration path can be added: the argv grammar is fixed and carries no broadening flag', () => {
     expect(executionArgv(LAUNCH)).toEqual(['generate', '--json', '--launch-id', LAUNCH]);
+    // GOAL-CLARIFICATION-001: the continuation of a stopped run is the same command plus the stopped run's id (attached with '=', never a separate token); nothing else.
+    expect(executionArgv(LAUNCH, '20261010T101010-00000001')).toEqual(['generate', '--json', '--launch-id', LAUNCH, '--continue-clarification=20261010T101010-00000001']);
+    for (const bad of ['', '--yes', '../x', `20261010T101010-00000001 --mr-mode`, LAUNCH]) expect(() => executionArgv(LAUNCH, bad), bad).toThrow();
     for (const bad of ['', 'x', '../escape', `${LAUNCH}; rm -rf /`, '20261010T101010-ABCDEF01', '--yes']) expect(() => executionArgv(bad), bad).toThrow();
     const argv = executionArgv(LAUNCH).join(' ');
     expect(argv).not.toMatch(/--yes|-y\b|--knowledge-policy|--config|--trust-file|--resume|--file|--from-milestones|--acceptance|--requirements|--verification-authority/);

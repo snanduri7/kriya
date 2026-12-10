@@ -24,6 +24,7 @@ public class KupRequest {
     private String parent;
     private String launchid;
     private String reviewid;
+    private String answersjson;
     private String mrid;
     private String fingerprint;
     private String skillid;
@@ -84,6 +85,9 @@ public class KupRequest {
     @JsonProperty("limit")
     public void setLimit(Long value) { this.limit = value; }
 
+    /**
+     * The run that stopped with GOAL_CLARIFICATION_REQUIRED (a desktop run id is its launch id).
+     */
     @JsonProperty("run_id")
     public String getRunid() { return runid; }
     @JsonProperty("run_id")
@@ -121,6 +125,15 @@ public class KupRequest {
     public String getReviewid() { return reviewid; }
     @JsonProperty("review_id")
     public void setReviewid(String value) { this.reviewid = value; }
+
+    /**
+     * The person's answers: a JSON list of {question_id, option_id} or {question_id, text}.
+     * Written once; never a security approval.
+     */
+    @JsonProperty("answers_json")
+    public String getAnswersjson() { return answersjson; }
+    @JsonProperty("answers_json")
+    public void setAnswersjson(String value) { this.answersjson = value; }
 
     @JsonProperty("mr_id")
     public String getMrid() { return mrid; }

@@ -6,13 +6,16 @@ import java.io.IOException;
 import com.fasterxml.jackson.annotation.*;
 
 public enum Operation {
-    CAPABILITIES, CHANGE_APPROVAL_REVIEW, CONFIGURATION_APPROVAL_STATUS, CONFIGURATION_APPROVE, EVIDENCE_CALL_CONTENT, EVIDENCE_CHANGE_CONTENT, EVIDENCE_MANIFEST, EVIDENCE_RECORDS, EVIDENCE_VERIFY, EXECUTION_CONTEXT, EXECUTION_MODEL_PROBE, EXECUTION_PREFLIGHT, HISTORY_DETAIL, HISTORY_LIST, HISTORY_PROMPT, LAUNCH_STATUS, MR_LIST, MR_STATUS, PROJECT_INITIALIZE, PROJECT_RECOMMENDATION, RUNTIME_COMMAND_REVIEW, RUN_LOG, SKILLS_DESCRIBE, SKILLS_LIST, SNAPSHOT_ACQUIRE, SNAPSHOT_LIST, SNAPSHOT_PRUNE, SNAPSHOT_VERIFY, TOOLS_APPROVAL_STATE, TOOLS_DESCRIBE, TOOLS_LIST, WORKSPACE_CREATE, WORKSPACE_DESCRIBE, WORKSPACE_STATUS;
+    CAPABILITIES, CHANGE_APPROVAL_REVIEW, CLARIFICATION_ANSWER, CLARIFICATION_PENDING, CLARIFICATION_STATUS, CONFIGURATION_APPROVAL_STATUS, CONFIGURATION_APPROVE, EVIDENCE_CALL_CONTENT, EVIDENCE_CHANGE_CONTENT, EVIDENCE_MANIFEST, EVIDENCE_RECORDS, EVIDENCE_VERIFY, EXECUTION_CONTEXT, EXECUTION_MODEL_PROBE, EXECUTION_PREFLIGHT, HISTORY_DETAIL, HISTORY_LIST, HISTORY_PROMPT, LAUNCH_STATUS, MR_LIST, MR_STATUS, PROJECT_INITIALIZE, PROJECT_RECOMMENDATION, RUNTIME_COMMAND_REVIEW, RUN_LOG, SKILLS_DESCRIBE, SKILLS_LIST, SNAPSHOT_ACQUIRE, SNAPSHOT_LIST, SNAPSHOT_PRUNE, SNAPSHOT_VERIFY, TOOLS_APPROVAL_STATE, TOOLS_DESCRIBE, TOOLS_LIST, WORKSPACE_CREATE, WORKSPACE_DESCRIBE, WORKSPACE_STATUS;
 
     @JsonValue
     public String toValue() {
         switch (this) {
             case CAPABILITIES: return "capabilities";
             case CHANGE_APPROVAL_REVIEW: return "change_approval.review";
+            case CLARIFICATION_ANSWER: return "clarification.answer";
+            case CLARIFICATION_PENDING: return "clarification.pending";
+            case CLARIFICATION_STATUS: return "clarification.status";
             case CONFIGURATION_APPROVAL_STATUS: return "configuration.approval_status";
             case CONFIGURATION_APPROVE: return "configuration.approve";
             case EVIDENCE_CALL_CONTENT: return "evidence.call_content";
@@ -53,6 +56,9 @@ public enum Operation {
     public static Operation forValue(String value) throws IOException {
         if (value.equals("capabilities")) return CAPABILITIES;
         if (value.equals("change_approval.review")) return CHANGE_APPROVAL_REVIEW;
+        if (value.equals("clarification.answer")) return CLARIFICATION_ANSWER;
+        if (value.equals("clarification.pending")) return CLARIFICATION_PENDING;
+        if (value.equals("clarification.status")) return CLARIFICATION_STATUS;
         if (value.equals("configuration.approval_status")) return CONFIGURATION_APPROVAL_STATUS;
         if (value.equals("configuration.approve")) return CONFIGURATION_APPROVE;
         if (value.equals("evidence.call_content")) return EVIDENCE_CALL_CONTENT;

@@ -6,8 +6,8 @@
  */
 import { validate, validateData } from '@kriya-ui/kup';
 import type { HostAdapter, HostSettings } from '../../host/HostAdapter';
-import type { Capabilities, EvidenceCallContent, EvidenceChangeContent, EvidenceManifest, EvidenceRecords, EvidenceVerify, HistoryList, KupRequest, RunDetail, SnapshotAcquireResult, SnapshotList, SnapshotVerify, WorkspaceDescribe, WorkspaceStatus, ExecutionPreflight, LaunchStatus, RunLog, ExecutionContext, ExecutionModelProbe, ConfigurationApprovalStatus, ChangeApprovalReview, RuntimeCommandReview, SkillsList, SkillsDescribe, ToolsList, ToolsDescribe, ToolsApprovalState, MrList, MrStatus, ProjectRecommendation } from '../../model/kup';
-import type { ChangeContentQuery, ProviderKind, ProviderResult, RecordsQuery, UIProvider } from '../core/provider';
+import type { Capabilities, EvidenceCallContent, EvidenceChangeContent, EvidenceManifest, EvidenceRecords, EvidenceVerify, HistoryList, KupRequest, RunDetail, SnapshotAcquireResult, SnapshotList, SnapshotVerify, WorkspaceDescribe, WorkspaceStatus, ExecutionPreflight, LaunchStatus, RunLog, ExecutionContext, ExecutionModelProbe, ConfigurationApprovalStatus, ChangeApprovalReview, RuntimeCommandReview, GoalClarificationStatus, GoalClarificationPending, GoalClarificationAnswerSet, SkillsList, SkillsDescribe, ToolsList, ToolsDescribe, ToolsApprovalState, MrList, MrStatus, ProjectRecommendation } from '../../model/kup';
+import type { ClarificationAnswerInput, ChangeContentQuery, ProviderKind, ProviderResult, RecordsQuery, UIProvider } from '../core/provider';
 
 export class HostProvider implements UIProvider {
   constructor(private readonly host: HostAdapter, readonly kind: ProviderKind) {}
@@ -57,6 +57,9 @@ export class HostProvider implements UIProvider {
   configurationApprovalStatus(workspace: string, signal?: AbortSignal) { return this.call<ConfigurationApprovalStatus>({ operation: 'configuration.approval_status', workspace }, signal); }
   changeApprovalReview(workspace: string, launchId: string, reviewId: string, signal?: AbortSignal) { return this.call<ChangeApprovalReview>({ operation: 'change_approval.review', workspace, launch_id: launchId, review_id: reviewId }, signal); }
   runtimeCommandReview(workspace: string, launchId: string, reviewId: string, signal?: AbortSignal) { return this.call<RuntimeCommandReview>({ operation: 'runtime_command.review', workspace, launch_id: launchId, review_id: reviewId }, signal); }
+  clarificationStatus(workspace: string, runId: string, signal?: AbortSignal) { return this.call<GoalClarificationStatus>({ operation: 'clarification.status', workspace, run_id: runId }, signal); }
+  clarificationPending(workspace: string, signal?: AbortSignal) { return this.call<GoalClarificationPending>({ operation: 'clarification.pending', workspace }, signal); }
+  clarificationAnswer(workspace: string, runId: string, answers: ClarificationAnswerInput[]) { return this.call<GoalClarificationAnswerSet>({ operation: 'clarification.answer', workspace, run_id: runId, answers_json: JSON.stringify(answers) }); }
   executionContext(workspace: string, signal?: AbortSignal) { return this.call<ExecutionContext>({ operation: 'execution.context', workspace }, signal); }
   executionModelProbe(workspace: string, signal?: AbortSignal) { return this.call<ExecutionModelProbe>({ operation: 'execution.model_probe', workspace }, signal); }
   skillsList(workspace: string, signal?: AbortSignal) { return this.call<SkillsList>({ operation: 'skills.list', workspace }, signal); }

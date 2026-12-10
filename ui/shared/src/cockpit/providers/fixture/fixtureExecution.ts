@@ -10,7 +10,7 @@ import type { ExecutionHostPort, NotifyRequest, NotifyResult } from '../../../ho
 import type { ApproveConfigurationRequest, ApproveConfigurationResult, InitializeProjectRequest, InitializeProjectResult, ConfigurationApprovalStatus, DecideApprovalRequest, DecideApprovalResult, DecideRuntimeCommandRequest, DecideRuntimeCommandResult, DecideVerifierRepairRequest, ExecutionPreflight, ExecutionState, ProjectMemory, StartRunResult } from '../../../model/kup';
 import type { RequirementTruthStatus } from '../../core/presentation';
 
-export type FixtureOutcome = 'success' | 'failure' | 'died' | 'refused' | 'never_recorded' | 'approval_required' | 'stuck_starting' | 'success_after_stale_read' | 'success_with_declined' | 'review' | 'runtime_review' | 'verifier_review';
+export type FixtureOutcome = 'success' | 'failure' | 'died' | 'refused' | 'never_recorded' | 'approval_required' | 'stuck_starting' | 'success_after_stale_read' | 'success_with_declined' | 'review' | 'runtime_review' | 'verifier_review' | 'clarification';
 
 export interface FixtureExecutionOptions {
   /** Scripted VERIFIED PROJECT MEMORY (DEV/TEST ONLY): the `memory` block of `execution.preflight` for every folder; absent = an older Kriya that reports none. */
@@ -79,6 +79,11 @@ export interface FixtureExecutionOptions {
 
 export const LAUNCH_ID = '20261010T101010-abcdef01';
 export const LAUNCHED_TRACE_ID = 'fx-launched';
+/** GOAL-CLARIFICATION-001: the questions the scripted run stops for (one with model suggestions, one free-text) and the default it discloses. */
+export const CLARIFICATION_QUESTIONS = [
+  { id: 'd1', question: 'Should the report be plain text or JSON?', why: 'The two formats need different output code and tests.', goal_quote: 'a report', requirement_ids: ['REQ-1'], options: [{ id: 'o1', label: 'Plain text' }, { id: 'o2', label: 'JSON' }] },
+  { id: 'd2', question: 'Which file should the report be written to?', why: 'The location is not given and the repository has no convention.', goal_quote: 'write a report', requirement_ids: ['REQ-1'], options: [] },
+];
 export const REVIEW_ID = 'ra-' + 'a1'.repeat(12);
 export const REVIEW_DIGEST = 'sha256:' + 'b2'.repeat(32);
 export const REVIEW_REASON = 'Human-in-the-loop review policy\n\n=== Automated Code Review ===\nThe change implements the goal and keeps the public signature.';
@@ -106,12 +111,17 @@ type Json = Record<string, unknown>;
 
 export class FixtureExecution {
   /** Every Start Run request the host received (for assertions). */
-  readonly starts: Array<{ workspace: string; goal: string }> = [];
+  readonly starts: Array<{ workspace: string; goal: string; continue_clarification?: string }> = [];
   private frame = -1; // -1 = no launch
   private launchGoal = '';
   private launchWorkspace = '';
   private outcome: FixtureOutcome;
   private staleServed = false;
+  /** GOAL-CLARIFICATION-001 (scripted human-decision store): the stop happened, the answers written ONCE, the runs that continued it. */
+  private clarificationStopped = false;
+  private clarificationAnswers: Json | null = null;
+  readonly clarificationSubmissions: unknown[] = [];
+  readonly continuedBy: string[] = [];
   private reviewStatus: ReviewStatus = 'PENDING';
   private reviewSuperseded = false;
   private reviewSequence = 1;
@@ -154,7 +164,11 @@ export class FixtureExecution {
     this.configFields = [...(options.configuration?.fields ?? [])];
     this.port = {
       startRun: async (request): Promise<StartRunResult> => {
-        this.starts.push({ workspace: request.workspace, goal: request.goal });
+        this.starts.push({ workspace: request.workspace, goal: request.goal ?? '', ...(request.continue_clarification ? { continue_clarification: request.continue_clarification } : {}) });
+        if (request.continue_clarification) {
+          // Kriya binds the stopped run's goal and the submitted answers (refused without them), then runs; the scripted continuation succeeds.
+          if (request.continue_clarification !== LAUNCH_ID || !this.clarificationAnswers) return { started: false, launch_id: null, refusal: { code: 'HOST_ERROR', message: `run ${request.continue_clarification} has no submitted answers yet` } };
+        }
         if (this.options.refuseStart) return { started: false, launch_id: null, refusal: this.options.refuseStart };
         if (this.active()) return { started: false, launch_id: null, refusal: { code: 'EXECUTION_BUSY', message: 'a run is already in progress; only one run at a time can be started from this window' } };
         this.frame = 0;
@@ -162,7 +176,8 @@ export class FixtureExecution {
         this.reviewSuperseded = false;
         this.killed = false;
         this.cancelled = false;
-        this.launchGoal = request.goal;
+        if (request.continue_clarification) { this.continuedBy.push(LAUNCH_ID); this.outcome = 'success'; }
+        this.launchGoal = request.goal ?? this.launchGoal;
         this.launchWorkspace = request.workspace;
         return { started: true, launch_id: LAUNCH_ID, refusal: null };
       },
@@ -305,7 +320,7 @@ export class FixtureExecution {
   active(): boolean { return this.frame >= 0 && this.frame < 4 && !this.killed; }
   /** The run's final records are durable (a finished, sealed run the history now lists). */
   private succeeds(): boolean { return (this.reviewOutcome() && this.reviewStatus === 'APPROVED') || this.outcome === 'success' || this.outcome === 'success_after_stale_read' || this.outcome === 'success_with_declined'; }
-  ended(): boolean { return this.frame === 4 && (this.succeeds() || this.outcome === 'failure' || (this.reviewOutcome() && this.reviewStatus === 'REJECTED')); }
+  ended(): boolean { return this.frame === 4 && (this.succeeds() || this.outcome === 'failure' || this.outcome === 'clarification' || (this.reviewOutcome() && this.reviewStatus === 'REJECTED')); }
 
   private hostState(): ExecutionState {
     if (this.frame < 0) return { phase: 'idle', launch_id: null, workspace: null, started_at: null, ended_at: null, exit: null, diagnostic: null };
@@ -393,7 +408,9 @@ export class FixtureExecution {
     const approved = (outcome === 'review' || outcome === 'runtime_review' || outcome === 'verifier_review') && this.reviewStatus === 'APPROVED';
     const rejected = (outcome === 'review' || outcome === 'runtime_review' || outcome === 'verifier_review') && this.reviewStatus === 'REJECTED';
     const ok = outcome === 'success' || outcome === 'success_after_stale_read' || outcome === 'success_with_declined' || approved;
-    const sealed = f === 4 && (ok || outcome === 'failure' || rejected);
+    const asking = outcome === 'clarification' && f === 4;
+    if (asking) this.clarificationStopped = true;
+    const sealed = f === 4 && (ok || outcome === 'failure' || rejected || asking);
     const refused = outcome === 'refused' && f === 4;
     const approval = outcome === 'approval_required' && f === 4;
     const died = (outcome === 'died' && f === 4) || this.killed;
@@ -407,6 +424,9 @@ export class FixtureExecution {
       ...(ok && this.options.runRecipe ? { verified_run_recipe: { steps: this.options.runRecipe.steps, entrypoint: 'main.py', environment_note: this.options.runRecipe.environmentNote ?? null, statement: 'Kriya ran this in its isolated project environment and it succeeded; this is how it was verified, not a guarantee about another machine.', attempt: 1 } } : {}),
       ...(ok && this.options.requirementTruth ? { requirement_truth: { status: this.options.requirementTruth.status, verified: this.options.requirementTruth.verified, accepted: this.options.requirementTruth.accepted ?? 0, total: this.options.requirementTruth.total, unresolved: (this.options.requirementTruth.unresolved ?? []).map((u) => ({ id: u.id, text: u.text, outcome: u.outcome ?? 'unverified' })) } } : {}),
       ...(ok && this.options.runtimeObservation ? { runtime_observation: { command: this.options.runtimeObservation.command, exit_status: this.options.runtimeObservation.exitStatus, stdout: this.options.runtimeObservation.stdout, truncated: this.options.runtimeObservation.truncated ?? false, stdout_lost: this.options.runtimeObservation.stdoutLost ?? false, attempt: 1 } } : {}),
+      ...(asking ? { workflow_status: 'clarification_required', failure_category: 'GOAL_CLARIFICATION_REQUIRED', error: `Kriya needs ${CLARIFICATION_QUESTIONS.length} decision(s) from you before it can plan this goal.`,
+        goal_clarification: { status: 'GOAL_CLARIFICATION_REQUIRED', run_id: LAUNCH_ID, round: 1, question_count: CLARIFICATION_QUESTIONS.length, questions_digest: 'sha256:' + 'c1'.repeat(32), assumptions: 1, rejected: 0 } } : {}),
+      ...(this.continuedBy.length && ok ? { continues_from: LAUNCH_ID } : {}),
       ...(outcome === 'failure' && this.options.membershipStop ? { membership_authority: { reason_code: 'BOUND_TREE_NON_GIT_WORKSPACE_NOT_EMPTY', paths: this.options.membershipStop.paths } } : {}),
     } : null;
     const pending = this.pendingReview();
@@ -446,6 +466,49 @@ export class FixtureExecution {
   }
 
   /** `runtime_command.review`, scripted: the same refusals Kriya makes, otherwise the exact recorded command set of the review that was asked for. */
+  /** `clarification.status`, scripted: the persisted question set of the stopped run and, once submitted, the answers. */
+  clarificationStatus(runId: string): { data: Json } | { code: string; message: string; extra: Json } {
+    if (runId !== LAUNCH_ID || !this.clarificationStopped) return { code: 'REVIEW_NOT_FOUND', message: `run ${runId} has no goal clarification question set`, extra: { reason: 'CLARIFICATION_QUESTIONS_NOT_FOUND' } };
+    return { data: {
+      run_id: runId, status: this.clarificationAnswers ? 'ANSWERED' : 'GOAL_CLARIFICATION_REQUIRED',
+      questions: { run_id: runId, goal: this.launchGoal, round: 1, status: 'GOAL_CLARIFICATION_REQUIRED', continues_from: null, questions: CLARIFICATION_QUESTIONS, unasked: [],
+        assumptions: [{ id: 'd3', question: 'Log level', default: 'INFO' }], rejected: [], prior_answers: [], questions_digest: 'sha256:' + 'c1'.repeat(32) },
+      answers: this.clarificationAnswers, continuation: this.continuedBy.length ? { run_id: runId, continued_by: [...this.continuedBy] } : null,
+    } };
+  }
+  /** `clarification.answer`, scripted with Kriya's rules: every question answered exactly once (a listed option or text, never both); written ONCE; the same set again is no duplicate. */
+  clarificationAnswer(runId: string, answersJson: string): { data: Json } | { code: string; message: string; extra: Json } {
+    this.clarificationSubmissions.push(answersJson);
+    const no = (code: string, message: string, reason: string) => ({ code, message, extra: { reason } });
+    if (runId !== LAUNCH_ID || !this.clarificationStopped) return no('REVIEW_NOT_FOUND', `run ${runId} has no goal clarification question set`, 'CLARIFICATION_QUESTIONS_NOT_FOUND');
+    let raw: unknown;
+    try { raw = JSON.parse(answersJson); } catch { return no('INVALID_REQUEST', 'answers_json is not JSON', 'invalid_answers'); }
+    if (!Array.isArray(raw)) return no('INVALID_REQUEST', 'answers must be a list', 'CLARIFICATION_ANSWERS_INVALID');
+    const answers: Json[] = [];
+    for (const question of CLARIFICATION_QUESTIONS) {
+      const given = raw.filter((a) => (a as Json)?.question_id === question.id) as Json[];
+      if (given.length !== 1) return no('INVALID_REQUEST', `question ${question.id} must be answered exactly once`, 'CLARIFICATION_ANSWERS_INVALID');
+      const [a] = given as [Json];
+      const option = question.options.find((o) => o.id === a.option_id);
+      if (a.option_id !== undefined && (!option || a.text !== undefined)) return no('INVALID_REQUEST', `question ${question.id}: not a listed option`, 'CLARIFICATION_ANSWERS_INVALID');
+      if (a.option_id === undefined && (typeof a.text !== 'string' || !a.text.trim())) return no('INVALID_REQUEST', `question ${question.id}: an empty answer`, 'CLARIFICATION_ANSWERS_INVALID');
+      answers.push({ question_id: question.id, question: question.question, answer: option ? option.label : String(a.text).trim(), source: option ? 'selected_option' : 'free_text', option_id: option?.id ?? null, goal_quote: question.goal_quote, round: 1 });
+    }
+    if (raw.length !== CLARIFICATION_QUESTIONS.length) return no('INVALID_REQUEST', 'an answer names an unknown question', 'CLARIFICATION_ANSWERS_INVALID');
+    const digest = 'sha256:' + JSON.stringify(answers).length.toString(16).padStart(64, '0');
+    if (this.clarificationAnswers) {
+      if (this.clarificationAnswers.answers_digest === digest) return { data: this.clarificationAnswers };
+      return no('INVALID_REQUEST', `answers for run ${runId} were already submitted; they are not replaced`, 'CLARIFICATION_ANSWERS_ALREADY_SUBMITTED');
+    }
+    this.clarificationAnswers = { run_id: runId, round: 1, answers_digest: digest, questions_digest: 'sha256:' + 'c1'.repeat(32), answers, submitted_at: '2026-10-10T10:13:00+00:00' };
+    return { data: this.clarificationAnswers };
+  }
+  /** `clarification.pending`, scripted: the stopped run while no run has continued it. */
+  clarificationPending(): Json[] {
+    if (!this.clarificationStopped || this.continuedBy.length) return [];
+    return [{ run_id: LAUNCH_ID, created_at: '2026-10-10T10:12:00+00:00', round: 1, question_count: CLARIFICATION_QUESTIONS.length, answered: this.clarificationAnswers !== null, goal_excerpt: this.launchGoal, error: null }];
+  }
+
   runtimeReview(request: { workspace: string; launch_id: string; review_id: string }): { data: Json } | { code: string; message: string; extra: Json } {
     if (this.frame < 0 || request.launch_id !== LAUNCH_ID) return { code: 'LAUNCH_NOT_FOUND', message: `no launch ${request.launch_id} is recorded for this folder`, extra: { reason: 'not_recorded' } };
     if (this.outcome === 'review' && this.frame >= REVIEW_FRAME && request.review_id === this.reviewId()) return { code: 'REVIEW_NOT_FOUND', message: `review ${request.review_id} is not a runtime-command review`, extra: { reason: 'wrong_kind' } };

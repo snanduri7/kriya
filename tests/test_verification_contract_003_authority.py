@@ -550,7 +550,8 @@ def test_15_generate_binds_the_approved_configuration_authority_and_refuses_befo
 
     bound = []
 
-    def stop_at_the_binder(cfg, authority_path, requirement_goal, workspace, contract=None, *, expected_sha256=None):
+    def stop_at_the_binder(cfg, authority_path, requirement_goal, workspace, contract=None, *, expected_sha256=None, clarifications=()):
+        assert tuple(clarifications) == ()   # no goal-clarification answers on this run (GOAL-CLARIFICATION-001)
         bound.append((authority_path, expected_sha256, requirement_goal.strip(), os.path.realpath(workspace)))
         raise ab.AuthorityBundleError("TEST_STOP_AT_BINDER", "stopped where the bundle would bind")
 

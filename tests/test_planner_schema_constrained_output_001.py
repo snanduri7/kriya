@@ -58,13 +58,19 @@ def test_the_planner_schema_is_the_validating_models_own_schema_never_a_copy():
 
 # ---------------------------------------------------------------- the three sealed rejected answers, and a legal plan
 
+def _current_contract(plan):
+    """A sealed answer (the fixtures pre-date GOAL-CLARIFICATION-001) under today's wire contract: the one key that contract added,
+    ``goal_understanding`` (wire-required and written first; ``[]`` = a clear goal), and nothing else changed."""
+    return {"goal_understanding": [], **plan}
+
+
 def test_the_fixtures_are_the_sealed_answers():
     assert len(REJECTED) == 2 and len(ACCEPTED) == 1      # three model.response records; the second and third were the same bytes
 
 
 @pytest.mark.parametrize("path", REJECTED, ids=lambda p: p.name)
 def test_each_sealed_rejected_answer_is_outside_the_constrained_contract(path):
-    plan = json.loads(path.read_text(encoding="utf-8"))
+    plan = _current_contract(json.loads(path.read_text(encoding="utf-8")))
     errors = list(jsonschema.Draft202012Validator(planner_output_json_schema()).iter_errors(plan))
     assert errors, "the sealed answer must not be producible under the schema"
     [error] = errors                                        # the ONE defect the run reported, nothing else
@@ -78,7 +84,7 @@ def test_each_sealed_rejected_answer_is_outside_the_constrained_contract(path):
 @pytest.mark.parametrize("method", ["model", "tool"])
 def test_the_same_answers_with_a_legal_method_are_inside_the_schema(method):
     for path in REJECTED:
-        plan = json.loads(path.read_text(encoding="utf-8"))
+        plan = _current_contract(json.loads(path.read_text(encoding="utf-8")))
         for subtask in plan["subtasks"]:
             if subtask["execution_method"] == "verification":
                 subtask["execution_method"] = method
@@ -87,6 +93,9 @@ def test_the_same_answers_with_a_legal_method_are_inside_the_schema(method):
 
 def test_a_plan_the_product_accepted_stays_inside_the_schema():
     plan = json.loads(ACCEPTED[0].read_text(encoding="utf-8"))
+    # as sealed it lacks exactly the key GOAL-CLARIFICATION-001 made wire-required, and nothing else
+    assert [e.message for e in jsonschema.Draft202012Validator(planner_output_json_schema()).iter_errors(plan)] == ["'goal_understanding' is a required property"]
+    plan = _current_contract(plan)
     assert not list(jsonschema.Draft202012Validator(planner_output_json_schema()).iter_errors(plan))
     assert {subtask.execution_method for subtask in PlannerStructuredOutput.model_validate(plan).subtasks} == {ExecutionMethod.MODEL}
 

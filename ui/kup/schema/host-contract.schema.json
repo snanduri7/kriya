@@ -279,6 +279,24 @@
         },
         {
           "type": "object",
+          "required": ["operation", "workspace", "run_id"],
+          "properties": { "operation": { "const": "clarification.status" }, "workspace": { "type": "string", "minLength": 1, "maxLength": 4096, "pattern": "^/[^\\u0000-\\u001F]*$", "description": "Absolute path without control characters." }, "run_id": { "type": "string", "pattern": "^[0-9]{8}T[0-9]{6}-[0-9a-f]{8}$", "description": "The run that stopped with GOAL_CLARIFICATION_REQUIRED (a desktop run id is its launch id)." } },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["operation", "workspace"],
+          "properties": { "operation": { "const": "clarification.pending" }, "workspace": { "type": "string", "minLength": 1, "maxLength": 4096, "pattern": "^/[^\\u0000-\\u001F]*$", "description": "Absolute path without control characters." } },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["operation", "workspace", "run_id", "answers_json"],
+          "properties": { "operation": { "const": "clarification.answer" }, "workspace": { "type": "string", "minLength": 1, "maxLength": 4096, "pattern": "^/[^\\u0000-\\u001F]*$", "description": "Absolute path without control characters." }, "run_id": { "type": "string", "pattern": "^[0-9]{8}T[0-9]{6}-[0-9a-f]{8}$", "description": "The run that stopped with GOAL_CLARIFICATION_REQUIRED (a desktop run id is its launch id)." }, "answers_json": { "type": "string", "minLength": 2, "maxLength": 32768, "description": "The person's answers: a JSON list of {question_id, option_id} or {question_id, text}. Written once; never a security approval." } },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
           "required": ["operation"],
           "properties": { "operation": { "const": "mr.list" } },
           "additionalProperties": false
@@ -884,8 +902,7 @@
       "description": "Start Run (GUI M6): the ONLY execution action. The workspace must be the folder currently open in this host (chosen with Open Folder); the goal is the engineering task. There are no other options: a launch is non-interactive and cannot widen Kriya's configuration or authority.",
       "type": "object",
       "required": [
-        "workspace",
-        "goal"
+        "workspace"
       ],
       "properties": {
         "workspace": {
@@ -899,6 +916,11 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 16000
+        },
+        "continue_clarification": {
+          "type": "string",
+          "pattern": "^[0-9]{8}T[0-9]{6}-[0-9a-f]{8}$",
+          "description": "GOAL-CLARIFICATION-001: start the continuation of this stopped run (a NEW run; its goal and the person's submitted answers come from Kriya's human-decision store). Exactly one of goal / continue_clarification."
         }
       },
       "additionalProperties": false

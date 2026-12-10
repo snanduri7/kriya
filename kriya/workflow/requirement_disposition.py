@@ -30,7 +30,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
-from kriya.workflow.requirements import CLAIM_KINDS, RequirementSet, goal_identity
+from kriya.workflow.requirements import CLAIM_KINDS, RequirementSet
 
 DISPOSITION_FORMAT = "kriya.requirement_disposition/1"
 DISPOSITION_STORE_DIR = "requirement-dispositions"
@@ -146,7 +146,9 @@ def load_requirement_dispositions(
         raise _refuse(DISPOSITION_INVALID, "dispositions must list at least one entry")
     if not base_revision:
         raise _refuse(DISPOSITION_BASE_MISMATCH, "the workspace has no base revision to bind the disposition to")
-    goal_digest = goal_identity(goal)
+    # GOAL-CLARIFICATION-001: the EFFECTIVE goal identity (goal + accepted clarifications) is the requirement set's own; with no
+    # clarification it equals goal_identity(goal) exactly. A disposition made before an answer changed is refused (identity drift).
+    goal_digest = requirement_set.goal_digest
     entries: Dict[str, List[DispositionEntry]] = {}
     for raw in raw_entries:
         if not isinstance(raw, dict) or set(raw) != _ENTRY_FIELDS:
@@ -214,6 +216,6 @@ def disposition_template(
     in, ``disposition`` and ``reason`` empty - only the operator writes them."""
     return {"format": DISPOSITION_FORMAT, "operator": {"identity": operator_identity, "issued_at": issued_at},
             "dispositions": [{"requirement_id": rid, "requirement_text_sha256": text_sha256(requirement_set.get(rid).text),
-                              "goal_sha256": goal_identity(goal), "requirement_set_sha256": requirement_set.digest,
+                              "goal_sha256": requirement_set.goal_digest, "requirement_set_sha256": requirement_set.digest,
                               "base_revision": base_revision, "claim": claim, "disposition": "", "reason": "",
                               "evidence": []} for rid, claim in targets]}

@@ -37,6 +37,9 @@
 //     ConfigurationApprove data = Converter.ConfigurationApproveFromJsonString(jsonString);
 //     ChangeApprovalReview data = Converter.ChangeApprovalReviewFromJsonString(jsonString);
 //     RuntimeCommandReview data = Converter.RuntimeCommandReviewFromJsonString(jsonString);
+//     GoalClarificationStatus data = Converter.GoalClarificationStatusFromJsonString(jsonString);
+//     GoalClarificationPending data = Converter.GoalClarificationPendingFromJsonString(jsonString);
+//     GoalClarificationAnswerSet data = Converter.GoalClarificationAnswerSetFromJsonString(jsonString);
 //     ProjectRecommendation data = Converter.ProjectRecommendationFromJsonString(jsonString);
 //     ProjectInitialize data = Converter.ProjectInitializeFromJsonString(jsonString);
 //     InitializeProjectRequest data = Converter.InitializeProjectRequestFromJsonString(jsonString);
@@ -335,6 +338,30 @@ public class Converter {
 
     public static String RuntimeCommandReviewToJsonString(RuntimeCommandReview obj) throws JsonProcessingException {
         return getRuntimeCommandReviewObjectWriter().writeValueAsString(obj);
+    }
+
+    public static GoalClarificationStatus GoalClarificationStatusFromJsonString(String json) throws IOException {
+        return getGoalClarificationStatusObjectReader().readValue(json);
+    }
+
+    public static String GoalClarificationStatusToJsonString(GoalClarificationStatus obj) throws JsonProcessingException {
+        return getGoalClarificationStatusObjectWriter().writeValueAsString(obj);
+    }
+
+    public static GoalClarificationPending GoalClarificationPendingFromJsonString(String json) throws IOException {
+        return getGoalClarificationPendingObjectReader().readValue(json);
+    }
+
+    public static String GoalClarificationPendingToJsonString(GoalClarificationPending obj) throws JsonProcessingException {
+        return getGoalClarificationPendingObjectWriter().writeValueAsString(obj);
+    }
+
+    public static GoalClarificationAnswerSet GoalClarificationAnswerSetFromJsonString(String json) throws IOException {
+        return getGoalClarificationAnswerSetObjectReader().readValue(json);
+    }
+
+    public static String GoalClarificationAnswerSetToJsonString(GoalClarificationAnswerSet obj) throws JsonProcessingException {
+        return getGoalClarificationAnswerSetObjectWriter().writeValueAsString(obj);
     }
 
     public static ProjectRecommendation ProjectRecommendationFromJsonString(String json) throws IOException {
@@ -1446,6 +1473,99 @@ public class Converter {
     private static ObjectWriter getRuntimeCommandReviewObjectWriter() {
         if (RuntimeCommandReviewWriter == null) instantiateRuntimeCommandReviewMapper();
         return RuntimeCommandReviewWriter;
+    }
+
+    private static ObjectReader GoalClarificationStatusReader;
+    private static ObjectWriter GoalClarificationStatusWriter;
+
+    private static void instantiateGoalClarificationStatusMapper() {
+        ObjectMapper mapper = new ObjectMapper();
+        mapper.findAndRegisterModules();
+        mapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+        mapper.configure(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS, false);
+        SimpleModule module = new SimpleModule();
+        module.addDeserializer(OffsetDateTime.class, new JsonDeserializer<OffsetDateTime>() {
+            @Override
+            public OffsetDateTime deserialize(JsonParser jsonParser, DeserializationContext deserializationContext) throws IOException, JsonProcessingException {
+                String value = jsonParser.getText();
+                return Converter.parseDateTimeString(value);
+            }
+        });
+        mapper.registerModule(module);
+        GoalClarificationStatusReader = mapper.readerFor(GoalClarificationStatus.class);
+        GoalClarificationStatusWriter = mapper.writerFor(GoalClarificationStatus.class);
+    }
+
+    private static ObjectReader getGoalClarificationStatusObjectReader() {
+        if (GoalClarificationStatusReader == null) instantiateGoalClarificationStatusMapper();
+        return GoalClarificationStatusReader;
+    }
+
+    private static ObjectWriter getGoalClarificationStatusObjectWriter() {
+        if (GoalClarificationStatusWriter == null) instantiateGoalClarificationStatusMapper();
+        return GoalClarificationStatusWriter;
+    }
+
+    private static ObjectReader GoalClarificationPendingReader;
+    private static ObjectWriter GoalClarificationPendingWriter;
+
+    private static void instantiateGoalClarificationPendingMapper() {
+        ObjectMapper mapper = new ObjectMapper();
+        mapper.findAndRegisterModules();
+        mapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+        mapper.configure(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS, false);
+        SimpleModule module = new SimpleModule();
+        module.addDeserializer(OffsetDateTime.class, new JsonDeserializer<OffsetDateTime>() {
+            @Override
+            public OffsetDateTime deserialize(JsonParser jsonParser, DeserializationContext deserializationContext) throws IOException, JsonProcessingException {
+                String value = jsonParser.getText();
+                return Converter.parseDateTimeString(value);
+            }
+        });
+        mapper.registerModule(module);
+        GoalClarificationPendingReader = mapper.readerFor(GoalClarificationPending.class);
+        GoalClarificationPendingWriter = mapper.writerFor(GoalClarificationPending.class);
+    }
+
+    private static ObjectReader getGoalClarificationPendingObjectReader() {
+        if (GoalClarificationPendingReader == null) instantiateGoalClarificationPendingMapper();
+        return GoalClarificationPendingReader;
+    }
+
+    private static ObjectWriter getGoalClarificationPendingObjectWriter() {
+        if (GoalClarificationPendingWriter == null) instantiateGoalClarificationPendingMapper();
+        return GoalClarificationPendingWriter;
+    }
+
+    private static ObjectReader GoalClarificationAnswerSetReader;
+    private static ObjectWriter GoalClarificationAnswerSetWriter;
+
+    private static void instantiateGoalClarificationAnswerSetMapper() {
+        ObjectMapper mapper = new ObjectMapper();
+        mapper.findAndRegisterModules();
+        mapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+        mapper.configure(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS, false);
+        SimpleModule module = new SimpleModule();
+        module.addDeserializer(OffsetDateTime.class, new JsonDeserializer<OffsetDateTime>() {
+            @Override
+            public OffsetDateTime deserialize(JsonParser jsonParser, DeserializationContext deserializationContext) throws IOException, JsonProcessingException {
+                String value = jsonParser.getText();
+                return Converter.parseDateTimeString(value);
+            }
+        });
+        mapper.registerModule(module);
+        GoalClarificationAnswerSetReader = mapper.readerFor(GoalClarificationAnswerSet.class);
+        GoalClarificationAnswerSetWriter = mapper.writerFor(GoalClarificationAnswerSet.class);
+    }
+
+    private static ObjectReader getGoalClarificationAnswerSetObjectReader() {
+        if (GoalClarificationAnswerSetReader == null) instantiateGoalClarificationAnswerSetMapper();
+        return GoalClarificationAnswerSetReader;
+    }
+
+    private static ObjectWriter getGoalClarificationAnswerSetObjectWriter() {
+        if (GoalClarificationAnswerSetWriter == null) instantiateGoalClarificationAnswerSetMapper();
+        return GoalClarificationAnswerSetWriter;
     }
 
     private static ObjectReader ProjectRecommendationReader;

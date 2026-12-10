@@ -64,6 +64,15 @@ from kriya.workflow.accepted_candidate import capture_unit, replayable_units, sn
 from kriya.workflow.control_context import WorkflowControlContext
 from kriya.workflow.execution_units import select_execution_units
 from kriya.workflow.failure import Failure
+from kriya.workflow.goal_clarification import (
+    PLAN_CLARIFICATION_UNSERVED,
+    authoritative_decisions_block,
+    bound_clarifications,
+    clarification_gate,
+    clarification_statements,
+    grounded_goal,
+    unserved_clarifications,
+)
 from kriya.workflow.outcome import render_terminal_diagnostics, workspace_commit_failure_fields
 from kriya.workflow.plan_schema import EngineeringPlan, Subtask, VerificationMethodType, planner_output_json_schema
 from kriya.workflow.recovery_plan import (
@@ -627,7 +636,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
         admit_workspace_for_mutation(workspace_path)       # W3-3 U4: a non-empty workspace with no Git repository is refused here, before the contract (the controller maps BoundTreeError)
         verification_contract = compile_run_contract(
             deps.workflow_engine, goal, goal, workspace_path,
-            deps.requirement_set_for(goal, deps.bound_requirement_contract(deps.workflow_engine)),
+            deps.requirement_set_for(goal, deps.bound_requirement_contract(deps.workflow_engine), clarification_statements(deps.workflow_engine)),
         )
         if _requirement_policy_blocks(autonomy):
             admission = verification_contract.refusal()
@@ -666,7 +675,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
             try:
                 baseline_report = run_contract_baseline(
                     deps.workflow_engine, verification_contract,
-                    deps.requirement_set_for(goal, deps.bound_requirement_contract(deps.workflow_engine)), workspace_path,
+                    deps.requirement_set_for(goal, deps.bound_requirement_contract(deps.workflow_engine), clarification_statements(deps.workflow_engine)), workspace_path,
                     autonomy_cfg=autonomy, config=kernel_config)
             except Exception as exc:
                 # Review VC3-R8 / D2: a baseline that could not run is an environment outcome - typed stop.
@@ -858,7 +867,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
             authoritative_planner_request += goal_facts_text
         # GR-R1A: the operator's explicit, closed requirement contract when one
         # is bound; else the requirements derived from the goal.
-        requirement_set = deps.requirement_set_for(goal, deps.bound_requirement_contract(deps.workflow_engine))
+        requirement_set = deps.requirement_set_for(goal, deps.bound_requirement_contract(deps.workflow_engine), clarification_statements(deps.workflow_engine))
         # INVARIANT-SCOPE-RECONCILIATION-001: the caller files the goal itself requires migrating (goal requirement + structural
         # index) - what lets plan validation tell a goal-authorized file from an unauthorized one; never a planned file.
         goal_caller_paths = deps.goal_authorized_callers(
@@ -878,6 +887,12 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
             "Set requirement_ids on each subtask to the REQ ids it serves, using only these ids. "
             "Never drop, merge or reword a requirement: one no subtask serves stays open."
         ), dispositions=run_dispositions)
+        # GOAL-CLARIFICATION-001 (GO item 14): the person's answers, labelled as authoritative decisions beside the goal. They are also REQ-C
+        # requirements above, so every later Developer/Reviewer/recovery request carries them through the canonical requirements context.
+        run_clarifications = bound_clarifications(deps.workflow_engine)
+        decisions_block = authoritative_decisions_block(run_clarifications)
+        if decisions_block:
+            authoritative_planner_request += "\n\n" + decisions_block
         # SHARED-DECISION-AUTHORITY-001: the skills applicable to this goal, selected and rendered by the same two functions the
         # Developer-side analysis uses (kriya/workflow/skill_conventions.py; composed in skill_extraction.planning_skill_constraints,
         # which arrives through EnforceDeps - its imports are all-import-cycle members), so the Planner sees the constraint the Developers will
@@ -1000,6 +1015,16 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                 candidate_prompt=authoritative_planner_prompts,
                 response_schema=planner_output_json_schema(),   # PLANNER-SCHEMA-CONSTRAINED-OUTPUT-001: enforced at decode time where the candidate's runtime can
             )
+            # GOAL-CLARIFICATION-001: the goal's open decisions, from the SAME response (no extra call). Validated REQUIRED questions stop the run
+            # here - after the one Planner call, before any plan admission or file generation (GoalClarificationRequired, mapped by the controller).
+            # A resumed run was admitted with its goal already understood and is never stopped for questions.
+            if not (legacy_kwargs.get("resume") or legacy_kwargs.get("resume_id")):
+                clarification_assessment = clarification_gate(plan_text, goal=goal, requirement_ids=list(requirement_set.ids),
+                                                              bound=run_clarifications)
+                if clarification_assessment.proposed:   # a clear goal ([]) records nothing; disclosed defaults/rejections are recorded and reported
+                    ledger.record_and_persist(workspace_path, "goal_clarification.assessed", run_id=run_id,
+                                              **clarification_assessment.disclosure())
+                    deps.workflow_engine.goal_clarification_disclosure = clarification_assessment.disclosure()
         # MODEL-EVIDENCE-HARDENING-001: the model that answered (escalation
         # may have used a chain model); each response's typed outcome is
         # charged to it below.
@@ -1191,6 +1216,13 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                         )
                     errors.extend(target_errors)
                     reason_codes.extend(target_codes)
+                    # GOAL-CLARIFICATION-001 (GO item 16): every answered user decision must be served by the plan; otherwise the existing
+                    # bounded repair asks again (the decision itself is never changed or dropped).
+                    unserved = unserved_clarifications(plan, requirement_set.ids)
+                    if unserved:
+                        errors.append(f"{PLAN_CLARIFICATION_UNSERVED}: the user's answered decision(s) {unserved} are served by no subtask; "
+                                      "set requirement_ids on the subtask(s) that implement each decision exactly as answered")
+                        reason_codes.append(PLAN_CLARIFICATION_UNSERVED)
                     validation_evidence.extend(t for t in target_evidence if t["verdict"] != "consistent")
                     unbounded_model_subtasks = [
                         st.id for st in plan.subtasks
@@ -2185,7 +2217,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
             initial_escalation_position: int = 0,
         ) -> Dict[str, Any]:
             target_goal = deps.build_subtask_goal_text(
-                target, target_position, total, plan=plan, grounding_goal=goal,
+                target, target_position, total, plan=plan, grounding_goal=grounded_goal(goal, run_clarifications),
             )
             # OWNER-RECOVERY-IMPLICATED-ARTIFACT-SCOPE-LOST-001 (run 9): an owner recovery passes the recovery requirement's implicated
             # artifacts; they are then this invocation's generation targets, its completeness requirement and its write scope. Every other
@@ -2310,7 +2342,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                 # stage-7 learning is not performed for these invocations.
                 dependent_verification_pending=execution_role in DEPENDENT_VERIFICATION_PENDING_ROLES,
                 initial_escalation_position=initial_escalation_position,
-                grounding_goal=goal,
+                grounding_goal=grounded_goal(goal, run_clarifications),
                 migration_resolution=migration_resolution,
                 # Verifier replay (kriya/workflow/verifier_replay.py): a unit that owns files hands its refused candidate back when
                 # it stops, and a consumer retry may carry that candidate in instead of generating.

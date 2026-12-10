@@ -4,12 +4,12 @@
  * the validators are precompiled Ajv code with its one helper inlined, so they run under a CSP without eval.
  */
 import type { ErrorObject } from 'ajv';
-import type { Envelope, KupRequest, OpenInIdeRequest, OpenInIdeResult, HostInfo, Capabilities, HistoryList, RunDetail, Prompt, WorkspaceStatus, WorkspaceDescribe, ExecutionPreflight, LaunchStatus, RunLog, WorkspaceCreate, ExecutionContext, ExecutionModelProbe, SkillsList, SkillsDescribe, ToolsList, ToolsDescribe, ToolsApprovalState, MrList, MrStatus, ConfigurationApprovalStatus, ConfigurationApprove, ChangeApprovalReview, RuntimeCommandReview, ProjectRecommendation, ProjectInitialize, InitializeProjectRequest, InitializeProjectResult, ApproveConfigurationRequest, ApproveConfigurationResult, WorkspaceChoice, RecentWorkspaces, StartRunRequest, StartRunResult, ExecutionState, DecideApprovalRequest, DecideApprovalResult, DecideRuntimeCommandRequest, DecideVerifierRepairRequest, DecideVerifierSemanticRequest, DecideRuntimeCommandResult, Section, RunEvent, Availability, Consistency, SnapshotSummary, SnapshotAcquireResult, SnapshotList, SnapshotPrune, SnapshotVerify, EvidenceManifest, EvidenceVerify, EvidenceRecords, EvidenceChangeContent, EvidenceCallContent } from '../generated/ts/kup';
+import type { Envelope, KupRequest, OpenInIdeRequest, OpenInIdeResult, HostInfo, Capabilities, HistoryList, RunDetail, Prompt, WorkspaceStatus, WorkspaceDescribe, ExecutionPreflight, LaunchStatus, RunLog, WorkspaceCreate, ExecutionContext, ExecutionModelProbe, SkillsList, SkillsDescribe, ToolsList, ToolsDescribe, ToolsApprovalState, MrList, MrStatus, ConfigurationApprovalStatus, ConfigurationApprove, ChangeApprovalReview, RuntimeCommandReview, GoalClarificationStatus, GoalClarificationPending, GoalClarificationAnswerSet, ProjectRecommendation, ProjectInitialize, InitializeProjectRequest, InitializeProjectResult, ApproveConfigurationRequest, ApproveConfigurationResult, WorkspaceChoice, RecentWorkspaces, StartRunRequest, StartRunResult, ExecutionState, DecideApprovalRequest, DecideApprovalResult, DecideRuntimeCommandRequest, DecideVerifierRepairRequest, DecideVerifierSemanticRequest, DecideRuntimeCommandResult, Section, RunEvent, Availability, Consistency, SnapshotSummary, SnapshotAcquireResult, SnapshotList, SnapshotPrune, SnapshotVerify, EvidenceManifest, EvidenceVerify, EvidenceRecords, EvidenceChangeContent, EvidenceCallContent } from '../generated/ts/kup';
 import * as validators from '../generated/validators.mjs';
 
 export * from '../generated/ts/kup';
 export const KUP_SCHEMA_VERSION = 1 as const;
-export const KUP_OPERATIONS = ['capabilities', 'history.list', 'history.detail', 'history.prompt', 'workspace.status', 'workspace.describe', 'execution.preflight', 'launch.status', 'run.log', 'workspace.create', 'execution.context', 'execution.model_probe', 'skills.list', 'skills.describe', 'tools.list', 'tools.describe', 'tools.approval_state', 'configuration.approval_status', 'configuration.approve', 'project.recommendation', 'project.initialize', 'change_approval.review', 'runtime_command.review', 'mr.list', 'mr.status', 'snapshot.acquire', 'snapshot.list', 'snapshot.prune', 'snapshot.verify', 'evidence.manifest', 'evidence.verify', 'evidence.records', 'evidence.change_content', 'evidence.call_content'] as const;
+export const KUP_OPERATIONS = ['capabilities', 'history.list', 'history.detail', 'history.prompt', 'workspace.status', 'workspace.describe', 'execution.preflight', 'launch.status', 'run.log', 'workspace.create', 'execution.context', 'execution.model_probe', 'skills.list', 'skills.describe', 'tools.list', 'tools.describe', 'tools.approval_state', 'configuration.approval_status', 'configuration.approve', 'project.recommendation', 'project.initialize', 'change_approval.review', 'runtime_command.review', 'clarification.status', 'clarification.pending', 'clarification.answer', 'mr.list', 'mr.status', 'snapshot.acquire', 'snapshot.list', 'snapshot.prune', 'snapshot.verify', 'evidence.manifest', 'evidence.verify', 'evidence.records', 'evidence.change_content', 'evidence.call_content'] as const;
 /** Closed vocabulary (gate). HOST_ERROR is minted by a host for transport failures. */
 export const KUP_ERROR_CODES = ['UNSUPPORTED_SCHEMA_VERSION', 'INVALID_RESPONSE', 'INVALID_REQUEST', 'STORE_BUSY', 'READ_ONLY_UNAVAILABLE', 'RESPONSE_TOO_LARGE', 'CONFIG_AUTHORITY_REFUSED', 'CONFIG_LOAD_FAILED', 'SNAPSHOT_MISSING', 'SNAPSHOT_UNAVAILABLE', 'SNAPSHOT_FAILED', 'SNAPSHOT_TOO_LARGE', 'SNAPSHOT_CORRUPT', 'ACQUISITION_IN_PROGRESS', 'ACQUISITION_REFUSED_RUN_ACTIVE', 'EVIDENCE_STORE_UNREADABLE', 'EVIDENCE_SCHEMA_UNSUPPORTED', 'EVIDENCE_STORE_NOT_FOUND', 'EVIDENCE_VERIFY_FAILED', 'EVIDENCE_HEAD_CHANGED', 'EVIDENCE_CONTENT_POLICY', 'EVIDENCE_CONTENT_UNAVAILABLE', 'EVIDENCE_BLOB_TOO_LARGE', 'WORKSPACE_UNAVAILABLE', 'LAUNCH_NOT_FOUND', 'APPROVAL_STALE', 'APPROVAL_UNAVAILABLE', 'REVIEW_NOT_FOUND', 'REVIEW_DIFF_UNAVAILABLE', 'REVIEW_DIFF_UNVERIFIED', 'REVIEW_COMMAND_UNVERIFIED', 'HOST_ERROR'] as const;
 export const CONSISTENCY_KINDS = ['snapshot_copy', 'live_observation', 'not_applicable', 'sealed_store'] as const;
@@ -60,6 +60,9 @@ export const validate = {
   configurationApprove: (x: unknown) => run<ConfigurationApprove>('validateConfigurationApprove', x),
   changeApprovalReview: (x: unknown) => run<ChangeApprovalReview>('validateChangeApprovalReview', x),
   runtimeCommandReview: (x: unknown) => run<RuntimeCommandReview>('validateRuntimeCommandReview', x),
+  goalClarificationStatus: (x: unknown) => run<GoalClarificationStatus>('validateGoalClarificationStatus', x),
+  goalClarificationPending: (x: unknown) => run<GoalClarificationPending>('validateGoalClarificationPending', x),
+  goalClarificationAnswerSet: (x: unknown) => run<GoalClarificationAnswerSet>('validateGoalClarificationAnswerSet', x),
   projectRecommendation: (x: unknown) => run<ProjectRecommendation>('validateProjectRecommendation', x),
   projectInitialize: (x: unknown) => run<ProjectInitialize>('validateProjectInitialize', x),
   initializeProjectRequest: (x: unknown) => run<InitializeProjectRequest>('validateInitializeProjectRequest', x),
@@ -119,6 +122,9 @@ export function validateData(operation: string, data: unknown): Validation<unkno
     case 'configuration.approve': return validate.configurationApprove(data);
     case 'change_approval.review': return validate.changeApprovalReview(data);
     case 'runtime_command.review': return validate.runtimeCommandReview(data);
+    case 'clarification.status': return validate.goalClarificationStatus(data);
+    case 'clarification.pending': return validate.goalClarificationPending(data);
+    case 'clarification.answer': return validate.goalClarificationAnswerSet(data);
     case 'mr.list': return validate.mrList(data);
     case 'mr.status': return validate.mrStatus(data);
     case 'project.recommendation': return validate.projectRecommendation(data);

@@ -1,6 +1,6 @@
 import { OpenInEditorButton, RevealButton } from './WorkspaceFacts';
 import { folderFact } from './Readiness';
-import { ApplicationResult, conciseWhy, renderMarkdown, reviewBody, ApprovalReview, RuntimeCommandReviewCard, VerifierRepairReviewCard, VerifierSemanticReviewCard, Badge, CopyText, FileDiff, exhaustedSummary, failedDuring, failureSummary, retrySummary, runtimeStopWords, membershipStopOf, membershipStopWords, runRecipeOf, HowToRun, ObservedOutput, RequirementTruthBlock, requirementTruthOf, requirementTruthWords, runtimeObservationOf, useRunRecords, OPEN_TARGETS, RUN_DOCUMENTS_PAGE, RunStepper, activityText, changeSummary, localClock, progressCounts, runPhase, useRunActivity, useWorkspaceUi, useApplicationOutcome, useChangeReview, useDispatch, useElapsed, useExecution, useNavigate, useRunRowFacts, useWorkspacePath, VerificationLines, FormalRequirementDisclosure, TechnicalVerification, formalRequirementStatus, primaryVerification, verificationGroups, type ChangedFile, type RunPhase } from '../../core';
+import { GoalClarificationCard, ApplicationResult, conciseWhy, renderMarkdown, reviewBody, ApprovalReview, RuntimeCommandReviewCard, VerifierRepairReviewCard, VerifierSemanticReviewCard, Badge, CopyText, FileDiff, exhaustedSummary, failedDuring, failureSummary, retrySummary, runtimeStopWords, membershipStopOf, membershipStopWords, runRecipeOf, HowToRun, ObservedOutput, RequirementTruthBlock, requirementTruthOf, requirementTruthWords, runtimeObservationOf, useRunRecords, OPEN_TARGETS, RUN_DOCUMENTS_PAGE, RunStepper, activityText, changeSummary, localClock, progressCounts, runPhase, useRunActivity, useWorkspaceUi, useApplicationOutcome, useChangeReview, useDispatch, useElapsed, useExecution, useNavigate, useRunRowFacts, useWorkspacePath, VerificationLines, FormalRequirementDisclosure, TechnicalVerification, formalRequirementStatus, primaryVerification, verificationGroups, type ChangedFile, type RunPhase } from '../../core';
 
 const TONE = { info: 'info', warn: 'warn', ok: 'ok', bad: 'bad' } as const;
 const ACTIVITY_MARK = { info: '•', ok: '✓', bad: '✕', wait: '⚠' } as const;
@@ -198,9 +198,10 @@ export function CurrentRun() {
   const cancelling = ex.cancelState.phase === 'cancelling';
   const cancelled = ex.cancelState.phase === 'settled' && ex.cancelState.launchId === run.launchId;
   const byYou = finished && phase.state === 'STOPPED' && stoppedByYou(run);
+  const asking = finished && run.outcome?.kind === 'clarification_required';   // GOAL-CLARIFICATION-001: stopped before planning for the person's answers
   const cancelHeading = cancelled && ex.cancelState.phase === 'settled' ? (ex.cancelState.folder.kind === 'clean' ? 'Cancelled' : ex.cancelState.folder.kind === 'recovery' ? 'Cancelled — recovery required' : 'Cancelled — folder state not confirmed') : null;
   const completedWords = requirementTruthWords(requirementTruthOf(run.status?.launch.ended));   // ALL_VERIFIED / not recorded: 'Run completed'; open or contradicted: never ordinary green
-  const heading = cancelHeading ?? (cancelling ? 'Cancelling…' : finished ? (phase.state === 'COMPLETED' ? completedWords.heading : phase.state === 'STOPPED' ? (byYou ? 'Stopped by you' : 'Run stopped') : 'Run failed') : phase.label);
+  const heading = cancelHeading ?? (cancelling ? 'Cancelling…' : asking ? 'Clarification required' : finished ? (phase.state === 'COMPLETED' ? completedWords.heading : phase.state === 'STOPPED' ? (byYou ? 'Stopped by you' : 'Run stopped') : 'Run failed') : phase.label);
   const live = !finished && !cancelled;
   // A finished, completed run whose requirement truth carries no extra badge already says everything in its heading ("Completed — verified", or plain "Completed"): a second green "Run succeeded"
   // pill beside it is noise (owner ruling 2026-11-09). The process outcome stays in the details; every other state keeps its badge (open requirements, failure, cancelled, in progress, needs you).
@@ -240,7 +241,8 @@ export function CurrentRun() {
       {!finished && !run.review && !run.runtimeReview && !run.verifierReview && run.status?.launch.phase === 'RUNNING' && decided === 'REJECTED' ? <div role="note"><strong>Your rejection was recorded.</strong> {pendingKind === 'verifier_defect_repair_authorization' ? 'Kriya will not repair the verifier; the run continues.' : pendingKind === 'runtime_command' ? 'Kriya will not run those commands.' : 'Kriya is ending the run; nothing will be applied.'}</div> : null}
       {cancelled ? <CancelledCard /> : null}
       {finished && !cancelled && phase.state === 'COMPLETED' ? <Completed phase={phase} /> : null}
-      {finished && !cancelled && phase.state !== 'COMPLETED' ? <Stopped phase={phase} /> : null}
+      {finished && !cancelled && asking ? <GoalClarificationCard workspace={run.workspace} runId={run.launchId} onCancel={ex.newGoal} /> : null}
+      {finished && !cancelled && phase.state !== 'COMPLETED' && !asking ? <Stopped phase={phase} /> : null}
       <details className="ck-tech">
         <summary>Technical status</summary>
         <div><span className="muted">Run ID</span> <span className="mono small">{run.launchId}</span> <CopyText text={run.launchId} what="run ID" /></div>
@@ -256,7 +258,7 @@ export function CurrentRun() {
       </details>
       {run.progress.error ? <div className="muted small" role="note">Live records could not be read: {run.progress.error}</div> : null}
       {run.statusError ? <div className="muted small" role="alert">Launch status unreadable: {run.statusError.code}: {run.statusError.message}</div> : null}
-      {!cancelled ? (
+      {!cancelled && !asking ? (
         <>
           {finished && phase.state !== 'COMPLETED' ? <h4 className="ck-action-sub" data-testid="what-you-can-do">What you can do</h4> : null}
           <div className="ck-current-actions">

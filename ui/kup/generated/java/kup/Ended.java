@@ -13,9 +13,11 @@ public class Ended {
     public void setAdditionalProperty(String name, Object value) { additionalProperties.put(name, value); }
 
     private String at;
+    private String continuesFrom;
     private String error;
     private long exitCode;
     private String failureCategory;
+    private GoalClarification goalClarification;
     private String note;
     private Boolean qualityGatesPassed;
     private String traceRunid;
@@ -25,6 +27,14 @@ public class Ended {
     public String getAt() { return at; }
     @JsonProperty("at")
     public void setAt(String value) { this.at = value; }
+
+    /**
+     * GOAL-CLARIFICATION-001: the stopped run this run continues (with the person's answers).
+     */
+    @JsonProperty("continues_from")
+    public String getContinuesFrom() { return continuesFrom; }
+    @JsonProperty("continues_from")
+    public void setContinuesFrom(String value) { this.continuesFrom = value; }
 
     @JsonProperty("error")
     public String getError() { return error; }
@@ -40,6 +50,15 @@ public class Ended {
     public String getFailureCategory() { return failureCategory; }
     @JsonProperty("failure_category")
     public void setFailureCategory(String value) { this.failureCategory = value; }
+
+    /**
+     * GOAL-CLARIFICATION-001: the run's typed goal-clarification state, identities and counts
+     * only; the questions are served by clarification.status.
+     */
+    @JsonProperty("goal_clarification")
+    public GoalClarification getGoalClarification() { return goalClarification; }
+    @JsonProperty("goal_clarification")
+    public void setGoalClarification(GoalClarification value) { this.goalClarification = value; }
 
     @JsonProperty("note")
     public String getNote() { return note; }

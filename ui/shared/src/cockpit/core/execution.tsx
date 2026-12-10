@@ -13,7 +13,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ExecutionHostPort, NotifyKind } from '../../host/HostAdapter';
 import { APPLIED_REQUIREMENTS_OPEN_TERMINAL_STATUS, requirementTruthOf } from './presentation';
-import type { ApproveConfigurationResult, InitializeProjectResult, DecideApprovalResult, DecideRuntimeCommandResult, ExecutionPreflight, ExecutionState, LaunchStatus } from '../../model/kup';
+import type { StartRunRequest, ApproveConfigurationResult, InitializeProjectResult, DecideApprovalResult, DecideRuntimeCommandResult, ExecutionPreflight, ExecutionState, LaunchStatus } from '../../model/kup';
 import type { ProviderError, UIProvider } from './provider';
 import { useWorkspace } from './workspace';
 import type { SelectionStore } from './selectionStore';
@@ -30,7 +30,9 @@ export interface RunProgress {
 }
 export const NO_PROGRESS: RunProgress = { lastSeq: 0, kinds: {}, recent: [], error: null };
 
-export type OutcomeKind = 'success' | 'failure' | 'needs_review' | 'refused' | 'interrupted' | 'not_recorded' | 'approval_required' | 'rejected' | 'review_expired';
+export type OutcomeKind = 'success' | 'failure' | 'needs_review' | 'refused' | 'interrupted' | 'not_recorded' | 'approval_required' | 'rejected' | 'review_expired' | 'clarification_required';
+/** GOAL-CLARIFICATION-001: the launch record's typed status for a run that stopped, before planning, for decisions only the person can make. */
+export const GOAL_CLARIFICATION_REQUIRED = 'GOAL_CLARIFICATION_REQUIRED';
 /** What a run can be waiting on, exactly as Kriya's launch record holds it: a CHANGE review or a RUNTIME-COMMAND review, discriminated by `kind` (two distinct subjects). */
 export type AnyPendingReview = NonNullable<LaunchStatus['launch']['pending_approval']>;
 /** The CHANGE review a run is waiting on. */
@@ -149,6 +151,9 @@ export interface ExecutionApi {
   runAgain(): void;
   /** "Run again": start a new run with the SAME goal now (a new run, never a resume). */
   rerun(): void;
+  /** GOAL-CLARIFICATION-001: start the NEW run that continues `runId` (stopped for clarification) with the answers the person submitted; Kriya reads the goal and
+   * the answers from its own store (nothing is sent from here but the run id). Refused like any start (busy, preflight, folder). */
+  continueClarification(runId: string): Promise<void>;
   /** This host can cancel a run and the run is in progress (starting or running, including while it waits for a review). */
   canCancel: boolean;
   cancelState: CancelState;
@@ -230,6 +235,7 @@ export function notificationFor(run: RunView): { kind: NotifyKind; key: string }
   if (run.stage !== 'finished' && run.semanticReview) return { kind: 'approval_required', key: `approval_required:${run.launchId}:${run.semanticReview.review_id}` };
   if (run.stage === 'finished' && run.outcome) {
     if (run.outcome.kind === 'rejected') return null; // the person just decided this themselves
+    if (run.outcome.kind === 'clarification_required') return { kind: 'approval_required', key: `clarification_required:${run.launchId}` }; // Kriya needs the person's answers
     const truth = run.outcome.kind === 'success' ? requirementTruthOf(run.status?.launch.ended)?.status ?? null : null;
     const kind: NotifyKind = run.outcome.kind !== 'success' ? 'run_unsuccessful' : truth === 'ALL_VERIFIED' ? 'run_completed_verified' : truth === 'RESOLVED_WITH_OPERATOR_ACCEPTANCE' ? 'run_completed_resolved' : truth === 'OPEN_REQUIREMENTS' ? 'run_completed_unverified' : truth === 'CONTRADICTED' ? 'run_completed_contradicted' : 'run_completed';
     return { kind, key: `${kind}:${run.launchId}` };
@@ -279,6 +285,10 @@ function deriveCore(status: LaunchStatus | null, notRecorded: boolean, host: Exe
     }
     if (review && !succeeded && review.status === 'EXPIRED') {
       return { kind: 'review_expired', label: 'Review expired', detail: review.decision?.source === 'host-gone' ? 'This window went away while the review was waiting, so Kriya declined it: nothing was applied.' : review.decision?.source === 'interrupted' ? 'The run was interrupted while the review was waiting: nothing was applied.' : 'The review was not decided in time, so Kriya declined it: nothing was applied.', source: 'Kriya launch record (the review\'s recorded end)', traceRunId, workflowStatus };
+    }
+    // GOAL-CLARIFICATION-001: the run stopped before planning for decisions only the person can make (Kriya's typed status; nothing was generated).
+    if (ended?.goal_clarification?.status === GOAL_CLARIFICATION_REQUIRED && !succeeded) {
+      return { kind: 'clarification_required', label: 'needs your answers', detail: ended.error ?? 'Kriya needs decisions from you before it can plan this goal.', source: 'Kriya launch record (the goal clarification the run stopped for); nothing was generated', traceRunId, workflowStatus };
     }
     if (needed && !succeeded) {
       return { kind: 'approval_required', label: 'Approval required', detail: needed.reason, source: 'Kriya launch record (the decision the workflow reached)', traceRunId, workflowStatus,
@@ -591,7 +601,7 @@ export function ExecutionProvider({ provider, selection, acquire, intervals = DE
     return result;
   }, [port, workspace, refreshPreflight]);
 
-  const start = useCallback(async () => {
+  const launch = useCallback(async (request: StartRunRequest) => {
     if (!port || workspace === null || startingRef.current) return;
     if (runRef.current && runRef.current.stage !== 'finished' && settledRef.current !== runRef.current.launchId) return;
     startingRef.current = true; // synchronous: a second click in the same tick never reaches the host
@@ -599,7 +609,7 @@ export function ExecutionProvider({ provider, selection, acquire, intervals = DE
     setRefusal(null);
     const clickedAt = performance.now();
     try {
-      const result = await port.startRun({ workspace, goal });
+      const result = await port.startRun(request);
       const acknowledgedAt = performance.now();
       if (!result.started || result.launch_id === null) {
         const r = result.refusal;
@@ -615,7 +625,9 @@ export function ExecutionProvider({ provider, selection, acquire, intervals = DE
       startingRef.current = false;
       setStarting(false);
     }
-  }, [port, workspace, goal, refreshPreflight]);
+  }, [port, workspace, refreshPreflight]);
+  const start = useCallback(async () => { if (workspace !== null) await launch({ workspace, goal }); }, [launch, workspace, goal]);
+  const continueClarification = useCallback(async (runId: string) => { if (workspace !== null) await launch({ workspace, continue_clarification: runId }); }, [launch, workspace]);
 
   // Follow the launch. One chain of timeouts per launch id; it ends the moment the outcome is durable.
   const launchId = run && run.stage !== 'finished' ? run.launchId : null;
@@ -788,7 +800,7 @@ export function ExecutionProvider({ provider, selection, acquire, intervals = DE
   const shownDecision = useMemo<DecisionState>(() => (decision.state === 'idle' || (run?.review && decision.reviewId !== run.review.review_id) ? { state: 'idle' } : decision), [decision, run]);
   const shownVerifierDecision = useMemo<RuntimeDecisionState>(() => (verifierDecision.state === 'idle' || (run?.verifierReview && verifierDecision.reviewId !== run.verifierReview.review_id) ? { state: 'idle' } : verifierDecision), [verifierDecision, run]);
   const shownSemanticDecision = useMemo<SemanticDecisionState>(() => (semanticDecision.state === 'idle' || (run?.semanticReview && semanticDecision.reviewId !== run.semanticReview.review_id) ? { state: 'idle' } : semanticDecision), [semanticDecision, run]);
-  const value = useMemo<ExecutionApi>(() => ({ canDecideVerifierSemantic, semanticDecision: shownSemanticDecision, decideVerifierSemantic, available: port !== null, goal, setGoal, preflight, refreshPreflight, preflightStale, canApproveConfiguration, approveConfiguration, canInitializeProject, initializeProject, starting, refusal, start, run, locked, dismiss, newGoal, runAgain, rerun, canCancel: Boolean(port?.cancelRun) && run !== null && run.stage !== 'finished' && cancel.phase === 'idle', cancelState: cancel, cancelRun, canRecover: typeof provider.desktop?.recoverWorkspace === 'function', recoverProject, recoverState, decision: shownDecision, decide, canDecideRuntimeCommand, runtimeDecision: shownRuntimeDecision, decideRuntimeCommand, canDecideVerifierRepair, verifierDecision: shownVerifierDecision, decideVerifierRepair }),
-    [canDecideVerifierSemantic, shownSemanticDecision, decideVerifierSemantic, port, goal, preflight, refreshPreflight, preflightStale, canApproveConfiguration, approveConfiguration, canInitializeProject, initializeProject, starting, refusal, start, run, locked, dismiss, newGoal, runAgain, rerun, cancel, cancelRun, recoverProject, recoverState, provider, shownDecision, decide, canDecideRuntimeCommand, shownRuntimeDecision, decideRuntimeCommand, canDecideVerifierRepair, shownVerifierDecision, decideVerifierRepair]);
+  const value = useMemo<ExecutionApi>(() => ({ canDecideVerifierSemantic, semanticDecision: shownSemanticDecision, decideVerifierSemantic, available: port !== null, goal, setGoal, preflight, refreshPreflight, preflightStale, canApproveConfiguration, approveConfiguration, canInitializeProject, initializeProject, starting, refusal, start, run, locked, dismiss, newGoal, runAgain, rerun, continueClarification, canCancel: Boolean(port?.cancelRun) && run !== null && run.stage !== 'finished' && cancel.phase === 'idle', cancelState: cancel, cancelRun, canRecover: typeof provider.desktop?.recoverWorkspace === 'function', recoverProject, recoverState, decision: shownDecision, decide, canDecideRuntimeCommand, runtimeDecision: shownRuntimeDecision, decideRuntimeCommand, canDecideVerifierRepair, verifierDecision: shownVerifierDecision, decideVerifierRepair }),
+    [canDecideVerifierSemantic, shownSemanticDecision, decideVerifierSemantic, port, goal, preflight, refreshPreflight, preflightStale, canApproveConfiguration, approveConfiguration, canInitializeProject, initializeProject, starting, refusal, start, run, locked, dismiss, newGoal, runAgain, rerun, continueClarification, cancel, cancelRun, recoverProject, recoverState, provider, shownDecision, decide, canDecideRuntimeCommand, shownRuntimeDecision, decideRuntimeCommand, canDecideVerifierRepair, shownVerifierDecision, decideVerifierRepair]);
   return <ExecutionContext.Provider value={value}>{children}</ExecutionContext.Provider>;
 }

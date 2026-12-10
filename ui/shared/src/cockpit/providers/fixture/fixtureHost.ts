@@ -551,6 +551,16 @@ export class FixtureHost implements HostAdapter {
         const answer = this.exec.runtimeReview(request);
         return 'data' in answer ? this.env('runtime_command.review', answer.data, this.live, null) : this.err('runtime_command.review', answer.code, answer.message, answer.extra);
       }
+      case 'clarification.pending':
+        // GOAL-CLARIFICATION-001: the scripted execution's human-decision store (none without an execution: no run ever stopped here).
+        if (!this.folder(request.workspace)) return this.err('clarification.pending', 'WORKSPACE_UNAVAILABLE', `no such folder: ${request.workspace}`, { reason: 'not_found' });
+        return this.env('clarification.pending', { pending: this.exec?.clarificationPending() ?? [] }, this.live, null);
+      case 'clarification.status':
+      case 'clarification.answer': {
+        if (!this.folder(request.workspace) || !this.exec) return this.err(request.operation, 'REVIEW_NOT_FOUND', `run ${request.run_id} has no goal clarification question set`, { reason: 'CLARIFICATION_QUESTIONS_NOT_FOUND' });
+        const answer = request.operation === 'clarification.status' ? this.exec.clarificationStatus(request.run_id) : this.exec.clarificationAnswer(request.run_id, request.answers_json);
+        return 'data' in answer ? this.env(request.operation, answer.data, this.live, null) : this.err(request.operation, answer.code, answer.message, answer.extra);
+      }
       default: { const never: never = request; return this.err('unknown', 'INVALID_REQUEST', `fixture host does not answer ${JSON.stringify(never)}`); }
     }
   }

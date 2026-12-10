@@ -56,3 +56,5 @@ export { INSPECTOR_DRAWER_BELOW, INSPECTOR_NARROW_BELOW, ViewportWidthContext, u
 export { INSPECTOR_TABS, WorkspaceUiContext, useWorkspaceUi, useWorkspaceUiState, type DockTab, type InspectorTab, type WorkspaceUi } from './workspaceUi';
 /** Host facts a module may show (Settings -> This computer): the backend's provenance and the answer to "Use the bundled backend". */
 export type { BackendProvenance, UseBundledBackendResult } from '../../host/HostAdapter';
+export { GoalClarificationCard, PendingClarifications, clarificationAnswers, CLARIFICATION_ANSWER_MAX } from './GoalClarification';
+export { GOAL_CLARIFICATION_REQUIRED } from './execution';
