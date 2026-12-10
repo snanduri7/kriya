@@ -52,3 +52,24 @@ Relative `paths.*` and `plugins.directory` values are resolved against the direc
 - **Tests.** `tests/test_config_service.py` (identity compatibility, schema, approval and staleness), `tests/test_verification_contract_003_authority.py` tests 13-15 (digest, one source, the command path), `ui/standalone/test/child_env.test.ts`, `hardening.test.ts`, `process.test.ts`, `tests/test_kup_host_environment.py`.
 
 **GEN-BUDGET-LONG-TASK-001 (owner directive 2026-12-05, Track A): the production seal's budget range is 1..7200, the preset stays 3600.** `authority.PRODUCTION_GENERATION_TIME_BUDGET_MAX_SECONDS = 7200` is a SEPARATE constant from `GENERATION_TIME_BUDGET_CEILING_SECONDS = 3600`: the ceiling stays the production preset and the repository-safe bound in `_VALUE_BOUNDED_FIELDS`; the maximum is what `resolution._production_budget_is_bounded` (read by both seal sites: `resolve_config_state`'s contradiction check and `AppConfig`'s production validator via `production_sealed_value_satisfied`) accepts. So an explicit 3601..7200 in a production configuration passes the seal but is a SECURITY_AUTHORITY value: it runs only with the operator's durable approval (the desktop setup card / `kriya authority approve`), exactly like `runtime_profile: production` itself. `null`, 0, a bool and 7201+ are refused before any approval. Nothing else changed: retry budgets, the 120 s Developer admission reserve, the per-gate timeouts, the oracle's own 1800 s timeout and the human-wait pause (W3-7) are independent of the value. Tests: `tests/test_config.py` (production budget cases, direct AppConfig), `tests/test_s8_work_ledger.py` (7200 needs approval; 7201 refused).
+
+## DESKTOP-CONFIG-001: editing a folder's kriya.yaml through Kriya (2026-12-10, Kriya 0.0.15)
+
+- **Writer:** `kriya/application/configuration_edit.py` (use case `ConfigurationService.document/update/models`; KUP `configuration.document`,
+  `configuration.update`, `models.list` in `kriya/kup/configuration_ops.py`). Only the folder's OWN regular `kriya.yaml` is editable (no symlink, max 256 KiB,
+  O_NOFOLLOW reads); no file means `not_editable_reason: no_configuration` (Project Setup creates it).
+- **Update contract:** `base_digest` must equal the sha256 of the current bytes, otherwise `CONFIGURATION_STALE` (reason `configuration_changed`). The digest is
+  checked again right before `os.replace`. The edit is a ruamel.yaml round trip (comments, quoting, order and unknown keys kept), or a whole document from the advanced
+  editor. The candidate is staged 0600 O_EXCL next to the file and resolved exactly as a run would (`resolve_config_state` + `AppConfig`). An invalid
+  candidate gives `CONFIG_LOAD_FAILED` (redacted) and nothing is written. The previous bytes go to `<state>/config-history/<sha256(workspace identity)[:16]>/` (0600, keep 50).
+  `validate_only` writes nothing. Saving NEVER approves: the answer carries `changed_protected_fields`, `approval_required` and the bindings' qualification status.
+- **SEC-009 llm_chain projection:** `authority.get_field_value(cfg, None, "llm_chain")` returns `llm_chain_protected_projection`, which keeps only each entry's
+  `base_url`, `inference_runtime`, `context_policy` and `transport`. Approvals and the review fingerprint therefore bind the endpoints, runtime and ceilings, plus the
+  number and order of entries. A model or sampling swap in a fallback entry does not invalidate an approval. Adding, removing or reordering entries, or changing a protected key, does.
+  Existing approvals that included llm_chain went stale once when this landed. `skills.disabled` is REPOSITORY_SAFE (it only removes Skills).
+- **Preflight:** a CONFIGURED folder whose configuration enforces admission (production profile) gets `run_admission`'s refusal as a
+  `MODELS_NOT_QUALIFIED` blocker (`kriya/application/run.py::_configured_model_blocker`, fail-closed on errors), with the Settings -> Qualify hint.
+- **Desktop:** typed IPC `updateConfiguration` (host `config_edit_host.ts`; refused for a folder other than the open one and during a run, except validate_only),
+  `start/qualificationState/cancelQualification` (`qualify_host.ts`: native confirmation, then fixed argv `model qualify --model <name>`, no shell, one at a time,
+  never during a run; the verdict is always Kriya's, read again), `openSkillsFolder` (`<open folder>/skills`, created if missing, a symlink is refused).
+- Tests: `tests/test_desktop_config_001.py`, `ui/standalone/test/config_hosts.test.ts`, `ui/shared/src/cockpit/modules/settings/configuration_editor.test.tsx`.
