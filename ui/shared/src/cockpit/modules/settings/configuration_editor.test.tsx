@@ -19,23 +19,71 @@ describe('Settings: configuration editor', () => {
     const select = await within(editor).findByRole('combobox', { name: 'llm model' });
     await waitFor(() => expect(within(select).getByRole('option', { name: 'qwen4:latest' })).toBeInTheDocument()); // the installed models (models.list)
     expect(within(editor).getByText('/fixture/workspace/kriya.yaml')).toBeInTheDocument();
-    expect(within(editor).getAllByText('MISSING').length).toBeGreaterThan(0); // Kriya's qualification status, never the page's
+    expect(within(editor).getAllByTitle('MISSING').length).toBeGreaterThan(0); // Kriya's qualification status (in plain words), never the page's
+    const bar = within(editor).getByRole('region', { name: 'Save configuration bar' }); // always rendered, even before any edit
+    expect(within(bar).getByRole('button', { name: 'Save configuration' })).toBeDisabled();
     fireEvent.change(select, { target: { value: 'qwen4:latest' } });
     fireEvent.click(within(editor).getByRole('checkbox', { name: 'Skill spring-boot' }));
-    fireEvent.click(within(editor).getByRole('button', { name: 'Save configuration' }));
+    expect(within(bar).getByText('2 unsaved changes')).toBeInTheDocument();
+    fireEvent.click(within(bar).getByRole('button', { name: 'Save configuration' }));
     const saved = await screen.findByTestId('configuration-saved');
     expect(host.configUpdates).toEqual([{ workspace: '/fixture/workspace', base_digest: `sha256:${'a'.repeat(64)}`,
       changes_json: JSON.stringify([{ path: 'llm.model', value: 'qwen4:latest' }, { path: 'skills.disabled', value: ['spring-boot'] }]) }]);
     expect(saved).toHaveTextContent('Configuration saved.');
-    expect(saved).toHaveTextContent(/Not every model is qualified for these settings yet; use Qualify/);
+    expect(saved).toHaveTextContent(/Next: qualify the models for these settings/);
     // reloaded from Kriya: the new model is the saved one and Qualify is offered for it
-    expect(await screen.findByRole('button', { name: 'Qualify qwen4:latest…' })).toBeInTheDocument(); // the editor re-renders from Kriya's re-read document
+    expect(await screen.findByRole('button', { name: 'Qualify qwen4:latest…' })).toBeEnabled(); // the editor re-renders from Kriya's re-read document
     expect(host.calls.filter((c) => c.operation === 'configuration.document')).toHaveLength(2);
   });
+
+  // Decision: Qualify is never hidden. With unsaved edits it is shown DISABLED (qualifying the old file would qualify settings the person is changing); "Qualify all"
+  // asks the host ONCE for every model Kriya reports not qualified, each model once (the primary serves several roles).
+  it('Qualify stays visible but disabled while edits are unsaved; Qualify all asks once for every unqualified model', async () => {
+    const { host } = renderWorkspaceShell({ fixture: { workspace: '/fixture/workspace', configEditor: true } });
+    await openSettings();
+    const editor = await screen.findByTestId('configuration-editor');
+    const all = await within(editor).findByRole('button', { name: 'Qualify all 2 models' });
+    const one = within(editor).getByRole('button', { name: 'Qualify qwen3-coder:30b…' });
+    expect(all).toBeEnabled();
+    fireEvent.change(within(editor).getByRole('spinbutton', { name: 'llm temperature' }), { target: { value: '0.2' } });
+    expect(within(editor).getByRole('button', { name: 'Qualify all 2 models' })).toBeDisabled();
+    expect(within(editor).getByRole('button', { name: 'Qualify qwen3-coder:30b…' })).toBeDisabled();
+    expect(within(within(editor).getByRole('region', { name: 'Models to qualify' })).getByText('Save your changes first')).toBeInTheDocument();
+    fireEvent.click(within(editor).getByRole('button', { name: 'Discard changes' }));
+    expect(one).toBeEnabled();
+    fireEvent.click(within(editor).getByRole('button', { name: 'Qualify all 2 models' }));
+    await waitFor(() => expect(host.qualificationRequests).toEqual([{ workspace: '/fixture/workspace', models: ['qwen3-coder:30b', 'qwen3.6:35b'] }]));
+    expect(await within(editor).findByText('Nothing was started.')).toBeInTheDocument(); // the fixture answers as a cancelled confirmation
+  });
+
   it('a host that does not offer configuration.document shows no editor', async () => {
     renderWorkspaceShell({ fixture: { workspace: '/fixture/workspace' } });
     await openSettings();
     await screen.findByRole('region', { name: 'Recent workspaces' });
     expect(screen.queryByTestId('configuration-editor')).toBeNull();
+  });
+});
+
+// Decision: on the Project page Kriya's MODELS_NOT_QUALIFIED refusal becomes an action - each model named once, ONE Qualify for all of them - instead of eight role
+// lines that point at a terminal; Kriya's full message stays under Details. A host without the Qualify port keeps the generic blocker.
+describe('Project page: models not qualified', () => {
+  const MESSAGE = 'developer: qwen3-coder:30b (normal identity) is MISSING; planner: qwen3-coder:30b (normal identity) is MISSING. Qualify each with `kriya model qualify --model <model>`';
+  const fixture = (configEditor: boolean) => ({ workspace: '/fixture/workspace', configEditor,
+    execution: { outcome: 'success' as const, facts: { blockers: [{ code: 'MODELS_NOT_QUALIFIED', message: MESSAGE }] }, configuration: { fields: ['llm_chain'] } } });
+  it('offers one Qualify for every unqualified model, right on the Project page', async () => {
+    const { host } = renderWorkspaceShell({ fixture: fixture(true) });
+    const card = await screen.findByRole('region', { name: 'Model qualification' });
+    const list = await within(card).findByRole('list', { name: 'Models to qualify' });
+    expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['qwen3-coder:30b Not qualified yet', 'qwen3.6:35b Not qualified yet']);
+    fireEvent.click(within(card).getByRole('button', { name: 'Qualify 2 models' }));
+    await waitFor(() => expect(host.qualificationRequests).toEqual([{ workspace: '/fixture/workspace', models: ['qwen3-coder:30b', 'qwen3.6:35b'] }]));
+    // Kriya's raw refusal appears exactly once - inside the card's collapsed Details - never again in the generic blocker list
+    expect(screen.getAllByText(/kriya model qualify/)).toHaveLength(1);
+    expect(within(card).getByText(/kriya model qualify/)).not.toBeVisible();
+  });
+  it('a host without Qualify keeps Kriya\'s message as the blocker', async () => {
+    renderWorkspaceShell({ fixture: fixture(false) });
+    expect(await screen.findByText(/Qualify each with/)).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Model qualification' })).toBeNull();
   });
 });

@@ -531,13 +531,17 @@ export function validateUpdateConfiguration(v: unknown): ValidationResult<Update
   return { ok: true, value: { workspace: w.value, base_digest: v.base_digest, ...(hasChanges ? { changes_json: v.changes_json as string } : { document: v.document as string }), ...(v.validate_only !== undefined ? { validate_only: v.validate_only } : {}) } };
 }
 
-/** DESKTOP-CONFIG-001: Qualify one model of the open folder's configuration. The model is an Ollama tag; Kriya refuses a model the configuration does not bind. */
+/** DESKTOP-CONFIG-001: Qualify models of the open folder's configuration, one after another, after ONE confirmation. Each model is an Ollama tag; Kriya refuses a model the
+ * configuration does not bind. At most QUALIFY_MODELS_MAX distinct models (a configuration binds a primary and a short fallback chain). */
 export const MODEL_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/;
-export function validateStartQualification(v: unknown): ValidationResult<{ workspace: string; model: string }> {
-  if (!isObj(v) || Object.keys(v).sort().join() !== 'model,workspace') return { ok: false, message: 'startQualification takes exactly workspace and model' };
+export const QUALIFY_MODELS_MAX = 8;
+export function validateStartQualification(v: unknown): ValidationResult<{ workspace: string; models: string[] }> {
+  if (!isObj(v) || Object.keys(v).sort().join() !== 'models,workspace') return { ok: false, message: 'startQualification takes exactly workspace and models' };
   const w = validateWorkspacePath(v.workspace); if (!w.ok) return w;
-  if (typeof v.model !== 'string' || !MODEL_NAME_RE.test(v.model)) return { ok: false, message: 'model must be an installed model name' };
-  return { ok: true, value: { workspace: w.value, model: v.model } };
+  if (!Array.isArray(v.models) || v.models.length < 1 || v.models.length > QUALIFY_MODELS_MAX) return { ok: false, message: `models must list 1 to ${QUALIFY_MODELS_MAX} model names` };
+  for (const model of v.models) if (typeof model !== 'string' || !MODEL_NAME_RE.test(model)) return { ok: false, message: 'each model must be an installed model name' };
+  if (new Set(v.models).size !== v.models.length) return { ok: false, message: 'models must not repeat a name' };
+  return { ok: true, value: { workspace: w.value, models: [...(v.models as string[])] } };
 }
 
 export function validateOpenInIde(v: unknown): ValidationResult<{ path: string; line?: number }> {

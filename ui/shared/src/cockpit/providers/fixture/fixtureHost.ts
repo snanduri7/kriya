@@ -141,6 +141,8 @@ export class FixtureHost implements HostAdapter {
   readonly config?: ConfigHostPort;
   /** DESKTOP-CONFIG-001 (fixture): every configuration save the renderer asked for, verbatim. */
   readonly configUpdates: UpdateConfigurationRequest[] = [];
+  /** DESKTOP-CONFIG-001 (fixture): every Qualify request (the fixture runs nothing; it answers as if the native confirmation was cancelled). */
+  readonly qualificationRequests: Array<{ workspace: string; models: string[] }> = [];
   private configDoc: { digest: string; model: string; fallback: string; temperature: number; disabled: string[] } | null = null;
   private readonly evidenceContent: boolean;
   private readonly liveCapture: 'full' | 'digest_only';
@@ -197,8 +199,8 @@ export class FixtureHost implements HostAdapter {
           return { ok: true, code: null, message: null, reason: null, data: { workspace: request.workspace, file: `${request.workspace}/kriya.yaml`, outcome: 'saved', previous_digest: previous, digest: doc.digest, changed_protected_fields: [], approval_required: false, approval_fields: [], history_file: null,
             qualification: { enforced: true, all_qualified: false, error: null, bindings: [{ role: 'developer', model: doc.model, status: 'MISSING', reasons: ['no qualification record for this exact runtime and inference settings'] }] } } };
         },
-        startQualification: async () => ({ started: false, outcome: 'declined', code: null, message: null }),
-        qualificationState: async () => ({ phase: 'idle', workspace: null, model: null, started_at: null, ended_at: null, exit_code: null, signal: null, cancelled: false, lines: [], diagnostic: null }),
+        startQualification: async (request: { workspace: string; models: string[] }) => { this.qualificationRequests.push(request); return { started: false, outcome: 'declined', code: null, message: null }; },
+        qualificationState: async () => ({ phase: 'idle', workspace: null, model: null, models: [], results: [], started_at: null, ended_at: null, exit_code: null, signal: null, cancelled: false, lines: [], diagnostic: null }),
         openSkillsFolder: async () => ({ revealed: true, reason: null }),
       };
     }
@@ -606,7 +608,10 @@ export class FixtureHost implements HostAdapter {
         if (!this.configDoc) return this.err('models.list', 'INVALID_REQUEST', "unknown operation 'models.list'");
         return this.env('models.list', { workspace: request.workspace, endpoint: 'http://localhost:11434/v1', problem: null, note: 'fixture',
           installed: ['qwen3-coder:30b', 'qwen3.6:35b', 'qwen4:latest'].map((name) => ({ name, digest: '8669a5d169d3', size_bytes: 1, family: null, parameter_size: null, quantization: null, modified_at: null, configured_as: null })),
-          qualification: { enforced: true, all_qualified: false, error: null, bindings: [{ role: 'developer', model: this.configDoc.model, status: 'MISSING', reasons: ['no qualification record for this exact runtime and inference settings'] }] } }, this.live, null);
+          qualification: { enforced: true, all_qualified: false, error: null, bindings: [
+            { role: 'developer', model: this.configDoc.model, status: 'MISSING', reasons: ['no qualification record for this exact runtime and inference settings'] },
+            { role: 'planner', model: this.configDoc.model, status: 'MISSING', reasons: ['no qualification record for this exact runtime and inference settings'] },
+            { role: 'developer', model: this.configDoc.fallback, status: 'MISSING', reasons: ['no qualification record for this exact runtime and inference settings'] }] } }, this.live, null);
       case 'configuration.update':
         return this.err('configuration.update', 'INVALID_REQUEST', 'configuration.update is not available through the query channel');
       default: { const never: never = request; return this.err('unknown', 'INVALID_REQUEST', `fixture host does not answer ${JSON.stringify(never)}`); }

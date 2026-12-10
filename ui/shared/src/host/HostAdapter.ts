@@ -130,12 +130,14 @@ export interface UpdateConfigurationRequest { workspace: string; base_digest: st
 export interface UpdateConfigurationResult { ok: boolean; data: unknown; code: string | null; message: string | null; reason: string | null }
 export interface QualificationStartResult { started: boolean; outcome: 'started' | 'declined' | 'refused'; code: string | null; message: string | null }
 /** The qualification PROCESS as the host saw it (never a verdict: whether a model is qualified is Kriya's answer in models.list / execution.preflight). */
-export interface QualificationState { phase: 'idle' | 'running' | 'exited'; workspace: string | null; model: string | null; started_at: string | null; ended_at: string | null; exit_code: number | null; signal: string | null; cancelled: boolean; lines: string[]; diagnostic: string | null }
+export interface QualificationResult { model: string; exit_code: number | null; signal: string | null; diagnostic: string | null }
+/** `models` is the sequence one confirmation covered, `model` the one running (or last run), `results` each finished process in order. */
+export interface QualificationState { phase: 'idle' | 'running' | 'exited'; workspace: string | null; model: string | null; models: string[]; results: QualificationResult[]; started_at: string | null; ended_at: string | null; exit_code: number | null; signal: string | null; cancelled: boolean; lines: string[]; diagnostic: string | null }
 /** DESKTOP-CONFIG-001: configuration management actions of a desktop host. Absent on a host that cannot write configuration. */
 export interface ConfigHostPort {
   updateConfiguration(request: UpdateConfigurationRequest): Promise<UpdateConfigurationResult>;
-  /** Qualify: the host asks for a NATIVE confirmation, then runs Kriya's own `kriya model qualify --model <model>` in the open folder. */
-  startQualification?(request: { workspace: string; model: string }): Promise<QualificationStartResult>;
+  /** Qualify: the host asks for ONE native confirmation naming every model, then runs Kriya's own `kriya model qualify --model <model>` in the open folder for each, in order. */
+  startQualification?(request: { workspace: string; models: string[] }): Promise<QualificationStartResult>;
   qualificationState?(): Promise<QualificationState>;
   cancelQualification?(): Promise<{ cancelled: boolean }>;
   /** Open <open folder>/skills (the project Skills source) in the file manager; the renderer names no path. */

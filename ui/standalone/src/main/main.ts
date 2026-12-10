@@ -498,11 +498,13 @@ function createWindow() {
  * DESKTOP-CONFIG-001: the human commitment for Qualify - a native confirmation created HERE. Its text names the model (validated by the IPC grammar) and the open folder's name;
  * Cancel is the default and the Escape action. An evidence build answers from the scripted queue (absent = Cancel).
  */
-async function confirmQualification(workspace: string, model: string): Promise<boolean> {
+async function confirmQualification(workspace: string, models: readonly string[]): Promise<boolean> {
   if (dev?.captureActive) return dev.nextConfirmation();
+  const several = models.length > 1;
   const options = {
-    type: 'question' as const, title: 'Qualify Model', message: `Qualify ${model} for ${projectLabel(workspace)}?`,
-    detail: 'Kriya will send its qualification cases to this model on your local model server, exactly as configured in this project (its settings and roles). It can take many minutes and uses the model fully meanwhile. Nothing in the project is changed; the result is recorded in Kriya\'s qualification store.',
+    type: 'question' as const, title: several ? 'Qualify Models' : 'Qualify Model',
+    message: several ? `Qualify ${models.length} models for ${projectLabel(workspace)}?` : `Qualify ${models[0]} for ${projectLabel(workspace)}?`,
+    detail: `${several ? `${models.join('\n')}\n\nKriya qualifies them one after another. ` : ''}Kriya will send its qualification cases to ${several ? 'each model' : 'this model'} on your local model server, exactly as configured in this project (its settings and roles). It can take many minutes and uses the model fully meanwhile. Nothing in the project is changed; the result is recorded in Kriya's qualification store.`,
     buttons: ['Cancel', 'Qualify'], defaultId: 0, cancelId: 0, noLink: true as const,
   };
   const parent = ownedWindow && !ownedWindow.isDestroyed() ? ownedWindow : null;

@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { Badge, useExecution } from '../../core';
+import { Badge, useCapabilities, useExecution, useProvider } from '../../core';
 import { CONFIG_APPROVAL_BLOCKER, ConfigApprovalCard } from './ConfigApproval';
+import { MODELS_BLOCKER, ModelQualificationCard } from './ModelQualificationCard';
 import { BLOCKER_FIX, type ReadinessSummary } from './Readiness';
 
 export const GOAL_MAX = 16000;
@@ -40,9 +41,16 @@ export function GoalComposer({ summary, onDetails, onRecheck }: { summary: Readi
   // Configuration approval is an ACTION the person takes here (Kriya records it); every other blocker is shown as it is. Both are Kriya's own preflight.
   const blocked = summary.state === 'blocked' || summary.state === 'error';
   const approvalBlocker = ex.canApproveConfiguration && summary.state === 'blocked' ? summary.blockers.find((b) => b.code === CONFIG_APPROVAL_BLOCKER) : undefined;
-  const others = approvalBlocker ? summary.blockers.filter((b) => b !== approvalBlocker) : summary.blockers;
+  // Model qualification is likewise an action taken here (Kriya qualifies; the host only starts it after a native confirmation) - offered when this host can, for a
+  // folder with its own configuration (an unconfigured folder is set up first).
+  const caps = useCapabilities();
+  const provider = useProvider();
+  const pre = ex.preflight.state === 'ready' ? ex.preflight.data : null;
+  const canQualifyHere = Boolean(provider.config?.startQualification) && caps.has('op:models.list') && Boolean(pre?.configuration.file);
+  const modelsBlocker = canQualifyHere && summary.state === 'blocked' ? summary.blockers.find((b) => b.code === MODELS_BLOCKER) : undefined;
+  const others = summary.blockers.filter((b) => b !== approvalBlocker && b !== modelsBlocker);
   const [approvedNote, setApprovedNote] = useState(false);
-  const approvalOnly = approvalBlocker !== undefined && others.length === 0;
+  const approvalOnly = approvalBlocker !== undefined && others.length === 0 && modelsBlocker === undefined;
   return (
     <section className="ck-composer" aria-label="Start a run">
       <h2 className="ck-composer-title">Enter a goal</h2>
@@ -53,9 +61,10 @@ export function GoalComposer({ summary, onDetails, onRecheck }: { summary: Readi
         onChange={(e) => ex.setGoal(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); } }} />
       {approvalBlocker ? <ConfigApprovalCard onDetails={onDetails} onApproved={() => setApprovedNote(true)} /> : null}
+      {modelsBlocker ? <ModelQualificationCard message={modelsBlocker.message} /> : null}
       {blocked && others.length ? (
         <div className="ck-state ck-blocker" role="alert">
-          <strong>{approvalBlocker ? 'Also needs attention' : '⚠ Cannot start a run'}</strong>
+          <strong>{approvalBlocker || modelsBlocker ? 'Also needs attention' : '⚠ Cannot start a run'}</strong>
           <ul>{others.map((b) => <li key={b.code}>{b.message} <span className="muted small">({b.code})</span>{BLOCKER_FIX[b.code] ? <div className="muted small">{BLOCKER_FIX[b.code]}</div> : null}</li>)}</ul>
           <button type="button" onClick={onRecheck}>Check again</button>{' '}
           <button type="button" className="ck-link" onClick={onDetails}>View configuration</button>

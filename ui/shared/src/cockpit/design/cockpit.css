@@ -357,3 +357,39 @@
 .ck-observed h4 { margin: 0 0 6px; font-size: 13px; }
 .ck-observed-row { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline; margin: 3px 0; }
 .ck-observed-stdout { flex: 1 1 100%; margin: 2px 0; padding: 8px 10px; max-height: 180px; overflow: auto; white-space: pre-wrap; word-break: break-word; border-radius: 6px; background: color-mix(in srgb, var(--ck-line) 35%, transparent); }
+
+/* DESKTOP-CONFIG-001 (0.0.16): Settings configuration editor - model cards, qualification call-out and progress, and a save bar that is always on screen. */
+.ck-config { display: grid; gap: 10px; }
+.ck-config-file { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; } .ck-config-file .grow, .ck-model-head .grow, .ck-qualify-call .grow, .ck-qualify-head .grow, .ck-check-row .grow, .ck-savebar-row .grow { flex: 1; }
+.ck-model-grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); margin: 8px 0; }
+.ck-model-card { margin: 0; padding: 10px 12px 12px; border: 1px solid var(--ck-line); border-radius: 8px; background: var(--ck-raised); display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.ck-model-card > legend { padding: 0 6px; font-weight: 600; font-size: 14px; }
+.ck-model-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ck-field { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--ck-muted); min-width: 0; }
+.ck-field > span { display: flex; align-items: center; gap: 6px; }
+.ck-field input, .ck-field select { font: inherit; font-size: 13px; color: var(--ck-fg); background: var(--ck-bg); border: 1px solid var(--ck-line); border-radius: 5px; padding: 5px 8px; min-height: 30px; box-sizing: border-box; width: 100%; }
+.ck-field select { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+.ck-field input:focus, .ck-field select:focus { border-color: var(--ck-accent); }
+.ck-field-grid { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+.ck-check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.ck-check-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.ck-model-foot { border-top: 1px solid var(--ck-line); padding-top: 6px; overflow-wrap: anywhere; }
+.ck-skill-list { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 4px; max-height: 260px; overflow: auto; }
+.ck-yaml { width: 100%; min-height: 360px; box-sizing: border-box; color: var(--ck-fg); background: var(--ck-bg); border: 1px solid var(--ck-line); border-radius: 5px; padding: 8px; }
+.ck-qualify-call { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 12px; margin-bottom: 8px; border: 2px solid var(--ck-warn); border-radius: 8px; background: #2a2208; }
+.ck-qualify { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; margin-bottom: 8px; border: 1px solid var(--ck-accent); border-radius: 8px; background: var(--ck-accent-bg); }
+.ck-qualify-head { display: flex; align-items: center; gap: 8px; }
+.ck-qualify-results { margin: 0; padding-left: 18px; }
+.ck-qualify-log pre { max-height: 220px; overflow: auto; white-space: pre-wrap; margin: 6px 0 0; padding: 6px 8px; background: var(--ck-bg); border-radius: 5px; }
+.ck-qualify-log summary { cursor: pointer; color: var(--ck-muted); font-size: 12px; }
+.ck-progress { height: 4px; border-radius: 2px; background: var(--ck-line); overflow: hidden; }
+.ck-progress > div { height: 100%; min-width: 8%; background: var(--ck-accent); transition: width .4s; }
+.ck-spinner { width: 12px; height: 12px; border: 2px solid var(--ck-line); border-top-color: var(--ck-accent); border-radius: 50%; animation: ck-spin .9s linear infinite; flex: none; }
+@keyframes ck-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ck-spinner { animation: none; } .ck-progress > div { transition: none; } }
+.ck-savebar { position: sticky; bottom: 0; z-index: 4; display: flex; flex-direction: column; gap: 6px; padding: 10px 14px; border: 1px solid var(--ck-line); border-radius: 8px; background: var(--ck-panel); box-shadow: 0 -6px 18px rgba(0,0,0,.45); }
+.ck-savebar.dirty { border-color: var(--ck-accent); }
+.ck-savebar-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ck-savebar-msg { font-size: 12px; } .ck-savebar-msg strong { display: inline; } .ck-savebar-msg.bad strong { color: var(--ck-bad); }
+.ck-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ck-warn); vertical-align: middle; }
+.ck-models-card ul { margin: 4px 0; padding-left: 18px; }

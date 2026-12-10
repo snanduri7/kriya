@@ -26,9 +26,9 @@ function Settings() {
   const pre = execution.preflight.state === 'ready' ? execution.preflight.data : null;
   return (
     <div style={{ display: 'grid', gap: 8 }}>
+    <ConfigurationEditor />
     <HostStatus />
     {pre ? <ConfigurationOverview pre={pre} /> : null}
-    <ConfigurationEditor />
     <Panel title="Settings">
       <KeyValue items={FIELDS.map(([key, label]) => [label, (
         <span key={key} aria-label={label}>

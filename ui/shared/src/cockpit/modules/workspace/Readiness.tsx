@@ -18,6 +18,8 @@ const AUTHORITY: Record<string, string> = {
 const BLOCKER_FIX: Record<string, string> = {
   // Shown only by a host that cannot record the approval itself; on the desktop the Project page offers Review & Approve instead.
   CONFIG_AUTHORITY_REFUSED: 'This window cannot record the approval. In a terminal, run `kriya authority approve` in this folder, then check again.',
+  // On the desktop the Project page offers Qualify (one confirmation for every model) instead; this line is for a host without it.
+  MODELS_NOT_QUALIFIED: 'Qualify the models in Settings → Models (Qualify), or choose models that are already qualified.',
   CONFIG_LOAD_FAILED: 'Fix the kriya.yaml in this folder (or the Kriya installation). Kriya will not guess a configuration.',
   RUN_ACTIVE: 'Wait for the other run to finish; one run owns a folder at a time.',
   RECOVERY_REQUIRED: 'The last run left the folder mid-change. Recover it with `kriya runs recover` in a terminal, then check again.',
