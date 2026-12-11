@@ -18,8 +18,17 @@ autonomy:
   run_verification_enabled: true
   spec_compliance_enabled: false
   self_correction_loop_enabled: true
+  # DEVELOPER-SELF-CORRECTION-TURNS-001 (owner GO 0.0.29): the compile self-correction loop starts from the diagnostic alone (no
+  # source) and its own rules require grounding (read_file / inspect_class) before apply_patch, and recompile after it - at least
+  # 4 turns for a one-file fix. Measured, live 20261211T212328-5bef7c06: 4 grounded reads (MainApplication, ProtocolParser,
+  # Protocol, the dependency class) used the whole default of 4 and the loop ended before any patch. 8 leaves patch + recompile +
+  # one corrected patch after them. Repository-safe (kriya/config/authority.py); no identity field.
+  self_correction_loop_max_turns: 8
   developer_edit_repair_turns: 2
-  generation_time_budget_seconds: 2400
+  # GEN-BUDGET-0.0.29 (owner GO): the run-level generation bound, at the repository-safe ceiling
+  # (authority.GENERATION_TIME_BUDGET_CEILING_SECONDS). Measured, live 20261211T212328-5bef7c06: 3 Planner calls + 8 units used
+  # 2169 s of 2400 and the one targeted retry (287 s incl. the 120 s gate reserve) was refused with 231 s left.
+  generation_time_budget_seconds: 3600
 knowledge:
   offline_mode: true
 llm:

@@ -62,7 +62,7 @@ def test_creates_the_qualified_local_profile_after_assessing_it_on_this_host(fol
     assert parsed == recommended_profile() and parsed["runtime_profile"] == "production"  # production: admission refuses unqualified models
     assert parsed["workflow_controller"] == {"enabled": True, "mode": "enforce"}
     assert parsed["autonomy"]["mode"] == "human-in-the-loop" and parsed["autonomy"]["web_lookup_enabled"] is False
-    assert parsed["autonomy"]["generation_time_budget_seconds"] == 2400 and parsed["autonomy"]["containment_backend"] == "oci"
+    assert parsed["autonomy"]["generation_time_budget_seconds"] == 3600 and parsed["autonomy"]["containment_backend"] == "oci"
     assert parsed["llm"]["model"] == "qwen3-coder:30b-kriya-60a16193a400"
     assert parsed["llm_chain"][0]["model"] == "qwen3.6:35b-a3b-q4_K_M-kriya-4c0c096ae6eb"
     assert parsed["llm"]["context_policy"] == {"max_context_tokens": 65536}
@@ -267,7 +267,7 @@ def test_the_preview_is_exactly_what_setup_then_writes(folder):
     assert data["qualified"] is True and data["can_initialize"] is True and data["existing_configuration"] is None and data["problems"] == []
     assert yaml.safe_load(data["document"]) == recommended_profile()
     assert data["summary"]["model"] == "qwen3-coder:30b-kriya-60a16193a400" and data["summary"]["qualification"] == "QUALIFIED"
-    assert data["summary"]["time_budget_seconds"] == 2400 and data["summary"]["contained_execution"] == "oci" and data["summary"]["context_window"] == 65536
+    assert data["summary"]["time_budget_seconds"] == 3600 and data["summary"]["contained_execution"] == "oci" and data["summary"]["context_window"] == 65536
     assert data["model_server"] == {"base_url": "http://localhost:11434/v1", "answered": True,
                                     "probes": [{"model": "qwen3-coder:30b-kriya-60a16193a400", "answered": True, "problem": None}]}
     assert data["bindings"] == [{"role": "developer", "model": "qwen3-coder:30b-kriya-60a16193a400", "identity": None, "status": "QUALIFIED", "reasons": []}]
@@ -361,3 +361,30 @@ def test_the_probe_reports_the_server_as_answering_only_when_it_reported_its_ver
     monkeypatch.setattr(mq, "assess_role_bindings", lambda config, **_k: ({}, {"RUNTIME_NOT_EXACT"}))
     _roles, _statuses, probes = mq.assess_with_probe(project_init_ops._effective(recommended_profile()))
     assert probes[0] == {"model": "qwen3-coder:30b-kriya-60a16193a400", "answered": answered, "problem": problem}, label
+
+
+def test_the_packaged_profile_admits_the_targeted_retry_live_0_0_27_was_refused():
+    """GEN-BUDGET-0.0.29 / DEVELOPER-SELF-CORRECTION-TURNS-001: the packaged profile, loaded through the real schema, replayed on the measured
+    refusal of live 20261211T212328-5bef7c06 (s8's targeted retry: 2168.9 s of the run used, a measured 166.8 s per file + the unchanged
+    120 s gate reserve = 286.8 s required). Refused at 2400 s exactly as live; admitted at the packaged 3600 s. The reserve is not touched."""
+    import time
+    import types
+
+    from kriya.workflow.attempt import _ensure_generation_time_budget
+    from kriya.workflow.failure import QualityGateFailure
+    from kriya.workflow.state import GenerationState
+    from tests._strict_doubles import strict_kernel
+
+    config = project_init_ops._effective(recommended_profile())
+    autonomy = config.autonomy
+    assert (autonomy.generation_time_budget_seconds, autonomy.generation_gate_reserve_seconds, autonomy.self_correction_loop_max_turns) == (3600, 120, 8)
+
+    def state():
+        measured = GenerationState()
+        measured.budget_started_monotonic = time.monotonic() - 2168.9
+        measured.generation_timings = [{"duration_seconds": 166.8, "file_count": 1, "model": "m"}]
+        return measured
+    _ensure_generation_time_budget(state(), types.SimpleNamespace(kernel=strict_kernel(config)), file_count=1, active_model="m")  # admitted
+    live = config.model_copy(update={"autonomy": autonomy.model_copy(update={"generation_time_budget_seconds": 2400})})
+    with pytest.raises(QualityGateFailure, match=r"with 23[01]\.\ds remaining; estimated generation plus gate reserve requires 286\.8s"):
+        _ensure_generation_time_budget(state(), types.SimpleNamespace(kernel=strict_kernel(live)), file_count=1, active_model="m")

@@ -22,8 +22,9 @@ autonomy:
   run_verification_enabled: true
   spec_compliance_enabled: false
   self_correction_loop_enabled: true
+  self_correction_loop_max_turns: 8      # grounding reads + patch + recompile fit (owner GO 0.0.29)
   developer_edit_repair_turns: 2
-  generation_time_budget_seconds: 2400
+  generation_time_budget_seconds: 3600   # run-level bound, the repository-safe ceiling (owner GO 0.0.29)
 knowledge:
   offline_mode: true
 llm:
