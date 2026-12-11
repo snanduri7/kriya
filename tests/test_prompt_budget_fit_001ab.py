@@ -563,8 +563,8 @@ def test_the_enforce_planner_fits_its_reference_on_the_first_and_every_repair_re
     reference = REFERENCE * 8
     # The window is sized so the fenced reference only partly fits beside the Planner system prompt; the prompt grew by the
     # cross-subtask choice rule (SHARED-DECISION-AUTHORITY-001), so the same tight room is 1 K larger; and again by the goal-understanding rule
-    # (GOAL-CLARIFICATION-001), another 1 K.
-    requests, capacity, result = _enforce(tmp_path, 14336, reference)
+    # (GOAL-CLARIFICATION-001), another 1 K; and by the plan-correction dispositions key (PLAN-CORRECTION-AUTHORITY-001), another 1 K.
+    requests, capacity, result = _enforce(tmp_path, 15360, reference)
     assert len(requests) == 2  # the first request and one repair round
     for request in requests:
         assert UNTRUSTED_REFERENCE_BEGIN in request

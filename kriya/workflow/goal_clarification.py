@@ -74,12 +74,21 @@ SOURCE_FREE_TEXT = "free_text"
 # PLAN-REVIEW-001: corrections the person gave on the plan review. They are goal decisions like any answer (REQ-C), but they do not count as a
 # clarification QUESTION round (MAX_CLARIFICATION_ROUNDS); they have their own bound (MAX_PLAN_REVIEW_CORRECTIONS).
 SOURCE_PLAN_REVIEW = "plan_review"
+# PLAN-CORRECTION-AUTHORITY-001 (owner GO 0.0.26, live 20261211T170709-65161015): a plan review has TWO answer boxes and the person chooses which one a text
+# belongs in - Kriya never classifies it. "Change what the software must do" is SOURCE_PLAN_REVIEW (a REQ-C requirement, as every plan-review answer was
+# before); "Change the plan" is SOURCE_PLAN_CORRECTION: a binding instruction to the Planner about THIS plan, judged against the revised plan and shown with
+# its reconciled status at the next review - never a requirement, never implementation or acceptance evidence. A record without this source (every answer
+# written before 0.0.26) keeps its product-requirement treatment.
+SOURCE_PLAN_CORRECTION = "plan_correction"
+_PLAN_REVIEW_SOURCES = (SOURCE_PLAN_REVIEW, SOURCE_PLAN_CORRECTION)
 PLAN_REVIEW_STATUS = "PLAN_REVIEW"
 PLAN_REVIEW_CHANGES_REQUESTED = "PLAN_REVIEW_CHANGES_REQUESTED"
 PLAN_REVIEW_CANCELLED = "PLAN_REVIEW_CANCELLED"
 PLAN_REVIEW_UNANSWERED = "PLAN_REVIEW_UNANSWERED"
-PLAN_REVIEW_QUESTION_ID = "plan-review"
-PLAN_REVIEW_QUESTION = "What should Kriya change in this plan?"
+PLAN_REVIEW_QUESTION_ID = "plan-review"   # the product box (and the one box of every review record written before 0.0.26)
+PLAN_REVIEW_QUESTION = "What must the software do differently (requirements, technologies, behaviour, constraints, acceptance)?"
+PLAN_REVIEW_PLAN_QUESTION_ID = "plan-review-plan"
+PLAN_REVIEW_PLAN_QUESTION = "What should Kriya change in the plan (steps, dependencies, order, design details, verification descriptions)?"
 MAX_PLAN_REVIEW_CORRECTIONS = 3
 
 MAX_REQUIRED_QUESTIONS = 3
@@ -179,6 +188,19 @@ class ClarificationAssessment:
 def proposed_decisions(plan_text: str) -> List[Any]:
     """The raw ``goal_understanding`` entries of one Planner response, read leniently (a plan that fails its own schema still carries its
     questions). Never raises; ``[]`` when there is none."""
+    return _response_list(plan_text, "goal_understanding")
+
+
+def correction_dispositions_of(plan_text: str) -> List[Any]:
+    """PLAN-CORRECTION-AUTHORITY-001: the Planner's ``correction_dispositions`` claims of one response, through the SAME rule the Planner schema
+    parses them by (a malformed entry is dropped - an unreported correction is unresolved, never refused). Never raises; ``[]`` when there is none."""
+    from kriya.workflow.plan_schema import PlannerStructuredOutput
+
+    return list(PlannerStructuredOutput.model_validate({"correction_dispositions": _response_list(plan_text, "correction_dispositions")})
+                .correction_dispositions)
+
+
+def _response_list(plan_text: str, key: str) -> List[Any]:
     if not isinstance(plan_text, str) or not plan_text.strip():
         return []
     fenced = _FENCED_JSON.findall(plan_text)
@@ -193,7 +215,7 @@ def proposed_decisions(plan_text: str) -> List[Any]:
             parsed = json.loads(candidate[start:end + 1])
         except ValueError:
             return []
-    entries = parsed.get("goal_understanding") if isinstance(parsed, dict) else None
+    entries = parsed.get(key) if isinstance(parsed, dict) else None
     return list(entries) if isinstance(entries, list) else []
 
 
@@ -308,10 +330,23 @@ class BoundClarifications:
     round: int
     answers_digest: str
     defaults: Tuple[Dict[str, Any], ...] = field(default_factory=tuple)
+    # PLAN-CORRECTION-AUTHORITY-001: the canonical per-unit digests of the plan the LATEST round's corrections were written on (the origin review record's
+    # ``plan_unit_digests``); () when that record has none (written before 0.0.26, or not a plan review).
+    reviewed_plan_units: Tuple[Tuple[str, str], ...] = field(default_factory=tuple)
+
+    @property
+    def requirement_answers(self) -> Tuple[ClarificationAnswer, ...]:
+        """The answers that are goal decisions (REQ-C, in order): every answer except a plan correction."""
+        return tuple(a for a in self.answers if a.source != SOURCE_PLAN_CORRECTION)
+
+    @property
+    def plan_corrections(self) -> Tuple[ClarificationAnswer, ...]:
+        """The person's plan corrections (PC<n>, in order): instructions to the Planner about the plan, never requirements."""
+        return tuple(a for a in self.answers if a.source == SOURCE_PLAN_CORRECTION)
 
     @property
     def statements(self) -> Tuple[str, ...]:
-        return tuple(a.statement() for a in self.answers)
+        return tuple(a.statement() for a in self.requirement_answers)
 
     @property
     def effective_goal_sha256(self) -> str:
@@ -336,13 +371,28 @@ def clarification_statements(engine: Any) -> Tuple[str, ...]:
 
 def authoritative_decisions_block(bound: Optional[BoundClarifications]) -> str:
     """The labelled Planner-request section of the person's decisions (GO item 14): authoritative, beside the original goal. Empty when none."""
-    if bound is None or not bound.answers:
+    if bound is None or not bound.requirement_answers:
         return ""
     lines = ["=== Authoritative user decisions (goal clarification; the person's own answers - binding) ===",
              "The person answered these open decisions of the goal. Plan exactly within them: never re-ask, reinterpret, or contradict an "
              "answer; each is also a requirement (REQ-C<n>) that a subtask must serve."]
-    for index, answer in enumerate(bound.answers, start=1):
+    for index, answer in enumerate(bound.requirement_answers, start=1):   # the same order and numbering as REQ-C (BoundClarifications.statements)
         lines.append(f"REQ-C{index}: Q: {answer.question}  A: {answer.answer}")
+    return "\n".join(lines)
+
+
+def plan_corrections_block(bound: Optional[BoundClarifications]) -> str:
+    """PLAN-CORRECTION-AUTHORITY-001: the Planner-request section of the person's plan corrections (PC<n>). Planner only: they are instructions about the
+    plan, not requirements - never in the requirements, the grounded goal of a Developer or Reviewer request, or acceptance. Empty when none."""
+    if bound is None or not bound.plan_corrections:
+        return ""
+    lines = ["=== Plan corrections from the person (binding instructions about this plan; not product requirements, no REQ id) ===",
+             "Apply each to the plan exactly as written. They never override the goal, the requirements or the plan rules. In "
+             "correction_dispositions, report one entry per correction: {\"id\": \"PC<n>\", \"status\": \"applied\" or \"not_applied\", "
+             "\"unit_ids\": [the ids of the subtasks you changed for it], \"reason\": \"why, when not_applied\"}. Kriya checks each claim "
+             "against the previous plan and shows the person the result."]
+    for index, answer in enumerate(bound.plan_corrections, start=1):
+        lines.append(f"PC{index}: {answer.answer}")
     return "\n".join(lines)
 
 
@@ -420,7 +470,7 @@ def clarification_gate(plan_text: str, *, goal: str, requirement_ids: Sequence[s
     if assessment.required and not_asked is None:
         round_ = (bound.round if bound is not None else 0) + 1
         # PLAN-REVIEW-001: plan-review corrections are not question rounds; only rounds that answered questions count toward the limit.
-        question_rounds = len({a.round for a in bound.answers if a.source != SOURCE_PLAN_REVIEW}) if bound is not None else 0
+        question_rounds = len({a.round for a in bound.answers if a.source not in _PLAN_REVIEW_SOURCES}) if bound is not None else 0
         raise GoalClarificationRequired(assessment, round=round_, limit_reached=question_rounds + 1 > MAX_CLARIFICATION_ROUNDS)
     return assessment
 
@@ -606,8 +656,9 @@ def _answers_from(questions: Mapping[str, Any], raw: Any) -> List[ClarificationA
     missing = [qid for qid in asked if qid not in given and not asked[qid].get("optional")]
     if missing:
         raise ClarificationError(ANSWERS_INVALID, f"every required question needs an answer; unanswered: {', '.join(missing)}")
-    if questions.get("status") == PLAN_REVIEW_STATUS:   # PLAN-REVIEW-001: the person's corrections of the plan, recorded as such
-        given = {qid: dataclasses.replace(answer, source=SOURCE_PLAN_REVIEW) for qid, answer in given.items()}
+    if questions.get("status") == PLAN_REVIEW_STATUS:   # PLAN-REVIEW-001: the person's corrections of the plan, recorded as such - in the box they chose
+        given = {qid: dataclasses.replace(answer, source=SOURCE_PLAN_CORRECTION if qid == PLAN_REVIEW_PLAN_QUESTION_ID else SOURCE_PLAN_REVIEW)
+                 for qid, answer in given.items()}
     return [given[qid] for qid in asked if qid in given]
 
 
@@ -668,9 +719,11 @@ def bind_continuation(workspace: str, origin_run_id: str, *, continued_by: Optio
         parsed = tuple(ClarificationAnswer(**a) for a in answers["answers"])
     except TypeError as error:
         raise ClarificationError(RECORD_UNTRUSTED, f"malformed answer ({error})") from error
+    units = questions.get("plan_unit_digests") if questions.get("status") == PLAN_REVIEW_STATUS else None
+    reviewed = tuple(sorted((str(k), str(v)) for k, v in units.items())) if isinstance(units, dict) else ()
     bound = BoundClarifications(origin_run_id=origin_run_id, goal=goal, goal_sha256=questions["goal_sha256"], answers=parsed,
                                 round=int(answers["round"]), answers_digest=answers["answers_digest"],
-                                defaults=tuple(answers.get("assumptions") or ()))
+                                defaults=tuple(answers.get("assumptions") or ()), reviewed_plan_units=reviewed)
     if continued_by is not None:
         mark_continued(workspace, origin_run_id, continued_by)
     return bound
@@ -733,11 +786,80 @@ def disclosure_for(assessment: ClarificationAssessment, not_asked: Optional[str]
 # -- PLAN-REVIEW-001 (owner GO 2026-12-11): the person's confirmation of the validated plan ---------------------------------------------------
 
 def plan_review_corrections_used(bound: Optional[BoundClarifications]) -> int:
-    return sum(1 for a in bound.answers if a.source == SOURCE_PLAN_REVIEW) if bound is not None else 0
+    """How many plan reviews were answered with changes: one per review round, whichever of its two boxes the person filled."""
+    return len({a.round for a in bound.answers if a.source in _PLAN_REVIEW_SOURCES}) if bound is not None else 0
+
+
+def _canonical_text(value: Any) -> Any:
+    if isinstance(value, str):
+        return re.sub(r"\s+", " ", value).strip()
+    if isinstance(value, list):
+        return [_canonical_text(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _canonical_text(v) for k, v in value.items() if k != "requirement_ids"}
+    return value
+
+
+def plan_unit_digests(plan: Any) -> Dict[str, str]:
+    """PLAN-CORRECTION-AUTHORITY-001: each unit's canonical content digest - every field the unit is executed and verified by, whitespace-normalized; the
+    requirement_ids lineage tags (metadata: mapping a requirement never satisfies it) are left out, so a re-tag alone is not a change of the unit."""
+    return {st.id: _digest(_canonical_text(st.model_dump(mode="json"))) for st in plan.subtasks}
+
+
+# The reconciled status of one plan correction (closed). A model's disposition is a claim; only the canonical plans decide which of these it is.
+CORRECTION_CHANGE_DETECTED = "change_detected"   # claimed applied, and every unit it names changed - the person still judges whether it is what they asked
+CORRECTION_UNRESOLVED = "unresolved"             # not reported, reported not_applied, or the plan it was written on is not on record
+CORRECTION_CONTRADICTED = "contradicted"         # claimed applied, but it names no unit, a unit in neither plan, or a unit that did not change
+CORRECTION_EARLIER = "earlier"                   # written at an earlier review (reconciled there); still an instruction to the Planner, not re-checked
+
+
+def reconcile_plan_corrections(bound: Optional[BoundClarifications], plan: Any, dispositions: Sequence[Any]) -> List[Dict[str, Any]]:
+    """Each plan correction of ``bound`` with its reconciled status against the canonical plans: the plan it was written on (the origin review record's unit
+    digests) and ``plan``. ``dispositions`` are the Planner's claims ({id, status, unit_ids, reason}); a malformed or duplicate one counts as not reported."""
+    if bound is None or not bound.plan_corrections:
+        return []
+    claims: Dict[str, Mapping[str, Any]] = {}
+    for item in dispositions or ():
+        entry = item.model_dump(mode="json") if hasattr(item, "model_dump") else item
+        if isinstance(entry, Mapping) and isinstance(entry.get("id"), str) and entry["id"] not in claims:
+            claims[entry["id"]] = entry
+    before, after = dict(bound.reviewed_plan_units), plan_unit_digests(plan)
+    shown: List[Dict[str, Any]] = []
+    for index, answer in enumerate(bound.plan_corrections, start=1):
+        pc = f"PC{index}"
+        row: Dict[str, Any] = {"id": pc, "text": answer.answer, "round": answer.round, "units": [], "planner_reason": ""}
+        claim = claims.get(pc) or {}
+        status_claimed = claim.get("status")
+        units = [u for u in claim.get("unit_ids") or [] if isinstance(u, str)] if isinstance(claim.get("unit_ids"), list) else []
+        reason = claim.get("reason") if isinstance(claim.get("reason"), str) else ""
+        row["planner_reason"] = _text(reason, 300)
+        if answer.round != bound.round:
+            row.update(status=CORRECTION_EARLIER, detail="Given at an earlier review and checked there; the Planner still has it as an instruction.")
+        elif not before:
+            row.update(status=CORRECTION_UNRESOLVED, detail="The plan this correction was written on is not on record, so no change can be shown.")
+        elif status_claimed == "not_applied":
+            row.update(status=CORRECTION_UNRESOLVED, detail="The Planner reports it did not apply this correction.")
+        elif status_claimed != "applied":
+            row.update(status=CORRECTION_UNRESOLVED, detail="The Planner did not report what it did with this correction.")
+        else:
+            unknown = [u for u in units if u not in before and u not in after]
+            unchanged = [u for u in units if u in before and u in after and before[u] == after[u]]
+            row["units"] = units
+            if not units:
+                row.update(status=CORRECTION_CONTRADICTED, detail="The Planner claims it applied this correction but names no step it changed.")
+            elif unknown:
+                row.update(status=CORRECTION_CONTRADICTED, detail=f"The Planner names {', '.join(unknown)}, which is in neither plan.")
+            elif unchanged:
+                row.update(status=CORRECTION_CONTRADICTED, detail=f"The Planner claims it applied this correction, but {', '.join(unchanged)} did not change.")
+            else:
+                row.update(status=CORRECTION_CHANGE_DETECTED,
+                           detail=f"{', '.join(units)} changed. Check that the change is what you asked for: Kriya shows only that it changed.")
+        shown.append(row)
+    return shown
 
 
 def plan_review_summary(plan: Any, *, goal: str, requirement_set: Any, bound: Optional[BoundClarifications],
-                        disclosure: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
+                        disclosure: Optional[Mapping[str, Any]], dispositions: Sequence[Any] = ()) -> Dict[str, Any]:
     """What the person is shown: the VALIDATED plan as it is - the goal, the requirements (with the person's earlier decisions), each unit (what it does,
     the files it plans, what it depends on, how it is verified), the cross-unit choices it records, its invariants and acceptance criteria, and the
     defaults the Planner disclosed. Nothing here is a model statement beyond what the validated plan itself says; it is a plan, not verified behaviour."""
@@ -765,6 +887,8 @@ def plan_review_summary(plan: Any, *, goal: str, requirement_set: Any, bound: Op
         "acceptance": [{"id": ac.id, "text": clip(ac.description, 300)} for ac in plan.acceptance_criteria][:30],
         "assumptions": list((disclosure or {}).get("assumptions") or [])[:10],
         "prior_corrections": [a.answer for a in (bound.answers if bound is not None else ()) if a.source == SOURCE_PLAN_REVIEW],
+        # PLAN-CORRECTION-AUTHORITY-001: the person's plan corrections, each with its status reconciled against the canonical plans (never "done").
+        "plan_corrections": reconcile_plan_corrections(bound, plan, dispositions),
         "note": "This is Kriya's validated plan. Nothing has been implemented or verified yet. " + (
             f"Runtime behaviour (configuration loading, services, delivery, shutdown) is proven only when {', '.join(runtime_units)} runs the "
             "application; a compile or test check of another step does not prove it." if runtime_units else
@@ -800,21 +924,26 @@ def _verification_shown(vm: Any, runtime_units: List[str], unit_id: str) -> str:
 
 
 def save_plan_review_record(workspace: str, run_id: str, goal: str, bound: Optional[BoundClarifications], *, summary: Dict[str, Any],
-                            fingerprint: str, changes_allowed: bool) -> Dict[str, Any]:
+                            fingerprint: str, changes_allowed: bool, unit_digests: Optional[Mapping[str, str]] = None) -> Dict[str, Any]:
     """Written ONCE, BEFORE the person is asked: the durable record of this review (the plan summary, its fingerprint, the corrections question) in the same
     human-decision store as a clarification question set. It is what survives an application restart: the review is found again as pending, and a linked
     replan continues from it with every earlier decision (and any corrections) - never with an approval."""
     from kriya.control.human_decision_store import write_document
 
-    question = {"id": PLAN_REVIEW_QUESTION_ID, "question": PLAN_REVIEW_QUESTION, "optional": True, "options": [], "goal_quote": "",
-                "why": "Your corrections become decisions Kriya plans by; leave it empty to replan the same goal.", "requirement_ids": []}
+    questions = [
+        {"id": PLAN_REVIEW_PLAN_QUESTION_ID, "question": PLAN_REVIEW_PLAN_QUESTION, "optional": True, "options": [], "goal_quote": "", "requirement_ids": [],
+         "why": "An instruction to the Planner about this plan; the new plan is checked against it and you review it again. Not a requirement."},
+        {"id": PLAN_REVIEW_QUESTION_ID, "question": PLAN_REVIEW_QUESTION, "optional": True, "options": [], "goal_quote": "", "requirement_ids": [],
+         "why": "A requirement the software must meet (REQ-C): implemented, verified and part of the final acceptance."},
+    ]
     body = {
         "format": QUESTIONS_FORMAT, "run_id": run_id, "goal": goal, "goal_sha256": goal_identity(goal),
         "round": (bound.round if bound is not None else 0) + 1, "status": PLAN_REVIEW_STATUS,
         "continues_from": bound.origin_run_id if bound is not None else None,
         "prior_answers": [a.to_dict() for a in bound.answers] if bound is not None else [],
-        "questions": [question], "unasked": [], "assumptions": list(bound.defaults) if bound is not None else [],
+        "questions": questions, "unasked": [], "assumptions": list(bound.defaults) if bound is not None else [],
         "rejected": [], "plan_review": summary, "plan_review_fingerprint": fingerprint, "changes_allowed": changes_allowed, "created_at": _now(),
+        "plan_unit_digests": dict(unit_digests or {}),
     }
     body["questions_digest"] = _digest({k: body[k] for k in ("run_id", "goal_sha256", "round", "questions", "prior_answers")})
     questions_path, _ = _paths(workspace, run_id)

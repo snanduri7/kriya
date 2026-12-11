@@ -16,6 +16,7 @@ public class DecisionClass {
     private String decision;
     private String source;
     private String rationale;
+    private String planCorrections;
 
     @JsonProperty("decided_at")
     public String getDecidedAt() { return decidedAt; }
@@ -40,4 +41,13 @@ public class DecisionClass {
     public String getRationale() { return rationale; }
     @JsonProperty("rationale")
     public void setRationale(String value) { this.rationale = value; }
+
+    /**
+     * PLAN-CORRECTION-AUTHORITY-001: the person's "Change the plan" text of a request_changes
+     * decision (rationale holds the "Change what the software must do" text).
+     */
+    @JsonProperty("plan_corrections")
+    public String getPlanCorrections() { return planCorrections; }
+    @JsonProperty("plan_corrections")
+    public void setPlanCorrections(String value) { this.planCorrections = value; }
 }

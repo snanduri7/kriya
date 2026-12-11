@@ -863,6 +863,21 @@ class GoalDecision(BaseModel):
     default: Optional[str] = None
 
 
+class CorrectionDispositionStatus(str, Enum):
+    APPLIED = "applied"
+    NOT_APPLIED = "not_applied"
+
+
+class CorrectionDisposition(BaseModel):
+    """PLAN-CORRECTION-AUTHORITY-001: what the Planner reports it did with one of the person's plan corrections (PC<n>). A CLAIM, never evidence:
+    kriya/workflow/goal_clarification.reconcile_plan_corrections checks it against the canonical previous and revised plans."""
+
+    id: str
+    status: CorrectionDispositionStatus
+    unit_ids: List[str] = Field(default_factory=list)
+    reason: str = ""
+
+
 class PlannerStructuredOutput(BaseModel):
     """MA6.3 Stage A - the JSON block PlannerAgent (kriya/agents/agent.py)
     is asked to emit ALONGSIDE its existing prose plan, extracted by
@@ -895,6 +910,20 @@ class PlannerStructuredOutput(BaseModel):
     # GOAL-CLARIFICATION-001: the goal's open decisions, identified in the SAME response (no extra model call). Written first on the wire so
     # the model settles the goal before decomposing it; an empty list for a clear goal. Read by goal_clarification.assess_goal_understanding.
     goal_understanding: List[GoalDecision] = Field(default_factory=list)
+    # PLAN-CORRECTION-AUTHORITY-001: one claim per plan correction the request lists ([] when it lists none - the normal case). Written last, after
+    # the plan it describes. Not part of EngineeringPlan (its content hash is unchanged) and never a reason to refuse a plan: a malformed entry is
+    # dropped here, and an unreported correction is shown to the person as unresolved.
+    correction_dispositions: List[CorrectionDisposition] = Field(default_factory=list)
+
+    @field_validator("correction_dispositions", mode="before")
+    @classmethod
+    def _keep_well_formed_dispositions(cls, values: Any) -> List[Any]:
+        if not isinstance(values, list):
+            return []
+        statuses = {s.value for s in CorrectionDispositionStatus}
+        return [v for v in values if isinstance(v, dict) and isinstance(v.get("id"), str) and v.get("status") in statuses
+                and isinstance(v.get("unit_ids", []), list) and all(isinstance(u, str) for u in v.get("unit_ids", []))
+                and isinstance(v.get("reason", ""), str)]
 
 
 # PLANNER-WIRE-SCHEMA-ORDER-001 (owner ruling 2026-11-18): the ONE canonical ordered shape of the authoritative Planner's answer. Both the wire schema
@@ -911,8 +940,9 @@ class PlannerStructuredOutput(BaseModel):
 PLANNER_CANONICAL_KEY_ORDER: Dict[str, Tuple[str, ...]] = {
     "PlannerStructuredOutput": (
         "goal_understanding", "global_invariants", "subtasks", "acceptance_criteria", "extension_points", "refactor_baseline",
-        "integration_relationships",
+        "integration_relationships", "correction_dispositions",
     ),
+    "CorrectionDisposition": ("id", "status", "unit_ids", "reason"),
     "GoalDecision": ("classification", "id", "goal_quote", "question", "why", "requirement_ids", "options", "default"),
     "GoalDecisionOption": ("id", "label"),
     "GlobalInvariant": ("id", "statement"),

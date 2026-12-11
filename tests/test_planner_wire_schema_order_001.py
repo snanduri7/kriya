@@ -28,6 +28,7 @@ from kriya.workflow.plan_schema import (
     PLANNER_CANONICAL_KEY_ORDER,
     PLANNER_WIRE_REQUIRED,
     AcceptanceCriterion,
+    CorrectionDisposition,
     EngineeringPlan,
     GlobalInvariant,
     GoalDecision,
@@ -60,13 +61,15 @@ MODELS = {
     "PlannerStructuredOutput": PlannerStructuredOutput, "GlobalInvariant": GlobalInvariant, "Subtask": Subtask, "PlannedFile": PlannedFile,
     "VerificationMethod": VerificationMethod, "AcceptanceCriterion": AcceptanceCriterion, "IntegrationRelationship": IntegrationRelationship,
     "MutationTarget": MutationTarget, "GoalDecision": GoalDecision, "GoalDecisionOption": GoalDecisionOption,
+    "CorrectionDisposition": CorrectionDisposition,
 }
 # The prompt's bytes at e350b7e, before its two example objects were rendered from the canonical shape: the correction changes the schema, not the prompt.
 # (ddb10c53d6385de488a00f72f6f240e6f79bd23621ab1a25488e3708a8f0034c at e350b7e; GOAL-CLARIFICATION-001 then added the goal-understanding rule and the
 # example's leading ``"goal_understanding": []`` - a deliberate prompt change, re-pinned here. 2026-12-11: PLANNER-BUILD-MANIFEST-ORDER-001 and
 # PLANNER-REQUIRED-DECISION-SURFACE-001 added the example's ``"integration_relationships": []``, the build-file order rule rendered from
-# plan_validation's manifest table and the mandatory-decision sentence - a deliberate prompt change, re-pinned here; was 9afb53ac....)
-PROMPT_SHA256_BEFORE_THE_CORRECTION = "06ecbc57f71eae349c48cdaf3bbd59d74ea0713d5b208d4e4526a5b1a9a152b5"
+# plan_validation's manifest table and the mandatory-decision sentence - a deliberate prompt change, re-pinned here; was 9afb53ac....
+# 0.0.26: PLAN-CORRECTION-AUTHORITY-001 added the example's ``"correction_dispositions": []`` - a deliberate prompt change, re-pinned; was 06ecbc57....)
+PROMPT_SHA256_BEFORE_THE_CORRECTION = "9c2b7912c9c0b02dd392ec39b50e790c43f2207661c7688d84141319106919d3"
 
 
 def _current_contract_text(text):
@@ -224,6 +227,7 @@ def test_a_plan_using_every_key_can_be_written_in_canonical_order():
         "global_invariants": [{"statement": "s", "id": "gi1"}],
         "goal_understanding": [{"default": None, "options": [{"label": "Text", "id": "o1"}, {"label": "JSON", "id": "o2"}], "requirement_ids": ["REQ-1"],
                                 "why": "w", "question": "q?", "goal_quote": "the output", "id": "d1", "classification": "REQUIRED"}],
+        "correction_dispositions": [{"reason": "", "unit_ids": ["s1"], "status": "applied", "id": "PC1"}],
     }
     schema = planner_output_json_schema()
     assert _writable(schema, json.dumps(full))               # as given (every object reversed) it cannot be written

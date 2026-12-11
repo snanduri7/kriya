@@ -1250,6 +1250,10 @@ export interface PendingPlanReview {
     decided_at?: string;
     source?: string;
     rationale?: string;
+    /**
+     * PLAN-CORRECTION-AUTHORITY-001: the person's "Change the plan" text of a request_changes decision (rationale holds the "Change what the software must do" text).
+     */
+    plan_corrections?: string;
     [k: string]: unknown;
   } | null;
   [k: string]: unknown;
@@ -1298,6 +1302,19 @@ export interface PlanReviewSummary {
   }[];
   assumptions?: unknown[];
   prior_corrections?: string[];
+  /**
+   * PLAN-CORRECTION-AUTHORITY-001: the person's plan corrections (instructions to the Planner, not requirements), each with Kriya's status reconciled against the canonical previous and revised plans. No status means done: change_detected still awaits the person's judgement.
+   */
+  plan_corrections?: {
+    id?: string;
+    text?: string;
+    round?: number;
+    status?: 'change_detected' | 'unresolved' | 'contradicted' | 'earlier';
+    units?: string[];
+    detail?: string;
+    planner_reason?: string;
+    [k: string]: unknown;
+  }[];
   note?: string;
   [k: string]: unknown;
 }

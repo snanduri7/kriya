@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+import hashlib
 import json
 import logging
 import os
@@ -74,6 +75,7 @@ from kriya.workflow.goal_clarification import (
     PLAN_CLARIFICATION_UNSERVED,
     PLAN_REVIEW_CANCELLED,
     PLAN_REVIEW_CHANGES_REQUESTED,
+    PLAN_REVIEW_PLAN_QUESTION_ID,
     PLAN_REVIEW_QUESTION_ID,
     PLAN_REVIEW_UNANSWERED,
     ClarificationError,
@@ -83,11 +85,14 @@ from kriya.workflow.goal_clarification import (
     bound_clarifications,
     clarification_gate,
     clarification_statements,
+    correction_dispositions_of,
     disclosure_for,
     grounded_goal,
     mark_continued,
+    plan_corrections_block,
     plan_review_corrections_used,
     plan_review_summary,
+    plan_unit_digests,
     save_plan_review_record,
     submit_answers,
     unserved_clarifications,
@@ -913,6 +918,10 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
         decisions_block = authoritative_decisions_block(run_clarifications)
         if decisions_block:
             authoritative_planner_request += "\n\n" + decisions_block
+        # PLAN-CORRECTION-AUTHORITY-001: the person's plan corrections - Planner only (instructions about the plan, never requirements or grounded goal).
+        corrections_block = plan_corrections_block(run_clarifications)
+        if corrections_block:
+            authoritative_planner_request += "\n\n" + corrections_block
         # SHARED-DECISION-AUTHORITY-001: the skills applicable to this goal, selected and rendered by the same two functions the
         # Developer-side analysis uses (kriya/workflow/skill_conventions.py; composed in skill_extraction.planning_skill_constraints,
         # which arrives through EnforceDeps - its imports are all-import-cycle members), so the Planner sees the constraint the Developers will
@@ -1670,6 +1679,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                 and kernel_config is not None and getattr(kernel_config.autonomy, "confirm_plan_before_implementation", True) is True
                 and asking_suppressed(deps.workflow_engine, mr_mode) is None):
             await plan_review_gate(review_callback, plan=plan, plan_hash=admitted_effective_plan_hash, goal=goal, requirement_set=requirement_set,
+                                   dispositions=correction_dispositions_of(plan_text) if run_clarifications is not None else (),
                                    bound=run_clarifications, engine=deps.workflow_engine, kernel_config=kernel_config,
                                    workspace_path=workspace_path, run_id=run_id, ledger=ledger, logger=deps.logger)
 
@@ -6005,25 +6015,31 @@ _NO_CHANGE_COMPLETION_KINDS = ("VERIFIED_NO_CHANGE", "NO_CHANGE_DEFERRED_TO_RUNT
 
 
 async def plan_review_gate(callback: Any, *, plan: EngineeringPlan, plan_hash: str, goal: str, requirement_set: Any, bound: Any, engine: Any,
-                           kernel_config: Any, workspace_path: str, run_id: str, ledger: Any, logger: Any) -> None:
+                           kernel_config: Any, workspace_path: str, run_id: str, ledger: Any, logger: Any, dispositions: Sequence[Any] = ()) -> None:
     """PLAN-REVIEW-001: the review of the validated plan. Returns only on an Approve bound to exactly this subject; raises PlanReviewStopped otherwise.
 
     The review record (summary, fingerprint, corrections question) is written to the human-decision store BEFORE the person is asked, so an application
     restart finds it again and a linked replan carries every decision forward - never an approval. Request Changes records the corrections as this
-    record's answers (REQ-C requirements of the replan: they reach its Planner, Developer, Reviewer and recovery requests through the requirements)."""
+    record's answers, in the box the person used: "Change what the software must do" is a REQ-C requirement of the replan (it reaches its Planner, Developer,
+    Reviewer and recovery requests through the requirements); "Change the plan" is an instruction to the replan's Planner only, whose reconciled status
+    (PLAN-CORRECTION-AUTHORITY-001: ``dispositions`` are the admitted Planner answer's claims, checked against the canonical plans) is shown at the next
+    review and bound into its fingerprint."""
     from kriya.control.checkpoint import compute_config_fingerprint
     from kriya.workflow.requirements import goal_identity
 
     summary = plan_review_summary(plan, goal=goal, requirement_set=requirement_set, bound=bound,
-                                  disclosure=getattr(engine, "goal_clarification_disclosure", None))
+                                  disclosure=getattr(engine, "goal_clarification_disclosure", None), dispositions=dispositions)
     changes_allowed = plan_review_corrections_used(bound) < MAX_PLAN_REVIEW_CORRECTIONS
+    shown_corrections = summary.get("plan_corrections") or []
     subject = PlanReviewSubject(run_id=run_id, plan_hash=plan_hash,
                                 effective_goal_sha256=bound.effective_goal_sha256 if bound is not None else goal_identity(goal),
                                 config_fingerprint=compute_config_fingerprint(kernel_config.model_dump()), changes_allowed=changes_allowed,
-                                summary=summary)
+                                summary=summary,
+                                corrections_digest=hashlib.sha256(json.dumps(shown_corrections, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                                                                  ).hexdigest() if shown_corrections else None)
     try:
         record = save_plan_review_record(workspace_path, run_id, goal, bound, summary=summary, fingerprint=subject.fingerprint,
-                                         changes_allowed=changes_allowed)
+                                         changes_allowed=changes_allowed, unit_digests=plan_unit_digests(plan))
     except Exception as error:   # no durable review, no confirmation: the run stops before any generation, and says why
         logger.error("Run %r: the plan review could not be recorded (%s: %s)", run_id, type(error).__name__, error)
         raise PlanReviewStopped(PLAN_REVIEW_UNANSWERED, record=None, record_error=f"{type(error).__name__}: {error}",
@@ -6058,7 +6074,9 @@ async def plan_review_gate(callback: Any, *, plan: EngineeringPlan, plan_hash: s
         return
     if bound_to_subject and word == PLAN_REVIEW_REQUEST_CHANGES:
         try:
-            submit_answers(workspace_path, run_id, [{"question_id": PLAN_REVIEW_QUESTION_ID, "text": decision.corrections}])
+            # PLAN-CORRECTION-AUTHORITY-001: each text goes in as the box the person wrote it in - "Change the plan" or "Change what the software must do"
+            submit_answers(workspace_path, run_id, [{"question_id": qid, "text": text} for qid, text in (
+                (PLAN_REVIEW_PLAN_QUESTION_ID, decision.plan_corrections), (PLAN_REVIEW_QUESTION_ID, decision.corrections)) if text is not None])
         except ClarificationError as error:
             raise PlanReviewStopped(PLAN_REVIEW_UNANSWERED, record=record, record_error=f"{error.code}: {error.message}",
                                     no_decision_reason="PLAN_REVIEW_CORRECTIONS_NOT_RECORDED") from error

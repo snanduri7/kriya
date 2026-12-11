@@ -43,5 +43,5 @@ export type RunDetail = Omit<KupRunDetail, 'run' | 'fields' | 'run_events' | 'ev
 export type { EvidenceManifest, EvidenceVerify, EvidenceRecords, EvidenceChangeContent, EvidenceCallContent } from '@kriya-ui/kup';
 
 /** PLAN-REVIEW-001: the person's decision on Kriya's validated plan (the host re-validates it: ui/standalone/src/main/ipc_contract.ts validateDecidePlanReview). */
-export interface DecidePlanReviewRequest { workspace: string; launch_id: string; review_id: string; plan_fingerprint: string; decision: 'approve' | 'request_changes' | 'cancel'; corrections?: string }
+export interface DecidePlanReviewRequest { workspace: string; launch_id: string; review_id: string; plan_fingerprint: string; decision: 'approve' | 'request_changes' | 'cancel'; corrections?: string; plan_corrections?: string }
 export type { PendingPlanReview, PlanReviewSummary } from '@kriya-ui/kup';

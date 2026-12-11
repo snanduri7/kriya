@@ -22,6 +22,7 @@ public class PlanReview {
     private String goal;
     private List<PlanReviewInvariant> invariants;
     private String note;
+    private List<PlanCorrection> planCorrections;
     private List<String> priorCorrections;
     private List<Requirement> requirements;
     private List<Unit> units;
@@ -55,6 +56,17 @@ public class PlanReview {
     public String getNote() { return note; }
     @JsonProperty("note")
     public void setNote(String value) { this.note = value; }
+
+    /**
+     * PLAN-CORRECTION-AUTHORITY-001: the person's plan corrections (instructions to the
+     * Planner, not requirements), each with Kriya's status reconciled against the canonical
+     * previous and revised plans. No status means done: change_detected still awaits the
+     * person's judgement.
+     */
+    @JsonProperty("plan_corrections")
+    public List<PlanCorrection> getPlanCorrections() { return planCorrections; }
+    @JsonProperty("plan_corrections")
+    public void setPlanCorrections(List<PlanCorrection> value) { this.planCorrections = value; }
 
     @JsonProperty("prior_corrections")
     public List<String> getPriorCorrections() { return priorCorrections; }

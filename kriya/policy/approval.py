@@ -1065,12 +1065,17 @@ class PlanReviewSubject:
     config_fingerprint: str
     changes_allowed: bool
     summary: Dict[str, Any]
+    # PLAN-CORRECTION-AUTHORITY-001: the digest of the person's plan corrections AS SHOWN (text and reconciled status) - they are not part of the goal
+    # identity, so they are bound here. None (no plan correction) leaves the fingerprint exactly as before.
+    corrections_digest: Optional[str] = None
 
     @property
     def fingerprint(self) -> str:
-        return _sha(json.dumps({"kind": KIND_PLAN_REVIEW, "run_id": self.run_id, "plan_hash": self.plan_hash,
-                                "effective_goal_sha256": self.effective_goal_sha256, "config_fingerprint": self.config_fingerprint,
-                                "changes_allowed": self.changes_allowed}, separators=(",", ":"), sort_keys=True))
+        bound = {"kind": KIND_PLAN_REVIEW, "run_id": self.run_id, "plan_hash": self.plan_hash, "effective_goal_sha256": self.effective_goal_sha256,
+                 "config_fingerprint": self.config_fingerprint, "changes_allowed": self.changes_allowed}
+        if self.corrections_digest is not None:
+            bound["plan_corrections_sha256"] = self.corrections_digest
+        return _sha(json.dumps(bound, separators=(",", ":"), sort_keys=True))
 
 
 @dataclass(frozen=True)
@@ -1080,17 +1085,18 @@ class PlanReviewDecision:
     decision: Optional[str]
     fingerprint: Optional[str]
     no_decision_reason: Optional[str] = None
-    corrections: Optional[str] = None
+    corrections: Optional[str] = None        # "Change what the software must do" - a requirement (REQ-C) of the replan
+    plan_corrections: Optional[str] = None   # "Change the plan" (PLAN-CORRECTION-AUTHORITY-001) - an instruction to the Planner, never a requirement
 
     def __post_init__(self) -> None:
+        texts = [t for t in (self.corrections, self.plan_corrections) if t is not None]
         if self.decision is None:
-            if self.fingerprint is not None or not self.no_decision_reason or self.corrections is not None:
+            if self.fingerprint is not None or not self.no_decision_reason or texts:
                 raise ValueError("a plan-review non-decision carries no fingerprint and no corrections, and says why nobody decided")
         elif self.decision not in PLAN_REVIEW_DECISIONS or not self.fingerprint or self.no_decision_reason is not None:
             raise ValueError(f"plan-review decision {self.decision!r} is not a bound decision of the closed table")
-        elif (self.decision == PLAN_REVIEW_REQUEST_CHANGES) != (self.corrections is not None) or (
-                self.corrections is not None and plan_review_corrections(self.corrections) != self.corrections):
-            raise ValueError("request_changes carries the canonical corrections text, and only it does")
+        elif (self.decision == PLAN_REVIEW_REQUEST_CHANGES) != bool(texts) or any(plan_review_corrections(t) != t for t in texts):
+            raise ValueError("request_changes carries at least one canonical corrections text, and only it does")
 
     def __bool__(self) -> bool:
         raise TypeError("a PlanReviewDecision has no truth value; compare .decision")

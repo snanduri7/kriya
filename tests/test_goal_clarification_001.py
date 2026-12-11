@@ -494,12 +494,12 @@ async def test_request_changes_stops_before_the_developer_and_the_linked_replan_
     assert calls == [] and legacy["failure_type"] == gc.PLAN_REVIEW_CHANGES_REQUESTED and legacy["status"] == "clarification_required"
     assert legacy["goal_clarification"]["kind"] == "plan_review"
     bound = gc.bind_continuation(str(tmp_path), legacy["run_id"])              # the linked replan, exactly as the continuation CLI binds it
-    correction = "User decision - What should Kriya change in this plan? Answer: Use a bounded LRU cache of 100 entries"
+    correction = f"User decision - {gc.PLAN_REVIEW_QUESTION} Answer: Use a bounded LRU cache of 100 entries"
     assert bound.statements == (correction,) and bound.answers[0].source == gc.SOURCE_PLAN_REVIEW
     from kriya.policy.approval import PlanReviewDecision as D
     we2, legacy2, calls2, seen2 = await _reviewed_run(tmp_path, lambda s: D("approve", s.fingerprint), bound=bound,
                                                       plan_units=[_unit("s1", requirement_ids=["REQ-1", "REQ-C1"])])
-    assert "REQ-C1: Q: What should Kriya change in this plan?  A: Use a bounded LRU cache of 100 entries" in we2.planner.run.await_args_list[0].args[0]
+    assert f"REQ-C1: Q: {gc.PLAN_REVIEW_QUESTION}  A: Use a bounded LRU cache of 100 entries" in we2.planner.run.await_args_list[0].args[0]
     assert len(seen2) == 1 and seen2[0].fingerprint != seen[0].fingerprint     # a fresh review of the new plan; the old one is never reused
     assert seen2[0].summary["prior_corrections"] == ["Use a bounded LRU cache of 100 entries"]
     assert [c["current_subtask_id"] for c in calls2] == ["s1"] and "Use a bounded LRU cache of 100 entries" in json.dumps(calls2[0], default=str)
@@ -603,6 +603,19 @@ def test_plan_review_over_the_real_desktop_channel_carries_approve_and_the_perso
     assert out["decision"] == PlanReviewDecision("request_changes", subject.fingerprint, None, corrections)
     assert out["record"]["decision"]["rationale"] == corrections
 
+    # PLAN-CORRECTION-AUTHORITY-001: the "Change the plan" box travels in its own field, alone or beside the product text; a plan text on any other
+    # decision is refused on the channel (the review stays open)
+    plan_text = "Make s9 depend on s4."
+    subject, out = run(lambda host, pending: host.decide("request_changes", plan_corrections=plan_text), tmp_path / "d")
+    assert out["decision"] == PlanReviewDecision("request_changes", subject.fingerprint, None, None, plan_text)
+    assert out["record"]["decision"]["plan_corrections"] == plan_text and "rationale" not in out["record"]["decision"]
+
+    def plan_text_on_approve_refused(host, pending):
+        return host.decide("approve", plan_corrections=plan_text), host.decide("request_changes", rationale=corrections, plan_corrections=plan_text)
+    subject, out = run(plan_text_on_approve_refused, tmp_path / "e")
+    assert out["scenario"][0]["accepted"] is False and out["scenario"][1]["accepted"] is True
+    assert out["decision"] == PlanReviewDecision("request_changes", subject.fingerprint, None, corrections, plan_text)
+
     def refused_then_cancel(host, pending):
         refused = host.decide("request_changes")
         return refused, host.decide("cancel")
@@ -647,3 +660,123 @@ def test_the_plan_review_states_what_each_check_proves_not_the_planners_claim():
     assert "No step runs the application" in without_run["note"]
     assert all(text == "compile: the code and resources build (does not run them)" for unit in without_run["units"] if unit["id"] != "s4"
                for text in unit["verification"])
+
+
+# -- PLAN-CORRECTION-AUTHORITY-001 (owner GO 0.0.26, live 20261211T170709-65161015) ----------------------------------------------------------
+
+PLAN_FIX = "Make s1 write b.py instead of a.py."
+REQUIREMENT = "The cache holds at most 100 entries."
+
+
+@pytest.mark.usefixtures("bound_workspace")
+@pytest.mark.asyncio
+async def test_a_plan_correction_reaches_only_the_planner_and_its_change_is_shown_as_awaiting_the_persons_confirmation(tmp_path):
+    """The "Change the plan" box: recorded as a plan correction (never REQ-C), given to the replan's Planner as PC1 (never to a Developer), never demanded
+    of a unit (live: PLAN_CLARIFICATION_UNSERVED for a plan-structure instruction), and shown at the next review as a DETECTED change for the person to
+    judge - bound into that review's fingerprint."""
+    from test_e12_enforce_characterization import _unit
+
+    from kriya.policy.approval import PlanReviewDecision as D
+    _we, legacy, calls, seen = await _reviewed_run(tmp_path, lambda s: D("request_changes", s.fingerprint, None, None, PLAN_FIX))
+    assert calls == [] and legacy["failure_type"] == gc.PLAN_REVIEW_CHANGES_REQUESTED
+    bound = gc.bind_continuation(str(tmp_path), legacy["run_id"])
+    assert bound.statements == () and [a.source for a in bound.plan_corrections] == [gc.SOURCE_PLAN_CORRECTION]
+    assert bound.effective_goal_sha256 == goal_identity(TERMINAL_GOAL)     # the goal identity is unchanged: a plan correction is not a goal decision
+    assert dict(bound.reviewed_plan_units).keys() == {"s1"}
+
+    claims = json.dumps({"correction_dispositions": [{"id": "PC1", "status": "applied", "unit_ids": ["s1"]}]})
+    from test_e12_enforce_characterization import _enforce, _enforce_engine, _plan_of
+
+    from kriya.control.run_coordinator import begin_mutating_run
+    we2 = _enforce_engine(tmp_path)
+    we2.goal_clarifications = bound
+    we2.planner.run.return_value = claims
+    callback, seen2 = _reviewer(lambda subject: D("approve", subject.fingerprint))
+    with begin_mutating_run(str(tmp_path)):
+        result, calls2 = await _enforce(we2, tmp_path, _plan_of(_unit("s1", path="b.py")), goal=TERMINAL_GOAL, approval_callback=callback)
+    request = we2.planner.run.await_args_list[0].args[0]
+    assert f"PC1: {PLAN_FIX}" in request and "REQ-C" not in request
+    assert we2.planner.run.await_count == 1                                      # admitted at once: no PLAN_CLARIFICATION_UNSERVED repair
+    assert [c["current_subtask_id"] for c in calls2] == ["s1"] and PLAN_FIX not in json.dumps(calls2[0], default=str)   # never a Developer instruction
+    summary = seen2[0].summary
+    assert not any(r["id"].startswith("REQ-C") for r in summary["requirements"])
+    shown = summary["plan_corrections"]
+    assert [(c["id"], c["text"], c["status"], c["units"]) for c in shown] == [("PC1", PLAN_FIX, gc.CORRECTION_CHANGE_DETECTED, ["s1"])]
+    assert "Check that the change is what you asked for" in shown[0]["detail"]
+    assert seen2[0].corrections_digest is not None and result.legacy_result["continues_from"] == legacy["run_id"]
+
+
+def _bound_with(*answers, units=(("s1", "d1"), ("s2", "d2")), round_=2):
+    return gc.BoundClarifications(origin_run_id="r", goal="g", goal_sha256=goal_identity("g"), answers=tuple(answers), round=round_,
+                                  answers_digest="x", reviewed_plan_units=units)
+
+
+@pytest.mark.parametrize("claims, digests, status, detail", [
+    ([], {"s1": "d1", "s2": "d2"}, "unresolved", "did not report"),
+    ([{"id": "PC1", "status": "not_applied", "reason": "s4 does not exist"}], {"s1": "d1", "s2": "d2"}, "unresolved", "did not apply"),
+    ([{"id": "PC1", "status": "applied", "unit_ids": ["s1"]}], {"s1": "d1", "s2": "d2"}, "contradicted", "s1 did not change"),
+    ([{"id": "PC1", "status": "applied", "unit_ids": []}], {"s1": "dX", "s2": "d2"}, "contradicted", "names no step"),
+    ([{"id": "PC1", "status": "applied", "unit_ids": ["s9"]}], {"s1": "dX", "s2": "d2"}, "contradicted", "s9, which is in neither plan"),
+    ([{"id": "PC1", "status": "applied", "unit_ids": ["s1", "s2"]}], {"s1": "dX", "s2": "d2"}, "contradicted", "s2 did not change"),
+    ([{"id": "PC1", "status": "applied", "unit_ids": ["s1", "s2"]}], {"s1": "dX"}, "change_detected", "s1, s2 changed"),   # s2 removed: a change
+    ([{"id": "PC1", "status": "maybe", "unit_ids": ["s1"]}], {"s1": "dX", "s2": "d2"}, "unresolved", "did not report"),    # malformed: dropped
+])
+def test_a_planner_disposition_is_a_claim_only_the_canonical_plans_can_turn_into_a_detected_change(monkeypatch, claims, digests, status, detail):
+    correction = gc.ClarificationAnswer(gc.PLAN_REVIEW_PLAN_QUESTION_ID, gc.PLAN_REVIEW_PLAN_QUESTION, PLAN_FIX, gc.SOURCE_PLAN_CORRECTION, round=2)
+    monkeypatch.setattr(gc, "plan_unit_digests", lambda plan: digests)
+    text = json.dumps({"subtasks": [], "correction_dispositions": claims})
+    [row] = gc.reconcile_plan_corrections(_bound_with(correction), object(), gc.correction_dispositions_of(text))
+    assert row["status"] == status and detail in row["detail"], row
+    assert row["status"] != "applied"                                             # nothing is ever shown as done
+
+
+def test_earlier_and_historical_answers_keep_their_meaning():
+    old = gc.ClarificationAnswer("plan-review", "What should Kriya change in this plan?", "Make s9 depend on s4.", gc.SOURCE_PLAN_REVIEW, round=1)
+    earlier_fix = gc.ClarificationAnswer(gc.PLAN_REVIEW_PLAN_QUESTION_ID, gc.PLAN_REVIEW_PLAN_QUESTION, PLAN_FIX, gc.SOURCE_PLAN_CORRECTION, round=1)
+    product = gc.ClarificationAnswer(gc.PLAN_REVIEW_QUESTION_ID, gc.PLAN_REVIEW_QUESTION, REQUIREMENT, gc.SOURCE_PLAN_REVIEW, round=2)
+    bound = _bound_with(old, earlier_fix, product, units=())
+    # a pre-0.0.26 plan-review answer (no kind) is still a product requirement: REQ-C1, demanded of a unit; the new product box is REQ-C2
+    assert bound.statements == (old.statement(), product.statement())
+    assert "REQ-C1: Q: What should Kriya change in this plan?" in gc.authoritative_decisions_block(bound) and PLAN_FIX not in gc.grounded_goal("g", bound)
+    from kriya.workflow.plan_schema import EngineeringPlan
+    plan = EngineeringPlan.model_validate({"plan_id": "p", "kind": "task", "subtasks": [
+        {"id": "s1", "description": "d", "execution_method": "model", "requirement_ids": ["REQ-C1"]}]})
+    assert gc.unserved_clarifications(plan, ["REQ-1", "REQ-C1", "REQ-C2"]) == ["REQ-C2"]   # the product answer cannot bypass coverage
+    assert gc.plan_review_corrections_used(bound) == 2                                     # rounds, not answers
+    [row] = gc.reconcile_plan_corrections(bound, plan, [])
+    assert row["status"] == gc.CORRECTION_EARLIER and "PC1: " + PLAN_FIX in gc.plan_corrections_block(bound)
+
+
+def test_the_review_fingerprint_binds_the_shown_corrections_and_is_unchanged_without_them():
+    from kriya.policy.approval import PlanReviewSubject
+    base = dict(run_id="r", plan_hash="h", effective_goal_sha256="g", config_fingerprint="c", changes_allowed=True, summary={})
+    plain = PlanReviewSubject(**base)
+    assert plain.fingerprint == PlanReviewSubject(**base, corrections_digest=None).fingerprint
+    assert len({plain.fingerprint, PlanReviewSubject(**base, corrections_digest="a").fingerprint,
+                PlanReviewSubject(**base, corrections_digest="b").fingerprint}) == 3
+
+
+def test_a_unit_digest_ignores_requirement_tags_and_whitespace_but_not_content():
+    from kriya.workflow.plan_schema import EngineeringPlan
+
+    def digest(**unit):
+        return gc.plan_unit_digests(EngineeringPlan.model_validate({"plan_id": "p", "kind": "task", "subtasks": [
+            {"id": "s1", "description": "write a.py", "execution_method": "model", **unit}]}))["s1"]
+    assert digest() == digest(requirement_ids=["REQ-1"]) == digest(description="write  a.py ")
+    assert digest() != digest(depends_on=["s0"]) and digest() != digest(description="write b.py")
+
+
+@pytest.mark.usefixtures("bound_workspace")
+@pytest.mark.asyncio
+async def test_a_product_change_given_at_the_plan_review_cannot_bypass_implementation_coverage(tmp_path):
+    """Both boxes filled: the plan text is PC1 (Planner only), the product text is REQ-C1 - mandatory. A replan that serves no REQ-C1 is refused
+    PLAN_CLARIFICATION_UNSERVED and never reaches a Developer, exactly as any answered goal decision."""
+    from test_e12_enforce_characterization import _unit
+
+    from kriya.policy.approval import PlanReviewDecision as D
+    _we, legacy, _calls, _seen = await _reviewed_run(tmp_path, lambda s: D("request_changes", s.fingerprint, None, REQUIREMENT, PLAN_FIX))
+    bound = gc.bind_continuation(str(tmp_path), legacy["run_id"])
+    assert bound.statements == (f"User decision - {gc.PLAN_REVIEW_QUESTION} Answer: {REQUIREMENT}",) and len(bound.plan_corrections) == 1
+    we2, legacy2, calls2, seen2 = await _reviewed_run(tmp_path, lambda s: D("approve", s.fingerprint), bound=bound, plan_units=[_unit("s1")])
+    assert calls2 == [] and seen2 == [] and "PLAN_CLARIFICATION_UNSERVED" in json.dumps(legacy2, default=str)
+    assert we2.planner.run.await_count == 3                                      # the existing bounded repair, then refused

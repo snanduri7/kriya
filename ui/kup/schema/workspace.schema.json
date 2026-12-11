@@ -1395,7 +1395,7 @@
         "plan_review": { "$ref": "#/$defs/PlanReviewSummary" },
         "decision": {
           "type": ["object", "null"],
-          "properties": { "decision": { "type": ["string", "null"] }, "decided_at": { "type": "string" }, "source": { "type": "string" }, "rationale": { "type": "string" } },
+          "properties": { "decision": { "type": ["string", "null"] }, "decided_at": { "type": "string" }, "source": { "type": "string" }, "rationale": { "type": "string" }, "plan_corrections": { "type": "string", "description": "PLAN-CORRECTION-AUTHORITY-001: the person's \"Change the plan\" text of a request_changes decision (rationale holds the \"Change what the software must do\" text)." } },
           "additionalProperties": true
         }
       },
@@ -1416,6 +1416,14 @@
         "acceptance": { "type": "array", "items": { "type": "object", "properties": { "id": { "type": "string" }, "text": { "type": "string" } }, "additionalProperties": true } },
         "assumptions": { "type": "array", "items": {} },
         "prior_corrections": { "type": "array", "items": { "type": "string" } },
+        "plan_corrections": {
+          "description": "PLAN-CORRECTION-AUTHORITY-001: the person's plan corrections (instructions to the Planner, not requirements), each with Kriya's status reconciled against the canonical previous and revised plans. No status means done: change_detected still awaits the person's judgement.",
+          "type": "array",
+          "items": { "type": "object", "properties": {
+            "id": { "type": "string" }, "text": { "type": "string" }, "round": { "type": "integer" },
+            "status": { "type": "string", "enum": ["change_detected", "unresolved", "contradicted", "earlier"] },
+            "units": { "type": "array", "items": { "type": "string" } }, "detail": { "type": "string" }, "planner_reason": { "type": "string" } }, "additionalProperties": true }
+        },
         "note": { "type": "string" }
       },
       "additionalProperties": true

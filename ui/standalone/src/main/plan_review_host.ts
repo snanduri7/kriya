@@ -34,12 +34,12 @@ export class PlanReviewHost {
     const prepared = this.deps.prepare();
     if (prepared === null) return refused('EXECUTION_UNAVAILABLE', 'this build has no Kriya execution backend (fixture mode)');
     if (!prepared.ok) return refused('HOST_ERROR', `kriya not launched: ${prepared.message}`);
-    const { workspace, decision, corrections } = request.value;
+    const { workspace, decision, corrections, plan_corrections } = request.value;
     if (this.deps.currentWorkspace() !== workspace) return refused('WORKSPACE_NOT_OPEN', 'that folder is not the workspace currently open; a decision can only be recorded for the open folder');
     this.inFlight = true;
     try {
       const relay: ChannelDecisionRequest = { launch_id: request.value.launch_id, review_id: request.value.review_id, kind: PLAN_REVIEW_KIND, candidate_digest: request.value.plan_fingerprint, decision,
-        ...(corrections !== undefined ? { rationale: corrections } : {}) };
+        ...(corrections !== undefined ? { rationale: corrections } : {}), ...(plan_corrections !== undefined ? { plan_corrections } : {}) };
       const answer = await this.deps.channel.decide(relay);
       if (!answer.accepted) this.deps.log?.(`plan-review decision not accepted: ${answer.code}`);
       return decisionAnswer(relay, answer, this.deps.now?.() ?? new Date());

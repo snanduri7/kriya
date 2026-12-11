@@ -512,6 +512,10 @@ PLANNER_EXAMPLE_PLAN: Dict[str, Any] = {
     # PLANNER-REQUIRED-DECISION-SURFACE-001: shown (empty) in the shape so the key is part of every plan the model is taught to write; measured
     # 2026-12-11, 13 first-attempt INTEGRATION_DECISION_REQUIRED_MISSING refusals where the plan had no integration_relationships key at all.
     "integration_relationships": [],
+    # PLAN-CORRECTION-AUTHORITY-001: shown (empty) so the key is part of the plan the model is taught to write (an optional key the example omits is
+    # skipped by a schema-enforcing decoder - measured: requirement_ids, absent from this example, was written by none of the three Planner answers of
+    # live 20261211T170709-65161015). [] unless the request lists plan corrections (PC<n>).
+    "correction_dispositions": [],
 }
 PLANNER_EXAMPLE_RELATIONSHIP: Dict[str, Any] = {
     "id": "ir1", "kind": "uses", "relationship_statement": "...", "producer_subtask_ids": ["s3"], "consumer_subtask_ids": ["s2"],

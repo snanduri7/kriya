@@ -207,8 +207,9 @@ export interface ExecutionApi {
   /** PLAN-REVIEW-001: this host can take a plan-review decision. */
   canDecidePlanReview: boolean;
   planDecision: PlanDecisionState;
-  /** Record ONE plan-review word for the review pending NOW; `corrections` is required with request_changes (trimmed here, once). */
-  decidePlanReview(decision: PlanReviewWord, displayedReviewId: string, displayedFingerprint: string, corrections?: string): Promise<void>;
+  /** Record ONE plan-review word for the review pending NOW; with request_changes at least one of `corrections` ("Change what the software must do") and
+   * `planCorrections` ("Change the plan", PLAN-CORRECTION-AUTHORITY-001) is required (each trimmed here, once; an empty box is not sent). */
+  decidePlanReview(decision: PlanReviewWord, displayedReviewId: string, displayedFingerprint: string, corrections?: string, planCorrections?: string): Promise<void>;
 }
 
 export type DecisionState =
@@ -376,11 +377,20 @@ export function planCorrectionsProblem(text: string): string | null {
   if (CORRECTIONS_REFUSED.test(text)) return 'The changes contain a character that cannot be recorded.';
   return null;
 }
+/** PLAN-CORRECTION-AUTHORITY-001: why the two Request Changes boxes cannot be sent, or null. Either may be empty, not both; each is bounded like one text. */
+export function planChangesProblem(product: string, plan: string): string | null {
+  if (product.length === 0 && plan.length === 0) return 'Say what Kriya should change in the plan, in what the software must do, or both.';
+  for (const text of [plan, product]) {
+    const problem = text.length === 0 ? null : planCorrectionsProblem(text);
+    if (problem !== null) return problem;
+  }
+  return null;
+}
 
 /** One plan-review decision at a time on the review pending NOW, for the fingerprint that was SHOWN. */
-export function createPlanReviewDecider(deps: { port: ExecutionHostPort; run(): RunView | null; set(state: PlanDecisionState): void }): (choice: PlanReviewWord, displayedReviewId: string, displayedFingerprint: string, corrections?: string) => Promise<void> {
+export function createPlanReviewDecider(deps: { port: ExecutionHostPort; run(): RunView | null; set(state: PlanDecisionState): void }): (choice: PlanReviewWord, displayedReviewId: string, displayedFingerprint: string, corrections?: string, planCorrections?: string) => Promise<void> {
   let busy = false;
-  return async (choice, displayedReviewId, displayedFingerprint, corrections) => {
+  return async (choice, displayedReviewId, displayedFingerprint, corrections, planCorrections) => {
     const current = deps.run();
     const review = current?.planReview ?? null;
     const decide = deps.port.decidePlanReview?.bind(deps.port);
@@ -389,8 +399,10 @@ export function createPlanReviewDecider(deps: { port: ExecutionHostPort; run(): 
       deps.set({ state: 'refused', reviewId: review.review_id, decision: choice, code: 'STALE_REVIEW', message: 'The plan changed while you were reviewing it. Review the updated plan.' });
       return;
     }
-    const normalized = choice === 'request_changes' ? (corrections ?? '').trim() : undefined;
-    const problem = normalized === undefined ? null : planCorrectionsProblem(normalized);
+    const changes = choice === 'request_changes';
+    const product = changes ? (corrections ?? '').trim() : '';
+    const plan = changes ? (planCorrections ?? '').trim() : '';
+    const problem = changes ? planChangesProblem(product, plan) : null;
     if (problem !== null) {
       deps.set({ state: 'refused', reviewId: review.review_id, decision: choice, code: 'CORRECTIONS_REQUIRED', message: problem });
       return;
@@ -400,7 +412,7 @@ export function createPlanReviewDecider(deps: { port: ExecutionHostPort; run(): 
     let answer: DecideRuntimeCommandResult;
     try {
       answer = await decide({ workspace: current.workspace, launch_id: current.launchId, review_id: review.review_id, plan_fingerprint: review.candidate_digest, decision: choice,
-        ...(normalized !== undefined ? { corrections: normalized } : {}) });
+        ...(product !== '' ? { corrections: product } : {}), ...(plan !== '' ? { plan_corrections: plan } : {}) });
     } catch (error) {
       answer = { accepted: false, code: 'HOST_ERROR', message: error instanceof Error ? error.message : String(error), launch_id: null, review_id: null, decision: null, decided_at: null };
     } finally {
@@ -805,7 +817,7 @@ export function ExecutionProvider({ provider, selection, acquire, intervals = DE
   const canDecideVerifierSemantic = typeof port?.decideVerifierSemantic === 'function';
   const planDeciderRef = useRef<ReturnType<typeof createPlanReviewDecider> | null>(null);
   useEffect(() => { planDeciderRef.current = port ? createPlanReviewDecider({ port, run: () => runRef.current, set: setPlanDecision }) : null; }, [port]);
-  const decidePlanReview = useCallback(async (choice: PlanReviewWord, displayedReviewId: string, displayedFingerprint: string, corrections?: string) => { await planDeciderRef.current?.(choice, displayedReviewId, displayedFingerprint, corrections); }, []);
+  const decidePlanReview = useCallback(async (choice: PlanReviewWord, displayedReviewId: string, displayedFingerprint: string, corrections?: string, planCorrections?: string) => { await planDeciderRef.current?.(choice, displayedReviewId, displayedFingerprint, corrections, planCorrections); }, []);
   const canDecidePlanReview = typeof port?.decidePlanReview === 'function';
 
   const dismiss = useCallback(() => { setCancel((c) => (c.phase === 'cancelling' ? c : { phase: 'idle' })); setRun((prev) => (prev && prev.stage === 'finished' ? null : prev)); }, []);

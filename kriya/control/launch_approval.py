@@ -255,11 +255,11 @@ async def await_plan_review_decision(session: Any, review_id: str, fingerprint: 
     if isinstance(recorded, str) and recorded in _owner.PLAN_REVIEW_DECISIONS:
         if recorded != _owner.PLAN_REVIEW_REQUEST_CHANGES:
             return _owner.PlanReviewDecision(recorded, fingerprint)
-        persisted = _persisted_decision(session, review_id).get("rationale")
-        corrections = _owner.plan_review_corrections(persisted)
-        if not changes_allowed or corrections is None or corrections != persisted:
+        persisted = _persisted_decision(session, review_id)
+        texts = [persisted.get("rationale"), persisted.get("plan_corrections")]   # product text, plan text (PLAN-CORRECTION-AUTHORITY-001)
+        if not changes_allowed or all(t is None for t in texts) or any(t is not None and _owner.plan_review_corrections(t) != t for t in texts):
             return _owner.PlanReviewDecision.none(_owner.PLAN_REVIEW_CORRECTIONS_MISSING)
-        return _owner.PlanReviewDecision(recorded, fingerprint, None, corrections)
+        return _owner.PlanReviewDecision(recorded, fingerprint, None, texts[0], texts[1])
     reason = recorded.reason_code if isinstance(recorded, _owner.ApprovalOutcome) else _owner.APPROVAL_RESULT_UNRECOGNIZED
     return _owner.PlanReviewDecision.none(reason)
 
@@ -312,11 +312,13 @@ def _unavailable(session: Any, review_id: str, source: str, reason_code: str) ->
     return _owner.ApprovalOutcome.unavailable_because(reason_code)
 
 
-def _write_audit_decision(session: Any, review_id: str, digest: str, decision: str, decided_at: str, rationale: Optional[str] = None) -> None:
+def _write_audit_decision(session: Any, review_id: str, digest: str, decision: str, decided_at: str, rationale: Optional[str] = None,
+                          plan_corrections: Optional[str] = None) -> None:
     """The persisted decision document: OUTPUT ONLY, written after the waiter accepted the decision, for the audit trail. Nothing ever reads it as authority; a
     document someone planted at its name is simply not overwritten (the write-once link fails) and changes nothing."""
     payload = {"schema": 1, "launch_id": session.launch_id, "review_id": review_id, "candidate_digest": digest, "workspace_identity": session.record["workspace"]["identity"],
-               "decision": decision, "decided_at": decided_at, "source": "review-channel", **({"rationale": rationale} if rationale is not None else {})}
+               "decision": decision, "decided_at": decided_at, "source": "review-channel", **({"rationale": rationale} if rationale is not None else {}),
+               **({"plan_corrections": plan_corrections} if plan_corrections is not None else {})}
     try:
         save_launch_review_decision(session.workspace, session.launch_id, review_id, payload)
     except Exception as error:  # audit output: its failure is logged, it never alters the decision
@@ -343,10 +345,12 @@ async def _wait(session: Any, review_id: str, digest: str, status_of: Any = _bin
             return _unavailable(session, review_id, "wrong-decision-for-kind", _owner.APPROVAL_RESULT_UNRECOGNIZED)
         decided_at = _stamp(_now())
         rationale = outcome.rationale  # the channel admitted it only on an expectation_invalid semantic decision, exactly canonical (review_channel.rationale_refused)
-        _write_audit_decision(session, review_id, digest, decision, decided_at, rationale)
+        plan_corrections = outcome.plan_corrections   # admitted only on a plan-review request_changes, exactly canonical (review_channel.rationale_refused)
+        _write_audit_decision(session, review_id, digest, decision, decided_at, rationale, plan_corrections)
         # DURABLE BEFORE RESUME: the record holds the decision before the workflow is allowed to continue; if that cannot be written, nothing is applied
         if session.resolve_review(review_id, status_of(decision), {"decision": decision, "decided_at": decided_at, "source": "review-channel",
-                                                                  **({"rationale": rationale} if rationale is not None else {})}):
+                                                                  **({"rationale": rationale} if rationale is not None else {}),
+                                                                  **({"plan_corrections": plan_corrections} if plan_corrections is not None else {})}):
             return decision
         return _owner.ApprovalOutcome.unavailable_because(_owner.APPROVAL_DECISION_NOT_RECORDED)
     if outcome.kind == OUTCOME_EXPIRED:

@@ -45,7 +45,25 @@ describe('plan review', () => {
     expect(send.disabled).toBe(true);   // nothing is sent without corrections
     fireEvent.change(within(card).getByTestId('plan-corrections-input'), { target: { value: '  Use an LRU of 100 entries.\n ' } });
     fireEvent.click(send);
-    expect(sent).toEqual([['approve', REVIEW_ID, FP], ['cancel', REVIEW_ID, FP], ['request_changes', REVIEW_ID, FP, 'Use an LRU of 100 entries.']]);
+    expect(sent).toEqual([['approve', REVIEW_ID, FP], ['cancel', REVIEW_ID, FP], ['request_changes', REVIEW_ID, FP, 'Use an LRU of 100 entries.', '']]);
+  });
+
+  it('PLAN-CORRECTION-AUTHORITY-001: two boxes - the plan box alone can be sent, and each earlier plan correction is shown with its status, never as done', () => {
+    const plan_corrections = [
+      { id: 'PC1', text: 'Make s9 depend on s4.', status: 'change_detected', units: ['s9'], detail: 's9 changed. Check that the change is what you asked for.', planner_reason: '' },
+      { id: 'PC2', text: 'Reword the s5 check.', status: 'contradicted', units: ['s5'], detail: 'The Planner claims it applied this correction, but s5 did not change.', planner_reason: '' },
+      { id: 'PC3', text: 'Drop s7.', status: 'unresolved', units: [], detail: 'The Planner reports it did not apply this correction.', planner_reason: 's7 owns pom.xml' },
+    ];
+    const review = pending({ plan_review: { ...(pending().plan_review as object), plan_corrections } });
+    const { sent, card } = mount(review);
+    const rows = within(within(card).getByTestId('plan-correction-statuses')).getAllByRole('listitem');
+    expect(rows.map((r) => r.getAttribute('data-status'))).toEqual(['change_detected', 'contradicted', 'unresolved']);
+    expect(rows.map((r) => r.textContent)).toEqual([expect.stringContaining('Changed - check it'), expect.stringContaining('Contradicted'), expect.stringContaining('Planner: s7 owns pom.xml')]);
+    expect(card.textContent).not.toMatch(/\b(Applied|Done|Completed)\b/);
+    fireEvent.click(within(card).getByText('Request Changes…'));
+    fireEvent.change(within(card).getByTestId('plan-corrections-plan-input'), { target: { value: ' Make s9 depend on s4. ' } });
+    fireEvent.click(within(card).getByText('Send Changes'));
+    expect(sent).toEqual([['request_changes', REVIEW_ID, FP, '', 'Make s9 depend on s4.']]);
   });
 
   it('a decision is sent only for the review shown, and a plan review is its own subject (never a change review)', async () => {
@@ -60,6 +78,8 @@ describe('plan review', () => {
     expect(decided).toEqual([]);
     await decide('request_changes', REVIEW_ID, FP, ' Keep it in memory ');
     expect(decided).toEqual([{ workspace: '/w', launch_id: LAUNCH_ID, review_id: REVIEW_ID, plan_fingerprint: FP, decision: 'request_changes', corrections: 'Keep it in memory' }]);
+    await decide('request_changes', REVIEW_ID, FP, ' ', ' Make s9 depend on s4. ');   // PLAN-CORRECTION-AUTHORITY-001: the plan box in its own field, an empty box not sent
+    expect(decided.at(-1)).toEqual({ workspace: '/w', launch_id: LAUNCH_ID, review_id: REVIEW_ID, plan_fingerprint: FP, decision: 'request_changes', plan_corrections: 'Make s9 depend on s4.' });
     expect(activePlanReview(statusWith(pending()))?.review_id).toBe(REVIEW_ID);
     expect(activeReview(statusWith(pending()))).toBeNull();
     expect(notificationFor(run)).toMatchObject({ kind: 'approval_required' });

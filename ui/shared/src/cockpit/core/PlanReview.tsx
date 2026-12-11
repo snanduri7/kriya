@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { sanitizeText } from '../../render/sanitize';
 import { Badge } from '../design';
-import { planCorrectionsProblem, PLAN_CORRECTIONS_MAX_CHARS, useExecution, type PendingPlanReviewView, type PlanReviewWord } from './execution';
+import { planChangesProblem, PLAN_CORRECTIONS_MAX_CHARS, useExecution, type PendingPlanReviewView, type PlanReviewWord } from './execution';
 import { shortDigest } from './records';
 
 const REFUSAL_HELP: Record<string, string> = {
@@ -10,6 +10,14 @@ const REFUSAL_HELP: Record<string, string> = {
   LAUNCH_ENDED: 'The run has already ended; there is nothing left to decide.',
   LAUNCH_NOT_ACTIVE: 'The run that was waiting for this decision is no longer running.',
   RATIONALE_INVALID: 'Kriya did not accept those changes (at most 2000 characters, nothing that looks like a secret). Nothing was recorded; the plan is still waiting.',
+};
+
+/** PLAN-CORRECTION-AUTHORITY-001: Kriya's reconciled status of each plan correction (kriya/workflow/goal_clarification.py). None of them means "done". */
+const CORRECTION_STATUS: Record<string, { label: string; tone: 'info' | 'warn' | 'bad' | 'neutral' }> = {
+  change_detected: { label: 'Changed - check it', tone: 'info' },
+  unresolved: { label: 'Not resolved', tone: 'warn' },
+  contradicted: { label: 'Contradicted', tone: 'bad' },
+  earlier: { label: 'From an earlier review', tone: 'neutral' },
 };
 
 const AFTER: Record<PlanReviewWord, string> = {
@@ -28,11 +36,12 @@ export function PlanReviewCard({ review, launchId }: { review: PendingPlanReview
   const decision = ex.planDecision;
   const [changesOpen, setChangesOpen] = useState(false);
   const [corrections, setCorrections] = useState('');
+  const [planCorrections, setPlanCorrections] = useState('');
   const plan = review.plan_review ?? {};
   const busy = decision.state === 'submitting' || decision.state === 'accepted';
-  const problem = planCorrectionsProblem(corrections.trim());
+  const problem = planChangesProblem(corrections.trim(), planCorrections.trim());
   const send = (word: PlanReviewWord) => {
-    if (word === 'request_changes') void ex.decidePlanReview(word, review.review_id, review.candidate_digest, corrections.trim());
+    if (word === 'request_changes') void ex.decidePlanReview(word, review.review_id, review.candidate_digest, corrections.trim(), planCorrections.trim());
     else void ex.decidePlanReview(word, review.review_id, review.candidate_digest);
   };
   const units = plan.units ?? [];
@@ -79,9 +88,24 @@ export function PlanReviewCard({ review, launchId }: { review: PendingPlanReview
           <ul>{(plan.invariants ?? []).map((a) => <li key={a.id}>{sanitizeText(a.text ?? '')}</li>)}</ul>
         </>
       ) : null}
+      {(plan.plan_corrections ?? []).length > 0 ? (
+        <>
+          <h4 className="ck-action-sub">Your plan corrections: check each one</h4>
+          <div className="muted small">Kriya shows only whether the plan changed where the planner says it did. Whether the change is what you asked for is your call.</div>
+          <ul data-testid="plan-correction-statuses">{(plan.plan_corrections ?? []).map((c) => {
+            const status = CORRECTION_STATUS[c.status ?? ''] ?? { label: 'Not resolved', tone: 'warn' as const };
+            return (
+              <li key={c.id} data-status={c.status}>
+                <Badge tone={status.tone}>{status.label}</Badge> <span className="mono small">{sanitizeText(c.id ?? '')}</span> {sanitizeText(c.text ?? '')}
+                <div className="muted small">{sanitizeText(c.detail ?? '')}{c.planner_reason ? ` Planner: ${sanitizeText(c.planner_reason)}` : ''}</div>
+              </li>
+            );
+          })}</ul>
+        </>
+      ) : null}
       {(plan.prior_corrections ?? []).length > 0 ? (
         <>
-          <h4 className="ck-action-sub">Your earlier changes</h4>
+          <h4 className="ck-action-sub">Your earlier changes to what the software must do</h4>
           <ul>{(plan.prior_corrections ?? []).map((text, i) => <li key={i}>{sanitizeText(text)}</li>)}</ul>
         </>
       ) : null}
@@ -104,9 +128,12 @@ export function PlanReviewCard({ review, launchId }: { review: PendingPlanReview
       </div>
       {changesOpen && !busy ? (
         <div className="ck-why ck-edit-panel" data-testid="plan-corrections">
-          <label htmlFor={`plan-corrections-${review.review_id}`}><strong>What should Kriya change in this plan?</strong></label>
-          <textarea id={`plan-corrections-${review.review_id}`} data-testid="plan-corrections-input" className="ck-edit-text" rows={12} value={corrections} onChange={(event) => setCorrections(event.target.value)} />
-          <div className="muted small">{corrections.length}/{PLAN_CORRECTIONS_MAX_CHARS} characters. Your changes become decisions Kriya must follow; Replan &amp; Review then asks the planner again (one planner call) and shows you the new plan.{corrections.length > 0 && problem !== null ? <strong> {problem}</strong> : null}</div>
+          <label htmlFor={`plan-corrections-plan-${review.review_id}`}><strong>Change the plan</strong> <span className="muted small">steps, dependencies, order, design details, how a step is checked</span></label>
+          <textarea id={`plan-corrections-plan-${review.review_id}`} data-testid="plan-corrections-plan-input" className="ck-edit-text" rows={8} value={planCorrections} onChange={(event) => setPlanCorrections(event.target.value)} />
+          <div className="muted small">{planCorrections.length}/{PLAN_CORRECTIONS_MAX_CHARS} characters. An instruction to the planner about this plan, not a requirement: the next review shows what changed for each one.</div>
+          <label htmlFor={`plan-corrections-${review.review_id}`}><strong>Change what the software must do</strong> <span className="muted small">requirements, technologies, behaviour, constraints, acceptance</span></label>
+          <textarea id={`plan-corrections-${review.review_id}`} data-testid="plan-corrections-input" className="ck-edit-text" rows={8} value={corrections} onChange={(event) => setCorrections(event.target.value)} />
+          <div className="muted small">{corrections.length}/{PLAN_CORRECTIONS_MAX_CHARS} characters. A requirement Kriya must implement and verify, like the goal itself. Fill either box or both; Replan &amp; Review then asks the planner again (one planner call) and shows you the new plan.{(corrections.length > 0 || planCorrections.length > 0) && problem !== null ? <strong> {problem}</strong> : null}</div>
           <div className="ck-runbar-head ck-decision">
             <span className="grow" />
             <button type="button" onClick={() => setChangesOpen(false)}>Back</button>
