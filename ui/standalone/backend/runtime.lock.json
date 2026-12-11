@@ -14,10 +14,10 @@
   },
   "kriya_wheel": {
     "file": "kriya-0.1.0-py3-none-any.whl",
-    "sha256": "53d5b51f2f66a5d46fb6bfbb78e829eaea1b6207efd862772473887175a53c93",
-    "commit": "e885aba",
-    "tree": "31b4040a9262",
-    "accepted": "CANDIDATE (owner GO 0.0.26 2026-12-11 + requirement-coverage GO: compile/test verifier normalization 18a2945; plan-vs-product review boxes, reconciled plan corrections, repair rounds carry the person's words 7405162 + bc91da2; Planner example shows requirement_ids + coverage rule e885aba; on top of c8f39a8); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: bc91da2 tree 7c121678ae9e sha256 f7a66b5d... (0.0.26)"
+    "sha256": "7a2a6a56567e576390d7db26c8e34158617a55d854a6a4bcb531d02173822a07",
+    "commit": "d3d8244",
+    "tree": "af26b9375ca0",
+    "accepted": "CANDIDATE (owner GO 0.0.28 2026-12-11: Planner example shows the application_runtime verifier; a uniquely stated missing dependency edge is completed by validate_plan's own rule, d3d8244; on top of e885aba 0.0.27); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: e885aba tree 31b4040a9262 sha256 53d5b51f... (0.0.27)"
   },
   "requirements": {
     "file": "tests/certification/requirements.release.hashes.txt",
