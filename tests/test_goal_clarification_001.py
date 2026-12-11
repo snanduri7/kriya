@@ -780,3 +780,39 @@ async def test_a_product_change_given_at_the_plan_review_cannot_bypass_implement
     we2, legacy2, calls2, seen2 = await _reviewed_run(tmp_path, lambda s: D("approve", s.fingerprint), bound=bound, plan_units=[_unit("s1")])
     assert calls2 == [] and seen2 == [] and "PLAN_CLARIFICATION_UNSERVED" in json.dumps(legacy2, default=str)
     assert we2.planner.run.await_count == 3                                      # the existing bounded repair, then refused
+
+
+@pytest.mark.usefixtures("bound_workspace")
+@pytest.mark.asyncio
+async def test_a_refused_first_plan_is_repaired_with_the_persons_own_words_and_the_repair_reports_the_correction(tmp_path):
+    """The live shape: the first replanned plan is refused (here: the product answer REQ-C1 is served by no unit), so the plan the person reviews comes from
+    a REPAIR round. Measured live 20261211T170709-65161015: the repair requests carried neither the person's decision nor their text. Now every repair round
+    is given both (REQ-C and PC), the repaired answer's dispositions are the ones reconciled, and the review shows the detected change."""
+    from test_e12_enforce_characterization import _enforce, _enforce_engine, _plan_of, _unit
+
+    from kriya.control.run_coordinator import begin_mutating_run
+    from kriya.policy.approval import PlanReviewDecision as D
+    _we, legacy, _calls, _seen = await _reviewed_run(tmp_path, lambda s: D("request_changes", s.fingerprint, None, REQUIREMENT, PLAN_FIX))
+    bound = gc.bind_continuation(str(tmp_path), legacy["run_id"])
+    plan = _plan_of(_unit("s1"))
+    claims = json.dumps({"correction_dispositions": [{"id": "PC1", "status": "applied", "unit_ids": ["s1"]}]})
+
+    async def planner(*_args, **_kwargs):
+        if we2.planner.run.await_count == 1:
+            return "plan"                                                        # attempt 0: serves no REQ-C1, reports nothing
+        repaired = _unit("s1", path="b.py", requirement_ids=["REQ-C1"])          # the repair: s1 now writes b.py and serves REQ-C1
+        plan.subtasks[0] = repaired
+        return claims
+    we2 = _enforce_engine(tmp_path)
+    we2.goal_clarifications = bound
+    we2.planner.run.side_effect = planner
+    callback, seen2 = _reviewer(lambda subject: D("approve", subject.fingerprint))
+    with begin_mutating_run(str(tmp_path)):
+        result, calls2 = await _enforce(we2, tmp_path, plan, goal=TERMINAL_GOAL, approval_callback=callback)
+    assert we2.planner.run.await_count == 2
+    repair_request = we2.planner.run.await_args_list[1].args[0]
+    assert "PLAN_CLARIFICATION_UNSERVED" in repair_request
+    assert f"REQ-C1: Q: {gc.PLAN_REVIEW_QUESTION}  A: {REQUIREMENT}" in repair_request and f"PC1: {PLAN_FIX}" in repair_request
+    [shown] = seen2[0].summary["plan_corrections"]
+    assert (shown["status"], shown["units"]) == (gc.CORRECTION_CHANGE_DETECTED, ["s1"])
+    assert [c["current_subtask_id"] for c in calls2] == ["s1"] and result.legacy_result["continues_from"] == legacy["run_id"]

@@ -102,7 +102,6 @@ export function GoalClarificationCard({ workspace, runId, onCancel }: { workspac
   if (planReview !== null) {
     const units = planReview.units ?? [];
     const changes = submitted ? submitted.answers.filter((a) => (a.round ?? set.round) === set.round && a.answer) : [];
-    const draftText = draft[questions[0]?.id ?? '']?.text ?? '';
     return (
       <section className="ck-outcome ck-clarification" aria-label="Plan review" data-testid="plan-review-stopped" data-state={continued ? 'continued' : submitted ? 'submitted' : 'open'}>
         <h3>Plan Review</h3>
@@ -122,10 +121,12 @@ export function GoalClarificationCard({ workspace, runId, onCancel }: { workspac
           </>
         ) : (
           <form onSubmit={(event) => { event.preventDefault(); void submit(); }}>
-            {questions.slice(0, 1).map((question) => (
+            {/* PLAN-CORRECTION-AUTHORITY-001: a review recorded since 0.0.26 asks two optional questions - "Change the plan" and "Change what the software must do" */}
+            {questions.slice(0, 2).map((question) => (
               <label key={question.id} className="ck-option">
                 <span><strong>{question.question}</strong> <span className="muted small">(optional)</span></span>
-                <textarea className="ck-edit-text" rows={10} maxLength={CLARIFICATION_ANSWER_MAX} value={draftText} aria-label="Changes to the plan" onChange={(e) => setDraft({ [question.id]: { option: null, text: e.target.value } })} />
+                <textarea className="ck-edit-text" rows={8} maxLength={CLARIFICATION_ANSWER_MAX} value={draft[question.id]?.text ?? ''} aria-label={question.id === 'plan-review-plan' ? 'Changes to the plan' : 'Changes to what the software must do'}
+                  onChange={(e) => setDraft((current) => ({ ...current, [question.id]: { option: null, text: e.target.value } }))} />
               </label>
             ))}
             {'problem' in ready ? <p className="muted small">{ready.problem}</p> : null}

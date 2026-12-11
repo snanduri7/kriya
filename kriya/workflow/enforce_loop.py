@@ -1533,6 +1533,10 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                 # The repair round sees the same applicable skills: a selection is corrected against the skill's own alternatives.
                 # PLANNER-REQUIRED-DECISION-SURFACE-001: the repair round is told the same REQUIRED decisions as the first request.
                 repair_prompt += ("\n\n" + required_decisions_block if required_decisions_block else "") + planning_skill_text
+                # PLAN-CORRECTION-AUTHORITY-001: the person's own words reach every repair round too - their answered decisions (REQ-C) and their plan
+                # corrections (PC, with the correction_dispositions they must be reported in). Measured, live 20261211T170709-65161015: both repair
+                # requests carried neither (only "REQ-C1 is served by no subtask"), so the Planner was asked to serve a decision it was never shown.
+                repair_prompt += "".join("\n\n" + block for block in (decisions_block, corrections_block) if block)
                 repair_prompts = planner_prompts(repair_prompt)
                 if repair_prompts is not None:
                     repair_prompt = repair_prompts.first()
