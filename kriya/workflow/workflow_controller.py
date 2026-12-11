@@ -242,6 +242,7 @@ from kriya.workflow.ownership_findings import (
 from kriya.workflow.plan_executor import WorkUnitInvocation
 from kriya.workflow.plan_normalization import (
     coalesce_same_file_owners,
+    complete_semantic_dependency_edges,
     derive_verification_contracts,
     redirect_immutable_test_edits,
     scope_verification_to_requirements,
@@ -626,6 +627,7 @@ def _enforce_deps(controller: WorkflowController) -> Any:
         owner_candidates_prompt_block=owner_candidates_prompt_block, record_findings=record_findings,
         settle_findings=settle_findings, WorkUnitInvocation=WorkUnitInvocation,
         coalesce_same_file_owners=coalesce_same_file_owners,
+        complete_semantic_dependency_edges=complete_semantic_dependency_edges,
         derive_verification_contracts=derive_verification_contracts,
         redirect_immutable_test_edits=redirect_immutable_test_edits,
         scope_verification_to_requirements=scope_verification_to_requirements,

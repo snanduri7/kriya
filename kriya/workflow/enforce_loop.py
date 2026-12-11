@@ -328,6 +328,7 @@ class EnforceDeps:
     WorkUnitInvocation: Any
     # kriya.workflow.plan_normalization
     coalesce_same_file_owners: Callable[..., Any]
+    complete_semantic_dependency_edges: Callable[..., Any]
     derive_verification_contracts: Callable[..., Any]
     redirect_immutable_test_edits: Callable[..., Any]
     scope_verification_to_requirements: Callable[..., Any]
@@ -1190,6 +1191,9 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                     # A verification unit's contract is what its own
                     # depends_on consumes (deterministic restatement).
                     plan, derived_contracts = deps.derive_verification_contracts(plan)
+                    # PLAN-DEPENDENCY-COMPLETION-001: a missing edge the Planner's own requires/provides state (exactly one provider, no cycle) is
+                    # added - validate_plan's own rule; every other dependency gap is still refused below.
+                    plan, dependency_edges = deps.complete_semantic_dependency_edges(plan)
                     # PLAN-VERIFICATION-SCOPE-001: runtime verification the
                     # request does not require is removed when that is safe;
                     # what remains is refused by validate_plan below.
@@ -1199,12 +1203,12 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                     # SKILL-INTEGRATION-DECISION-PARTICIPANTS-001: LAST, over the plan's final units and files - which subtasks a
                     # declared decision binds is derived, never the Planner's to restate (validate_plan below re-checks everything).
                     plan, decision_participants = deps.normalize_integration_decision_participants(plan, required_decisions)
-                    if coalesced or immutable_redirects or derived_contracts or verification_scope or decision_participants:
+                    if coalesced or immutable_redirects or derived_contracts or dependency_edges or verification_scope or decision_participants:
                         ledger.record_and_persist(
                             workspace_path, "structured_plan_normalized", run_id=run_id,
                             repair_attempt=repair_attempts, merges=coalesced,
                             immutable_test_redirects=immutable_redirects,
-                            derived_contracts=derived_contracts, verification_scope=verification_scope,
+                            derived_contracts=derived_contracts, dependency_edges=dependency_edges, verification_scope=verification_scope,
                             integration_decision_participants=decision_participants,
                         )
                     # TOOL-001 (2026-09-13): TOOL-tagged subtasks are no

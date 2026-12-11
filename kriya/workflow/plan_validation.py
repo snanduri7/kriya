@@ -60,6 +60,10 @@ from kriya.workflow.obligations import (
     ObligationRecord,
     ObligationStatus,
 )
+from kriya.workflow.plan_graph import _acyclic as _acyclic
+from kriya.workflow.plan_graph import _transitive_dependencies as _transitive_dependencies
+from kriya.workflow.plan_graph import capability_providers_of as capability_providers_of
+from kriya.workflow.plan_graph import semantic_dependency_gap as semantic_dependency_gap
 from kriya.workflow.plan_schema import (
     BUILTIN_QUALITY_GATE_VERIFIERS,
     EngineeringPlan,
@@ -245,60 +249,6 @@ def _stack_dependent_verification_prerequisite_evidence(
             "candidate_manifests": sorted(manifests),
         })
     return records
-
-
-def _acyclic(subtasks: List[Subtask]) -> bool:
-    """Kahn's algorithm over the depends_on graph (edge: dependency -> its
-    dependent). Unknown depends_on ids are skipped here on purpose - a
-    dangling reference is already reported as its own error by
-    validate_plan(); this function only answers "is the graph of KNOWN
-    edges acyclic," so one bad reference doesn't also mask an unrelated
-    real cycle (or vice versa) behind a single conflated error."""
-    id_set = {st.id for st in subtasks}
-    indegree: Dict[str, int] = {st.id: 0 for st in subtasks}
-    children: Dict[str, List[str]] = {st.id: [] for st in subtasks}
-    for st in subtasks:
-        for dep in st.depends_on:
-            if dep not in id_set:
-                continue
-            children[dep].append(st.id)
-            indegree[st.id] += 1
-
-    queue = [sid for sid, deg in indegree.items() if deg == 0]
-    visited = 0
-    while queue:
-        current = queue.pop()
-        visited += 1
-        for nxt in children[current]:
-            indegree[nxt] -= 1
-            if indegree[nxt] == 0:
-                queue.append(nxt)
-    return visited == len(subtasks)
-
-
-def _transitive_dependencies(subtasks: List[Subtask]) -> Dict[str, "set[str]"]:
-    """id -> the set of every OTHER subtask id it depends on, directly or
-    transitively (its own id never included). Assumes the graph is already
-    known-acyclic (callers check that separately) - a cycle would recurse
-    forever here. Memoized per call since real plans reuse the same
-    upstream subtask across many downstream dependents."""
-    by_id = {st.id: st for st in subtasks}
-    memo: Dict[str, "set[str]"] = {}
-
-    def resolve(subtask_id: str) -> "set[str]":
-        if subtask_id in memo:
-            return memo[subtask_id]
-        memo[subtask_id] = set()  # cycle guard - real cycles are rejected elsewhere
-        result: "set[str]" = set()
-        for dep in by_id[subtask_id].depends_on if subtask_id in by_id else []:
-            if dep not in by_id:
-                continue
-            result.add(dep)
-            result |= resolve(dep)
-        memo[subtask_id] = result
-        return result
-
-    return {st.id: resolve(st.id) for st in subtasks}
 
 
 def _forms_sequential_ownership_chain(
@@ -1039,12 +989,10 @@ async def validate_plan(
         reason_codes.append("SUBTASK_DEPENDENCY_CYCLE")
 
     file_owners: Dict[str, List[str]] = {}
-    capability_providers: Dict[str, List[str]] = {}
     for st in plan.subtasks:
         for planned_file in st.planned_files:
             file_owners.setdefault(planned_file.path, []).append(st.id)
-        for capability in st.provides:
-            capability_providers.setdefault(capability, []).append(st.id)
+    capability_providers = capability_providers_of(plan.subtasks)
     # A file with 2+ owners is ambiguous UNLESS every pair of co-owners is
     # dependency-ORDERED (one transitively depends on the other) - a
     # genuinely sequential evolutionary ownership (e.g. a dependency-
@@ -1170,8 +1118,8 @@ async def validate_plan(
                 )
                 reason_codes.append("SUBTASK_REQUIREMENT_UNPROVIDED")
                 requirement_violated = True
-            elif len(providers) == 1 and providers[0] not in st.depends_on:
-                if st.id in transitive_deps.get(providers[0], set()):
+            elif (gap := semantic_dependency_gap(st, providers, transitive_deps)) is not None:
+                if gap[0] == "SEMANTIC_DEPENDENCY_EDGE_CONFLICT":
                     # The provider already depends (transitively) on this subtask: the missing edge would close a cycle, so no add-edge repair may be offered (typed conflict, still a failure).
                     errors.append(
                         f"subtask {st.id!r} requires {requirement!r} from {providers[0]!r}, but {providers[0]!r} already depends "

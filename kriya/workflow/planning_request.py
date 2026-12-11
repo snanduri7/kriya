@@ -508,6 +508,19 @@ PLANNER_EXAMPLE_PLAN: Dict[str, Any] = {
             "type": "tool", "description": "...", "tool_name": "compile", "verifier_kind": "compile", "requires_runtime_execution": False,
         }],
         "provides": ["..."], "requires": [], "relevant_global_invariant_ids": ["gi1"],
+    }, {
+        # PLANNER-RUNTIME-VERIFIER-EXAMPLE-001 (owner GO 0.0.28): the canonical application_runtime verifier, shown so its shape is written at all (the
+        # rules below state it only in prose). Measured: the first Planner answer of both live runs 20261211T170709-65161015 and 20261211T212328-5bef7c06
+        # had no application_runtime verifier (APPLICATION_RUNTIME_OWNER_MISSING), and the latter's repair wrote the check with neither verifier_kind
+        # nor requires_runtime_execution (VERIFICATION_EVIDENCE_PATH_MISSING). PLANNER_RUNTIME_EXAMPLE_RULE says it is shown, not required.
+        "id": "s2", "description": "...", "execution_method": "model", "execution_role": "verification", "depends_on": ["s1"], "planned_files": [],
+        # No requirement_ids: a verification unit proves, it implements nothing (REQUIREMENT_COVERAGE_RULE) - and a copy that cites none is always
+        # removable by scope_verification_to_requirements when the request does not run the application.
+        "acceptance_criteria_ids": ["ac1"],
+        "verification": [{
+            "type": "judgment", "description": "...", "verifier_kind": "application_runtime", "requires_runtime_execution": True,
+        }],
+        "provides": [], "requires": ["..."], "relevant_global_invariant_ids": ["gi1"],
     }],
     "acceptance_criteria": [{"id": "ac1", "description": "...", "method": "judgment"}],
     "extension_points": [],
@@ -545,11 +558,19 @@ REQUIREMENT_COVERAGE_RULE = (
     "a subtask does not implement, and never use a plan correction (PC<n>) as a requirement id."
 )
 
+# PLANNER-RUNTIME-VERIFIER-EXAMPLE-001: what the example's s2 is - the shape, not a unit every plan needs. Requests that do not require running the
+# application lose such a verifier deterministically (plan_normalization.scope_verification_to_requirements), so a copied s2 is never a new obligation.
+PLANNER_RUNTIME_EXAMPLE_RULE = (
+    "The example's s2 shows the shape of an application_runtime verifier; plan one only when the request requires running the built application "
+    "(on the unit that builds the runnable application, or on a verification unit after it), never otherwise."
+)
+
 AUTHORITATIVE_PLANNER_SYSTEM_PROMPT = (
     "You are Kriya's authoritative structured Planner. Return exactly one valid JSON object and "
     "nothing else: no Markdown, code fences, prose, or rationale. Decompose the request into the "
     "smallest safe set of bounded implementation subtasks. Use this top-level shape: "
     + render_planner_example("PlannerStructuredOutput", PLANNER_EXAMPLE_PLAN) + ". "
+    + PLANNER_RUNTIME_EXAMPLE_RULE + " "
     + GOAL_UNDERSTANDING_RULE + " "
     + REQUIREMENT_COVERAGE_RULE + " "
     "Each global invariant has a short stable id and a human-readable statement; a subtask "

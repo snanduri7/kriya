@@ -29,6 +29,12 @@ from __future__ import annotations
 import posixpath
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
+from kriya.workflow.plan_graph import (
+    _acyclic,
+    _transitive_dependencies,
+    capability_providers_of,
+    semantic_dependency_gap,
+)
 from kriya.workflow.plan_schema import (
     EngineeringPlan,
     ExecutionMethod,
@@ -42,6 +48,7 @@ from kriya.workflow.plan_schema import (
 COALESCED_FILE_OWNERS = "PLAN_FILE_OWNERS_COALESCED"
 VERIFICATION_CONTRACT_DERIVED = "PLAN_VERIFICATION_CONTRACT_DERIVED"
 VERIFICATION_SCOPE_NORMALIZED = "PLAN_VERIFICATION_SCOPE_NORMALIZED"
+DEPENDENCY_EDGE_COMPLETED = "PLAN_DEPENDENCY_EDGE_COMPLETED"
 IMMUTABLE_TEST_EDIT_REDIRECTED = "PLAN_IMMUTABLE_TEST_EDIT_REDIRECTED"
 
 
@@ -196,6 +203,36 @@ def derive_verification_contracts(plan: EngineeringPlan) -> Tuple[EngineeringPla
         return plan, records
     return EngineeringPlan.model_validate(
         plan.model_copy(update={"subtasks": subtasks}).model_dump(mode="json")), records
+
+
+def complete_semantic_dependency_edges(plan: EngineeringPlan) -> Tuple[EngineeringPlan, List[Dict[str, Any]]]:
+    """PLAN-DEPENDENCY-COMPLETION-001 (owner GO 0.0.28): a unit that ``requires`` a capability exactly ONE other unit ``provides`` gets that
+    provider in its depends_on when it is missing and the edge closes no cycle.
+
+    Measured, live 20261211T212328-5bef7c06: the first Planner answer was refused SEMANTIC_DEPENDENCY_EDGE_MISSING ("s8 requires
+    'protocol-parser' from 's3' but does not declare that provider in depends_on") and cost a whole Planner round. The Planner's own requires/
+    provides already state the edge; the order it implies is added, nothing else - files, ownership, verification and acceptance are untouched.
+
+    The decision is validate_plan's own (``plan_validation.semantic_dependency_gap`` over ``capability_providers_of``): only its
+    SEMANTIC_DEPENDENCY_EDGE_MISSING case is completed. Left for validate_plan to refuse: a cyclic graph, an edge that would close a cycle
+    (EDGE_CONFLICT), several providers (ambiguity), no provider, and a unit requiring its own capability. One edge at a time, re-deciding over
+    the updated graph, so no added edge can make a later one cyclic. Pure; one record per added edge."""
+    records: List[Dict[str, Any]] = []
+    while True:
+        subtasks = list(plan.subtasks)
+        if not _acyclic(subtasks):
+            return plan, records
+        providers, transitive = capability_providers_of(subtasks), _transitive_dependencies(subtasks)
+        found = next(((st, requirement, gap[1]) for st in subtasks for requirement in st.requires
+                      if (gap := semantic_dependency_gap(st, providers.get(requirement, []), transitive)) is not None
+                      and gap[0] == "SEMANTIC_DEPENDENCY_EDGE_MISSING" and gap[1] != st.id), None)
+        if found is None:
+            return plan, records
+        consumer, requirement, provider = found
+        plan = EngineeringPlan.model_validate(plan.model_copy(update={"subtasks": [
+            st.model_copy(update={"depends_on": [*st.depends_on, provider]}) if st.id == consumer.id else st for st in subtasks
+        ]}).model_dump(mode="json"))
+        records.append({"reason_code": DEPENDENCY_EDGE_COMPLETED, "subtask": consumer.id, "depends_on": provider, "requires": requirement})
 
 
 def _runtime_verifier(method: Any) -> bool:

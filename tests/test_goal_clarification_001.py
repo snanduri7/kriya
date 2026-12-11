@@ -820,6 +820,7 @@ async def test_a_refused_first_plan_is_repaired_with_the_persons_own_words_and_t
     for call in we2.planner.run.await_args_list:
         system, request = call.kwargs["system_prompt_override"], call.args[0]
         assert '"requirement_ids": ["REQ-1"]' in system and "every REQ-C<n> must be on the subtask(s) that implement it" in system
+        assert '"verifier_kind": "application_runtime", "requires_runtime_execution": true' in system   # PLANNER-RUNTIME-VERIFIER-EXAMPLE-001
         assert f"REQ-C1: Q: {gc.PLAN_REVIEW_QUESTION}  A: {REQUIREMENT}" in request and f"PC1: {PLAN_FIX}" in request
         assert "REQ-C2" not in request and f"Q: {gc.PLAN_REVIEW_PLAN_QUESTION}" not in request
     assert [c["current_subtask_id"] for c in calls2] == ["s1"] and result.legacy_result["continues_from"] == legacy["run_id"]

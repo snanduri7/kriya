@@ -69,8 +69,9 @@ MODELS = {
 # PLANNER-REQUIRED-DECISION-SURFACE-001 added the example's ``"integration_relationships": []``, the build-file order rule rendered from
 # plan_validation's manifest table and the mandatory-decision sentence - a deliberate prompt change, re-pinned here; was 9afb53ac....
 # 0.0.26: PLAN-CORRECTION-AUTHORITY-001 added the example's ``"correction_dispositions": []`` - a deliberate prompt change, re-pinned; was 06ecbc57....
-# PLANNER-REQUIREMENT-COVERAGE-001 then added the example subtask's ``"requirement_ids": ["REQ-1"]`` and the requirement-coverage rule; was 9c2b7912....)
-PROMPT_SHA256_BEFORE_THE_CORRECTION = "26c89c4befad3122f9e8212186471b045c26bebb09666755e15e7359e159322f"
+# PLANNER-REQUIREMENT-COVERAGE-001 then added the example subtask's ``"requirement_ids": ["REQ-1"]`` and the requirement-coverage rule; was 9c2b7912....
+# PLANNER-RUNTIME-VERIFIER-EXAMPLE-001 (0.0.28) then added the example's application_runtime verification unit s2 and its rule; was 26c89c4b....)
+PROMPT_SHA256_BEFORE_THE_CORRECTION = "69a1a9c5b1b1f4cf8d0a9097f893ca622002063aa4f22cb48f6670a264dd2ec9"
 
 
 def _current_contract_text(text):
