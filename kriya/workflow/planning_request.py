@@ -500,6 +500,10 @@ PLANNER_EXAMPLE_PLAN: Dict[str, Any] = {
             "preserved_references": ["..."],
         }],
         "acceptance_criteria_ids": ["ac1"],
+        # PLANNER-REQUIREMENT-COVERAGE-001 (owner GO 0.0.26): shown so the key is written at all. Measured, live 20261211T170709-65161015: every optional
+        # Subtask key this example shows was written by 27 of 27 subtasks of the three Planner answers, every optional key it omits (requirement_ids
+        # among them) by 0 of 27 - and the run was refused PLAN_CLARIFICATION_UNSERVED three times.
+        "requirement_ids": ["REQ-1"],
         "verification": [{
             "type": "tool", "description": "...", "tool_name": "compile", "verifier_kind": "compile", "requires_runtime_execution": False,
         }],
@@ -532,12 +536,22 @@ GOAL_UNDERSTANDING_RULE = (
     "Always return the complete plan."
 )
 
+# PLANNER-REQUIREMENT-COVERAGE-001: the existing coverage contract (plan validation's known requirement ids; PLAN_CLARIFICATION_UNSERVED for an answered
+# decision no subtask serves), stated where the shape is shown. Lineage only - a mapping never satisfies a requirement. Plan corrections (PC<n>) are not
+# requirements and have no REQ id.
+REQUIREMENT_COVERAGE_RULE = (
+    "REQUIREMENT COVERAGE (requirement_ids): on each subtask, the ids of the listed requirements (REQ-<n>, and the person's decisions REQ-C<n>) that this "
+    "subtask is responsible for satisfying; every REQ-C<n> must be on the subtask(s) that implement it. Use only listed ids; never assign a requirement "
+    "a subtask does not implement, and never use a plan correction (PC<n>) as a requirement id."
+)
+
 AUTHORITATIVE_PLANNER_SYSTEM_PROMPT = (
     "You are Kriya's authoritative structured Planner. Return exactly one valid JSON object and "
     "nothing else: no Markdown, code fences, prose, or rationale. Decompose the request into the "
     "smallest safe set of bounded implementation subtasks. Use this top-level shape: "
     + render_planner_example("PlannerStructuredOutput", PLANNER_EXAMPLE_PLAN) + ". "
     + GOAL_UNDERSTANDING_RULE + " "
+    + REQUIREMENT_COVERAGE_RULE + " "
     "Each global invariant has a short stable id and a human-readable statement; a subtask "
     "references it via relevant_global_invariant_ids using that exact id, never by restating or "
     "paraphrasing the statement text - a subtask relevant to only PART of a compound invariant "

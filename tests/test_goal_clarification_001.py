@@ -815,4 +815,11 @@ async def test_a_refused_first_plan_is_repaired_with_the_persons_own_words_and_t
     assert f"REQ-C1: Q: {gc.PLAN_REVIEW_QUESTION}  A: {REQUIREMENT}" in repair_request and f"PC1: {PLAN_FIX}" in repair_request
     [shown] = seen2[0].summary["plan_corrections"]
     assert (shown["status"], shown["units"]) == (gc.CORRECTION_CHANGE_DETECTED, ["s1"])
+    # PLANNER-REQUIREMENT-COVERAGE-001: the composed request of BOTH rounds, as handed to the model: the shape shows requirement_ids and the rule says
+    # REQ-C must be assigned; the person's product decision is REQ-C1 and their plan correction stays PC1 - never a requirement id.
+    for call in we2.planner.run.await_args_list:
+        system, request = call.kwargs["system_prompt_override"], call.args[0]
+        assert '"requirement_ids": ["REQ-1"]' in system and "every REQ-C<n> must be on the subtask(s) that implement it" in system
+        assert f"REQ-C1: Q: {gc.PLAN_REVIEW_QUESTION}  A: {REQUIREMENT}" in request and f"PC1: {PLAN_FIX}" in request
+        assert "REQ-C2" not in request and f"Q: {gc.PLAN_REVIEW_PLAN_QUESTION}" not in request
     assert [c["current_subtask_id"] for c in calls2] == ["s1"] and result.legacy_result["continues_from"] == legacy["run_id"]
