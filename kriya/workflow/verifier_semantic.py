@@ -5,8 +5,8 @@ development artifact, never an acceptance authority, and nobody is asked mid-run
 generated verifier: a failure takes the ordinary attribution/retry path (the Developer gets the diagnostics, the test and the code it calls, and
 corrects whichever the evidence implicates, inside the governed write scope), and a pass settles nothing. Measured cause: the person was asked twice
 whether a wrong model-written test's expectation was valid, answered "valid" (a correct parser was reopened for repair) and then "cannot decide" (the
-run stopped). The one deterministic guard kept (``VerifierSemanticLedger.dropped_failing``): a generated test may not reach green by no longer
-executing a case it saw failing (deleted, renamed or skipped) - that is sent back to the Developer as a test failure. Kriya cannot tell a corrected
+run stopped). The one deterministic guard kept (``VerifierSemanticLedger.dropped_failing``): a generated test may not reach green by executing
+fewer cases than it did while failing, or by skipping a case that failed (renaming a misnamed case is allowed) - that is sent back to the Developer as a test failure. Kriya cannot tell a corrected
 assertion from a weakened one; independent truth stays with the sealed verification contract, the real application run and the person's one review
 of the complete change before it is applied. The decision/regeneration machinery below is retained for the review records it already wrote and is
 not reached from the seams.
@@ -255,25 +255,35 @@ class VerifierSemanticLedger:
         self._valid_while_passing: set = set()
         self._valid_failures: Dict[str, List[Tuple[Optional[str], frozenset]]] = {}
         self.allowance = VerifierSemanticAllowance()
-        # VERIFIER-AS-DEVELOPMENT-ARTIFACT-001: every test identity a generated verifier was seen FAILING with, by verifier path, across the run.
-        self._failing_seen: Dict[str, set] = {}
+        # VERIFIER-AS-DEVELOPMENT-ARTIFACT-001: by verifier path, across the run - the most cases it executed while failing, and every identity it
+        # was seen failing with. Renaming a case is a legitimate correction (a misnamed test); executing fewer cases, or skipping one that failed, is not.
+        self._failing_seen: Dict[str, Tuple[int, set]] = {}
 
     def note_failing(self, verifiers: Sequence["ExecutedVerifier"]) -> None:
         for verifier in verifiers:
             if verifier.failed_identities:
-                self._failing_seen.setdefault(normalize_path(verifier.path), set()).update(verifier.failed_identities)
+                path = normalize_path(verifier.path)
+                count, failed = self._failing_seen.get(path, (0, set()))
+                self._failing_seen[path] = (max(count, len(verifier.identities)), failed | set(verifier.failed_identities))
 
     def dropped_failing(self, verifiers: Sequence["ExecutedVerifier"], authored_paths: Iterable[str],
-                        skipped: Iterable[str]) -> List[Tuple[str, List[str]]]:
-        """(path, identities) for each generated verifier this attempt wrote that no longer EXECUTES a case it was seen failing with: deleted,
-        renamed or skipped. A green reached that way is not a correction. Paths the attempt did not write are not judged here."""
+                        skipped: Iterable[str]) -> List[Tuple[str, str]]:
+        """(path, what was dropped) for each generated verifier this attempt wrote that executes fewer cases than it did while failing, or skips a
+        case it was seen failing with. A green reached that way is not a correction. Paths the attempt did not write are not judged here."""
         skipped_ids = set(skipped)
-        present = {normalize_path(verifier.path): set(verifier.identities) - skipped_ids for verifier in verifiers}
-        dropped: List[Tuple[str, List[str]]] = []
+        present = {normalize_path(verifier.path): set(verifier.identities) for verifier in verifiers}
+        dropped: List[Tuple[str, str]] = []
         for path in sorted({normalize_path(item) for item in authored_paths}):
-            missing = sorted(self._failing_seen.get(path, set()) - present.get(path, set()))
-            if missing:
-                dropped.append((path, missing))
+            if path not in self._failing_seen:
+                continue
+            count, failed = self._failing_seen[path]
+            running = present.get(path, set()) - skipped_ids
+            now_skipped = sorted(failed & skipped_ids)
+            if now_skipped:
+                dropped.append((path, f"skips {', '.join(now_skipped)}, which failed before"))
+            elif len(running) < count:
+                dropped.append((path, f"executes {len(running)} case(s) where it executed {count} while failing "
+                                      f"(previously failing: {', '.join(sorted(failed))})"))
         return dropped
 
     def expectation_valid(self, subject: VerifierSemanticSubject) -> bool:
@@ -684,7 +694,7 @@ class UnitSemantics:
     # -- the pass seams (before terminal regression; after it, before apply)
     async def on_gates_passed(self, *, written: Iterable[str], final: bool) -> GateRuling:
         """VERIFIER-AS-DEVELOPMENT-ARTIFACT-001: a passing generated verifier settles nothing and needs nobody. The one refusal: this attempt's
-        test reached green by no longer executing a case it was seen failing with (deleted, renamed or skipped) - sent back as a test failure."""
+        test reached green by executing fewer cases than it did while failing, or by skipping a case that failed - sent back as a test failure."""
         del final
         written = list(written)
         verifiers, _unknown = self._derive(written)
@@ -694,10 +704,10 @@ class UnitSemantics:
         dropped = self.ledger.dropped_failing(verifiers, written, skipped)
         if not dropped:
             return GateRuling()
-        path, missing = dropped[0]
+        path, what = dropped[0]
         return GateRuling(revise=(path, (
-            f"VERIFIER_FAILING_CASE_DROPPED: the generated test {path} now passes because it no longer executes {', '.join(missing)}, which "
-            "failed before. Removing, renaming or skipping a failing case is not a correction. Keep every case; if its expectation contradicts "
+            f"VERIFIER_FAILING_CASE_DROPPED: the generated test {path} now passes but {what}. Removing or skipping a failing case is not a "
+            "correction (renaming a misnamed case is fine). Keep every case; if its expectation contradicts "
             "the goal or an applicable skill rule, correct the expectation and say which rule; otherwise correct the production code.")))
 
     # -- the side routes

@@ -886,3 +886,24 @@ def test_a_wrong_generated_test_is_corrected_by_the_ordinary_retry_and_nobody_is
     assert scene.subjects == [] and scene.rulings() == []
     assert scene.requested().count(TEST) == 2 and scene.requested().count(LIB) == 1, scene.requested()
     assert scene.applied() == {LIB: LIB_20, TEST: _test(20)}
+
+
+_SKIPPED_TEST = "import pytest\nfrom shop import page_size\n\n\n@pytest.mark.skip\ndef test_size():\n    assert page_size() == 10\n"
+
+
+def _gate_with_skip(tree: Path, _call: int) -> Dict[str, Any]:
+    if (tree / TEST).exists() and (tree / TEST).read_text() == _SKIPPED_TEST:
+        return {"success": True, "output": f"{TEST} s\n1 skipped in 0.01s", "test_execution": _report("skipped")}
+    return _gate_result(tree)
+
+
+@pytest.mark.parametrize("mode", ["guardrails", "human-in-the-loop"])
+def test_a_generated_test_that_skips_its_failing_case_is_sent_back_and_the_real_correction_then_lands(tmp_path, mode):
+    """Through the real enforce controller: the Developer first 'fixes' the wrong test by skipping the failing case. The pass seam refuses that
+    (VERIFIER_FAILING_CASE_DROPPED) as an ordinary targeted test failure; the next attempt corrects the expectation, and the run applies it."""
+    scene = Scene(lib=[LIB_20], test=[_test(10), _SKIPPED_TEST, _test(20)], gate=_gate_with_skip)
+    scene.run(tmp_path, mode=mode)
+    dropped = [r for r in scene.rulings() if r.get("action") == "failing_case_dropped"]
+    assert len(dropped) == 1 and dropped[0]["path"] == TEST and dropped[0]["reason_code"] == "VERIFIER_FAILING_CASE_DROPPED", scene.rulings()
+    assert scene.requested().count(TEST) == 3 and scene.subjects == [], scene.requested()
+    assert scene.applied() == {LIB: LIB_20, TEST: _test(20)}, "the skipped version is never applied; the corrected one is"

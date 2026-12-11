@@ -530,7 +530,7 @@ def test_the_sealed_125210_invalid_generated_test_is_an_ordinary_correction_nobo
     assert asyncio.run(unit.on_gates_passed(written=[_PARSER_TEST], final=True)).unchanged and asked == []
 
 
-@pytest.mark.parametrize("dropped_as", ["gone", "skipped"])
+@pytest.mark.parametrize("dropped_as", ["gone", "skipped"])   # deleted (fewer cases run) / skipped (a case that failed no longer runs)
 def test_a_generated_test_that_reaches_green_by_no_longer_running_its_failing_case_is_sent_back_not_settled(dropped_as):
     """Negative control: deleting, renaming or skipping the case seen failing is not a correction - the pass seam returns it to the Developer."""
     asked, test_bytes = [], [(_LIVE_125210 / "ProtocolParserTest.java").read_bytes()]
@@ -543,3 +543,21 @@ def test_a_generated_test_that_reaches_green_by_no_longer_running_its_failing_ca
     ruling = asyncio.run(unit.on_gates_passed(written=[_PARSER_TEST], final=False))
     assert ruling.revise is not None and ruling.revise[0] == _PARSER_TEST and _FAILING in ruling.revise[1] and not ruling.unchanged
     assert "VERIFIER_FAILING_CASE_DROPPED" in ruling.revise[1] and asked == []
+
+
+def test_renaming_a_misnamed_failing_case_while_correcting_it_is_a_correction_not_a_drop():
+    """0x80 00 00 is a valid length, so a corrected testInvalidDataLength may well be renamed. Same number of cases, none skipped: settled."""
+    asked, test_bytes = [], [(_LIVE_125210 / "ProtocolParserTest.java").read_bytes()]
+    unit = _live_unit(asked, test_bytes)
+    unit.observe(_sealed_125210_report({}))
+    asyncio.run(unit.on_gate_failure(written=[_PARSER_TEST], failure_type="targeted_test", outcome="", locate=lambda: ([], []),
+                                     is_workspace_artifact=lambda _p: True, owners_of=lambda _p: []))
+    test_bytes[0] = test_bytes[0].replace(b"testInvalidDataLength", b"testMaximumUnsignedLengthIsAMismatchNotInvalid")
+    renamed = _sealed_125210_report({_FAILING: "passed"})
+    for case in renamed["test_execution"]["test_cases"]:
+        if case["identity"] == _FAILING:
+            case["identity"] = case["identity"].replace("testInvalidDataLength", "testMaximumUnsignedLengthIsAMismatchNotInvalid")
+            case["name"] = "testMaximumUnsignedLengthIsAMismatchNotInvalid"
+    unit.results = []
+    unit.observe(renamed)
+    assert asyncio.run(unit.on_gates_passed(written=[_PARSER_TEST], final=True)).unchanged and asked == []
