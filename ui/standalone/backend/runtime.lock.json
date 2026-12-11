@@ -14,10 +14,10 @@
   },
   "kriya_wheel": {
     "file": "kriya-0.1.0-py3-none-any.whl",
-    "sha256": "f235facbc596a4ebdf69904105f90d0f29ea664762f73dc53454f5415f5e8f1b",
-    "commit": "df091a2",
-    "tree": "d3cb8822169f",
-    "accepted": "CANDIDATE (owner GO 2026-12-11 FIX RECURRING FIRST-ATTEMPT PLANNER VALIDATION FAILURES: planning convergence df091a2 + golden re-pin 25378e8, on top of 18c1ab3); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: e8e460f tree 2c4bfc1eb2ef sha256 72865371... (0.0.15-0.0.18)"
+    "sha256": "a3ee3c3887a87b336a42e36dcf4ba9536f40006853ac668426b4ddee77d135ec",
+    "commit": "3621f6c",
+    "tree": "86e7b0e43f17",
+    "accepted": "CANDIDATE (owner GO 2026-12-11 GOAL UNDERSTANDING CONFIRMATION, approved with two conditions: plan review PLAN-REVIEW-001 3621f6c on top of 1cf0534); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: df091a2 tree d3cb8822169f sha256 f235facb... (0.0.19)"
   },
   "requirements": {
     "file": "tests/certification/requirements.release.hashes.txt",
