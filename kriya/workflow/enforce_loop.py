@@ -2119,7 +2119,9 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
         verifier_semantic_ledger = VerifierSemanticLedger()
         # S7 (C-03): the run's ONE ledger of granted change approvals. Every unit's approval gate records its subject-bound decision here; the
         # terminal asks it whether a person already approved exactly the cumulative change (kriya/workflow/commit_service.py).
-        mutation_approvals = MutationApprovalLedger()
+        # APPROVAL-CONSOLIDATION-001: the terminal seam's own conditions for asking once for the complete change (a separate plan worktree, not
+        # a prepared-MR run); with them, a unit is not reviewed file by file (kriya/policy/approval.unit_source_review_required).
+        mutation_approvals = MutationApprovalLedger(final_change_review=plan_workspace_path != workspace_path and mr_mode is None)
         terminal_approval_stop: Optional[Dict[str, str]] = None
         # MA8.1 completion (2026-08-29 v2 design review): "Requirement-
         # scoped repeated owner recovery." A live PRV-06 run proved a bare

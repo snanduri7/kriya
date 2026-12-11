@@ -366,21 +366,27 @@ def _change_approved_file_while_unit_two_is_reviewed(decline_the_complete_change
 
 
 def test_the_measured_stale_approval_bytes_changed_after_a_unit_approval_are_never_applied_under_it(tmp_path):
-    """THE REPRODUCER. Before the fix: two approval calls, and the never-shown bytes were committed."""
-    run, shown = _enforce(tmp_path, plan=_two_unit_plan(), units={"s1": (SERVICE, APPROVED), "s2": (OTHER, "OTHER = 1\n")},
-                          decide=_change_approved_file_while_unit_two_is_reviewed(decline_the_complete_change=True))
-    assert [sorted(call) for call in shown] == [[SERVICE], [OTHER], [OTHER, SERVICE]], "the changed final subject is put to the person"
-    assert "never shown to anyone" in shown[2][SERVICE] and "never shown to anyone" not in shown[0][SERVICE]
+    """THE REPRODUCER (before S7: two approval calls, and never-shown bytes were committed). Since APPROVAL-CONSOLIDATION-001 no unit is approved
+    on its own in a plan-worktree run: the only approval is of the complete change, and a file changed in the plan candidate after unit s1 was
+    built is what that one prompt shows. Declined: zero mutation."""
+    def decide(call, shown, plan_candidate):
+        del plan_candidate
+        return not (call == 1 and "never shown to anyone" in shown.get(SERVICE, ""))
+
+    def s2_source():
+        listed = subprocess.run(["git", "-C", str(tmp_path / "ws"), "worktree", "list", "--porcelain"], check=True, capture_output=True, text=True).stdout
+        for root in [line.split(" ", 1)[1] for line in listed.splitlines() if line.startswith("worktree ")][1:]:
+            if os.path.exists(os.path.join(root, SERVICE)) and open(os.path.join(root, SERVICE)).read() == APPROVED:
+                with open(os.path.join(root, SERVICE), "w") as handle:   # stands for any later writer: a repair, a reconciliation
+                    handle.write(NEVER_SHOWN)
+        return "OTHER = 1\n"
+
+    run, shown = _enforce(tmp_path, plan=_two_unit_plan(), units={"s1": (SERVICE, APPROVED), "s2": (OTHER, s2_source)}, decide=decide)
+    assert [sorted(call) for call in shown] == [[OTHER, SERVICE]], "one prompt, for the complete change"
+    assert "never shown to anyone" in shown[0][SERVICE], "the final subject is the changed bytes, not what s1 produced"
     assert (run.workspace / SERVICE).read_text() == BASE and not (run.workspace / OTHER).exists(), "declined: zero mutation"
     result = run.result.legacy_result
     assert result["status"] == "failed" and result["failure_category"] == "human_rejected" and result["quality_gates_passed"] is False
-
-
-def test_the_changed_final_subject_is_applied_only_under_an_approval_that_was_shown_exactly_it(tmp_path):
-    run, shown = _enforce(tmp_path, plan=_two_unit_plan(), units={"s1": (SERVICE, APPROVED), "s2": (OTHER, "OTHER = 1\n")},
-                          decide=_change_approved_file_while_unit_two_is_reviewed(decline_the_complete_change=False))
-    assert len(shown) == 3 and "never shown to anyone" in shown[2][SERVICE]
-    assert (run.workspace / SERVICE).read_text() == NEVER_SHOWN and (run.workspace / OTHER).read_text() == "OTHER = 1\n"
 
 
 def test_one_unit_whose_approved_change_is_the_whole_change_asks_exactly_once(tmp_path):
@@ -401,3 +407,50 @@ def test_the_sealed_terminal_verifier_run_asks_nobody_in_human_in_the_loop_mode(
     workspace, root = _repo_and_candidate(tmp_path)
     (outcome,) = _terminal_outcomes(UNQUOTED, workspace, root, autonomy=autonomy)
     assert outcome["success"] is True and scripted_validator.built[0].ran[0]["commands"] == [[PYTHON, "hello.py"]]
+
+
+# ------------------------------------------------------------------------------------------------ APPROVAL-CONSOLIDATION-001 (owner GO 2026-12-11)
+
+def test_consolidated_review_builds_every_unit_first_then_asks_once_for_the_complete_change(tmp_path):
+    """Live run 20261211T125210-f2aa6195 asked for every file before anything was built. In a human-in-the-loop enforce run with a guaranteed
+    final review (containment is always required: AppConfig refuses an opt-out), each unit is built and tested in containment without a per-file
+    prompt, and the person approves the complete change once."""
+    order: list = []
+
+    def callback(files, reason):
+        del reason
+        order.append("approve:" + ",".join(sorted(f["filepath"] for f in files)))
+        return True
+
+    run = harness.run_enforce(tmp_path, plan=_two_unit_plan(), units={"s1": (SERVICE, APPROVED), "s2": (OTHER, "OTHER = 1\n")},
+                              base_files={SERVICE: BASE, "shop/__init__.py": ""}, callback=callback,
+                              configure=lambda cfg: setattr(cfg.autonomy, "contained_execution_required", True),
+                              on_build=lambda: order.append("build"))
+    approvals = [step for step in order if step.startswith("approve:")]
+    assert approvals == [f"approve:{','.join(sorted([OTHER, SERVICE]))}"], order
+    assert order.index(approvals[0]) > max(index for index, step in enumerate(order) if step == "build"), "every gate ran before the one review"
+    assert order.count("build") >= 2, "each unit's build/test gates executed (none held for a per-unit review)"
+    assert (run.workspace / SERVICE).read_text() == APPROVED and (run.workspace / OTHER).read_text() == "OTHER = 1\n"
+
+
+@pytest.mark.parametrize("mode, final, expected", [
+    ("human-in-the-loop", True, False),      # consolidated: one final review
+    ("human-in-the-loop", False, True),      # no guaranteed final review (in place / prepared MR / direct run): per-unit review stays
+    ("guardrails", True, False),             # not human-in-the-loop: the mode's own triggers only, as before
+    ("guardrails", False, False),
+])
+def test_the_one_predicate_keeps_per_unit_review_wherever_the_final_review_is_not_guaranteed(mode, final, expected):
+    from kriya.policy.approval import unit_source_review_required
+
+    autonomy = AppConfig().autonomy
+    autonomy.mode = mode
+    assert unit_source_review_required(autonomy, final_change_review=final) is expected
+
+
+def test_only_a_plan_worktree_enforce_run_that_is_not_a_prepared_mr_promises_the_final_review():
+    """The ledger flag is set from the terminal seam's own conditions, at the one construction site; every other ledger keeps per-unit review."""
+    import pathlib
+
+    source = (pathlib.Path(__file__).parents[1] / "kriya/workflow/enforce_loop.py").read_text()
+    assert "MutationApprovalLedger(final_change_review=plan_workspace_path != workspace_path and mr_mode is None)" in source
+    assert MutationApprovalLedger().final_change_review is False

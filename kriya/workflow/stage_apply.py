@@ -29,7 +29,6 @@ import re
 import uuid
 from typing import Any, Callable, Dict, Optional, Tuple
 
-from kriya.config.authority import is_human_in_the_loop
 from kriya.control.run_coordinator import annotate_run
 from kriya.policy.approval import (
     ApprovalDecision,
@@ -38,6 +37,7 @@ from kriya.policy.approval import (
     mutation_approval_id,
     resolve_approval,
     sensitive_path_reason,
+    unit_source_review_required,
 )
 from kriya.repository.atomic_write import atomic_write_file
 from kriya.repository.commit import CandidateMaterializationError
@@ -272,7 +272,10 @@ async def approval_gate(
     # not touched here.
     has_source_mutation = bool(state.all_files_written)
     # OI-135 (S18): the mode through the one fail-closed reader (a value outside the vocabulary raises, typed).
-    human_in_the_loop = is_human_in_the_loop(autonomy_cfg.mode)
+    # APPROVAL-CONSOLIDATION-001: the human-in-the-loop trigger asks per unit only when no final change review is guaranteed (the policy owner's
+    # one predicate, the same one that holds the unit's executing gates); the other triggers are unchanged.
+    human_in_the_loop = unit_source_review_required(
+        autonomy_cfg, final_change_review=bool(getattr(ctx.mutation_approvals, "final_change_review", False)))
     # PRD-033: why approval was required, for the approval.decision event (S7: the one trigger owner, kriya/policy/approval.py).
     approval_triggers = change_approval_triggers(
         human_in_the_loop=human_in_the_loop, sensitive_match=sensitive_match, diff_lines=total_diff_lines,

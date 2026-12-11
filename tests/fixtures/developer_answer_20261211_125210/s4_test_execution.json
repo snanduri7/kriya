@@ -1,0 +1,53 @@
+{
+ "cases": 5,
+ "cleared_reports": 0,
+ "completeness": "COMPLETE",
+ "gate_id": "29d71bb2c23443c1ab1dd291fb835885",
+ "reason": null,
+ "report_files": [
+  {
+   "path": "target/surefire-reports/TEST-com.example.ProtocolParserTest.xml",
+   "sha256": "0be2a82c4ea78ca93466341a44c3b79696d06ed869a2f96f4fd1160406ed9a83"
+  }
+ ],
+ "runner": "maven",
+ "status_counts": {
+  "failed": 1,
+  "passed": 4
+ },
+ "test_cases": [
+  {
+   "classname": "com.example.ProtocolParserTest",
+   "identity": "com.example.ProtocolParserTest.testRoundTripVariousValues",
+   "name": "testRoundTripVariousValues",
+   "status": "passed"
+  },
+  {
+   "classname": "com.example.ProtocolParserTest",
+   "identity": "com.example.ProtocolParserTest.testLengthMismatch",
+   "name": "testLengthMismatch",
+   "status": "passed"
+  },
+  {
+   "classname": "com.example.ProtocolParserTest",
+   "identity": "com.example.ProtocolParserTest.testTruncatedFrame",
+   "name": "testTruncatedFrame",
+   "status": "passed"
+  },
+  {
+   "classname": "com.example.ProtocolParserTest",
+   "detail": "org.opentest4j.AssertionFailedError: expected: <true> but was: <false>",
+   "identity": "com.example.ProtocolParserTest.testInvalidDataLength",
+   "name": "testInvalidDataLength",
+   "status": "failed"
+  },
+  {
+   "classname": "com.example.ProtocolParserTest",
+   "identity": "com.example.ProtocolParserTest.testRoundTrip",
+   "name": "testRoundTrip",
+   "status": "passed"
+  }
+ ],
+ "version": 1,
+ "workspace": "/Users/sriramnanduri/.kriya/state/gate-views/view-3bcd3fb7ad0d006700013cee00000e"
+}

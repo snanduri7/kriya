@@ -1,5 +1,16 @@
 """Generated-verifier semantic authority (VERIFIER-SEMANTIC-AUTHORITY-001, WS3-C, owner rulings 2026-11-14).
 
+AMENDED - VERIFIER-AS-DEVELOPMENT-ARTIFACT-001 (owner GO 2026-12-11, live run 20261211T125210-f2aa6195): a test this run wrote is a revisable
+development artifact, never an acceptance authority, and nobody is asked mid-run to adjudicate it. The seams no longer ask, stop or write-deny on a
+generated verifier: a failure takes the ordinary attribution/retry path (the Developer gets the diagnostics, the test and the code it calls, and
+corrects whichever the evidence implicates, inside the governed write scope), and a pass settles nothing. Measured cause: the person was asked twice
+whether a wrong model-written test's expectation was valid, answered "valid" (a correct parser was reopened for repair) and then "cannot decide" (the
+run stopped). The one deterministic guard kept (``VerifierSemanticLedger.dropped_failing``): a generated test may not reach green by no longer
+executing a case it saw failing (deleted, renamed or skipped) - that is sent back to the Developer as a test failure. Kriya cannot tell a corrected
+assertion from a weakened one; independent truth stays with the sealed verification contract, the real application run and the person's one review
+of the complete change before it is applied. The decision/regeneration machinery below is retained for the review records it already wrote and is
+not reached from the seams.
+
 The ONE owner of this one policy: which run-authored test sources are generated-verifier subjects, whether their expectation has semantic authority, what a
 person's decision permits, and whether a failure of an accepted verifier may select a production owner. The loop seams transport facts to it and obey the
 typed decision it returns; none of them recomputes this policy. It is not a general workflow-policy registry.
@@ -244,6 +255,26 @@ class VerifierSemanticLedger:
         self._valid_while_passing: set = set()
         self._valid_failures: Dict[str, List[Tuple[Optional[str], frozenset]]] = {}
         self.allowance = VerifierSemanticAllowance()
+        # VERIFIER-AS-DEVELOPMENT-ARTIFACT-001: every test identity a generated verifier was seen FAILING with, by verifier path, across the run.
+        self._failing_seen: Dict[str, set] = {}
+
+    def note_failing(self, verifiers: Sequence["ExecutedVerifier"]) -> None:
+        for verifier in verifiers:
+            if verifier.failed_identities:
+                self._failing_seen.setdefault(normalize_path(verifier.path), set()).update(verifier.failed_identities)
+
+    def dropped_failing(self, verifiers: Sequence["ExecutedVerifier"], authored_paths: Iterable[str],
+                        skipped: Iterable[str]) -> List[Tuple[str, List[str]]]:
+        """(path, identities) for each generated verifier this attempt wrote that no longer EXECUTES a case it was seen failing with: deleted,
+        renamed or skipped. A green reached that way is not a correction. Paths the attempt did not write are not judged here."""
+        skipped_ids = set(skipped)
+        present = {normalize_path(verifier.path): set(verifier.identities) - skipped_ids for verifier in verifiers}
+        dropped: List[Tuple[str, List[str]]] = []
+        for path in sorted({normalize_path(item) for item in authored_paths}):
+            missing = sorted(self._failing_seen.get(path, set()) - present.get(path, set()))
+            if missing:
+                dropped.append((path, missing))
+        return dropped
 
     def expectation_valid(self, subject: VerifierSemanticSubject) -> bool:
         """Does an earlier ``expectation_valid`` decision cover ``subject`` as it is now? The exact content must have been accepted. A passing
@@ -420,10 +451,13 @@ class GateRuling:
     regenerate: Optional[str] = None
     owner: Optional[OwnerAuthority] = None
     rationale: Optional[str] = None      # with ``regenerate``: the person's rationale for exactly that verifier's bytes (evidence, shown in the ruling event)
+    # VERIFIER-AS-DEVELOPMENT-ARTIFACT-001: (verifier path, message) - the pass was reached by dropping a case seen failing; the pass seam turns it
+    # into an ordinary targeted test failure of that path (the Developer restores the case and corrects its expectation).
+    revise: Optional[Tuple[str, str]] = None
 
     @property
     def unchanged(self) -> bool:
-        return self.stop is None and self.regenerate is None and self.owner is None
+        return self.stop is None and self.regenerate is None and self.owner is None and self.revise is None
 
     @property
     def stop_message(self) -> Optional[str]:
@@ -638,65 +672,33 @@ class UnitSemantics:
                               locate: Callable[[], Tuple[Sequence[str], Sequence[str]]],
                               is_workspace_artifact: Callable[[str], bool], owners_of: Callable[[str], Sequence[str]],
                               corroborate: Optional[Callable[[Sequence[str]], Sequence[str]]] = None) -> GateRuling:
-        """``locate``: the gate's locators as (uniquely resolved canonical member paths, ambiguous locators); called only when an accepted
-        verifier's failure needs a production owner. ``corroborate`` (VERIFIER-FAILURE-OWNER-CORROBORATION-001): the accepted FAILING
-        verifier paths -> the production artifacts both the verifier's source and the validated plan point at; asked only when the
-        locators name nothing but verifiers, and absent (None) it corroborates nothing."""
-        written = list(written)
-        if failure_type == REGENERATE_FAILURE_TYPE and self.pending is not None:
-            # decided at the pass seam: the retry loop only has to start it
-            return GateRuling(regenerate=self.pending[0], rationale=self.rationales.get(self.pending))
-        verifiers, unknown = self._derive(written)
-        judged = self._judge_regeneration(verifiers, final=True)
-        if judged is not None:
-            return judged
-        if unknown:
-            return self._stop(REASON_SUBJECT_UNREADABLE if unknown[0].startswith("unreadable:") else REASON_SUBJECT_AMBIGUOUS, "",
-                              "a test gate executed cases, and whether they belong to a source this run wrote cannot be resolved ("
-                              + ", ".join(unknown[:5]) + ")")
-        failing = [verifier for verifier in verifiers if verifier.failed_identities]
-        if not failing:
-            return GateRuling()
-        for verifier in failing:
-            decision = await self._settle(verifier, outcome)
-            if decision.action is Action.NEEDS_REVIEW:
-                return GateRuling(stop=decision)
-            if decision.action is Action.REGENERATE_VERIFIER:
-                return self._regeneration(decision, verifier)
-            self.denied.add(verifier.path)                           # expectation_valid: these exact bytes stay as they are
-        located_paths, ambiguous_locators = locate()
-        verifier_paths = {normalize_path(verifier.path) for verifier in verifiers}
-        located = [normalize_path(path) for path in located_paths if path]
-        corroborated_paths: Sequence[str] = ()
-        if corroborate is not None and located and not list(ambiguous_locators) and all(path in verifier_paths for path in located):
-            corroborated_paths = tuple(corroborate([verifier.path for verifier in failing]))
-        owner = production_owner_authority(
-            executed_failure=True, located_paths=located_paths, verifier_paths=[verifier.path for verifier in verifiers],
-            is_workspace_artifact=is_workspace_artifact, owners_of=owners_of, ambiguous_locators=ambiguous_locators,
-            corroborated_paths=corroborated_paths)
-        if not owner.selected:
-            return self._stop(REASON_NO_PRODUCTION_OWNER, failing[0].path,
-                              f"the expectation is valid, and no production owner has authority to be repaired from this failure: {owner.reason_code}")
-        return GateRuling(owner=owner)
+        """VERIFIER-AS-DEVELOPMENT-ARTIFACT-001: a failing generated verifier is an ordinary development failure. Its failing cases are noted
+        (for the pass seam's no-drop guard) and the seam's historical path continues: attribution, then a governed Developer retry that may
+        correct the test or the code it calls. Nobody is asked, nothing stops, nothing is write-denied. The keyword parameters stay the seam's
+        contract with retry_strategy and are not consulted."""
+        del failure_type, outcome, locate, is_workspace_artifact, owners_of, corroborate
+        verifiers, _unknown = self._derive(list(written))
+        self.ledger.note_failing(verifiers)
+        return GateRuling()
 
     # -- the pass seams (before terminal regression; after it, before apply)
     async def on_gates_passed(self, *, written: Iterable[str], final: bool) -> GateRuling:
+        """VERIFIER-AS-DEVELOPMENT-ARTIFACT-001: a passing generated verifier settles nothing and needs nobody. The one refusal: this attempt's
+        test reached green by no longer executing a case it was seen failing with (deleted, renamed or skipped) - sent back as a test failure."""
+        del final
         written = list(written)
-        verifiers, unknown = self._derive(written)
-        judged = self._judge_regeneration(verifiers, final=final)
-        if judged is not None:
-            return judged
-        if unknown:
-            return self._stop(REASON_SUBJECT_UNREADABLE if unknown[0].startswith("unreadable:") else REASON_SUBJECT_AMBIGUOUS, "",
-                              "a test gate executed cases, and whether they belong to a source this run wrote cannot be resolved ("
-                              + ", ".join(unknown[:5]) + ")")
-        for verifier in verifiers:
-            decision = await self._settle(verifier, "")
-            if decision.action is Action.NEEDS_REVIEW:
-                return GateRuling(stop=decision)
-            if decision.action is Action.REGENERATE_VERIFIER:
-                return self._regeneration(decision, verifier)
-        return GateRuling()
+        verifiers, _unknown = self._derive(written)
+        skipped = {case["identity"] for result in self.results
+                   for case in ((result.get("test_execution") or {}).get("test_cases") or ())
+                   if isinstance(case, Mapping) and isinstance(case.get("identity"), str) and case.get("status") == "skipped"}
+        dropped = self.ledger.dropped_failing(verifiers, written, skipped)
+        if not dropped:
+            return GateRuling()
+        path, missing = dropped[0]
+        return GateRuling(revise=(path, (
+            f"VERIFIER_FAILING_CASE_DROPPED: the generated test {path} now passes because it no longer executes {', '.join(missing)}, which "
+            "failed before. Removing, renaming or skipping a failing case is not a correction. Keep every case; if its expectation contradicts "
+            "the goal or an applicable skill rule, correct the expectation and say which rule; otherwise correct the production code.")))
 
     # -- the side routes
     def autonomous_rewrite_permitted(self, written: Iterable[str], result: Any) -> bool:

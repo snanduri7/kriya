@@ -872,3 +872,17 @@ def test_a_selected_owner_without_an_allow_list_scope_is_needs_review(tmp_path):
     assert _selects(scoped) == ("s1", (PA,)) and state.environment_failure is None
     unscoped, state = _owner_ruling(tmp_path / "unscoped", FRAME_A, members=[PA, PT], scope=WriteScopeMode.UNRESTRICTED)
     assert unscoped.stop.reason_code == vs.REASON_NO_PRODUCTION_OWNER and state.environment_failure.startswith("VERIFIER_SEMANTIC_AUTHORITY_REQUIRED:")
+
+
+# ------------------------------------------------------------------ VERIFIER-AS-DEVELOPMENT-ARTIFACT-001 (owner GO 2026-12-11): end to end
+
+@pytest.mark.parametrize("mode", ["guardrails", "human-in-the-loop"])
+def test_a_wrong_generated_test_is_corrected_by_the_ordinary_retry_and_nobody_is_asked_about_it(tmp_path, mode):
+    """Through the real enforce controller: the generated test expects 10, the correct code returns 20. Before: an ask (attended) or a typed
+    stop (unattended). Now: the ordinary retry targets the test, the Developer corrects it, the gates pass, and the only human prompt is the one
+    review of the complete change (human-in-the-loop) - never a semantic question."""
+    scene = Scene(lib=[LIB_20], test=[_test(10), _test(20)])
+    scene.run(tmp_path, mode=mode)
+    assert scene.subjects == [] and scene.rulings() == []
+    assert scene.requested().count(TEST) == 2 and scene.requested().count(LIB) == 1, scene.requested()
+    assert scene.applied() == {LIB: LIB_20, TEST: _test(20)}

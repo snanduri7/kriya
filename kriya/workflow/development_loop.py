@@ -39,6 +39,7 @@ from typing import Any, Callable, Dict, List, Optional, Union
 
 from kriya.control.run_coordinator import mark_run_stage
 from kriya.control.run_record import RunLifecycle
+from kriya.policy.approval import unit_source_review_required
 from kriya.policy.egress import dependency_lookup_decision
 from kriya.policy.filesystem import WriteScopeMode
 from kriya.repository.bound_tree import BoundTreeError
@@ -510,7 +511,9 @@ async def prepare_development(ctx: StageContext, deps: StageDeps) -> Union[Dict[
         targeted_max_retries=TARGETED_MAX_RETRIES,
         stream_callback=stream_callback,
         approval_callback=approval_callback,
-        defer_execution_until_source_review_enabled=True,
+        # APPROVAL-CONSOLIDATION-001: held for a per-unit source review only when this run has no guaranteed final change review in containment
+        defer_execution_until_source_review_enabled=unit_source_review_required(
+            deps.config.autonomy, final_change_review=bool(getattr(ctx.mutation_approvals, "final_change_review", False))),
         active_skills=active_skills,
         active_skill_rules_snapshot=active_skill_rules_snapshot,
         developer=deps.developer,
@@ -1197,6 +1200,19 @@ async def settle_generated_verifiers(ctx: StageContext, run: DevelopmentRun, *, 
     ruling = await unit.on_gates_passed(written=sorted(state.all_files_written), final=final)
     if ruling.unchanged:
         return
+    if ruling.revise is not None:
+        # VERIFIER-AS-DEVELOPMENT-ARTIFACT-001: green reached by dropping a case seen failing - an ordinary targeted test failure of that test.
+        path, message = ruling.revise
+        state.record_event(RunEvent(
+            kind="verifier_semantic.ruling", attempt=state.attempt_number, source="development_loop.settle_generated_verifiers",
+            authority=EventAuthority.AUTHORITATIVE, message=message,
+            details={"seam": "pass_before_apply" if final else "pass_before_terminal_regression", "path": path, "action": "failing_case_dropped",
+                     "reason_code": "VERIFIER_FAILING_CASE_DROPPED", "operator_rationale": None},
+        ))
+        state.terminal_regression_succeeded = False
+        failure = Failure(type="targeted_test", message=message, raw_output=message, likely_files=[path], attempt=state.attempt_number)
+        state.record_gate_outcome(failure.to_gate_outcome())
+        raise QualityGateFailure(failure)
     if ruling.stop is not None:
         failure_type, message, path = VERIFIER_SEMANTIC_STOP_TYPE, ruling.stop_message, ruling.stop.path
     else:

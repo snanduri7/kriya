@@ -2015,7 +2015,9 @@ async def _approve_and_execute_runtime_verification(
 ) -> None:
     """The approve-and-execute half of the runtime-verification gate, for a judgment that says ``should_run``: the runtime-command review, the execution of exactly the reviewed commands,
     the grading of the captured output and the recorded outcome. Extracted unchanged from ``run_attempt`` so that, in human-in-the-loop mode, it can run AFTER the person has reviewed
-    and approved the candidate source (``defer_execution_until_source_review``): the commands then run against bytes the person has seen.
+    and approved the candidate source (``defer_execution_until_source_review``): the commands then run against bytes the person has seen. When the run has a guaranteed
+    final review of the complete change in containment (APPROVAL-CONSOLIDATION-001) there is no per-unit source review: the person has NOT seen these bytes yet, and the
+    runtime-command review below is still asked (it approves the commands, never the source).
     After source approval (``ctx.post_source_review_guard`` set) the candidate must not change: the guard is consulted immediately before execution and the self-correction
     micro-loop, which edits candidate files, is not entered - a failing run is repaired by the ordinary retry loop, whose new candidate needs a new source review."""
     proceed_with_run = True

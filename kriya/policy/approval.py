@@ -845,6 +845,23 @@ CANDIDATE_CHANGED_AFTER_SOURCE_REVIEW_MESSAGE = (
 )
 
 
+def unit_source_review_required(autonomy: Any, *, final_change_review: bool) -> bool:
+    """APPROVAL-CONSOLIDATION-001 (owner GO 2026-12-11, live run 20261211T125210-f2aa6195: 6 per-file approvals, each before anything was built).
+    Whether human-in-the-loop puts EACH unit's source to the person before its build/test gates run (Gap B, 2026-10-15) - or only the complete change.
+
+    False only when the mode is human-in-the-loop AND this run is guaranteed one approval of the exact complete change before anything reaches the
+    project (``final_change_review``: an enforce run whose candidate lives in a separate plan worktree and is not a prepared-MR run - the terminal
+    seam's own conditions, set on the run's ``MutationApprovalLedger``). Then a unit's code is built and tested before the person has seen it - always
+    inside the required isolating containment, which has no opt-out (``kriya.config.authority``: ``contained_execution_required`` refuses anything
+    but True; the decision itself is ``kriya.tools.containment``'s, not read here) - and the person approves the whole change once, every gate passed. Sensitive paths, the size threshold and process profiles still ask per unit
+    (``change_approval_triggers``); runtime-command, external-action and tool approvals are untouched. Anything else: per-unit review, as before."""
+    from kriya.config.authority import is_human_in_the_loop  # OI-135: the fail-closed reader (same AUTHORITY module)
+
+    if not is_human_in_the_loop(getattr(autonomy, "mode", None)):
+        return False
+    return not final_change_review
+
+
 def defer_execution_until_source_review(enabled: bool, autonomy_mode: str, wrote_source: Any) -> bool:
     """Demo V2 owner decision (2026-10-15, Gap B): in human-in-the-loop mode no model-authored candidate content is executed - POM validation, build, tests, runtime verification -
     before the person has reviewed and approved its source. ``enabled`` is the caller's "I run the post-approval phase" flag
@@ -969,8 +986,11 @@ class MutationApprovalLedger:
     """The granted, apply-capable change approvals of ONE enforce run (process memory: an approval never outlives the process that obtained it, so
     a resumed run asks again). The terminal asks it whether a person already approved exactly the cumulative mutation."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, final_change_review: bool = False) -> None:
         self._granted: List[MutationApproval] = []
+        # APPROVAL-CONSOLIDATION-001: True when the run that owns this ledger asks the person once for the exact complete change before it is
+        # applied (``unit_source_review_required``). Set by the enforce loop only; False (per-unit review) for every other construction.
+        self.final_change_review = final_change_review
 
     def record(self, approval: MutationApproval) -> None:
         if approval.required and approval.granted and approval.subject_digest:

@@ -13,6 +13,7 @@ Pinned here, model-free, with the REAL structural parser and report dicts in the
 Generic synthetic names only. The loop seams that call this owner are pinned in their own tests."""
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import hashlib
 import json
@@ -484,3 +485,61 @@ def test_a_shown_failing_expectation_must_be_the_one_the_decision_is_bound_to():
                                                      failing_expectations=(("t.a", ""),)))                    # a passing verifier fails nothing
     assert not verifier_semantic_reviewable(dataclasses.replace(_failing("t.a"), failing_expectations=(("t.a", "line one\nline two"),)))   # not the gate's bounded one-line detail
     assert verifier_semantic_reviewable(_subject())                    # no identity available: still reviewable, and disclosed by the prompt
+
+
+# ------------------------------------------------------------------------------------------------ VERIFIER-AS-DEVELOPMENT-ARTIFACT-001 (owner GO 2026-12-11)
+
+_LIVE_125210 = pathlib.Path(__file__).parent / "fixtures" / "developer_answer_20261211_125210"
+_PARSER_TEST = "src/test/java/com/example/ProtocolParserTest.java"
+_FAILING = "com.example.ProtocolParserTest.testInvalidDataLength"
+
+
+def _live_unit(asked, test_bytes):
+    async def callback(*_a, **_k):
+        asked.append(_a)
+        return "expectation_valid"
+    return vs.UnitSemantics(ledger=VerifierSemanticLedger(), run_id="20261211T125210-f2aa6195", plan_hash="p", unit_id="s4", goal="binary protocol",
+                            regenerable=True, attended=True, callback=callback, read_bytes=lambda path: test_bytes[0])
+
+
+def _sealed_125210_report(statuses):
+    sealed = json.loads((_LIVE_125210 / "s4_test_execution.json").read_text())
+    for case in sealed["test_cases"]:
+        if case["identity"] in statuses:
+            case["status"] = statuses[case["identity"]]
+    sealed["test_cases"] = [case for case in sealed["test_cases"] if case["status"] != "gone"]
+    return {"test_execution": sealed}
+
+
+def test_the_sealed_125210_invalid_generated_test_is_an_ordinary_correction_nobody_is_asked_and_nothing_stops():
+    """Live run 20261211T125210-f2aa6195, s4: the generated testInvalidDataLength expected 0x80 00 00 to be rejected as an invalid length; it is
+    a valid unsigned 3-byte length, so the correct parser threw "Data length mismatch". The person was asked twice and the run stopped. Now the
+    sealed gate result takes the ordinary path: no question, no stop, no write-deny, the test stays writable for the Developer's correction."""
+    asked, test_bytes = [], [(_LIVE_125210 / "ProtocolParserTest.java").read_bytes()]
+    unit = _live_unit(asked, test_bytes)
+    unit.observe(_sealed_125210_report({}))
+    ruling = asyncio.run(unit.on_gate_failure(
+        written=[_PARSER_TEST], failure_type="targeted_test", outcome=(_LIVE_125210 / "s4_gate_output.txt").read_text(),
+        locate=lambda: ([_PARSER_TEST], []), is_workspace_artifact=lambda _p: True, owners_of=lambda _p: ["s4"]))
+    assert ruling.unchanged and ruling.stop_message is None and asked == [] and not unit.denied and unit.pending is None
+
+    # the Developer corrects the expectation (scripted bytes): every case still runs and passes - settled with nobody asked
+    test_bytes[0] = test_bytes[0].replace(b"assertTrue(", b"assertFalse(", 1)
+    unit.results = []
+    unit.observe(_sealed_125210_report({_FAILING: "passed"}))
+    assert asyncio.run(unit.on_gates_passed(written=[_PARSER_TEST], final=True)).unchanged and asked == []
+
+
+@pytest.mark.parametrize("dropped_as", ["gone", "skipped"])
+def test_a_generated_test_that_reaches_green_by_no_longer_running_its_failing_case_is_sent_back_not_settled(dropped_as):
+    """Negative control: deleting, renaming or skipping the case seen failing is not a correction - the pass seam returns it to the Developer."""
+    asked, test_bytes = [], [(_LIVE_125210 / "ProtocolParserTest.java").read_bytes()]
+    unit = _live_unit(asked, test_bytes)
+    unit.observe(_sealed_125210_report({}))
+    asyncio.run(unit.on_gate_failure(written=[_PARSER_TEST], failure_type="targeted_test", outcome="", locate=lambda: ([], []),
+                                     is_workspace_artifact=lambda _p: True, owners_of=lambda _p: []))
+    unit.results = []
+    unit.observe(_sealed_125210_report({_FAILING: dropped_as}))
+    ruling = asyncio.run(unit.on_gates_passed(written=[_PARSER_TEST], final=False))
+    assert ruling.revise is not None and ruling.revise[0] == _PARSER_TEST and _FAILING in ruling.revise[1] and not ruling.unchanged
+    assert "VERIFIER_FAILING_CASE_DROPPED" in ruling.revise[1] and asked == []
