@@ -542,21 +542,34 @@ def required_integration_decision_findings(plan: EngineeringPlan, required: Opti
 INTEGRATION_DECISION_PARTICIPANTS_NORMALIZED = "PLAN_INTEGRATION_DECISION_PARTICIPANTS_NORMALIZED"
 
 
-def _upstream_closure(subtasks: Sequence[Subtask]) -> Dict[str, Set[str]]:
-    """id -> every OTHER id it depends on, transitively. Cycle-safe (this runs BEFORE validate_plan, which is what refuses a cycle)."""
-    direct = {st.id: list(st.depends_on) for st in subtasks}
-    closure: Dict[str, Set[str]] = {}
-    for start in direct:
-        seen: Set[str] = set()
-        stack = list(direct[start])
-        while stack:
-            current = stack.pop()
-            if current in seen or current == start:
-                continue
-            seen.add(current)
-            stack.extend(direct.get(current, ()))
-        closure[start] = seen
-    return closure
+def skill_decision_record_ids(plan: EngineeringPlan, required: Optional[Sequence[Mapping[str, Any]]]) -> Set[str]:
+    """SKILL-DECISION-RECORD-001: the ids of the plan's relationships that ARE an applicable skill's declared design decision, recorded
+    correctly - a decision record, not an artifact relationship.
+
+    A design decision says which ONE of the skill's alternatives every participating unit implements; it does not say one unit's file
+    is used by another's. The artifact semantics of producer/consumer (providers upstream through depends_on; each consumer file names
+    each producer file - the runtime plan.integration.* reference obligation) therefore do not apply to it, and the Planner's
+    producer/consumer split of its participants carries no meaning (the skill prompt asks only for the participating units). Live
+    (QpidSpringJmsProtocol, 2026-12-11, run 20261211T122546-0f20c60b): all three answers recorded the decision with a valid selection
+    over the derived units s4/s6 but named the later unit the producer; the artifact ordering rule refused each and planning failed.
+
+    Authoritative, never the model's marker alone: the id is a decision an APPLICABLE skill declares and binds >= 2 units of this plan;
+    exactly one relationship carries it; its alternatives are exactly the declared ids; its selection is one of them; and the units it
+    names are exactly the derived participants. Anything else - another id, a malformed or partial record - keeps every artifact rule."""
+    ids: Set[str] = set()
+    for declared in required or ():
+        decision_id, alternatives = declared["id"], list(declared["alternatives"])
+        participants = decision_participant_subtasks(plan, declared["participants"])
+        recorded = [rel for rel in plan.integration_relationships if rel.id == decision_id]
+        if len(participants) < 2 or len(recorded) != 1:
+            continue
+        rel = recorded[0]
+        if (sorted(rel.alternatives) != sorted(alternatives) or len(rel.alternatives) != len(alternatives)
+                or integration_decision_findings([rel])
+                or sorted(set(rel.producer_subtask_ids) | set(rel.consumer_subtask_ids)) != sorted(participants)):
+            continue
+        ids.add(decision_id)
+    return ids
 
 
 def normalize_integration_decision_participants(
@@ -573,14 +586,13 @@ def normalize_integration_decision_participants(
 
     Changed only when ALL hold (otherwise the plan is returned unchanged and validate_plan refuses it for repair, exactly as before):
     the decision binds >= 2 subtasks; exactly one relationship carries its id; its alternatives are exactly the declared ids; its
-    selection is one of them (``integration_decision_findings`` finds nothing); every subtask it names exists; and every missing
-    participant has one ordering-consistent role - a CONSUMER when every producer is upstream of it, otherwise a PRODUCER when it is
-    upstream of every consumer (the validator's own producer-before-consumer rule). Named non-participants are removed. Nothing else in
-    the plan is touched - no subtask, dependency, file, selection or alternative. Pure: no I/O, no model."""
+    selection is one of them (``integration_decision_findings`` finds nothing); and every subtask it names exists. Named
+    non-participants are removed and missing participants are added (as consumers - for a decision record the producer/consumer split
+    carries no meaning and no ordering rule, SKILL-DECISION-RECORD-001, ``skill_decision_record_ids``). Nothing else in the plan is
+    touched - no subtask, dependency, file, selection or alternative. Pure: no I/O, no model."""
     plan, records = complete_integration_decision_records(plan, required)
     relationships = list(plan.integration_relationships)
     known = {st.id for st in plan.subtasks}
-    upstream: Optional[Dict[str, Set[str]]] = None
     for declared in required or ():
         decision_id, alternatives = declared["id"], list(declared["alternatives"])
         participants = decision_participant_subtasks(plan, declared["participants"])
@@ -597,21 +609,9 @@ def normalize_integration_decision_participants(
         named = set(rel.producer_subtask_ids) | set(rel.consumer_subtask_ids)
         if named - known or sorted(named) == sorted(participants):
             continue                                      # an unknown id is the validator's typed refusal; an exact set needs nothing
-        if upstream is None:
-            upstream = _upstream_closure(plan.subtasks)
         producers = [sid for sid in rel.producer_subtask_ids if sid in participants]
         consumers = [sid for sid in rel.consumer_subtask_ids if sid in participants]
-        placed = True
-        for missing in (sid for sid in participants if sid not in named):
-            if producers and all(producer in upstream[missing] for producer in producers):
-                consumers.append(missing)
-            elif consumers and all(missing in upstream[consumer] for consumer in consumers):
-                producers.append(missing)
-            else:
-                placed = False                            # no ordering-consistent role: left for the Planner's repair
-                break
-        if not placed or not producers or not consumers:
-            continue
+        consumers.extend(sid for sid in participants if sid not in named)
         relationships[indices[0]] = rel.model_copy(update={"producer_subtask_ids": producers, "consumer_subtask_ids": consumers})
         records.append({
             "reason_code": INTEGRATION_DECISION_PARTICIPANTS_NORMALIZED, "decision_id": decision_id, "skill": declared.get("skill"),
@@ -668,19 +668,8 @@ def complete_integration_decision_records(
             named = [alternative for alternative in alternatives if _alternative_named_in(alternative, rel.relationship_statement or "")]
             if len(named) == 1:
                 update["selected_alternative"] = named[0]
-        # The SAME units named as both producers and consumers (measured, repair answer 2 of that run: s3 and s5 in both lists, refused as
-        # PLANNED_ARTIFACT_PROVIDER_NOT_UPSTREAM). For a declared decision the roles carry no choice: when the named units are exactly the
-        # derived participants, a consumer is not downstream of one of its producers (the validator's refusal) and the units form one dependency
-        # chain, the first is the producer and the rest consume, in that order. A valid both-roles shape (Scenario C) is left exactly as is.
-        participants = decision_participant_subtasks(plan, declared["participants"])
-        upstream = _upstream_closure(plan.subtasks)
-        misordered = any(producer != consumer and producer not in upstream.get(consumer, set())
-                         for producer in rel.producer_subtask_ids for consumer in rel.consumer_subtask_ids)
-        if misordered and set(rel.producer_subtask_ids) & set(rel.consumer_subtask_ids) and \
-                sorted(set(rel.producer_subtask_ids) | set(rel.consumer_subtask_ids)) == sorted(participants):
-            chain = sorted(participants, key=lambda sid: len(upstream.get(sid, ())))
-            if all(chain[index - 1] in upstream.get(chain[index], set()) for index in range(1, len(chain))):
-                update["producer_subtask_ids"], update["consumer_subtask_ids"] = [chain[0]], chain[1:]
+        # The producer/consumer split is never rewritten here: for a decision record it carries no ordering
+        # (SKILL-DECISION-RECORD-001, ``skill_decision_record_ids``).
         if not update:
             continue
         relationships[indices[0]] = rel.model_copy(update=update)
@@ -688,9 +677,6 @@ def complete_integration_decision_records(
             "reason_code": INTEGRATION_DECISION_RECORD_COMPLETED, "decision_id": decision_id, "skill": declared.get("skill"),
             "before": {"alternatives": list(rel.alternatives), "selected_alternative": rel.selected_alternative},
             "after": {key: update.get(key, getattr(rel, key)) for key in ("alternatives", "selected_alternative")},
-            "roles": ({"before": {"producers": list(rel.producer_subtask_ids), "consumers": list(rel.consumer_subtask_ids)},
-                       "after": {"producers": update["producer_subtask_ids"], "consumers": update["consumer_subtask_ids"]}}
-                      if "producer_subtask_ids" in update else None),
             "selection_read_from_statement": rel.relationship_statement if "selected_alternative" in update else None,
         })
     if not records:
@@ -1424,6 +1410,10 @@ async def validate_plan(
     for code, message in required_integration_decision_findings(plan, required_integration_decisions):
         errors.append(message)
         reason_codes.append(code)
+    # SKILL-DECISION-RECORD-001: an applicable skill's correctly recorded design decision is a decision record - every participant
+    # implements its selection, handed to each one's Developer (planning_request.integration_contracts_for) - not an artifact
+    # relationship: neither the provider-upstream ordering rule nor the terminal file-reference obligation below applies to it.
+    decision_record_ids = skill_decision_record_ids(plan, required_integration_decisions)
     for rel in plan.integration_relationships:
         unknown_producer_ids = sorted(set(rel.producer_subtask_ids) - subtask_ids)
         unknown_consumer_ids = sorted(set(rel.consumer_subtask_ids) - subtask_ids)
@@ -1433,6 +1423,8 @@ async def validate_plan(
                 f"producers={unknown_producer_ids} consumers={unknown_consumer_ids}"
             )
             reason_codes.append("INTEGRATION_RELATIONSHIP_UNKNOWN_SUBTASK")
+            continue
+        if rel.id in decision_record_ids:
             continue
         for consumer_id in rel.consumer_subtask_ids:
             upstream = _transitive_dependencies(plan.subtasks).get(consumer_id, set())
@@ -1780,7 +1772,8 @@ async def validate_plan(
     if obligation_ledger is not None:
         _retire_superseded_plan_obligations(
             obligation_ledger, recorded_before, revision,
-            live_ids={f"plan.integration.{rel.id}" for rel in plan.integration_relationships},
+            # a decision record has no reference obligation: one an earlier draft seeded for the same id is retired, never left pending
+            live_ids={f"plan.integration.{rel.id}" for rel in plan.integration_relationships if rel.id not in decision_record_ids},
         )
 
     if errors and not reason_codes:

@@ -547,17 +547,14 @@ def test_only_a_membership_mismatch_is_normalized_every_other_defect_is_left_for
         assert _codes(bad, wide), name                                                     # still refused, exactly as before
 
 
-def test_a_missing_participant_with_no_ordering_consistent_role_is_not_placed():
-    # s3 plans a participating file but is ordered after neither the producer nor before the consumer: no role is derivable.
+def test_a_missing_participant_is_placed_whatever_its_order_because_a_decision_record_has_no_ordering():
+    # SKILL-DECISION-RECORD-001: s3 plans a participating file and is ordered after neither unit - it is still a participant, and the
+    # decision record (no ordering rule) is admitted; before, no "ordering-consistent role" existed and the plan went to repair.
     plan = sda._plan(_rel(), extra_units=[sda._unit("s3", "pkg/importer.py")])
     wide = [{**REQUIRED[0], "participants": ["exporter.py", "*importer.py"]}]
-    unchanged, records = normalize_integration_decision_participants(plan, wide)
-    assert records == [] and unchanged is plan and _codes(plan, wide) == ["INTEGRATION_DECISION_REQUIRED_MISSING"]
-    # upstream of the only consumer: a producer
-    upstream = _ordered(sda._unit("s0", "pkg/importer.py"), sda._unit("s1", "exporter.py", ["s0"]), sda._unit("s2", "importer.py", ["s1"]))
-    upstream = upstream.model_copy(update={"integration_relationships": [_rel()]})
-    normalized, [record] = normalize_integration_decision_participants(upstream, wide)
-    assert record["after"] == {"producers": ["s1", "s0"], "consumers": ["s2"]} and _codes(normalized, wide) == []
+    normalized, [record] = normalize_integration_decision_participants(plan, wide)
+    assert record["after"] == {"producers": ["s1"], "consumers": ["s2", "s3"]} and _codes(normalized, wide) == []
+    assert plan_validation.skill_decision_record_ids(normalized, wide) == {DECISION}
 
 
 def test_a_named_non_participant_is_removed_and_an_exact_or_unbound_decision_is_left_alone():
@@ -732,5 +729,78 @@ async def test_the_live_2026_12_11_planner_answers_now_get_through_the_real_plan
                    for record in row.get("integration_decision_participants") or []
                    if record["reason_code"] == "PLAN_INTEGRATION_DECISION_RECORD_COMPLETED"]
     assert completed["after"]["selected_alternative"] == "direct-ignition-start"
-    assert completed["roles"]["after"] == {"producers": ["s3"], "consumers": ["s5"]}
+    assert "roles" not in completed                                       # SKILL-DECISION-RECORD-001: the split is never rewritten
     assert developer_calls, "the admitted plan reached the Developer"
+
+
+# --------------------------------------------------------------------------- SKILL-DECISION-RECORD-001: a decision is not an artifact edge
+# Live run 20261211T122546-0f20c60b (Kriya-0.0.21, backend 63f9f21) ended PLANNING_ERROR: all three Planner answers recorded the Ignite
+# start-up decision with a valid selection over the derived units s4/s6 but named the later unit (s6) the producer; the artifact rule
+# "providers upstream" refused each as PLANNED_ARTIFACT_PROVIDER_NOT_UPSTREAM. Fixtures: the three sealed answers (content digests
+# a68ac5b8..., 02f6651f... twice) and the goal (launch-record goal digest 57c0f72d...), extracted verbatim from the run's attempt evidence.
+LIVE_Q2 = Path(__file__).parent / "fixtures" / "plan_replay_qpid_20261211_122546"
+
+
+@pytest.mark.usefixtures("bound_workspace")
+@pytest.mark.asyncio
+async def test_the_live_122546_answers_are_admitted_on_the_first_repair_with_only_the_genuine_verification_defect_refused(tmp_path):
+    """REAL controller, enforce loop, normalization and FULL validate_plan over the sealed answers: answer 0 is refused for its genuine
+    s5 judgment-only verification ALONE; answer 1 (which fixed it) is admitted, with no file-reference obligation for the decision."""
+    import hashlib
+
+    goal = (LIVE_Q2 / "goal.md").read_text(encoding="utf-8")
+    assert hashlib.sha256(goal.encode()).hexdigest().startswith("57c0f72d1c9799f8fe85"), "the sealed goal was altered"
+    answers = [(LIVE_Q2 / f"planner_attempt{n}.json").read_text(encoding="utf-8") for n in range(3)]
+    assert [hashlib.sha256(a.encode()).hexdigest()[:16] for a in answers] == ["a68ac5b8e065898a", "02f6651f0647dcc0", "02f6651f0647dcc0"]
+    engine = strict_engine(sda._config(tmp_path, SHIPPED_SKILLS))
+    engine.engineering_triage.classify = AsyncMock(return_value=sda._route())
+    engine.engineering_triage.recompute_from_files = AsyncMock(side_effect=lambda route, **_kwargs: route)
+    engine.planner.run = AsyncMock(side_effect=answers)
+    engine.planner.max_output_tokens = None
+    developer_calls = []
+
+    async def developer(**kwargs):
+        developer_calls.append(kwargs)
+        return {"status": "failure", "quality_gates_passed": False, "files": [], "verification_results": []}
+
+    engine.run_generation_workflow = developer
+    with patch(f"{C}.create_git_worktree", side_effect=lambda workspace: workspace):
+        await WorkflowController(engine).execute(goal, str(tmp_path), migration_mode="enforce", knowledge_risk_confirmed=True)
+    validations = _ledger(tmp_path, "structured_plan_validation")
+    assert [row["valid"] for row in validations][:2] == [False, True] and engine.planner.run.await_count == 2
+    assert validations[0]["reason_codes"] == ["VERIFICATION_EVIDENCE_PATH_MISSING"]
+    assert developer_calls, "the admitted plan reached the Developer"
+    # the admitted, persisted plan hands the selection to BOTH participating units' Developers
+    from kriya.control.persistence import approved_plan_path
+
+    [plan_file] = Path(approved_plan_path(str(tmp_path), "p")).parent.glob("*.json")
+    plan = EngineeringPlan.model_validate(json.loads(plan_file.read_text(encoding="utf-8"))["plan"])
+    for unit in ("s4", "s6"):
+        [contract] = [c for c in integration_contracts_for(plan, unit) if c["id"] == C_DECISION]
+        assert contract["decision"]["selected"] == "direct-ignition-start", unit
+
+
+@pytest.mark.asyncio
+async def test_only_an_authoritative_decision_record_skips_the_artifact_rules_and_its_stale_obligation_is_retired(tmp_path):
+    from kriya.workflow.obligations import ObligationLedger
+
+    ws = sda._workspace(tmp_path)
+    backwards = _rel(producers=("s2",), consumers=("s1",))                     # s2 depends on s1: the live shape
+    admitted = await validate_plan(sda._plan(backwards), workspace_path=ws, required_integration_decisions=REQUIRED)
+    assert admitted.valid, admitted.errors
+    refused = {
+        "ordinary artifact edge": (sda._rel("ir1", alternatives=(), selected="", producers=("s2",), consumers=("s1",)), REQUIRED),
+        "decision-shaped, not declared": (sda._rel("made-up", producers=("s2",), consumers=("s1",)), REQUIRED),
+        "declared, no applicable skill": (backwards, None),
+        "declared, alternatives not the skill's": (_rel(alternatives=(RED, "mode-green"), producers=("s2",), consumers=("s1",)), REQUIRED),
+    }
+    for name, (rel, required) in refused.items():
+        result = await validate_plan(sda._plan(rel), workspace_path=ws, required_integration_decisions=required)
+        assert "PLANNED_ARTIFACT_PROVIDER_NOT_UPSTREAM" in result.reason_codes, name
+    # an earlier draft recorded the decision partially (an artifact edge, obligation seeded); the repaired record retires it
+    ledger = ObligationLedger()
+    partial = _rel(alternatives=(RED, "mode-green"))
+    await validate_plan(sda._plan(partial), workspace_path=ws, required_integration_decisions=REQUIRED, obligation_ledger=ledger)
+    assert ledger.current(f"plan.integration.{DECISION}").terminal_required is True
+    await validate_plan(sda._plan(backwards), workspace_path=ws, required_integration_decisions=REQUIRED, obligation_ledger=ledger)
+    assert ledger.current(f"plan.integration.{DECISION}").terminal_required is False
