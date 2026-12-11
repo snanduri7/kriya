@@ -571,7 +571,7 @@ def test_kriya_generate_wires_the_semantic_channel_beside_the_three_existing_one
     import kriya.cli as cli
     source = inspect.getsource(cli)
     assert "lambda subject: _verifier_repair_decision(subject, yes),\n" in source
-    assert "lambda subject: _verifier_semantic_decision(subject, yes),\n" in source and "_plan_review_decision)" in source
+    assert "lambda subject: _verifier_semantic_decision(subject, yes),\n" in source and "_plan_review_decision if _launch_is_active() else None)" in source
 
 
 # ------------------------------------------------------------------ DESKTOP-VERIFIER-RATIONALE-001 (owner GO 2026-12-05, live-6)

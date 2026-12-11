@@ -3278,6 +3278,11 @@ def _verifier_repair_decision(subject: Any, yes: bool) -> Any:
     return VerifierRepairDecision(subject.fingerprint if answer.approved else None)
 
 
+def _launch_is_active() -> bool:
+    from kriya.control.launch import launch_active
+    return launch_active()
+
+
 def _plan_review_decision(subject: Any) -> Any:
     """PLAN-REVIEW-001: inside a desktop launch, the awaitable that resolves to the person's PlanReviewDecision; a launch that cannot hold the review yields NO
     decision (the run stops before any generation, never continues unconfirmed). Outside a launch (CLI, CI, qualification) None: never asked, the run continues
@@ -3541,7 +3546,8 @@ def _generate_impl(ctx, goal, file, yes, knowledge_policy, ack_knowledge_gap,
     on_approval = TypedApprovalCallback(on_change_approval, lambda subject: _runtime_command_decision(subject, yes),
                                         lambda subject: _verifier_repair_decision(subject, yes),
                                         lambda subject: _verifier_semantic_decision(subject, yes),
-                                        _plan_review_decision)
+                                        # PLAN-REVIEW-001: only a desktop launch (already open here) has a person to confirm the plan; CLI/CI runs get no port
+                                        _plan_review_decision if _launch_is_active() else None)
 
     def on_skill_gap(reason: str, skill_names: List[str]) -> Optional[str]:
         from kriya.control.launch import (

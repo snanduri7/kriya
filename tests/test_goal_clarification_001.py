@@ -12,6 +12,7 @@ The live path is exercised through the REAL WorkflowController (enforce mode) wi
   5. identity: no answer = the unchanged goal identity; answers change the effective identity; a closed requirement contract refuses them.
 """
 import dataclasses
+import inspect
 import json
 import sys
 from pathlib import Path
@@ -538,6 +539,20 @@ async def test_a_run_without_a_review_channel_or_with_the_review_switched_off_ne
     assert [c["current_subtask_id"] for c in calls] == ["s1"]
     _we, _legacy, calls, seen = await _reviewed_run(tmp_path, lambda s: None, confirm_plan_before_implementation=False)
     assert seen == [] and [c["current_subtask_id"] for c in calls] == ["s1"]
+    # a port that answers "never asked" (None: no person can be asked, e.g. a CLI run): the run continues, nothing is left pending
+    _we, _legacy, calls, seen = await _reviewed_run(tmp_path, lambda s: None)
+    assert len(seen) == 1 and [c["current_subtask_id"] for c in calls] == ["s1"] and gc.pending_clarifications(str(tmp_path)) == []
+
+
+def test_kriya_generate_installs_the_plan_review_port_only_inside_a_desktop_launch(monkeypatch):
+    """The CLI builds its TypedApprovalCallback with the plan-review port ONLY when a desktop launch is open (the launch opens before the run is built);
+    a terminal / CI `kriya generate` has no port, so the enforce loop never enters the review."""
+    import kriya.cli as cli
+    import kriya.control.launch as launch
+    source = inspect.getsource(cli)
+    assert "_plan_review_decision if _launch_is_active() else None)" in source
+    monkeypatch.setattr(launch, "_ACTIVE", None)
+    assert cli._launch_is_active() is False
 
 
 def test_plan_review_over_the_real_desktop_channel_carries_approve_and_the_persons_corrections_and_refuses_changes_without_them(tmp_path):

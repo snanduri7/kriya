@@ -6030,9 +6030,17 @@ async def plan_review_gate(callback: Any, *, plan: EngineeringPlan, plan_hash: s
                               changes_allowed=changes_allowed)
     logger.info("PLAN REVIEW: waiting for the person to confirm the validated plan (%d units)", len(plan.subtasks))
     decision = await ask_plan_review(callback, subject)
-    word = decision.decision if decision is not None else None
-    reason = decision.no_decision_reason if decision is not None else "PLAN_REVIEW_NOT_ASKED"
-    bound_to_subject = decision is not None and decision.fingerprint == subject.fingerprint
+    if decision is None:   # the port answered "never asked" (no person can be asked here): the run continues as before, and nothing is left pending
+        try:
+            mark_continued(workspace_path, run_id, run_id)
+        except Exception as error:
+            logger.warning("Run %r: unasked plan review not marked resolved (%s)", run_id, type(error).__name__)
+        ledger.record_and_persist(workspace_path, "plan_review.decided", run_id=run_id, decision=None, no_decision_reason="PLAN_REVIEW_NOT_ASKED",
+                                  fingerprint=subject.fingerprint)
+        return
+    word = decision.decision
+    reason = decision.no_decision_reason
+    bound_to_subject = decision.fingerprint == subject.fingerprint
     ledger.record_and_persist(workspace_path, "plan_review.decided", run_id=run_id, decision=word if bound_to_subject else None,
                               no_decision_reason=None if bound_to_subject else (reason or "PLAN_REVIEW_STALE_DECISION"), fingerprint=subject.fingerprint)
 
@@ -6057,7 +6065,7 @@ async def plan_review_gate(callback: Any, *, plan: EngineeringPlan, plan_hash: s
         resolved()
         raise PlanReviewStopped(PLAN_REVIEW_CANCELLED, record=record, record_error=None)
     raise PlanReviewStopped(PLAN_REVIEW_UNANSWERED, record=record, record_error=None,
-                            no_decision_reason=reason if decision is not None and not decision.decision else "PLAN_REVIEW_STALE_DECISION")
+                            no_decision_reason=reason if not decision.decision else "PLAN_REVIEW_STALE_DECISION")
 
 
 def final_repair_allowed(mr_mode: Optional[str], mr_prepared: Optional[Mapping[str, Any]], *, resumed: bool) -> bool:
