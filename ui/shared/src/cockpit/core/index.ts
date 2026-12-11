@@ -2,7 +2,7 @@
 export * from './async';
 export * from './catalogView';
 export { ModelServerLine, QualificationTable, modelStatuses } from './qualificationView';
-export { QualificationBadge, QualificationProgress, modelsNeedingQualification, statusByModel, useModelQualification, type ModelQualification, type QualificationProcess } from './modelQualification';
+export { QualificationBadge, QualificationProgress, QualificationWhy, explainReason, modelsNeedingQualification, statusByModel, useModelQualification, type ModelQualification, type QualificationProcess } from './modelQualification';
 export { localClock, shouldStickToBottom } from './activity';
 export { CopyText } from './CopyText';
 export { HowToRun } from './HowToRun';

@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { Badge, Panel, PROJECT_PAGE, QualificationBadge, QualificationProgress, modelsNeedingQualification, statusByModel, toAvailability, useAsync, useCapabilities, useExecution, useModelQualification, useNavigate, useProvider, useWorkspacePath } from '../../core';
+import { Badge, Panel, PROJECT_PAGE, QualificationBadge, QualificationProgress, QualificationWhy, modelsNeedingQualification, statusByModel, toAvailability, useAsync, useCapabilities, useExecution, useModelQualification, useNavigate, useProvider, useWorkspacePath } from '../../core';
 import type { ConfigurationDocument, ModelsList, ConfigurationUpdate } from '../../../model/kup';
 import type { UIProvider } from '../../core';
 
@@ -85,6 +85,7 @@ export function ConfigurationEditor() {
     const ceilingEffect = effect(b.context_ceiling_path);
     const words = ROLE_WORDS[b.role] ?? { title: b.role, help: '' };
     const qualified = status?.status === 'QUALIFIED';
+    const selectId = `ck-model-select-${b.path.replace(/[^A-Za-z0-9_-]/g, '-')}`;
     return (
       <fieldset key={b.path} className="ck-model-card" aria-label={words.title}>
         <legend title={b.path}>{words.title}</legend>
@@ -93,13 +94,17 @@ export function ConfigurationEditor() {
           <span className="grow" />
           {status ? <QualificationBadge status={status.status} /> : <span className="muted small">{changed ? 'checked after you save' : 'not checked'}</span>}
           {enforced && !qualified && port?.startQualification ? (
-            <button type="button" disabled={!canQualify || changed} title={changed ? 'Save your changes first' : qualifyBlockedWhy ?? undefined} onClick={() => { void q.start([model]); }}>Qualify {model}…</button>
+            <button type="button" disabled={!canQualify || changed} title={changed ? 'Save your changes first' : qualifyBlockedWhy ?? undefined} onClick={() => { void q.start([model]); }}>{status?.status === 'NOT_QUALIFIED' ? `Qualify ${model} again…` : `Qualify ${model}…`}</button>
           ) : null}
         </div>
-        {status && !qualified && status.reasons.length ? <div className="muted small">{status.reasons[0]}</div> : null}
+        {status && !qualified ? <QualificationWhy status={status.status} reasons={status.reasons} onChooseOther={d.editable ? () => {
+          const select = document.getElementById(selectId);
+          select?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+          select?.focus();
+        } : undefined} /> : null}
         <label className="ck-field ck-field-wide">
           <span>Model</span>
-          <select aria-label={`${b.path} model`} value={model} onChange={(e) => set(`${b.path}.model`, e.target.value)} disabled={!d.editable}>
+          <select id={selectId} aria-label={`${b.path} model`} value={model} onChange={(e) => set(`${b.path}.model`, e.target.value)} disabled={!d.editable}>
             {[...new Set([b.model, ...installed])].map((name) => <option key={name} value={name}>{name}{installed.length && !installed.includes(name) ? ' (not installed)' : ''}</option>)}
           </select>
         </label>

@@ -23,6 +23,77 @@ export function QualificationBadge({ status }: { status: string }) {
   return <Badge tone={word.tone} title={status}>{word.label}</Badge>;
 }
 
+/**
+ * What each of Kriya's qualification checks means when it fails, in plain words (the capability codes of kriya/core/model_qualification.py CAPABILITIES).
+ * `server` marks checks of how the model SERVER handles requests: qualifying the same model again with the same settings is expected to fail the same way.
+ * An unknown code is shown as Kriya sent it, never guessed at.
+ */
+const CHECKS: Record<string, { failed: string; server?: true }> = {
+  plain_completion: { failed: 'The model did not give a normal answer to a simple request.' },
+  finish_reason_stop: { failed: 'The model did not report correctly when it had finished answering.' },
+  structured_json: { failed: 'The model did not return valid JSON when asked to.' },
+  schema_constrained_json: { failed: 'The model did not follow a required JSON format.' },
+  multiline_json: { failed: 'The model broke JSON that contains multi-line text.' },
+  native_tool_calls: { failed: 'The model did not call a tool correctly.' },
+  multiple_tool_calls: { failed: 'The model did not handle several tool calls in one answer.' },
+  tool_argument_integrity: { failed: 'The model changed the tool arguments it was asked to send.' },
+  streaming_assembly: { failed: 'The streamed answer did not match the complete answer.' },
+  output_truncation: { failed: 'The answer was cut at the length limit without saying so.' },
+  reasoning_behavior: { failed: 'The model’s thinking output did not behave as configured.' },
+  full_file_raw_content: { failed: 'The model could not return a whole file unchanged.' },
+  anchored_edit_protocol: { failed: 'The model did not follow Kriya’s file-edit format.' },
+  structured_redirect: { failed: 'The model did not say correctly when a fix belongs in another file.' },
+  malformed_output_recovery: { failed: 'The model did not recover after Kriya pointed out a malformed answer.' },
+  tokenizer_measurement: { failed: 'Kriya could not measure the model’s token counts reliably.' },
+  context_capacity: { failed: 'The model lost text near the start or end of a full context window.' },
+  timeout_semantics: { failed: 'The model server did not handle a request time-out correctly.', server: true },
+  cancellation_semantics: { failed: 'The model server did not stop cleanly when a request was cancelled.', server: true },
+  endpoint_error_semantics: { failed: 'The model server did not report errors the way Kriya expects.', server: true },
+  endpoint_restart_semantics: { failed: 'The model server did not behave correctly across a restart.', server: true },
+  over_context_refusal: {
+    failed: 'The model server answered a prompt larger than the context window instead of refusing it, so Kriya cannot trust the context limit for this model.',
+    server: true,
+  },
+};
+
+function checkName(code: string): string { return code.replace(/_/g, ' '); }
+
+/** One of Kriya's reasons (`<check>: FAIL`, `<check>: UNAVAILABLE`, `<check>: not run`, or a sentence) in plain words; the original stays available as `code`. */
+export function explainReason(reason: string): { text: string; code: string; server: boolean } {
+  const match = /^([a-z_]+): (.+)$/.exec(reason);
+  const check = match ? CHECKS[match[1]!] : undefined;
+  if (!match || !check) return { text: reason, code: reason, server: false };
+  const outcome = match[2]!;
+  if (outcome === 'FAIL') return { text: check.failed, code: reason, server: Boolean(check.server) };
+  if (outcome === 'UNAVAILABLE') return { text: `The “${checkName(match[1]!)}” check could not run, so it did not pass.`, code: reason, server: false };
+  return { text: `The “${checkName(match[1]!)}” check has not been run for these settings on this computer.`, code: reason, server: false };
+}
+
+/**
+ * Why a model is not qualified, in plain words (Kriya's own reasons from models.list), and what to do about it. For a failed server check the advice is to choose another
+ * model or another build of it, because qualifying the same thing again is expected to fail the same way. Nothing here changes a status.
+ */
+export function QualificationWhy({ status, reasons, onChooseOther, chooseLabel = 'Choose another model' }: { status: string; reasons: readonly string[]; onChooseOther?: () => void; chooseLabel?: string }) {
+  if (status === 'QUALIFIED' || reasons.length === 0) return null;
+  const explained = reasons.map(explainReason);
+  const failed = status === 'NOT_QUALIFIED';
+  const serverFailure = failed && explained.some((e) => e.server);
+  return (
+    <div className={`ck-why${failed ? ' bad' : ''}`} role="note" aria-label="Why it is not qualified">
+      <strong>{failed ? 'Why it did not pass' : 'Why'}</strong>
+      <ul>{explained.map((e) => <li key={e.code} title={e.code}>{e.text} <span className="mono muted small">({e.code})</span></li>)}</ul>
+      {failed ? (
+        <div className="ck-why-next">
+          <span className="muted small">{serverFailure
+            ? 'This is how the model server runs this model, so qualifying it again with the same settings is expected to fail the same way. Choose another model, or another build of this one.'
+            : 'You can qualify it again, or choose another model.'}</span>
+          {onChooseOther ? <button type="button" className="ck-link" onClick={onChooseOther}>{chooseLabel}</button> : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 /** The distinct models (in binding order) whose binding Kriya does not report QUALIFIED: exactly what a run's admission would refuse. */
 export function modelsNeedingQualification(rows: ReadonlyArray<{ model?: string | null; status?: string | null }>): string[] {
   const out: string[] = [];

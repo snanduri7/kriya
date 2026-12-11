@@ -115,7 +115,7 @@ export interface FixtureHostOptions {
   /** `project.recommendation` (DESKTOP-ONBOARDING-001). Omitted = the operation is not offered (an older backend); 'qualified' / 'unqualified' / 'server_down' = what it reports. */
   recommendation?: 'qualified' | 'unqualified' | 'server_down';
   /** DESKTOP-CONFIG-001: offer configuration.document / models.list and the config port (an in-memory kriya.yaml whose saves are recorded in `configUpdates`). Omitted = not offered. */
-  configEditor?: boolean;
+  configEditor?: boolean | 'primary-failed';
 }
 
 type Json = Record<string, unknown>;
@@ -144,6 +144,7 @@ export class FixtureHost implements HostAdapter {
   /** DESKTOP-CONFIG-001 (fixture): every Qualify request (the fixture runs nothing; it answers as if the native confirmation was cancelled). */
   readonly qualificationRequests: Array<{ workspace: string; models: string[] }> = [];
   private configDoc: { digest: string; model: string; fallback: string; temperature: number; disabled: string[] } | null = null;
+  private configPrimaryFailed = false;
   private readonly evidenceContent: boolean;
   private readonly liveCapture: 'full' | 'digest_only';
   private settings: Partial<HostSettings> = { editor: 'vscode', workspacePath: '/fixture/workspace', configDirectory: null, kriyaExecutable: null };
@@ -181,6 +182,7 @@ export class FixtureHost implements HostAdapter {
     this.projectRefusals = [...(options.projectRefusals ?? [])];
     this.contextMode = options.contextMode ?? 'full';
     this.recommendation = options.recommendation ?? null;
+    this.configPrimaryFailed = options.configEditor === 'primary-failed';
     if (options.configEditor) {
       this.configDoc = { digest: `sha256:${'a'.repeat(64)}`, model: 'qwen3-coder:30b', fallback: 'qwen3.6:35b', temperature: 0.7, disabled: [] };
       this.config = {
@@ -608,10 +610,14 @@ export class FixtureHost implements HostAdapter {
         if (!this.configDoc) return this.err('models.list', 'INVALID_REQUEST', "unknown operation 'models.list'");
         return this.env('models.list', { workspace: request.workspace, endpoint: 'http://localhost:11434/v1', problem: null, note: 'fixture',
           installed: ['qwen3-coder:30b', 'qwen3.6:35b', 'qwen4:latest'].map((name) => ({ name, digest: '8669a5d169d3', size_bytes: 1, family: null, parameter_size: null, quantization: null, modified_at: null, configured_as: null })),
-          qualification: { enforced: true, all_qualified: false, error: null, bindings: [
-            { role: 'developer', model: this.configDoc.model, status: 'MISSING', reasons: ['no qualification record for this exact runtime and inference settings'] },
-            { role: 'planner', model: this.configDoc.model, status: 'MISSING', reasons: ['no qualification record for this exact runtime and inference settings'] },
-            { role: 'developer', model: this.configDoc.fallback, status: 'MISSING', reasons: ['no qualification record for this exact runtime and inference settings'] }] } }, this.live, null);
+          qualification: { enforced: true, all_qualified: false, error: null, bindings: this.configPrimaryFailed
+            // The owner's measured 0.0.16 state: the primary ran qualification and failed one server check (Kriya's reason text verbatim); the fallback passed.
+            ? [{ role: 'developer', model: this.configDoc.model, status: 'NOT_QUALIFIED', reasons: ['over_context_refusal: FAIL'] },
+              { role: 'planner', model: this.configDoc.model, status: 'NOT_QUALIFIED', reasons: ['over_context_refusal: FAIL'] },
+              { role: 'developer', model: this.configDoc.fallback, status: 'QUALIFIED', reasons: [] }]
+            : [{ role: 'developer', model: this.configDoc.model, status: 'MISSING', reasons: ['no qualification record for this exact runtime and inference settings'] },
+              { role: 'planner', model: this.configDoc.model, status: 'MISSING', reasons: ['no qualification record for this exact runtime and inference settings'] },
+              { role: 'developer', model: this.configDoc.fallback, status: 'MISSING', reasons: ['no qualification record for this exact runtime and inference settings'] }] } }, this.live, null);
       case 'configuration.update':
         return this.err('configuration.update', 'INVALID_REQUEST', 'configuration.update is not available through the query channel');
       default: { const never: never = request; return this.err('unknown', 'INVALID_REQUEST', `fixture host does not answer ${JSON.stringify(never)}`); }

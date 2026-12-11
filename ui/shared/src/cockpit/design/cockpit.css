@@ -393,3 +393,10 @@
 .ck-savebar-msg { font-size: 12px; } .ck-savebar-msg strong { display: inline; } .ck-savebar-msg.bad strong { color: var(--ck-bad); }
 .ck-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ck-warn); vertical-align: middle; }
 .ck-models-card ul { margin: 4px 0; padding-left: 18px; }
+
+/* Why a model is not qualified (0.0.17): Kriya's reasons in plain words, with the next step. */
+.ck-why { margin: 6px 0 2px; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--ck-line); background: var(--ck-raised); font-size: 13px; }
+.ck-why.bad { border-color: var(--ck-bad); background: var(--ck-del); }
+.ck-why ul { margin: 4px 0 0; padding-left: 18px; }
+.ck-why li { margin: 2px 0; }
+.ck-why-next { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }

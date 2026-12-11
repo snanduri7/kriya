@@ -5,6 +5,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { renderWorkspaceShell } from '../../testing/harness';
+import { explainReason } from '../../core';
 
 const openSettings = async () => {
   await screen.findByRole('navigation', { name: 'Destinations' });
@@ -80,6 +81,37 @@ describe('Project page: models not qualified', () => {
     // Kriya's raw refusal appears exactly once - inside the card's collapsed Details - never again in the generic blocker list
     expect(screen.getAllByText(/kriya model qualify/)).toHaveLength(1);
     expect(within(card).getByText(/kriya model qualify/)).not.toBeVisible();
+  });
+  it('a model that failed qualification says why in plain words, and the way forward is choosing another model', async () => {
+    const failed = { ...fixture(true), configEditor: 'primary-failed' as const };
+    const { host } = renderWorkspaceShell({ fixture: failed });
+    const card = await screen.findByRole('region', { name: 'Model qualification' });
+    expect(await within(card).findByText('qwen3-coder:30b did not pass qualification')).toBeInTheDocument();
+    const list = within(card).getByRole('list', { name: 'Models to qualify' });
+    expect(within(list).getAllByRole('listitem').filter((li) => li.parentElement === list)).toHaveLength(1); // the qualified fallback is not listed
+    const why = within(list).getByRole('note', { name: 'Why it is not qualified' });
+    expect(within(why).getByText(/answered a prompt larger than the context window instead of refusing it/)).toBeInTheDocument();
+    expect(within(why).getByText('(over_context_refusal: FAIL)')).toBeInTheDocument(); // Kriya's own reason stays visible
+    expect(within(why).getByText(/expected to fail the same way/)).toBeInTheDocument(); // a server check: re-qualifying will not help
+    expect(within(card).getByRole('button', { name: 'Qualify again' })).not.toHaveClass('ck-primary');
+    fireEvent.click(within(card).getByRole('button', { name: 'Choose another model in Settings' }));
+    const editor = await screen.findByTestId('configuration-editor');
+    const primary = await within(editor).findByRole('group', { name: 'Primary model' });
+    const settingsWhy = await within(primary).findByRole('note', { name: 'Why it is not qualified' });
+    expect(within(settingsWhy).getByText(/instead of refusing it/)).toBeInTheDocument();
+    fireEvent.click(within(settingsWhy).getByRole('button', { name: 'Choose another model' }));
+    expect(within(primary).getByRole('combobox', { name: 'llm model' })).toHaveFocus();
+    expect(within(primary).getByRole('button', { name: 'Qualify qwen3-coder:30b again…' })).toBeInTheDocument();
+    expect(within(editor).getByRole('group', { name: 'Fallback model' }).querySelector('.ck-why')).toBeNull(); // nothing to explain for a qualified model
+    expect(host.qualificationRequests).toEqual([]); // explaining starts nothing
+  });
+  it('explains each kind of reason Kriya sends, and never guesses at one it does not know', () => {
+    expect(explainReason('over_context_refusal: FAIL')).toMatchObject({ server: true, code: 'over_context_refusal: FAIL' });
+    expect(explainReason('structured_redirect: FAIL')).toMatchObject({ server: false, text: expect.stringMatching(/another file/) });
+    expect(explainReason('context_capacity: UNAVAILABLE').text).toMatch(/could not run/);
+    expect(explainReason('context_capacity: not run').text).toMatch(/has not been run/);
+    expect(explainReason('brand_new_check: FAIL')).toEqual({ text: 'brand_new_check: FAIL', code: 'brand_new_check: FAIL', server: false });
+    expect(explainReason('no qualification record for this exact runtime and inference settings').text).toBe('no qualification record for this exact runtime and inference settings');
   });
   it('a host without Qualify keeps Kriya\'s message as the blocker', async () => {
     renderWorkspaceShell({ fixture: fixture(false) });
