@@ -14,10 +14,10 @@
   },
   "kriya_wheel": {
     "file": "kriya-0.1.0-py3-none-any.whl",
-    "sha256": "a3ee3c3887a87b336a42e36dcf4ba9536f40006853ac668426b4ddee77d135ec",
-    "commit": "3621f6c",
-    "tree": "86e7b0e43f17",
-    "accepted": "CANDIDATE (owner GO 2026-12-11 GOAL UNDERSTANDING CONFIRMATION, approved with two conditions: plan review PLAN-REVIEW-001 3621f6c on top of 1cf0534); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: df091a2 tree d3cb8822169f sha256 f235facb... (0.0.19)"
+    "sha256": "086c8a6886cf42624008bd281b84dff8dd44463a438778d75ec55064faa1be72",
+    "commit": "63f9f21",
+    "tree": "5739b455b1d2",
+    "accepted": "CANDIDATE (owner GO 2026-12-11 GOAL UNDERSTANDING CONFIRMATION: plan review PLAN-REVIEW-001 3621f6c + CLI/CI never-stopped fix 63f9f21); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: 3621f6c tree 86e7b0e43f17 sha256 a3ee3c38... (0.0.20, superseded: stopped CLI runs at the plan review)"
   },
   "requirements": {
     "file": "tests/certification/requirements.release.hashes.txt",
