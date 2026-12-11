@@ -14,10 +14,10 @@
   },
   "kriya_wheel": {
     "file": "kriya-0.1.0-py3-none-any.whl",
-    "sha256": "086c8a6886cf42624008bd281b84dff8dd44463a438778d75ec55064faa1be72",
-    "commit": "63f9f21",
-    "tree": "5739b455b1d2",
-    "accepted": "CANDIDATE (owner GO 2026-12-11 GOAL UNDERSTANDING CONFIRMATION: plan review PLAN-REVIEW-001 3621f6c + CLI/CI never-stopped fix 63f9f21); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: 3621f6c tree 86e7b0e43f17 sha256 a3ee3c38... (0.0.20, superseded: stopped CLI runs at the plan review)"
+    "sha256": "0ba1b79d501e9e86a26705eff4f82265e698afacf79bce4199a996770dcf8f27",
+    "commit": "4eec9b0",
+    "tree": "2500be51075c",
+    "accepted": "CANDIDATE (owner GO 2026-12-11 SKILL-DECISION-RECORD-001: a skill design decision is a decision record, not an artifact edge, 4eec9b0 on top of 63f9f21); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: 63f9f21 tree 5739b455b1d2 sha256 086c8a68... (0.0.21, planning refused skill decisions whose roles ran against depends_on)"
   },
   "requirements": {
     "file": "tests/certification/requirements.release.hashes.txt",
