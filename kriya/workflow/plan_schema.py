@@ -262,6 +262,16 @@ class VerificationMethod(BaseModel):
 
     @model_validator(mode="after")
     def _tool_name_matches_type(self) -> "VerificationMethod":
+        if (self.type == VerificationMethodType.JUDGMENT and not self.tool_name and not self.requires_runtime_execution
+                and self.verifier_kind in (VerifierKind.COMPILE, VerifierKind.TEST)):
+            # PLAN-VERIFIER-CANONICAL-001 (owner GO 0.0.26, live 20261211T170709-65161015): the Planner named Kriya's own compile or test verifier
+            # (verifier_kind) but wrote type=judgment without a tool_name - two drafts were refused VERIFICATION_EVIDENCE_PATH_MISSING for it, and
+            # the third wrote the same check as type=tool/tool_name=compile. verifier_kind compile/test has exactly one executable representation
+            # (the inverse of the tool_name -> verifier_kind table below), so it is normalized to it. The obligation is unchanged: the build or
+            # test gate still has to pass, and nothing is recorded as verified here. A runtime check, a judgment with no kind or any other kind
+            # is untouched (and an unsupported judgment stays refused by plan validation).
+            self.type = VerificationMethodType.TOOL
+            self.tool_name = self.verifier_kind.value
         if self.type == VerificationMethodType.TOOL and not self.tool_name:
             raise ValueError("verification method type=tool requires a tool_name")
         if self.type == VerificationMethodType.JUDGMENT and self.tool_name:

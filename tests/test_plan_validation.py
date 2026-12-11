@@ -680,6 +680,28 @@ async def test_verification_only_judgment_no_runtime_no_tool_is_rejected(tmp_pat
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["compile", "test"])
+async def test_a_named_compile_or_test_verifier_written_as_judgment_is_its_one_executable_check(tmp_path, kind):
+    """PLAN-VERIFIER-CANONICAL-001 (owner GO 0.0.26): the sealed s9 check of live 20261211T170709-65161015, attempts 0 and 1 (refused
+    VERIFICATION_EVIDENCE_PATH_MISSING; attempt 2 wrote the same check as type=tool/tool_name=compile). verifier_kind compile/test names
+    Kriya's own gate: it becomes exactly that gate - an obligation to run, never a verified result. Beside it, the controls stay refused:
+    a judgment with no kind, and a runtime judgment keeps its runtime obligation (compilation never stands in for running the app)."""
+    sealed = {"type": "judgment", "description": "Verify that MainApplication.java compiles without errors.", "tool_name": None,
+              "verifier_kind": kind, "requires_runtime_execution": False}
+    vm = VerificationMethod(**sealed)
+    assert (vm.type, vm.tool_name, vm.verifier_kind.value, vm.requires_runtime_execution) == (VerificationMethodType.TOOL, kind, kind, False)
+    result = await validate_plan(_plan([_verification_only_subtask([vm])]), workspace_path=str(tmp_path), require_model_planned_files=True)
+    assert "VERIFICATION_EVIDENCE_PATH_MISSING" not in result.reason_codes
+
+    unkinded = VerificationMethod(type=VerificationMethodType.JUDGMENT, description="Verify that the output is uppercase")
+    result = await validate_plan(_plan([_verification_only_subtask([vm, unkinded])]), workspace_path=str(tmp_path), require_model_planned_files=True)
+    assert unkinded.type is VerificationMethodType.JUDGMENT and "VERIFICATION_EVIDENCE_PATH_MISSING" in result.reason_codes
+
+    runtime = VerificationMethod(**{**sealed, "requires_runtime_execution": True})
+    assert (runtime.type, runtime.tool_name, runtime.requires_runtime_execution) == (VerificationMethodType.JUDGMENT, None, True)
+
+
+@pytest.mark.asyncio
 async def test_mixed_compile_and_unresolved_judgment_still_rejected(tmp_path):
     """One executable-and-passing verifier on a subtask must not mask a
     sibling, genuinely unexecutable requirement on the SAME subtask - this
