@@ -17,6 +17,7 @@ reaches the enforce loop through ``EnforceDeps``.
 """
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any, Callable, Iterable, List, Optional, Tuple
 
@@ -125,3 +126,32 @@ def render_integration_decisions(skill: Any) -> str:
     return text
 
 
+
+
+def render_required_integration_decisions(decisions: Any) -> str:
+    """PLANNER-REQUIRED-DECISION-SURFACE-001: the run's REQUIRED integration decisions, rendered for the Planner request from the very records
+    ``plan_validation.required_integration_decision_findings`` checks (``planning_skill_constraints``' ``integration_decisions``: id,
+    alternatives, participants, skill) - one source, no second applicability authority, nothing hardcoded per skill. Advisory request text:
+    it selects nothing (the Planner chooses; Kriya never defaults a selection) and validation stays the one authority. Measured 2026-12-11:
+    13 first-attempt INTEGRATION_DECISION_REQUIRED_MISSING refusals; the decisions were only stated at the end of ~90k characters of skill
+    text. Empty for a run whose skills declare none."""
+    decisions = list(decisions or ())
+    if not decisions:
+        return ""
+    text = (
+        "REQUIRED INTEGRATION DECISIONS (declared by the applicable skills; validation rejects a plan that does not record them): for each "
+        "decision below, if your plan places files matching its participants in two or more subtasks, add ONE integration_relationships "
+        "entry whose id is exactly the decision id, whose \"alternatives\" are exactly the alternative ids listed, whose "
+        "\"selected_alternative\" is the ONE of them you choose (the skill's Integration decisions section says what each means), and whose "
+        "producer_subtask_ids/consumer_subtask_ids together name exactly those subtasks. A decision whose participant files fall in fewer "
+        "than two subtasks needs no entry.\n"
+    )
+    for decision in decisions:
+        text += (f"- decision id: {decision['id']} (skill: {decision.get('skill')}); alternatives: {', '.join(decision['alternatives'])}; "
+                 f"participants: {', '.join(decision['participants'])}\n")
+        entry = {"id": decision["id"], "kind": "implements", "alternatives": list(decision["alternatives"]),
+                 "selected_alternative": "<exactly ONE of: " + ", ".join(decision["alternatives"]) + ">",
+                 "producer_subtask_ids": ["<participating subtask ids>"], "consumer_subtask_ids": ["<participating subtask ids>"],
+                 "relationship_statement": "<why, naming the selected id>"}
+        text += f"  entry to copy into integration_relationships: {json.dumps(entry)}\n"
+    return text

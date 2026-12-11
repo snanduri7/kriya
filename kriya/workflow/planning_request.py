@@ -48,7 +48,7 @@ from kriya.agents.contracts import (
 )
 from kriya.analyzer.graph import DependencyGraph
 from kriya.workflow.edit_safety import read_file_revision, strip_java_comments_and_strings
-from kriya.workflow.file_resolution import is_runnable_test_file
+from kriya.workflow.file_resolution import build_manifest_order_rule, is_runnable_test_file
 from kriya.workflow.generation_manifest import FileRole, classify_file_role
 from kriya.workflow.obligations import (
     ObligationAuthority,
@@ -509,6 +509,9 @@ PLANNER_EXAMPLE_PLAN: Dict[str, Any] = {
     "extension_points": [],
     "refactor_baseline": None,
     "global_invariants": [{"id": "gi1", "statement": "..."}],
+    # PLANNER-REQUIRED-DECISION-SURFACE-001: shown (empty) in the shape so the key is part of every plan the model is taught to write; measured
+    # 2026-12-11, 13 first-attempt INTEGRATION_DECISION_REQUIRED_MISSING refusals where the plan had no integration_relationships key at all.
+    "integration_relationships": [],
 }
 PLANNER_EXAMPLE_RELATIONSHIP: Dict[str, Any] = {
     "id": "ir1", "kind": "uses", "relationship_statement": "...", "producer_subtask_ids": ["s3"], "consumer_subtask_ids": ["s2"],
@@ -566,11 +569,8 @@ AUTHORITATIVE_PLANNER_SYSTEM_PROMPT = (
     "acceptance criterion may be assigned only to a stage capable of demonstrating it. Every "
     "requires value must exactly equal one provides value from exactly one "
     "declared dependency. Preserve goal-derived invariants without inventing unspecified choices. "
-    "A stage whose tests need build/test tooling (a Maven/Gradle/npm/pip manifest, a test "
-    "framework dependency) that another stage's planned_files owns must declare that manifest "
-    "stage's provides value in the artifact's requires_capabilities and in the stage's own "
-    "requires and depends_on - execution order is not "
-    "guaranteed by planned_files or list position alone, only by depends_on. "
+    + build_manifest_order_rule() + " "
+    "Execution order is not guaranteed by planned_files or list position alone, only by depends_on. "
     "Put ambient runtimes and tools such as java, maven, python, node, and pytest in "
     "planned_files[].environment_requirements, never in subtask requires/provides. "
     "planned_files[].requires_capabilities names only an exact capability supplied by another "
@@ -600,8 +600,8 @@ AUTHORITATIVE_PLANNER_SYSTEM_PROMPT = (
     "otherwise each be free to implement the same concern independently without ever composing "
     "(a real live incident: a storage-service subtask and a main-application subtask that reads/"
     "writes storage each passed their own local checks while the main application never actually "
-    "used the storage service it depended on). Omit the list entirely when no subtask's output is "
-    "meant to be directly used by another's code - most plans need none. "
+    "used the storage service it depended on). Leave the list [] when no subtask's output is "
+    "meant to be directly used by another's code and no REQUIRED integration decision (below) applies - most plans need none. "
     "When an applicable skill (given to you under \"Applicable skill constraints\") presents mutually exclusive "
     "alternatives and the choice affects more than one subtask, choose exactly ONE alternative now: record it in an "
     "integration_relationships entry that names every affected subtask in producer_subtask_ids/consumer_subtask_ids, "
@@ -609,7 +609,8 @@ AUTHORITATIVE_PLANNER_SYSTEM_PROMPT = (
     "from that list, in \"selected_alternative\". The entry's id identifies the decision: never record two different "
     "selections under one id. Do not record a decision for a choice only one subtask uses, or for unrelated choices - "
     "those stay local to their subtask. The subtasks you plan are handed your selection and must implement it, not "
-    "choose again."
+    "choose again. When the request lists REQUIRED INTEGRATION DECISIONS, each one that applies to your plan is mandatory: a plan "
+    "without its entry, with different alternatives, or with a selection outside them is rejected."
 )
 
 
@@ -739,7 +740,10 @@ def _semantic_contract_must_preserve_lines(obligation_ledger: ObligationLedger) 
     return lines
 
 
-_SUBTASK_MENTION_RE = re.compile(r"subtask\(?s?\)?\s*\[?\s*((?:'[^']+'(?:,\s*)?)+)")
+# PLAN-REPAIR-IMPLICATED-PROVIDER-001 (live 2026-12-11, run 20261211T095325-cf961d66): the planned-prerequisite errors name their units as
+# "consumer 'sN'" / "provider 'sN'"; read only as "subtask 'sN'", the unit told to restructure (provider s6, pom.xml) was not implicated and its
+# requested fix - dropping the requires that closed the cycle - was refused as SEMANTIC_CONTRACT_REGRESSION_REJECTED.
+_SUBTASK_MENTION_RE = re.compile(r"(?:subtask\(?s?\)?|consumer|provider)\s*\[?\s*((?:'[^']+'(?:,\s*)?)+)")
 
 
 _QUOTED_TOKEN_RE = re.compile(r"'([^']+)'")

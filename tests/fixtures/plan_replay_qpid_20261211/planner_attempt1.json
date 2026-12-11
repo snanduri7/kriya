@@ -1,0 +1,250 @@
+{
+    "goal_understanding": [],
+    "global_invariants": [
+        {
+            "id": "gi1",
+            "statement": "The application must use Spring Framework 5.3.29 with XML configuration, not Spring Boot."
+        },
+        {
+            "id": "gi2",
+            "statement": "Apache Ignite 2.18.0 must run as an embedded node using version-specific guidance."
+        },
+        {
+            "id": "gi3",
+            "statement": "Apache Qpid Broker-J 9.2.1 must run as an embedded broker with specific configuration files and resources."
+        },
+        {
+            "id": "gi4",
+            "statement": "Qpid JMS Client 1.16.0 using javax.jms must be used for JMS communication."
+        },
+        {
+            "id": "gi5",
+            "statement": "A custom binary protocol implementation must follow the exact wire format defined by the 'binary-wire-protocol' skill."
+        }
+    ],
+    "subtasks": [
+        {
+            "id": "s1",
+            "description": "Create Protocol.java representing a binary message with specific fields and value-based equality.",
+            "execution_method": "model",
+            "execution_role": "implementation",
+            "depends_on": [],
+            "planned_files": [
+                {
+                    "path": "src/main/java/com/example/Protocol.java",
+                    "action": "create",
+                    "environment_requirements": ["java17"],
+                    "requires_capabilities": [],
+                    "preserved_references": []
+                }
+            ],
+            "provides": ["protocol-class"],
+            "requires": [],
+            "relevant_global_invariant_ids": ["gi5"],
+            "verification": [
+                {
+                    "type": "tool",
+                    "description": "Compile Protocol.java to ensure it compiles without errors",
+                    "tool_name": "compile",
+                    "verifier_kind": "compile",
+                    "requires_runtime_execution": false
+                }
+            ],
+            "acceptance_criteria_ids": ["ac1"]
+        },
+        {
+            "id": "s2",
+            "description": "Create ProtocolParser.java implementing encode and decode methods with exact binary layout from the 'binary-wire-protocol' skill.",
+            "execution_method": "model",
+            "execution_role": "implementation",
+            "depends_on": ["s1"],
+            "planned_files": [
+                {
+                    "path": "src/main/java/com/example/ProtocolParser.java",
+                    "action": "create",
+                    "environment_requirements": ["java17"],
+                    "requires_capabilities": ["protocol-class"],
+                    "preserved_references": []
+                }
+            ],
+            "provides": ["protocol-parser"],
+            "requires": ["protocol-class"],
+            "relevant_global_invariant_ids": ["gi5"],
+            "verification": [
+                {
+                    "type": "tool",
+                    "description": "Compile ProtocolParser.java to ensure it compiles without errors",
+                    "tool_name": "compile",
+                    "verifier_kind": "compile",
+                    "requires_runtime_execution": false
+                }
+            ],
+            "acceptance_criteria_ids": ["ac2"]
+        },
+        {
+            "id": "s3",
+            "description": "Create application context XML configuration for Spring beans including Qpid JMS and Ignite.",
+            "execution_method": "model",
+            "execution_role": "implementation",
+            "depends_on": ["s1", "s2"],
+            "planned_files": [
+                {
+                    "path": "src/main/resources/applicationContext.xml",
+                    "action": "create",
+                    "environment_requirements": ["java17"],
+                    "requires_capabilities": ["protocol-parser"],
+                    "preserved_references": []
+                }
+            ],
+            "provides": ["spring-context-config"],
+            "requires": ["protocol-parser"],
+            "relevant_global_invariant_ids": ["gi1"],
+            "verification": [
+                {
+                    "type": "tool",
+                    "description": "Compile Spring XML configuration to ensure it is valid",
+                    "tool_name": "compile",
+                    "verifier_kind": "compile",
+                    "requires_runtime_execution": false
+                }
+            ],
+            "acceptance_criteria_ids": ["ac3"]
+        },
+        {
+            "id": "s4",
+            "description": "Create Qpid broker configuration files including qpid-initial-config.json and system.properties.",
+            "execution_method": "model",
+            "execution_role": "implementation",
+            "depends_on": [],
+            "planned_files": [
+                {
+                    "path": "src/main/resources/qpid-initial-config.json",
+                    "action": "create",
+                    "environment_requirements": ["java17"],
+                    "requires_capabilities": [],
+                    "preserved_references": []
+                },
+                {
+                    "path": "src/main/resources/system.properties",
+                    "action": "create",
+                    "environment_requirements": ["java17"],
+                    "requires_capabilities": [],
+                    "preserved_references": []
+                }
+            ],
+            "provides": ["qpid-config-files"],
+            "requires": [],
+            "relevant_global_invariant_ids": ["gi3"],
+            "verification": [
+                {
+                    "type": "tool",
+                    "description": "Verify Qpid configuration files are valid JSON and properly formatted",
+                    "tool_name": "compile",
+                    "verifier_kind": "compile",
+                    "requires_runtime_execution": false
+                }
+            ],
+            "acceptance_criteria_ids": ["ac4"]
+        },
+        {
+            "id": "s5",
+            "description": "Implement MainApplication.java orchestrating end-to-end flow including broker startup, JMS communication, and Ignite cache operations.",
+            "execution_method": "model",
+            "execution_role": "implementation",
+            "depends_on": ["s1", "s2", "s3", "s4"],
+            "planned_files": [
+                {
+                    "path": "src/main/java/com/example/MainApplication.java",
+                    "action": "create",
+                    "environment_requirements": ["java17"],
+                    "requires_capabilities": ["spring-context-config", "qpid-config-files", "protocol-parser"],
+                    "preserved_references": []
+                }
+            ],
+            "provides": ["main-application"],
+            "requires": ["spring-context-config", "qpid-config-files", "protocol-parser"],
+            "relevant_global_invariant_ids": ["gi1", "gi2", "gi3", "gi4"],
+            "verification": [
+                {
+                    "type": "judgment",
+                    "description": "Main application executes the full integration flow without errors",
+                    "verifier_kind": "application_runtime",
+                    "requires_runtime_execution": true
+                }
+            ],
+            "acceptance_criteria_ids": ["ac5"]
+        },
+        {
+            "id": "s6",
+            "description": "Configure Maven build with required dependencies for Spring, Ignite, and Qpid.",
+            "execution_method": "model",
+            "execution_role": "implementation",
+            "depends_on": [],
+            "planned_files": [
+                {
+                    "path": "pom.xml",
+                    "action": "create",
+                    "environment_requirements": ["maven"],
+                    "requires_capabilities": [],
+                    "preserved_references": []
+                }
+            ],
+            "provides": ["maven-build-config"],
+            "requires": [],
+            "relevant_global_invariant_ids": ["gi1", "gi2", "gi3", "gi4", "gi5"],
+            "verification": [
+                {
+                    "type": "tool",
+                    "description": "Verify Maven build compiles successfully",
+                    "tool_name": "compile",
+                    "verifier_kind": "compile",
+                    "requires_runtime_execution": false
+                }
+            ],
+            "acceptance_criteria_ids": ["ac6"]
+        }
+    ],
+    "acceptance_criteria": [
+        {
+            "id": "ac1",
+            "description": "Protocol.java compiles successfully and implements required fields with value-based equality",
+            "method": "judgment"
+        },
+        {
+            "id": "ac2",
+            "description": "ProtocolParser.java compiles successfully and correctly encodes/decodes according to binary wire protocol specification",
+            "method": "judgment"
+        },
+        {
+            "id": "ac3",
+            "description": "applicationContext.xml loads Spring configuration without errors and defines required beans for Qpid and Ignite",
+            "method": "judgment"
+        },
+        {
+            "id": "ac4",
+            "description": "Qpid broker configuration files are valid JSON with proper structure and settings",
+            "method": "judgment"
+        },
+        {
+            "id": "ac5",
+            "description": "MainApplication.java successfully executes the complete integration flow including broker startup, JMS communication, and Ignite cache operations",
+            "method": "judgment"
+        },
+        {
+            "id": "ac6",
+            "description": "Maven build compiles successfully with all required dependencies resolved",
+            "method": "judgment"
+        }
+    ],
+    "extension_points": [],
+    "refactor_baseline": null,
+    "integration_relationships": [
+        {
+            "id": "ignite-java17:spring-xml-startup-mechanism",
+            "kind": "implements",
+            "producer_subtask_ids": ["s3", "s5"],
+            "consumer_subtask_ids": ["s3", "s5"],
+            "relationship_statement": "Use direct ignition start mechanism for Apache Ignite 2.18.0 with Spring XML configuration, where the Spring XML defines only a plain IgniteConfiguration bean and Java code starts the node via Ignition.start()"
+        }
+    ]
+}

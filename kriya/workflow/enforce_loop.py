@@ -89,6 +89,7 @@ from kriya.workflow.resume_support import (
     TOOL_EXECUTION_UNRESOLVED,
     TOOL_STARTED_NOT_DURABLE,
 )
+from kriya.workflow.skill_conventions import render_required_integration_decisions
 from kriya.workflow.subtask_executor import plannable_tool_names
 from kriya.workflow.terminal_commit import CandidateMaterializationError, bind_candidate
 from kriya.workflow.verification_contract import (
@@ -927,6 +928,9 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                 ledger.record_and_persist(workspace_path, "structured_plan_normalized", run_id=run_id, revision=revision,
                                           unit_id=unit_id, integration_decision_participants=records)
             return normalized
+        required_decisions_block = render_required_integration_decisions(required_decisions)
+        if required_decisions_block:
+            authoritative_planner_request += "\n\n" + required_decisions_block
         if planning_skill_text:
             authoritative_planner_request += planning_skill_text
             deps.logger.info("Planner given %d applicable skill(s): %s", len(planning_skill_names), ", ".join(planning_skill_names))
@@ -1501,7 +1505,8 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                     available_tool_names=planned_tool_names,
                 )
                 # The repair round sees the same applicable skills: a selection is corrected against the skill's own alternatives.
-                repair_prompt += planning_skill_text
+                # PLANNER-REQUIRED-DECISION-SURFACE-001: the repair round is told the same REQUIRED decisions as the first request.
+                repair_prompt += ("\n\n" + required_decisions_block if required_decisions_block else "") + planning_skill_text
                 repair_prompts = planner_prompts(repair_prompt)
                 if repair_prompts is not None:
                     repair_prompt = repair_prompts.first()

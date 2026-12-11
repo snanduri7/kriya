@@ -1492,8 +1492,8 @@ def test_authoritative_planner_system_prompt_carries_testability_and_tooling_dag
     assert "the terminating call sits in a thin wrapper" in AUTHORITATIVE_PLANNER_SYSTEM_PROMPT
     assert "any process-termination mechanism" in AUTHORITATIVE_PLANNER_SYSTEM_PROMPT
     assert "does not require a specific method name" in AUTHORITATIVE_PLANNER_SYSTEM_PROMPT
-    assert "own requires and depends_on" in AUTHORITATIVE_PLANNER_SYSTEM_PROMPT
-    assert "execution order is not" in AUTHORITATIVE_PLANNER_SYSTEM_PROMPT
+    assert "lists the manifest subtask in depends_on and that provides value in its own requires" in AUTHORITATIVE_PLANNER_SYSTEM_PROMPT
+    assert "Execution order is not guaranteed" in AUTHORITATIVE_PLANNER_SYSTEM_PROMPT
 
 
 def test_authoritative_planner_system_prompt_pairs_application_runtime_with_requires_runtime_execution():

@@ -2890,3 +2890,34 @@ def _resolve_file_paths_from_design(basenames: List[str], design: str) -> List[s
         matches = pattern.findall(design)
         resolved.append(max(matches, key=len) if matches else basename)
     return resolved
+
+
+TOOL_MANIFEST_BASENAMES = {
+    "maven": {"pom.xml"}, "mvn": {"pom.xml"},
+    "gradle": {"build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"},
+    "node": {"package.json"}, "nodejs": {"package.json"}, "npm": {"package.json"},
+    "yarn": {"package.json"}, "pnpm": {"package.json"},
+    "python": {"pyproject.toml", "requirements.txt", "setup.py", "setup.cfg"},
+    "pip": {"pyproject.toml", "requirements.txt", "setup.py", "setup.cfg"},
+    "pytest": {"pyproject.toml", "requirements.txt", "setup.cfg", "tox.ini"},
+    "ruby": {"gemfile"}, "bundler": {"gemfile"}, "go": {"go.mod"},
+    "cargo": {"cargo.toml"}, "rustc": {"cargo.toml"},
+}
+def build_manifest_order_rule() -> str:
+    """PLANNER-BUILD-MANIFEST-ORDER-001: the Planner-facing statement of the ordering plan_validation ``_planned_artifact_prerequisite_evidence`` enforces, rendered
+    from ``TOOL_MANIFEST_BASENAMES`` itself so the request and the check can never name different tools or manifests. Advisory request text:
+    it decides nothing; ``validate_plan`` stays the one authority (measured 2026-12-11: 29 first-attempt refusals in this family, run
+    20261211T095325-cf961d66 planned pom.xml in the last subtask, after every file that declared maven)."""
+    by_manifests: Dict[Tuple[str, ...], List[str]] = {}
+    for tool, manifests in TOOL_MANIFEST_BASENAMES.items():
+        by_manifests.setdefault(tuple(sorted(manifests)), []).append(tool)
+    mapping = "; ".join(f"{'/'.join(tools)}: {', '.join(manifests)}" for manifests, tools in by_manifests.items())
+    return (
+        "BUILD FILE ORDER (checked by validation): a planned file whose environment_requirements name one of these build tools needs that "
+        f"tool's build manifest to exist before it (file names compared case-insensitively) - {mapping}. When a DIFFERENT subtask plans that "
+        "manifest, the manifest's subtask comes FIRST: give it exactly one provides value naming the build configuration, and every subtask "
+        "with such a file lists the manifest subtask in depends_on and that provides value in its own requires and in the file's "
+        "requires_capabilities. Never plan the manifest in a subtask that depends, directly or transitively, on a subtask whose files need "
+        "it: that ordering is a dependency cycle and is rejected. Files whose environment_requirements name none of these tools are not "
+        "ordered by this rule."
+    )

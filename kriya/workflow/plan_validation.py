@@ -51,6 +51,8 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
+from kriya.workflow.file_resolution import TOOL_MANIFEST_BASENAMES
+from kriya.workflow.file_resolution import build_manifest_order_rule as build_manifest_order_rule
 from kriya.workflow.obligations import (
     ObligationAuthority,
     ObligationKind,
@@ -93,20 +95,13 @@ _AMBIENT_TOOL_REQUIREMENTS = frozenset({
     "java", "javac", "maven", "mvn", "gradle", "python", "pip", "pytest",
     "node", "nodejs", "npm", "yarn", "pnpm", "ruby", "bundler", "go", "cargo", "rustc",
 })
-_TOOL_MANIFEST_BASENAMES = {
-    "maven": {"pom.xml"}, "mvn": {"pom.xml"},
-    "gradle": {"build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"},
-    "node": {"package.json"}, "nodejs": {"package.json"}, "npm": {"package.json"},
-    "yarn": {"package.json"}, "pnpm": {"package.json"},
-    "python": {"pyproject.toml", "requirements.txt", "setup.py", "setup.cfg"},
-    "pip": {"pyproject.toml", "requirements.txt", "setup.py", "setup.cfg"},
-    "pytest": {"pyproject.toml", "requirements.txt", "setup.cfg", "tox.ini"},
-    "ruby": {"gemfile"}, "bundler": {"gemfile"}, "go": {"go.mod"},
-    "cargo": {"cargo.toml"}, "rustc": {"cargo.toml"},
-}
+# PLANNER-BUILD-MANIFEST-ORDER-001: the tool -> manifest table lives with file classification so the Planner prompt (planning_request) can
+# render the same table without importing this module (that edge put planning_request in an import cycle); the same dict object here.
+_TOOL_MANIFEST_BASENAMES = TOOL_MANIFEST_BASENAMES
 _PREREQUISITE_CAPABILITY_MARKERS = (
     "build", "project", "config", "depend", "tool", "framework", "plugin", "test",
 )
+
 
 
 def _planned_artifact_prerequisite_evidence(subtasks: List[Subtask]) -> List[Dict[str, Any]]:
@@ -582,7 +577,7 @@ def normalize_integration_decision_participants(
     participant has one ordering-consistent role - a CONSUMER when every producer is upstream of it, otherwise a PRODUCER when it is
     upstream of every consumer (the validator's own producer-before-consumer rule). Named non-participants are removed. Nothing else in
     the plan is touched - no subtask, dependency, file, selection or alternative. Pure: no I/O, no model."""
-    records: List[Dict[str, Any]] = []
+    plan, records = complete_integration_decision_records(plan, required)
     relationships = list(plan.integration_relationships)
     known = {st.id for st in plan.subtasks}
     upstream: Optional[Dict[str, Set[str]]] = None
@@ -623,6 +618,80 @@ def normalize_integration_decision_participants(
             "selected_alternative": rel.selected_alternative, "derived_participants": list(participants),
             "before": {"producers": list(rel.producer_subtask_ids), "consumers": list(rel.consumer_subtask_ids)},
             "after": {"producers": producers, "consumers": consumers},
+        })
+    if relationships == list(plan.integration_relationships):
+        return plan, records
+    return EngineeringPlan.model_validate(
+        plan.model_copy(update={"integration_relationships": relationships}).model_dump(mode="json")), records
+
+
+INTEGRATION_DECISION_RECORD_COMPLETED = "PLAN_INTEGRATION_DECISION_RECORD_COMPLETED"
+
+
+def _alternative_named_in(alternative_id: str, statement: str) -> bool:
+    """Whether the Planner's own statement names this alternative id: the id itself or its words (``-``/``_`` read as spaces), whole words,
+    case-insensitive. Literal matching only - nothing fuzzy, no synonyms."""
+    text = statement.lower()
+    forms = {alternative_id.lower(), re.sub(r"[-_]+", " ", alternative_id.lower()).strip()}
+    return any(form and re.search(r"(?<![a-z0-9])" + re.escape(form) + r"(?![a-z0-9])", text) for form in forms)
+
+
+def complete_integration_decision_records(
+    plan: EngineeringPlan, required: Optional[Sequence[Mapping[str, Any]]],
+) -> Tuple[EngineeringPlan, List[Dict[str, Any]]]:
+    """PLANNER-DECISION-RECORD-COMPLETION-001: complete the parts of a skill-declared decision's record that are not a Planner choice.
+
+    Live (QpidSpringJmsProtocol, 2026-12-11, run 20261211T095325-cf961d66): both repair answers recorded the declared decision id over the right
+    units and stated the choice in their own words ("Use direct ignition start mechanism ...") but left ``alternatives`` and
+    ``selected_alternative`` empty; the run ended PLANNING_ERROR after two ~3.5-minute repair rounds (INTEGRATION_DECISION_SELECTION_INVALID).
+
+    * ``alternatives`` is the skill's declared menu, never a Planner choice: when the one relationship carrying the decision id lists NONE, it is
+      set to exactly the declared ids. A non-empty list that differs is left for the validator's refusal.
+    * ``selected_alternative`` IS the Planner's choice and Kriya never makes it: when it is blank and the Planner's own
+      ``relationship_statement`` names exactly ONE declared alternative (``_alternative_named_in``), that alternative is recorded as its
+      selection. None or more than one named: unchanged, refused for repair exactly as before.
+    One record per change (before/after, the statement it was read from). Pure: no I/O, no model; validate_plan still decides."""
+    records: List[Dict[str, Any]] = []
+    relationships = list(plan.integration_relationships)
+    for declared in required or ():
+        decision_id, alternatives = declared["id"], list(declared["alternatives"])
+        indices = [index for index, rel in enumerate(relationships) if rel.id == decision_id]
+        if len(indices) != 1 or len(decision_participant_subtasks(plan, declared["participants"])) < 2:
+            continue
+        rel = relationships[indices[0]]
+        update: Dict[str, Any] = {}
+        if not rel.alternatives:
+            update["alternatives"] = list(alternatives)
+        elif sorted(rel.alternatives) != sorted(alternatives):
+            continue
+        if not (rel.selected_alternative or "").strip():
+            named = [alternative for alternative in alternatives if _alternative_named_in(alternative, rel.relationship_statement or "")]
+            if len(named) == 1:
+                update["selected_alternative"] = named[0]
+        # The SAME units named as both producers and consumers (measured, repair answer 2 of that run: s3 and s5 in both lists, refused as
+        # PLANNED_ARTIFACT_PROVIDER_NOT_UPSTREAM). For a declared decision the roles carry no choice: when the named units are exactly the
+        # derived participants, a consumer is not downstream of one of its producers (the validator's refusal) and the units form one dependency
+        # chain, the first is the producer and the rest consume, in that order. A valid both-roles shape (Scenario C) is left exactly as is.
+        participants = decision_participant_subtasks(plan, declared["participants"])
+        upstream = _upstream_closure(plan.subtasks)
+        misordered = any(producer != consumer and producer not in upstream.get(consumer, set())
+                         for producer in rel.producer_subtask_ids for consumer in rel.consumer_subtask_ids)
+        if misordered and set(rel.producer_subtask_ids) & set(rel.consumer_subtask_ids) and \
+                sorted(set(rel.producer_subtask_ids) | set(rel.consumer_subtask_ids)) == sorted(participants):
+            chain = sorted(participants, key=lambda sid: len(upstream.get(sid, ())))
+            if all(chain[index - 1] in upstream.get(chain[index], set()) for index in range(1, len(chain))):
+                update["producer_subtask_ids"], update["consumer_subtask_ids"] = [chain[0]], chain[1:]
+        if not update:
+            continue
+        relationships[indices[0]] = rel.model_copy(update=update)
+        records.append({
+            "reason_code": INTEGRATION_DECISION_RECORD_COMPLETED, "decision_id": decision_id, "skill": declared.get("skill"),
+            "before": {"alternatives": list(rel.alternatives), "selected_alternative": rel.selected_alternative},
+            "after": {key: update.get(key, getattr(rel, key)) for key in ("alternatives", "selected_alternative")},
+            "roles": ({"before": {"producers": list(rel.producer_subtask_ids), "consumers": list(rel.consumer_subtask_ids)},
+                       "after": {"producers": update["producer_subtask_ids"], "consumers": update["consumer_subtask_ids"]}}
+                      if "producer_subtask_ids" in update else None),
+            "selection_read_from_statement": rel.relationship_statement if "selected_alternative" in update else None,
         })
     if not records:
         return plan, records

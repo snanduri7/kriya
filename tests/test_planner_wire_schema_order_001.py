@@ -63,8 +63,10 @@ MODELS = {
 }
 # The prompt's bytes at e350b7e, before its two example objects were rendered from the canonical shape: the correction changes the schema, not the prompt.
 # (ddb10c53d6385de488a00f72f6f240e6f79bd23621ab1a25488e3708a8f0034c at e350b7e; GOAL-CLARIFICATION-001 then added the goal-understanding rule and the
-# example's leading ``"goal_understanding": []`` - a deliberate prompt change, re-pinned here.)
-PROMPT_SHA256_BEFORE_THE_CORRECTION = "9afb53aca09f3a589cb9fd32b72be7bcd203f54418aa740167aa484f6f961f5e"
+# example's leading ``"goal_understanding": []`` - a deliberate prompt change, re-pinned here. 2026-12-11: PLANNER-BUILD-MANIFEST-ORDER-001 and
+# PLANNER-REQUIRED-DECISION-SURFACE-001 added the example's ``"integration_relationships": []``, the build-file order rule rendered from
+# plan_validation's manifest table and the mandatory-decision sentence - a deliberate prompt change, re-pinned here; was 9afb53ac....)
+PROMPT_SHA256_BEFORE_THE_CORRECTION = "06ecbc57f71eae349c48cdaf3bbd59d74ea0713d5b208d4e4526a5b1a9a152b5"
 
 
 def _current_contract_text(text):
@@ -448,3 +450,21 @@ def test_the_canonical_order_and_required_keys_reach_the_native_provider():
             assert tuple(sent["$defs"][name]["properties"]) == PLANNER_CANONICAL_KEY_ORDER[name], name
     assert sent["$defs"]["IntegrationRelationship"]["required"] == ["id", "kind", "producer_subtask_ids", "consumer_subtask_ids", "relationship_statement"]
     assert json.dumps(sent) == json.dumps(planner_output_json_schema())                # the exact schema, order included
+
+
+# ---------------------------------------------------------------- PLANNER-BUILD-MANIFEST-ORDER-001 / PLANNER-REQUIRED-DECISION-SURFACE-001
+
+def test_the_build_file_order_rule_the_planner_is_given_is_rendered_from_the_validators_own_table(monkeypatch):
+    """One table: the prompt states the ordering validate_plan enforces, for exactly the tools and manifests it enforces it for."""
+    from kriya.workflow import plan_validation
+
+    rule = plan_validation.build_manifest_order_rule()
+    assert rule in AUTHORITATIVE_PLANNER_SYSTEM_PROMPT
+    for tool, manifests in plan_validation._TOOL_MANIFEST_BASENAMES.items():
+        assert tool in rule and all(manifest in rule for manifest in manifests), tool
+    monkeypatch.setitem(plan_validation._TOOL_MANIFEST_BASENAMES, "zigbuild", {"build.zig"})
+    assert "zigbuild: build.zig" in plan_validation.build_manifest_order_rule()      # derived, not a copied list
+
+
+def test_the_example_plan_shape_carries_integration_relationships():
+    assert '"integration_relationships": []' in render_planner_example("PlannerStructuredOutput", PLANNER_EXAMPLE_PLAN)

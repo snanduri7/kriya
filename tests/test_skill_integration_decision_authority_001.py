@@ -317,6 +317,10 @@ async def test_enforce_accepts_a_recorded_decision_and_both_developers_carry_the
 
     assert len(requests) == 1 and f"decision id: {DECISION}" in requests[0] and f"alternative id: {RED} = {RED_SUMMARY}" in requests[0]
     assert validations[0]["required"] == tuple(REQUIRED) and validations[0]["codes"] == []
+    # PLANNER-REQUIRED-DECISION-SURFACE-001: the decisions validation will demand are stated, from the same records, ahead of the skill text.
+    surfaced = skill_conventions.render_required_integration_decisions(validations[0]["required"])
+    assert surfaced and surfaced in requests[0] and f"alternatives: {RED}, {BLUE}" in surfaced
+    assert requests[0].index(surfaced) < requests[0].index(skill_conventions.PLANNING_SKILL_CONSTRAINTS_HEADER)
     context = {call["current_subtask_id"]: call["supplementary_context"] for call in developer_calls}
     assert set(context) == {"s1", "s2", "s9"}
     for subtask_id in ("s1", "s2"):
@@ -366,7 +370,7 @@ async def test_enforce_passes_validation_what_it_always_passed_when_no_skill_dec
     _skill(root, "codecwire", ["codecwire"])
     _result, requests, developer_calls, validations = await _enforce(tmp_path, root, [sda._plan()])
 
-    assert len(requests) == 1 and "Integration decisions" not in requests[0]
+    assert len(requests) == 1 and "Integration decisions" not in requests[0] and "REQUIRED INTEGRATION DECISIONS" not in requests[0]
     assert validations[0]["required"] is None                                    # the keyword is not even passed
     assert {call["current_subtask_id"] for call in developer_calls} == {"s1", "s2"}
 
@@ -658,3 +662,75 @@ async def test_mutant_without_the_normalization_reproduces_the_live_planning_fai
     assert [v["codes"] for v in validations] == [["INTEGRATION_DECISION_REQUIRED_MISSING"]] * 3
     text = json.dumps(getattr(result, "legacy_result", result), default=str)
     assert "INTEGRATION_DECISION_REQUIRED_MISSING" in text and "PLAN_REPAIR_NON_CONVERGENCE" in text
+
+
+# ------------------------------------------------------------------------------------------------- PLANNER-REQUIRED-DECISION-SURFACE-001
+# Live (QpidSpringJmsProtocol, 2026-12-11, run 20261211T095325-cf961d66, app 0.0.18 / backend e8e460f): the first Planner answer had no
+# integration_relationships key and planned pom.xml in the last unit; validation refused it with exactly
+# ['SEMANTIC_DEPENDENCY_EDGE_CONFLICT', 'INTEGRATION_DECISION_REQUIRED_MISSING']. Fixtures are the sealed answer (content digest cb630609...)
+# and the goal (launch-record goal digest bb4ad60b...), extracted verbatim from the run's attempt evidence.
+LIVE_Q = Path(__file__).parent / "fixtures" / "plan_replay_qpid_20261211"
+
+
+@pytest.mark.asyncio
+async def test_the_recorded_first_plan_of_2026_12_11_is_still_refused_exactly_as_live_and_its_decision_is_surfaced(tmp_path):
+    """The request change must not touch the authority: the unchanged validator still refuses the recorded answer with the live codes, and
+    the block the Planner is now given names exactly the decision that refusal is about."""
+    import hashlib
+
+    from kriya.agents.contracts import parse_planner_structured_output
+    from kriya.workflow.plan_normalization import coalesce_same_file_owners
+    from kriya.workflow.plan_schema import build_engineering_plan_from_planner_output
+    from kriya.workflow.plan_validation import canonicalize_planned_file_actions
+
+    answer, goal = (LIVE_Q / "planner_attempt0.json").read_text(encoding="utf-8"), (LIVE_Q / "goal.md").read_text(encoding="utf-8")
+    assert hashlib.sha256(answer.encode()).hexdigest().startswith("cb6306094b3313d2"), "the sealed answer was altered"
+    assert hashlib.sha256(goal.encode()).hexdigest().startswith("bb4ad60ba447580907e4"), "the sealed goal was altered"
+    workspace = tmp_path / "ws-q"
+    workspace.mkdir()
+    required = tuple(planning_skill_constraints(sda._config(tmp_path, SHIPPED_SKILLS), str(workspace), goal).integration_decisions)
+    assert [decision["id"] for decision in required] == [C_DECISION]
+    output, issue = parse_planner_structured_output(answer)
+    assert issue is None
+    plan = build_engineering_plan_from_planner_output(output, plan_id="qlive", kind=ChangeKind.TASK)
+    plan, _ = canonicalize_planned_file_actions(plan, str(workspace))
+    plan, _ = coalesce_same_file_owners(plan)
+    result = await validate_plan(plan, workspace_path=str(workspace), required_integration_decisions=required)
+    assert result.valid is False
+    assert sorted(set(result.reason_codes)) == ["INTEGRATION_DECISION_REQUIRED_MISSING", "SEMANTIC_DEPENDENCY_EDGE_CONFLICT"]
+    surfaced = skill_conventions.render_required_integration_decisions(required)
+    assert f"decision id: {C_DECISION} (skill: ignite-java17); alternatives: {', '.join(required[0]['alternatives'])}" in surfaced
+    assert f"participants: {', '.join(required[0]['participants'])}" in surfaced
+    assert skill_conventions.render_required_integration_decisions(()) == ""
+
+
+@pytest.mark.usefixtures("bound_workspace")
+@pytest.mark.asyncio
+async def test_the_live_2026_12_11_planner_answers_now_get_through_the_real_planning_loop(tmp_path):
+    """Live run 20261211T095325-cf961d66 ended PLANNING_ERROR after two repair rounds (answers: decision missing + pom.xml cycle; decision
+    record without alternatives/selection + roles in both lists + the asked-for cycle fix refused as SEMANTIC_CONTRACT_REGRESSION_REJECTED;
+    the same record again). The REAL controller, enforce loop, normalization and FULL validate_plan over the three sealed answers: planning is
+    admitted on the first repair answer, before any Developer, with the Planner's own stated choice as the selection."""
+    goal = (LIVE_Q / "goal.md").read_text(encoding="utf-8")
+    engine = strict_engine(sda._config(tmp_path, SHIPPED_SKILLS))
+    engine.engineering_triage.classify = AsyncMock(return_value=sda._route())
+    engine.engineering_triage.recompute_from_files = AsyncMock(side_effect=lambda route, **_kwargs: route)
+    engine.planner.run = AsyncMock(side_effect=[(LIVE_Q / f"planner_attempt{n}.json").read_text(encoding="utf-8") for n in range(3)])
+    engine.planner.max_output_tokens = None
+    developer_calls = []
+
+    async def developer(**kwargs):
+        developer_calls.append(kwargs)
+        return {"status": "failure", "quality_gates_passed": False, "files": [], "verification_results": []}
+
+    engine.run_generation_workflow = developer
+    with patch(f"{C}.create_git_worktree", side_effect=lambda workspace: workspace):
+        await WorkflowController(engine).execute(goal, str(tmp_path), migration_mode="enforce", knowledge_risk_confirmed=True)
+    validations = _ledger(tmp_path, "structured_plan_validation")
+    assert [row["valid"] for row in validations][:2] == [False, True] and engine.planner.run.await_count == 2
+    [completed] = [record for row in _ledger(tmp_path, "structured_plan_normalized")
+                   for record in row.get("integration_decision_participants") or []
+                   if record["reason_code"] == "PLAN_INTEGRATION_DECISION_RECORD_COMPLETED"]
+    assert completed["after"]["selected_alternative"] == "direct-ignition-start"
+    assert completed["roles"]["after"] == {"producers": ["s3"], "consumers": ["s5"]}
+    assert developer_calls, "the admitted plan reached the Developer"
