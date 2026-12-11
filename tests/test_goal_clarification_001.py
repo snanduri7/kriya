@@ -609,3 +609,41 @@ def test_plan_review_over_the_real_desktop_channel_carries_approve_and_the_perso
     subject, out = run(refused_then_cancel, tmp_path / "c")
     assert out["scenario"][0]["accepted"] is False and out["scenario"][1]["accepted"] is True
     assert out["decision"] == PlanReviewDecision("cancel", subject.fingerprint)
+
+
+# -- PLAN-REVIEW-VERIFICATION-TRUTH (owner DECISION 0.0.25, 2026-12-11) ---------------------------------------------------------------
+
+def _sealed_165724_plan(drop_runtime: bool = False):
+    import copy
+    import json as _json
+    from pathlib import Path as _Path
+
+    from kriya.workflow.plan_schema import EngineeringPlan as _Plan
+    data = _json.loads((_Path(__file__).parent / "fixtures" / "plan_review_20261211_165724" / "planner_response.json").read_text())
+    data = {**copy.deepcopy(data), "plan_id": "p", "kind": "task"}   # the sealed Planner answer of run 20261211T165724-33b9c0e5, unchanged
+    if drop_runtime:
+        data["subtasks"] = [st for st in data["subtasks"] if st["id"] != "s9"]
+        data["integration_relationships"] = []
+    return _Plan.model_validate(data)
+
+
+def test_the_plan_review_states_what_each_check_proves_not_the_planners_claim():
+    """Live 20261211T165724-33b9c0e5: the review showed "compile Verify Spring context configuration loads without errors" for s5-s8. Now a compile
+    check says it builds and does not run, names the unit whose application run proves the runtime behaviour, and the note says so once."""
+    from types import SimpleNamespace as _NS
+
+    from kriya.workflow.goal_clarification import plan_review_summary
+    summary = plan_review_summary(_sealed_165724_plan(), goal="g", requirement_set=_NS(requirements=[]), bound=None, disclosure=None)
+    shown = {unit["id"]: unit["verification"] for unit in summary["units"]}
+    for unit_id in ("s5", "s6", "s7", "s8"):
+        assert shown[unit_id] == ["compile: the code and resources build (does not run them); its runtime behaviour is proven by s9"], shown[unit_id]
+    assert not any("loads without errors" in text or "syntax is correct" in text for texts in shown.values() for text in texts)
+    assert shown["s4"] == ["tests: the project's tests run and must pass"]
+    assert shown["s9"][0].startswith("application run: proven only by running the application")
+    assert "proven only when s9 runs the application" in summary["note"]
+    assert [unit["depends_on"] for unit in summary["units"]][8] == ["s1", "s5", "s6", "s7", "s8"]   # display only: the plan is not changed
+
+    without_run = plan_review_summary(_sealed_165724_plan(drop_runtime=True), goal="g", requirement_set=_NS(requirements=[]), bound=None, disclosure=None)
+    assert "No step runs the application" in without_run["note"]
+    assert all(text == "compile: the code and resources build (does not run them)" for unit in without_run["units"] if unit["id"] != "s4"
+               for text in unit["verification"])

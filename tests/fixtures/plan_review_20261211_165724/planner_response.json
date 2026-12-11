@@ -1,0 +1,325 @@
+{
+    "goal_understanding": [],
+    "global_invariants": [
+        {
+            "id": "gi1",
+            "statement": "The application must be a single-module Java 17 Maven application using Spring Framework 5.3.29 with XML configuration"
+        },
+        {
+            "id": "gi2",
+            "statement": "The application must use Apache Qpid Broker-J 9.2.1 embedded with JMS client 1.16.0 and Apache Ignite 2.18.0 on Java 17"
+        },
+        {
+            "id": "gi3",
+            "statement": "All binary protocol fields must follow the exact byte layout and semantics as defined by the binary-wire-protocol skill"
+        },
+        {
+            "id": "gi4",
+            "statement": "The embedded Qpid broker configuration must be loaded from classpath resources qpid-initial-config.json and system.properties exactly as specified by the qpid skill"
+        },
+        {
+            "id": "gi5",
+            "statement": "Ignite must be started using direct-ignition-start mechanism with Ignition.start(\"ignite-config.xml\") and closed properly at shutdown"
+        }
+    ],
+    "subtasks": [
+        {
+            "id": "s1",
+            "description": "Create the Maven pom.xml with Java 17, all required dependencies (Qpid, Ignite, Spring), and exec-maven-plugin configuration for forked execution with JVM flags",
+            "execution_method": "model",
+            "execution_role": "implementation",
+            "depends_on": [],
+            "planned_files": [
+                {
+                    "path": "pom.xml",
+                    "action": "create",
+                    "environment_requirements": ["maven"],
+                    "requires_capabilities": [],
+                    "preserved_references": []
+                }
+            ],
+            "provides": ["pom-configuration"],
+            "requires": [],
+            "relevant_global_invariant_ids": ["gi1", "gi2", "gi5"],
+            "verification": [
+                {
+                    "type": "tool",
+                    "description": "Verify Maven compilation and packaging works with all dependencies",
+                    "tool_name": "compile",
+                    "verifier_kind": "compile",
+                    "requires_runtime_execution": false
+                }
+            ],
+            "acceptance_criteria_ids": ["ac1"]
+        },
+        {
+            "id": "s2",
+            "description": "Create Protocol.java with specified fields, constructor, getters, equals, hashCode, toString, and Serializable interface",
+            "execution_method": "model",
+            "execution_role": "implementation",
+            "depends_on": [],
+            "planned_files": [
+                {
+                    "path": "src/main/java/com/example/Protocol.java",
+                    "action": "create",
+                    "environment_requirements": ["java"],
+                    "requires_capabilities": [],
+                    "preserved_references": []
+                }
+            ],
+            "provides": ["protocol-class"],
+            "requires": [],
+            "relevant_global_invariant_ids": ["gi3"],
+            "verification": [
+                {
+                    "type": "tool",
+                    "description": "Compile Protocol.java to verify syntax and structure",
+                    "tool_name": "compile",
+                    "verifier_kind": "compile",
+                    "requires_runtime_execution": false
+                }
+            ],
+            "acceptance_criteria_ids": ["ac2"]
+        },
+        {
+            "id": "s3",
+            "description": "Create ProtocolParser.java with encode and decode methods that follow binary-wire-protocol rules for byte packing and validation",
+            "execution_method": "model",
+            "execution_role": "implementation",
+            "depends_on": ["s2"],
+            "planned_files": [
+                {
+                    "path": "src/main/java/com/example/ProtocolParser.java",
+                    "action": "create",
+                    "environment_requirements": ["java"],
+                    "requires_capabilities": ["protocol-class"],
+                    "preserved_references": []
+                }
+            ],
+            "provides": ["protocol-parser"],
+            "requires": ["protocol-class"],
+            "relevant_global_invariant_ids": ["gi3"],
+            "verification": [
+                {
+                    "type": "tool",
+                    "description": "Compile ProtocolParser.java to verify syntax and structure",
+                    "tool_name": "compile",
+                    "verifier_kind": "compile",
+                    "requires_runtime_execution": false
+                }
+            ],
+            "acceptance_criteria_ids": ["ac2"]
+        },
+        {
+            "id": "s4",
+            "description": "Create ProtocolParserTest.java with round-trip tests for all fields and payload bytes, plus rejection cases",
+            "execution_method": "model",
+            "execution_role": "implementation",
+            "depends_on": ["s3"],
+            "planned_files": [
+                {
+                    "path": "src/test/java/com/example/ProtocolParserTest.java",
+                    "action": "create",
+                    "environment_requirements": ["java"],
+                    "requires_capabilities": ["protocol-parser"],
+                    "preserved_references": []
+                }
+            ],
+            "provides": ["protocol-parser-test"],
+            "requires": ["protocol-parser"],
+            "relevant_global_invariant_ids": ["gi3"],
+            "verification": [
+                {
+                    "type": "tool",
+                    "description": "Run ProtocolParserTest to verify protocol rules are correctly implemented",
+                    "tool_name": "test",
+                    "verifier_kind": "test",
+                    "requires_runtime_execution": false
+                }
+            ],
+            "acceptance_criteria_ids": ["ac2"]
+        },
+        {
+            "id": "s5",
+            "description": "Create applicationContext.xml with JMS connection factory and queue name beans that will be loaded at runtime",
+            "execution_method": "model",
+            "execution_role": "implementation",
+            "depends_on": [],
+            "planned_files": [
+                {
+                    "path": "src/main/resources/applicationContext.xml",
+                    "action": "create",
+                    "environment_requirements": ["java"],
+                    "requires_capabilities": [],
+                    "preserved_references": []
+                }
+            ],
+            "provides": ["spring-context-config"],
+            "requires": [],
+            "relevant_global_invariant_ids": ["gi1", "gi2", "gi4"],
+            "verification": [
+                {
+                    "type": "tool",
+                    "description": "Verify Spring context configuration loads without errors",
+                    "tool_name": "compile",
+                    "verifier_kind": "compile",
+                    "requires_runtime_execution": false
+                }
+            ],
+            "acceptance_criteria_ids": ["ac3"]
+        },
+        {
+            "id": "s6",
+            "description": "Create ignite-config.xml with IgniteConfiguration bean defining single node, work directory, and cache configuration for protocol cache",
+            "execution_method": "model",
+            "execution_role": "implementation",
+            "depends_on": [],
+            "planned_files": [
+                {
+                    "path": "src/main/resources/ignite-config.xml",
+                    "action": "create",
+                    "environment_requirements": ["java"],
+                    "requires_capabilities": [],
+                    "preserved_references": []
+                }
+            ],
+            "provides": ["ignite-config"],
+            "requires": [],
+            "relevant_global_invariant_ids": ["gi2", "gi5"],
+            "verification": [
+                {
+                    "type": "tool",
+                    "description": "Verify Ignite configuration loads without errors",
+                    "tool_name": "compile",
+                    "verifier_kind": "compile",
+                    "requires_runtime_execution": false
+                }
+            ],
+            "acceptance_criteria_ids": ["ac3"]
+        },
+        {
+            "id": "s7",
+            "description": "Create qpid-initial-config.json with broker configuration matching qpid skill requirements including name, port, authentication provider, virtual host nodes with auto-creation policies",
+            "execution_method": "model",
+            "execution_role": "implementation",
+            "depends_on": [],
+            "planned_files": [
+                {
+                    "path": "src/main/resources/qpid-initial-config.json",
+                    "action": "create",
+                    "environment_requirements": ["java"],
+                    "requires_capabilities": [],
+                    "preserved_references": []
+                }
+            ],
+            "provides": ["qpid-config-json"],
+            "requires": [],
+            "relevant_global_invariant_ids": ["gi2", "gi4"],
+            "verification": [
+                {
+                    "type": "tool",
+                    "description": "Verify Qpid JSON configuration syntax is correct",
+                    "tool_name": "compile",
+                    "verifier_kind": "compile",
+                    "requires_runtime_execution": false
+                }
+            ],
+            "acceptance_criteria_ids": ["ac3"]
+        },
+        {
+            "id": "s8",
+            "description": "Create system.properties file with empty content as required by Qpid skill for SystemLauncher startup",
+            "execution_method": "model",
+            "execution_role": "implementation",
+            "depends_on": [],
+            "planned_files": [
+                {
+                    "path": "src/main/resources/system.properties",
+                    "action": "create",
+                    "environment_requirements": ["java"],
+                    "requires_capabilities": [],
+                    "preserved_references": []
+                }
+            ],
+            "provides": ["qpid-system-properties"],
+            "requires": [],
+            "relevant_global_invariant_ids": ["gi4"],
+            "verification": [
+                {
+                    "type": "tool",
+                    "description": "Verify system.properties file exists and is empty",
+                    "tool_name": "compile",
+                    "verifier_kind": "compile",
+                    "requires_runtime_execution": false
+                }
+            ],
+            "acceptance_criteria_ids": ["ac3"]
+        },
+        {
+            "id": "s9",
+            "description": "Create MainApplication.java with main orchestrating the complete flow including loading Spring context, starting Qpid broker, starting Ignite, sending and receiving JMS messages, storing/retrieving from Ignite cache, and clean shutdown",
+            "execution_method": "model",
+            "execution_role": "implementation",
+            "depends_on": ["s1", "s5", "s6", "s7", "s8"],
+            "planned_files": [
+                {
+                    "path": "src/main/java/com/example/MainApplication.java",
+                    "action": "create",
+                    "environment_requirements": ["java"],
+                    "requires_capabilities": ["pom-configuration", "spring-context-config", "ignite-config", "qpid-config-json", "qpid-system-properties"],
+                    "preserved_references": []
+                }
+            ],
+            "provides": ["main-application"],
+            "requires": ["pom-configuration", "spring-context-config", "ignite-config", "qpid-config-json", "qpid-system-properties"],
+            "relevant_global_invariant_ids": ["gi1", "gi2", "gi3", "gi4", "gi5"],
+            "verification": [
+                {
+                    "type": "judgment",
+                    "description": "Verify MainApplication runs successfully with all components working together",
+                    "verifier_kind": "application_runtime",
+                    "requires_runtime_execution": true
+                }
+            ],
+            "acceptance_criteria_ids": ["ac4"]
+        }
+    ],
+    "acceptance_criteria": [
+        {
+            "id": "ac1",
+            "description": "mvn -q test passes with all protocol parser tests passing",
+            "method": "judgment"
+        },
+        {
+            "id": "ac2",
+            "description": "All source files compile successfully and implement the required binary protocol rules correctly",
+            "method": "judgment"
+        },
+        {
+            "id": "ac3",
+            "description": "All configuration files load without syntax errors and match skill requirements exactly",
+            "method": "judgment"
+        },
+        {
+            "id": "ac4",
+            "description": "mvn -q compile exec:exec exits 0 with '[RESULT] PASS' printed after real broker delivery and a real Ignite put/get, and all resources shut down cleanly",
+            "method": "judgment"
+        }
+    ],
+    "extension_points": [],
+    "refactor_baseline": null,
+    "integration_relationships": [
+        {
+            "id": "ignite-java17:spring-xml-startup-mechanism",
+            "kind": "implements",
+            "producer_subtask_ids": ["s1", "s6", "s9"],
+            "consumer_subtask_ids": ["s9"],
+            "relationship_statement": "Direct ignition start mechanism is selected because MainApplication.java starts the Ignite node once with Ignition.start(\"ignite-config.xml\") and uses that single instance for both put and get operations",
+            "alternatives": [
+                "direct-ignition-start",
+                "spring-managed-ignite-bean"
+            ],
+            "selected_alternative": "direct-ignition-start"
+        }
+    ]
+}

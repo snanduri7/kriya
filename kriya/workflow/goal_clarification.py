@@ -744,14 +744,14 @@ def plan_review_summary(plan: Any, *, goal: str, requirement_set: Any, bound: Op
     def clip(text: Any, limit: int = 600) -> str:
         value = str(text or "")
         return value if len(value) <= limit else value[: limit - 1] + "\u2026"
+    runtime_units = [st.id for st in plan.subtasks if any(_proves_application_runtime(vm) for vm in st.verification)]
     units = []
     for st in list(plan.subtasks)[:40]:
         units.append({
             "id": st.id, "description": clip(st.description), "depends_on": list(st.depends_on),
             "files": [{"path": pf.path, "action": getattr(pf.action, "value", str(pf.action))} for pf in st.planned_files][:40],
             "requirement_ids": list(getattr(st, "requirement_ids", []) or []),
-            "verification": [clip(" ".join(part for part in (getattr(vm, "verifier_kind", None) and getattr(vm.verifier_kind, "value", str(vm.verifier_kind)),
-                                                             vm.description) if part), 300) for vm in st.verification][:10],
+            "verification": [clip(_verification_shown(vm, runtime_units, st.id), 300) for vm in st.verification][:10],
         })
     choices = [{"id": rel.id, "selected": rel.selected_alternative, "alternatives": list(rel.alternatives),
                 "units": sorted(set(rel.producer_subtask_ids) | set(rel.consumer_subtask_ids)), "statement": clip(rel.relationship_statement, 300)}
@@ -765,8 +765,38 @@ def plan_review_summary(plan: Any, *, goal: str, requirement_set: Any, bound: Op
         "acceptance": [{"id": ac.id, "text": clip(ac.description, 300)} for ac in plan.acceptance_criteria][:30],
         "assumptions": list((disclosure or {}).get("assumptions") or [])[:10],
         "prior_corrections": [a.answer for a in (bound.answers if bound is not None else ()) if a.source == SOURCE_PLAN_REVIEW],
-        "note": "This is Kriya's validated plan. Nothing has been implemented or verified yet.",
+        "note": "This is Kriya's validated plan. Nothing has been implemented or verified yet. " + (
+            f"Runtime behaviour (configuration loading, services, delivery, shutdown) is proven only when {', '.join(runtime_units)} runs the "
+            "application; a compile or test check of another step does not prove it." if runtime_units else
+            "No step runs the application: this plan proves only what its build and test checks prove."),
     }
+
+
+# PLAN-REVIEW-VERIFICATION-TRUTH (owner DECISION 0.0.25, 2026-12-11): the review states what each check PROVES (Kriya's own verifier semantics, the same
+# kinds the gates execute), never the Planner's claim about it (live 20261211T165724-33b9c0e5: "compile - Verify Spring context configuration loads
+# without errors"). The Planner's wording is kept only where it IS the criterion (an application run, a command, a judgment). Display only: the
+# verifiers, their execution and acceptance are unchanged.
+_VERIFIER_PROVES = {
+    "compile": "compile: the code and resources build (does not run them)",
+    "test": "tests: the project's tests run and must pass",
+}
+
+
+def _proves_application_runtime(vm: Any) -> bool:
+    return bool(getattr(vm, "requires_application_runtime", False) or getattr(vm, "requires_runtime_execution", False)
+                or getattr(getattr(vm, "verifier_kind", None), "value", None) == "application_runtime")
+
+
+def _verification_shown(vm: Any, runtime_units: List[str], unit_id: str) -> str:
+    kind = getattr(getattr(vm, "verifier_kind", None), "value", None) or (getattr(vm, "tool_name", None) or "").strip().lower() or None
+    if _proves_application_runtime(vm):
+        return "application run: proven only by running the application" + (f" - {vm.description}" if vm.description else "")
+    shown = _VERIFIER_PROVES.get(kind or "")
+    if shown is None:
+        return " ".join(part for part in (kind, vm.description) if part)
+    if kind == "compile" and runtime_units and unit_id not in runtime_units:
+        shown += f"; its runtime behaviour is proven by {', '.join(runtime_units)}"
+    return shown
 
 
 def save_plan_review_record(workspace: str, run_id: str, goal: str, bound: Optional[BoundClarifications], *, summary: Dict[str, Any],

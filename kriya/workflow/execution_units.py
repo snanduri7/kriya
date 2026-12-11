@@ -109,7 +109,10 @@ def _connected(units: Sequence[Subtask]) -> bool:
 
 def _boundary(plan: EngineeringPlan, ordered: Sequence[Subtask], human_in_the_loop: bool) -> Optional[Tuple[str, str]]:
     if human_in_the_loop:
-        return APPROVAL_BOUNDARY_PER_UNIT, "the run is human-in-the-loop: every unit carries its own approval"
+        # The reason code is kept (recorded identity); its explanation states only what holds in every human-in-the-loop run. Since
+        # APPROVAL-CONSOLIDATION-001 (87980c7) a contained run reviews the complete change once, so a unit no longer carries its own
+        # approval there; the grouping decision itself is unchanged (owner DECISION 0.0.25, 2026-12-11).
+        return APPROVAL_BOUNDARY_PER_UNIT, "the run is human-in-the-loop: planned units are kept as the person reviewed them in the plan, never merged"
     for unit in ordered:
         if (unit.execution_method != ExecutionMethod.MODEL or unit.execution_role != ExecutionRole.IMPLEMENTATION
                 or unit.tool_name):
