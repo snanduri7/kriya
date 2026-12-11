@@ -14,10 +14,10 @@
   },
   "kriya_wheel": {
     "file": "kriya-0.1.0-py3-none-any.whl",
-    "sha256": "2727fed0f6a7fe80926189dfc639114eb05cb4654c5c91a34b309fceef1ebb19",
-    "commit": "c86574d",
-    "tree": "151f66a75725",
-    "accepted": "CANDIDATE (owner GO 2026-12-11 0.0.23 RELEASE CORRECTION: tests assert the generated-test and one-review contract, exact-subject and HITL rehearsal; enforce final-authority reads requirement outcomes under the sealed contract, effadc0; c86574d on top of 426ea7e); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: 426ea7e tree 96b0fa61310f sha256 feba6933... (0.0.23, generated tests revisable, one complete-change review)"
+    "sha256": "6a88391c14470350636d27269383e1831ff32172c8372f231416bd4f8da5b83c",
+    "commit": "c8f39a8",
+    "tree": "5c44fd8d219f",
+    "accepted": "CANDIDATE (owner DECISION 0.0.25 2026-12-11: plan review states what each check proves, stale per-unit approval explanation corrected, c8f39a8; desktop answer boxes full width/tall/resizable, 4d8136e; on top of c86574d); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: c86574d tree 151f66a75725 sha256 2727fed0... (0.0.24, 0.0.23 release correction)"
   },
   "requirements": {
     "file": "tests/certification/requirements.release.hashes.txt",
