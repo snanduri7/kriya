@@ -14,10 +14,10 @@
   },
   "kriya_wheel": {
     "file": "kriya-0.1.0-py3-none-any.whl",
-    "sha256": "f7a66b5df39ee5de1272e9d0945d99d30c323bdf8db2e6d69b46b922d3f0c53a",
-    "commit": "bc91da2",
-    "tree": "7c121678ae9e",
-    "accepted": "CANDIDATE (owner GO 0.0.26 2026-12-11: a compile/test verifier written as judgment is its one executable check, 18a2945; plan review asks change-the-plan vs change-what-the-software-must-do, plan corrections reconciled against the canonical plans and never requirements, 7405162 + bc91da2; on top of c8f39a8); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: c8f39a8 tree 5c44fd8d219f sha256 6a88391c... (0.0.25)"
+    "sha256": "53d5b51f2f66a5d46fb6bfbb78e829eaea1b6207efd862772473887175a53c93",
+    "commit": "e885aba",
+    "tree": "31b4040a9262",
+    "accepted": "CANDIDATE (owner GO 0.0.26 2026-12-11 + requirement-coverage GO: compile/test verifier normalization 18a2945; plan-vs-product review boxes, reconciled plan corrections, repair rounds carry the person's words 7405162 + bc91da2; Planner example shows requirement_ids + coverage rule e885aba; on top of c8f39a8); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: bc91da2 tree 7c121678ae9e sha256 f7a66b5d... (0.0.26)"
   },
   "requirements": {
     "file": "tests/certification/requirements.release.hashes.txt",
