@@ -29,19 +29,14 @@
    "developer"
   ],
   [
-   "static_analysis.result",
-   1,
-   "static_analysis_gate"
-  ],
-  [
-   "approval.decision",
-   1,
-   "workflow.approval_gate"
-  ],
-  [
    "candidate_gates.passed",
    1,
    "workflow"
+  ],
+  [
+   "static_analysis.result",
+   1,
+   "static_analysis_gate"
   ],
   [
    "terminal_regression.passed",
@@ -131,23 +126,6 @@
   },
   {
    "attempt": 1,
-   "kind": "attempt.closed",
-   "payload": "sha256:d3cbe7c23490c25c"
-  },
-  {
-   "attempt": 1,
-   "content": "sha256:e50d666e42e7cc2a",
-   "event": "static_analysis.result",
-   "source": "static_analysis_gate"
-  },
-  {
-   "attempt": 1,
-   "content": "sha256:a854589a8f87845f",
-   "event": "approval.decision",
-   "source": "workflow.approval_gate"
-  },
-  {
-   "attempt": 1,
    "content": "sha256:68564910c0901919",
    "kind": "mirror.gate_outcome",
    "payload": "sha256:ebadd8f3cf4ea0cc",
@@ -159,6 +137,17 @@
    "content": "sha256:2bdd326ad7bc0dc4",
    "event": "candidate_gates.passed",
    "source": "workflow"
+  },
+  {
+   "attempt": 1,
+   "kind": "attempt.closed",
+   "payload": "sha256:ddc2cbdf30ec3760"
+  },
+  {
+   "attempt": 1,
+   "content": "sha256:e50d666e42e7cc2a",
+   "event": "static_analysis.result",
+   "source": "static_analysis_gate"
   },
   {
    "attempt": 1,

@@ -164,7 +164,9 @@ def test_live4_recorded_first_answer_repairs_the_co_owned_context_and_the_applic
     assert BEAN in (run.workspace / XML).read_text(encoding="utf-8")
     assert (run.workspace / MAIN).read_text(encoding="utf-8") == RECORDED_MAIN   # the required target, legitimately unchanged
     assert len(run.executed) == 2, _why(run)                                     # failed, repaired, ran again and passed
-    assert [paths for unit, paths, _ in run.approvals if unit == "s6"][-1] == [XML]   # the person approves the one changed file
+    # APPROVAL-CONSOLIDATION-001 (87980c7): the repair is reviewed inside the ONE complete-change review, after it passed (a per-unit prompt
+    # remains only for a size/sensitive trigger: here s6's first candidate exceeds the harness's 100-line threshold)
+    assert [sorted(paths) for _unit, paths, _ in run.approvals if paths][-1] == sorted([POM, MAIN, XML])
 
 
 def _xml_block() -> str:
@@ -222,7 +224,7 @@ def test_required_target_fix_does_not_request_or_rewrite_the_permitted_file(tmp_
     assert run.result.legacy_result["status"] == "success", _why(run)
     assert [r["path"] for r in run.model.recovery_requests()] == [MAIN], _why(run)
     assert (run.workspace / XML).read_text(encoding="utf-8") == RECORDED_XML           # the permitted file: never requested, never rewritten
-    assert [paths for unit, paths, _ in run.approvals if unit == "s6"][-1] == [MAIN]
+    assert [sorted(paths) for _unit, paths, _ in run.approvals if paths][-1] == sorted([POM, MAIN, XML])   # one review of the complete change
 
 
 def test_a_block_outside_the_owners_approved_files_is_refused_typed_and_changes_nothing(tmp_path):
@@ -470,4 +472,6 @@ def test_the_real_pom_request_carries_the_plans_files_and_owners_read_only_and_n
                               and "may not write them" in text for text in seen["s1"])
     assert "com.example.MainApp" not in seen["s1"][0]                                         # no identity is made up for it
     assert seen["s6"] and not any("plan_artifacts_of_other_units" in text for text in seen["s6"])
-    assert [paths for unit, paths, _ in run.approvals if unit == "s1"] == [[POM]]             # no write authority from the fact
+    assert [paths for unit, paths, _ in run.approvals if unit == "s1"] == []                 # APPROVAL-CONSOLIDATION-001: no per-unit review
+    assert (run.workspace / POM).read_text(encoding="utf-8") == "<project/>\n"               # s1 wrote pom.xml only - no write authority from the fact
+    assert (run.workspace / MAIN).read_text(encoding="utf-8") == RECORDED_MAIN

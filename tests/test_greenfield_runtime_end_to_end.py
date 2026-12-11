@@ -90,13 +90,12 @@ def _go(tmp_path, plan=None, judge=JUDGE, person_cls=Person):
 def test_demo_00_runs_the_whole_chain_with_one_human_decision_per_subject(tmp_path):
     run, person, canonical, executed_at = _go(tmp_path)
 
-    # the person was asked exactly four times, in this order, each with its own subject: three source changes (each with files) and then the runtime commands
-    # S7 (C-03): a plan of several units is put to the person once more as the COMPLETE change, the exact subject the one workspace commit applies
-    assert [p["kind"] for p in person.seen] == ["change_approval", "change_approval", "change_approval", "runtime_command", "change_approval"]
-    assert [[f["filepath"] for f in p["files"]] for p in person.seen[:3]] == [[POM], [MAIN], [TEST]]                 # ONE source approval each; never an empty one
-    assert "files" not in person.seen[3]                                                                           # the runtime review is not represented as files
-    assert sorted(f["filepath"] for f in person.seen[4]["files"]) == sorted([POM, MAIN, TEST])                      # the complete change: every file, asked once
-    runtime = person.seen[3]
+    # APPROVAL-CONSOLIDATION-001 (87980c7): one decision per subject - the runtime commands (before anything the candidate contains is executed)
+    # and then the COMPLETE change, once, after every gate passed; the exact subject the one workspace commit applies. No per-unit source review.
+    assert [p["kind"] for p in person.seen] == ["runtime_command", "change_approval"]
+    assert "files" not in person.seen[0]                                                                           # the runtime review is not represented as files
+    assert sorted(f["filepath"] for f in person.seen[1]["files"]) == sorted([POM, MAIN, TEST])                      # the complete change: every file, asked once
+    runtime = person.seen[0]
     assert runtime["unit_id"] == "s4"                                                                                # the verification-only unit owns the runtime obligation
     assert runtime["status"] == "PENDING" and runtime["candidate_digest"] == runtime["command_fingerprint"]
     assert runtime["working_directory_kind"] == "ISOLATED_WORKTREE" and runtime["input_channel"] == "none" and runtime["stdin_present"] is False
@@ -108,7 +107,7 @@ def test_demo_00_runs_the_whole_chain_with_one_human_decision_per_subject(tmp_pa
 
     # the approval is durable and bound; the run succeeded with real recorded execution evidence
     final = load_launch_record(canonical, LID)["pending_approval"]
-    assert final["kind"] == "change_approval" and final["status"] == "APPROVED"   # S7: the last decision of the run is the complete change (the runtime review, person.seen[3], was decided before it)
+    assert final["kind"] == "change_approval" and final["status"] == "APPROVED"   # S7: the last decision of the run is the complete change (the runtime review, person.seen[0], was decided before it)
     assert run.result.legacy_result["status"] == "success"
     assert {r.subtask_id: r.status.value for r in run.result.subtask_results} == {"s1": "completed", "s2": "completed", "s3": "completed", "s4": "completed"}
 
@@ -119,18 +118,18 @@ def test_demo_00_runs_the_whole_chain_with_one_human_decision_per_subject(tmp_pa
     assert "Hello from Kriya" in outcome["stdout"]["text"] and outcome["stderr"]["text"] == ""
 
 
-def test_gap_b_structured_plan_builds_and_tests_each_unit_only_after_that_unit_s_source_was_approved(tmp_path):
-    """The same HITL ordering on the structured plan (the generic owner is run_attempt/run_generation_workflow, shared by every unit): each unit's build/tests start after the
-    person decided THAT unit's source review; the runtime review (the verification-only unit) comes last and nothing executes before its decision."""
-    run, person, _canonical, _executed_at = _go(tmp_path)
+def test_gap_b_structured_plan_is_built_and_tested_before_the_one_review_of_the_complete_change(tmp_path):
+    """APPROVAL-CONSOLIDATION-001 (87980c7) replaced "each unit's build/tests start after THAT unit's source review": a contained desktop run builds and
+    tests each unit's candidate in its isolated worktree (project-controlled execution is always contained: tests/test_s8_host_branches_are_gone.py) and
+    puts the complete, verified change to the person ONCE, after every gate. Running the application stays a separate subject decided BEFORE any
+    command executes; nothing reaches the project before the complete-change decision."""
+    run, person, _canonical, executed_at = _go(tmp_path)
     assert run.builds, "the build/test gates ran"
     for _gate, log_at_build in run.builds:
-        approved = [entry for entry in log_at_build if entry == ("deciding", "change_approval")]
-        assert approved, f"a build/test gate ran before any source review was decided: {log_at_build}"
-    first_log = run.builds[0][1]
-    assert first_log[-2:] == [("pending", "change_approval"), ("deciding", "change_approval")]       # the first build ran right after the first unit's source decision
-    # S7 (C-03): a plan of several units is put to the person once more as the COMPLETE change, the exact subject the one workspace commit applies - after the runtime review, before the commit
-    assert [p["kind"] for p in person.seen][-2:] == ["runtime_command", "change_approval"]
+        assert ("deciding", "change_approval") not in log_at_build, f"no source review exists before the gates: {log_at_build}"
+    [(_when, log_at_execution)] = executed_at
+    assert log_at_execution[-2:] == [("pending", "runtime_command"), ("deciding", "runtime_command")]   # nothing executed before the runtime decision
+    assert [p["kind"] for p in person.seen] == ["runtime_command", "change_approval"]                   # the complete change is the last decision, after every gate
 
 
 def test_reject_is_the_explicit_refusal_nothing_executes_and_the_run_does_not_claim_success(tmp_path):

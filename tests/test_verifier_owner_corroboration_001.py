@@ -10,6 +10,13 @@ the accepted verifier, TWO kinds of existing evidence must agree: the verifier's
 structural parse, ``ownership_findings.artifacts_called_by``) AND the validated plan puts that file in a DIRECT dependency of the
 verifier's unit. Exactly one plan owner between the corroborated files = the bounded repair candidate. Everything else selects nobody.
 
+SUPERSEDED IN PART - VERIFIER-AS-DEVELOPMENT-ARTIFACT-001 (owner GO 2026-12-11): a generated test is a revisable development artifact and no person
+is asked whether its expectation is valid, so the failure seam selects no production owner any more (nobody accepted the verifier). The run-4
+failure now takes the ordinary attribution path. The production route that remains is the existing one: ordinary attribution implicates the
+production file (the Developer's own fix analysis, as in live run 20261211T125210-f2aa6195) -> the unit's scope conflict -> the owner's reopen with
+only its own files -> the replay of the unchanged test. The tests below prove the seam is inert on every scenario the corroboration rules covered,
+and that the owner-recovery loop still repairs production from the ordinary attribution of the sealed failure.
+
 These tests drive the real failure seam (``retry_strategy._generated_verifier_ruling``) on the sealed files and the sealed gate output
 (tests/fixtures/stage_c_run4, digest-checked). What happens AFTER an owner is selected - the scope conflict, the owner's reopen with only
 its own files, the replay of the unchanged verifier, and a changed verifier never settling a recovery - is existing, unchanged code with
@@ -39,7 +46,7 @@ from test_verifier_semantic_loop_001 import _report, _unit
 
 from kriya.policy.filesystem import WriteScopeMode
 from kriya.repository.snapshot import raw_digest
-from kriya.workflow import ownership_findings, retry_strategy, verifier_replay
+from kriya.workflow import retry_strategy, verifier_replay
 from kriya.workflow import verifier_semantic as vs
 from kriya.workflow.failure import Failure
 from kriya.workflow.failure_grounding import grounded_evidence_excerpt
@@ -126,79 +133,38 @@ def test_the_sealed_gate_output_names_only_the_verifier_and_the_verifier_calls_i
     assert artifacts_called_by(str(tmp_path), [TEST], ["src/main/java/Missing.java"]) == []          # unreadable: no evidence
 
 
-def test_run4_replay_the_confirmed_failure_selects_s4_as_the_bounded_repair_candidate(tmp_path):
-    """Before the correction this ruling was a stop: PRODUCTION_OWNER_LOCATOR_VERIFIER_ONLY, the run's terminal cause."""
-    ruling, state, unit = _ruling(tmp_path)
-    assert ruling.stop is None and ruling.owner is not None and state.environment_failure is None
-    assert (ruling.owner.owner_id, ruling.owner.files, ruling.owner.corroborated) == ("s4", (PARSER,), True)
-    assert TEST in unit.denied                                           # the accepted verifier stays exactly as it is
-    attribution = retry_strategy._semantic_attribution(ruling)
-    assert attribution.files == [PARSER] and attribution.tier == "subtask_dependency"   # plan-structure evidence, not a locator
-    assert "bounded repair candidate, not a proven root cause" in attribution.reasoning
-    assert "direct dependency of the verifier's unit" in attribution.reasoning and "run again unchanged" in attribution.reasoning
-    assert "locator names these production artifacts" not in attribution.reasoning       # no locator is claimed
-    [event] = [event for event in state.run_events if event.kind == "verifier_semantic.ruling"]
-    assert (event.details["action"], event.details["owner_id"], event.details["owner_files"]) == ("repair_production_owner", "s4", [PARSER])
+_UNRELATED_FILES = {UNRELATED: "public class Unrelated {\n    public int unrelated() { return 1; }\n}\n"}
+_S5_UNRELATED = [{"id": "s5", "description": "write Unrelated", "execution_method": "model", "provides": ["s5"], "depends_on": [],
+                  "planned_files": [{"path": UNRELATED, "action": "create"}], "relevant_global_invariant_ids": ["gi1"],
+                  "verification": [{"type": "tool", "tool_name": "compile", "description": "compile"}]}]
+_PRODUCTION_FRAME = ("java.lang.NullPointerException\n\tat ProtocolParser.decode(ProtocolParser.java:47)\n"
+                     "\tat ProtocolParserTest.testEmptyBody(ProtocolParserTest.java:34)\n")
 
 
-def test_control_without_the_source_evidence_the_same_failure_selects_nobody(tmp_path, monkeypatch):
-    """The sealed outcome, reproduced by withholding one of the two kinds of evidence: the dependency alone selects no one."""
-    monkeypatch.setattr(ownership_findings, "artifacts_called_by", lambda *args, **kwargs: [])
-    ruling, state, _unit_state = _ruling(tmp_path)
-    assert _why_nobody(ruling) == VERIFIER_ONLY and state.environment_failure.startswith("VERIFIER_SEMANTIC_AUTHORITY_REQUIRED:")
-
-
-# ------------------------------------------------------------------------------------------------------ what must still select nobody
-
-def test_a_dependency_the_verifier_does_not_call_into_corroborates_nothing(tmp_path):
-    files = {**_run4_files(), UNRELATED: "public class Unrelated {\n    public int unrelated() { return 1; }\n}\n"}
-    extra = [{"id": "s5", "description": "write Unrelated", "execution_method": "model", "provides": ["s5"], "depends_on": [],
-              "planned_files": [{"path": UNRELATED, "action": "create"}], "relevant_global_invariant_ids": ["gi1"],
-              "verification": [{"type": "tool", "tool_name": "compile", "description": "compile"}]}]
-    ruling, _state, _unit_state = _ruling(tmp_path, plan=_plan(test_depends_on=["s5"], extra=extra), files=files)
-    assert _why_nobody(ruling) == VERIFIER_ONLY, "the test calls the parser, but the plan's only direct dependency is a file it never calls"
-
-
-def test_two_directly_depended_owners_the_verifier_calls_into_are_ambiguous(tmp_path):
-    ruling, _state, _unit_state = _ruling(tmp_path, plan=_plan(test_depends_on=["s3", "s4"]))
-    assert _why_nobody(ruling) == AMBIGUOUS, "Protocol.java (s3) and ProtocolParser.java (s4) are both called and both direct dependencies"
-
-
-def test_a_verifier_unit_with_no_dependency_has_no_candidate(tmp_path):
-    ruling, _state, _unit_state = _ruling(tmp_path, plan=_plan(test_depends_on=[]))
-    assert _why_nobody(ruling) == VERIFIER_ONLY
-
-
-@pytest.mark.parametrize("answer", ["expectation_invalid", "cannot_decide"])
-def test_a_verifier_the_person_did_not_accept_never_selects_a_production_owner(tmp_path, answer):
-    ruling, _state, _unit_state = _ruling(tmp_path, answer=answer)
-    assert ruling.owner is None
-    if answer == "expectation_invalid":
-        assert ruling.regenerate == TEST and ruling.stop is None                 # its one regeneration, of exactly the verifier
-    else:
-        assert ruling.stop is not None and ruling.stop.reason_code != vs.REASON_NO_PRODUCTION_OWNER
-
-
-def test_without_an_exact_write_scope_nobody_is_repaired(tmp_path):
-    """Unchanged: the accepted verifier can only be write-denied under an allow-list scope; anything else repairs nobody."""
-    ruling, state, _unit_state = _ruling(tmp_path, scope=WriteScopeMode.UNRESTRICTED)
-    assert ruling.owner is None and ruling.stop.reason_code == vs.REASON_NO_PRODUCTION_OWNER
-    assert PARSER in ruling.stop.detail and state.environment_failure is not None
-
-
-# ------------------------------------------------------------------------------------------- the locator rules are what they were
-
-def test_a_locator_that_names_a_production_file_still_decides_by_itself(tmp_path):
-    output = ("java.lang.NullPointerException\n\tat ProtocolParser.decode(ProtocolParser.java:47)\n"
-              "\tat ProtocolParserTest.testEmptyBody(ProtocolParserTest.java:34)\n")
-    ruling, _state, _unit_state = _ruling(tmp_path, plan=_plan(test_depends_on=[]), output=output)
-    assert (ruling.owner.owner_id, ruling.owner.files, ruling.owner.corroborated) == ("s4", (PARSER,), False)
-    assert retry_strategy._semantic_attribution(ruling).tier == "locator"
-
-
-def test_no_locator_at_all_is_not_this_case_and_selects_nobody(tmp_path):
-    ruling, _state, _unit_state = _ruling(tmp_path, output="assertion failed\n")
-    assert _why_nobody(ruling) == "PRODUCTION_OWNER_LOCATOR_ABSENT"
+@pytest.mark.parametrize("scenario", [
+    "run4_sealed", "dependency_not_called", "two_called_dependencies", "no_dependency", "answer_expectation_invalid", "answer_cannot_decide",
+    "no_allowlist_scope", "production_locator", "no_locator"])
+def test_the_failure_seam_is_inert_on_every_scenario_the_corroboration_rules_covered(tmp_path, scenario, monkeypatch):
+    """VERIFIER-AS-DEVELOPMENT-ARTIFACT-001. Each scenario that once selected (or refused) a production owner after a person's verdict now
+    returns no ruling: nobody is asked, nothing stops, the generated test is not write-denied, no ruling event - the ordinary attribution
+    decides the repair target. Before: the sealed run-4 failure selected s4 (corroborated); the others stopped or regenerated."""
+    over: Dict[str, Any] = {
+        "dependency_not_called": {"plan": _plan(test_depends_on=["s5"], extra=_S5_UNRELATED), "files": {**_run4_files(), **_UNRELATED_FILES}},
+        "two_called_dependencies": {"plan": _plan(test_depends_on=["s3", "s4"])},
+        "no_dependency": {"plan": _plan(test_depends_on=[])},
+        "answer_expectation_invalid": {"answer": "expectation_invalid"},
+        "answer_cannot_decide": {"answer": "cannot_decide"},
+        "no_allowlist_scope": {"scope": WriteScopeMode.UNRESTRICTED},
+        "production_locator": {"plan": _plan(test_depends_on=[]), "output": _PRODUCTION_FRAME},
+        "no_locator": {"output": "assertion failed\n"},
+    }.get(scenario, {})
+    async def never_asked(*_a: Any, **_k: Any) -> Any:
+        raise AssertionError("the person was asked about a generated test")
+    monkeypatch.setattr(vs.VerifierSemanticLedger, "settle", never_asked)
+    ruling, state, unit = _ruling(tmp_path, **over)
+    assert ruling is None and state.environment_failure is None and state.plan_scope_conflict is None
+    assert unit.denied == set() and unit.pending is None and unit.regenerating is None
+    assert [event for event in state.run_events if event.kind == "verifier_semantic.ruling"] == []
 
 
 def _predicate(located: List[str], corroborated: List[str], *, owners: Any = None, **over: Any) -> vs.OwnerAuthority:
@@ -250,11 +216,21 @@ def _enforce_plan() -> EngineeringPlan:
 
 
 def _conflict_from_the_real_ruling(tmp_path: Path) -> Dict[str, Any]:
-    """The scope conflict of unit s6, built the way retry_strategy builds it from an attribution - here the attribution of the REAL
-    ruling on the sealed run-4 failure (so the selection that feeds the loop is the one the product makes, not one written by hand)."""
-    ruling, _state, _unit_state = _ruling(tmp_path)
-    attribution = retry_strategy._semantic_attribution(ruling)
+    """The scope conflict of unit s6, built the way retry_strategy builds it from an attribution - here the ORDINARY attribution of the sealed
+    run-4 failure (VERIFIER-AS-DEVELOPMENT-ARTIFACT-001: the semantic seam selects nobody), with the Developer's own fix analysis naming the
+    parser, exactly the remaining production route (live run 20261211T125210-f2aa6195's s4 analysis named the parser). Only the model's
+    analysis is scripted; the tiers that turn it into the attribution are the product's."""
+    from kriya.workflow.attribution import attribute_failure
+
+    for path, text in _run4_files().items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text, encoding="utf-8")
     output = _sealed("s6_test_failure.output.txt")
+    failure = Failure(type="targeted_test", message=output, raw_output=output)
+    ruling, _state, _unit_state = _ruling(tmp_path / "seam")
+    assert ruling is None, "the semantic seam selects nobody: the ordinary attribution decides"
+    attribution = asyncio.run(attribute_failure(failure, [TEST], 1, [], None, lambda path: (tmp_path / path).read_text(encoding="utf-8"),
+                                                self_diagnosed_files=[PARSER], workspace_root=str(tmp_path)))
     return {"reason_code": "PLAN_SCOPE_REVISION_REQUIRED", "classification": "PLAN_SCOPE_DEFECT", "failure_type": "targeted_test",
             "required_files": list(attribution.files), "allowed_files": [TEST], "attribution_tier": attribution.tier,
             "reason": attribution.reasoning, "raw_evidence": grounded_evidence_excerpt(output, attribution.files)}
@@ -309,11 +285,10 @@ class Run4Shape:
         return [call["execution_scope"].split("role=")[1] for call in self.calls]
 
 
-def test_the_evidence_the_reopened_owner_is_shown_contains_the_confirmed_assertion(tmp_path):
+def test_the_evidence_the_reopened_owner_is_shown_contains_the_failing_assertion(tmp_path):
     conflict = _conflict_from_the_real_ruling(tmp_path)
-    assert (conflict["required_files"], conflict["allowed_files"], conflict["attribution_tier"]) == ([PARSER], [TEST], "subtask_dependency")
+    assert (conflict["required_files"], conflict["allowed_files"], conflict["attribution_tier"]) == ([PARSER], [TEST], "self_diagnosis")
     assert "ProtocolParserTest.testEmptyBody" in conflict["raw_evidence"] and "actual array was <null>" in conflict["raw_evidence"]
-    assert "bounded repair candidate, not a proven root cause" in conflict["reason"]
 
 
 # the harness opt-ins of a scripted enforce run asserted to end SUCCESS (tests/conftest.py PRE_S6_S7_SCRIPTED_RUN_FILES lists the twin file)

@@ -118,16 +118,11 @@ def test_real_run7_shape_the_consumers_refused_candidate_is_replayed_without_the
 
 
 @pytest.mark.usefixtures("requirements_closed")   # S6 (C-02): this test is not about requirement truth; see tests/_requirement_truth.py
-def test_real_replay_reruns_the_approval_and_the_gates_and_reuses_neither(tmp_path):
-    """Items 22-26, 36-38: the earlier source approval is not reused (it was attempt-scoped and bound to a base the owner changed), and no
-    gate result is carried: the person is asked again for the same bytes and the tests run again on the repaired tree."""
+def test_real_replay_reruns_the_gates_and_the_complete_change_is_reviewed_once(tmp_path):
+    """Items 22-26, 36-38: no gate result is carried across a replay - the tests run again on the repaired tree. APPROVAL-CONSOLIDATION-001
+    (87980c7): no per-unit review exists to reuse; the complete change of BOTH units is put to the person exactly once, after every replay."""
     run = _run(tmp_path, [BROKEN, STILL_BROKEN, FIXED])
-    consumer_approvals = [(unit, paths) for unit, paths, _reason in run.approvals if unit == "s6" and paths == [TEST]]
-    assert consumer_approvals == [("s6", [TEST])] * 3            # the generated candidate, then each of the two replays
-    # S7 (C-03): the final mutation subject is the cumulative change of BOTH units, which no unit approval covers, so the terminal puts
-    # the complete change to the person exactly once (the harness labels a call with the last active unit).
-    assert [paths for _unit, paths, _reason in run.approvals if set(paths) == {LIB, TEST}] == [[LIB, TEST]]
-    assert len(run.approvals) == len([entry for entry in run.approvals if entry[1] in ([TEST], [LIB])]) + 1
+    assert [sorted(paths) for _unit, paths, _reason in run.approvals] == [sorted([LIB, TEST])]
     tests_runs = [kind for kind, _ in run.builds if kind == "tests"]
     assert len(tests_runs) >= 3 + 3                                # every s6 invocation and every s3 invocation ran its tests gate
     refused = [outcome for outcome in run.gate_outcomes if outcome.get("success") is False]
@@ -328,8 +323,9 @@ def test_real_a_regressive_owner_repair_is_refused_and_the_owners_pre_repair_byt
     legacy = run.result.legacy_result
     why = {key: legacy.get(key) for key in ("status", "failure_type", "terminal_cause", "reason_codes", "owner_repair_regression", "verifier_repair")}
 
-    # the sealed sequence of reviews: each names the test that failed, and the second one - a new failing set of the same bytes - was asked
-    assert [[identity for identity, _detail in subject.failing_expectations] for subject in subjects] == [[ROUND_TRIP], [EMPTY]], why
+    # VERIFIER-AS-DEVELOPMENT-ARTIFACT-001 (87980c7): nobody is asked about a generated test's expectation; the owner repair is routed by
+    # ordinary attribution (testRoundTrip fails inside Lib.java) and its regression is caught and restored exactly as before
+    assert subjects == [], why
     record = legacy.get("owner_repair_regression")
     assert record is not None, why
     assert record["regressed_tests"] == [f"{TEST}::{EMPTY}"] and (record["subtask_id"], record["owner_subtask_id"]) == ("s6", "s3"), why

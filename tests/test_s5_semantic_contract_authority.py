@@ -13,10 +13,9 @@ from __future__ import annotations
 import dataclasses
 
 import pytest
-from test_verifier_semantic_loop_001 import LIB, LIB_20, TEST, Scene, _gate_result, _report, _stopped_for_review, _test
+from test_verifier_semantic_loop_001 import LIB, LIB_20, TEST, Scene, _gate_result, _report, _test
 
 from kriya.workflow import contract_compilation as cc
-from kriya.workflow import verifier_semantic as vs
 from kriya.workflow.contract_compilation import compile_verification_contract
 from kriya.workflow.obligations import ObligationLedger
 from kriya.workflow.requirements import (
@@ -101,20 +100,25 @@ def _rerooted_gate(tree, _call):
 
 
 @pytest.mark.parametrize("mode", ["guardrails", "human-in-the-loop"])
-def test_a_failing_generated_test_of_unknown_provenance_stops_for_review_before_any_retry(tmp_path, mode):
-    """Pre-fix: no ruling at all, and the ordinary retry loop repaired towards the generated test's expectation (it was authoritative)."""
+def test_a_failing_generated_test_of_unknown_provenance_is_retried_against_the_test_not_production(tmp_path, mode):
+    """VERIFIER-AS-DEVELOPMENT-ARTIFACT-001 (was: a typed stop). The generated test is not authority, so its unmapped identity decides nothing and
+    nobody is asked. The ordinary attribution targets the TEST first (the retry after the failure rewrites only the test); production is offered
+    again only by the ordinary full-set escalation, and an uncorrected wrong test is never applied. LIMIT (disclosed): at that escalation a
+    model could bend production towards a wrong test; only the sealed acceptance contract and the final change review judge that."""
     scene = Scene(lib=[LIB_20], test=[_test(10)], gate=_rerooted_gate)
     scene.run(tmp_path, mode=mode)
-    _stopped_for_review(scene, vs.REASON_SUBJECT_AMBIGUOUS)
-    assert sorted(scene.requested()) == [LIB, TEST], "one generation: the generated test's failure never became a repair objective"
-    assert [r["action"] for r in scene.rulings()] == ["needs_review"] and scene.subjects == [], "no subject is invented for an unmapped identity"
-    assert "unmapped:proj.tests.test_shop.test_size" in str(scene.stop().get("environment_failure"))
+    assert scene.rulings() == [] and scene.subjects == []
+    requested = scene.requested()
+    assert sorted(requested[:2]) == [LIB, TEST] and requested[2] == TEST and requested.count(TEST) > requested.count(LIB), requested
+    assert all(tree[LIB] == LIB_20 for tree in scene.gate_trees)
+    assert scene.stop().get("quality_gates_passed") is not True and scene.stop().get("failure_category") != "verifier_semantic_authority_required"
 
 
-def test_a_passing_generated_test_of_unknown_provenance_is_not_applied_unreviewed(tmp_path):
+def test_a_passing_generated_test_of_unknown_provenance_is_applied(tmp_path):
+    """(was: a stop - the passing test needed semantic review.) Not authority, so nothing to review; the change applies."""
     scene = Scene(lib=[LIB_20], test=[_test(20)], gate=_rerooted_gate)
     scene.run(tmp_path, mode="guardrails")
-    _stopped_for_review(scene, vs.REASON_SUBJECT_AMBIGUOUS)
+    assert scene.rulings() == [] and scene.subjects == [] and scene.applied() == {LIB: LIB_20, TEST: _test(20)}
 
 
 # ------------------------------------------------------------------ 3. the semantic state: derived, closed, sealed before any model

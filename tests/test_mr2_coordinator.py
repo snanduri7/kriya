@@ -1153,9 +1153,9 @@ def test_a_plain_generate_whose_final_candidate_the_authority_refuses_is_repaire
     assert far.FINAL_AUTHORITY_REPAIR_ACCEPTED not in legacy, "no final-gate reopen was needed"
     assert judged == ["FAIL", "FAIL", "PASS", "PASS"], judged   # admission (base), early refusal, early pass, the final gate's fresh check
     assert (a_root / A_FILE).read_text() == A_SOURCE, "only the authority-PASSED bytes reach the workspace"
-    # every candidate is a fresh decision of the person (the refused one, the repaired one); the repaired candidate's digest-bound approval is
-    # the terminal batch's, so it is reused at the terminal gate - nothing is ever auto-approved
-    assert [stage for stage, _reason in decisions] == ["CANDIDATE", "CANDIDATE"], decisions
+    # APPROVAL-CONSOLIDATION-001 (87980c7): the refused candidate is never shown; the repaired one, after its authority PASS and every gate, is
+    # the ONE complete change put to the person - nothing is ever auto-approved
+    assert [stage for stage, _reason in decisions] == ["VERIFYING"], decisions
     assert stages == ["PLANNING", "CANDIDATE", "VERIFYING"], stages
 
 

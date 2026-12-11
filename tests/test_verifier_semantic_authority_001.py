@@ -428,41 +428,15 @@ def test_the_sealed_run5_report_names_the_one_failing_test_with_the_gates_own_de
 
 
 @pytest.mark.asyncio
-async def test_run5_the_review_is_about_testNullBody_and_a_valid_answer_still_selects_the_one_production_owner():
+@pytest.mark.parametrize("report", ["s5_tests_before_owner_repair.test_execution.json", "s5_replay_after_owner_repair.test_execution.json"])
+async def test_run5_sealed_failures_ask_nobody_and_rule_nothing(report):
+    """VERIFIER-AS-DEVELOPMENT-ARTIFACT-001 (was: the person was asked about testNullBody, a valid answer selected s3, and the later
+    testEmptyBody failure was put to the person again). Both sealed failing reports of Stage C run 5 now ask nobody and rule nothing; the
+    failing identities are only noted, for the pass seam's no-drop guard."""
     asked = []
-    unit = _run5_unit(lambda s: VerifierSemanticDecision.decided_as(EXPECTATION_VALID, s.fingerprint), asked)
-    ruling = await _run5_failure(unit, "s5_tests_before_owner_repair.test_execution.json")
-    (subject,) = asked
-    assert subject.failing_expectations == (("com.example.ProtocolParserTest.testNullBody", "org.opentest4j.AssertionFailedError: expected: <null> but was: <[]>"),)
-    assert subject.failure_identity == failing_expectations_identity(["com.example.ProtocolParserTest.testNullBody"])
-    assert verifier_semantic_reviewable(subject)
-    # a genuinely valid failing expectation keeps its repair path: the one owner the locator and the plan name
-    assert ruling.owner is not None and ruling.owner.selected and (ruling.owner.owner_id, ruling.owner.files) == ("s3", (RUN5_PARSER,))
-
-
-@pytest.mark.asyncio
-async def test_run5_a_valid_answer_about_testNullBody_does_not_cover_testEmptyBody_failing_later_on_the_same_bytes():
-    """The measured chain: the same verifier bytes, first failing testNullBody, then (after the owner repair) testEmptyBody. The first decision
-    was shown testNullBody only; the second failing set is put to the person again, and its answer decides - nothing is carried silently."""
-    answers, asked = [EXPECTATION_VALID, EXPECTATION_INVALID], []
-
-    def answer(subject):
-        word = answers.pop(0)
-        return VerifierSemanticDecision.decided_as(word, subject.fingerprint, "testNullBody is outside the contract" if word == EXPECTATION_INVALID else None)
-
-    unit = _run5_unit(answer, asked)
-    first = await _run5_failure(unit, "s5_tests_before_owner_repair.test_execution.json")
-    second = await _run5_failure(unit, "s5_replay_after_owner_repair.test_execution.json")
-    assert [[identity for identity, _detail in subject.failing_expectations] for subject in asked] == [
-        ["com.example.ProtocolParserTest.testNullBody"], ["com.example.ProtocolParserTest.testEmptyBody"]]
-    assert asked[0].semantic_authority_fingerprint == asked[1].semantic_authority_fingerprint and asked[0].fingerprint != asked[1].fingerprint
-    assert first.owner is not None and second.owner is None and second.regenerate == RUN5_TEST      # no production owner from the unseen failure
-    # negative control: the SAME failing set again is not asked again
-    counted = []
-    unit_same = _run5_unit(lambda s: VerifierSemanticDecision.decided_as(EXPECTATION_VALID, s.fingerprint), counted)
-    await _run5_failure(unit_same, "s5_tests_before_owner_repair.test_execution.json")
-    again = await _run5_failure(unit_same, "s5_tests_before_owner_repair.test_execution.json")
-    assert len(counted) == 1 and again.owner is not None and again.owner.selected
+    unit = _run5_unit(lambda s: pytest.fail("a generated test's expectation was put to the person"), asked)
+    ruling = await _run5_failure(unit, report)
+    assert ruling.unchanged and asked == [] and unit.denied == set() and unit.pending is None
 
 
 def test_run5_the_per_test_outcomes_are_exported_for_exactly_the_executed_bytes_and_nothing_when_provenance_is_unknown():

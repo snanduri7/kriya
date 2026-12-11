@@ -286,9 +286,9 @@ def test_an_authorized_repair_that_rejects_the_pre_repair_owner_and_passes_the_r
     assert "BufferOverflowException" in subject.pre_repair_outcome and "expected: <0> but was: <9>" in subject.replay_outcome
     assert subject.pre_repair_failure_identity and subject.replay_failure_identity
     assert subject.pre_repair_failure_identity != subject.replay_failure_identity
-    # the person approved V1 as SOURCE separately (V0, the replayed V0, then V1)
-    # S7 (C-03): a plan of several units is put to the person once more as the COMPLETE change, the exact subject the one workspace commit applies
-    assert len(scene.source_approvals) == 4 and sorted(scene.source_approvals[-1]) == sorted([LIB, TEST])
+    # APPROVAL-CONSOLIDATION-001 (87980c7): the repair authorization above is its own typed subject; the source is reviewed ONCE, as the
+    # complete change (V1 with the repaired owner), after every gate - never per attempt
+    assert [sorted(paths) for paths in scene.source_approvals] == [sorted([LIB, TEST])]
     # the O0 verdict is in the run's evidence, and the run result records the one request
     (event,) = _counterfactual(run)
     assert event.details["verdict"] == OUTCOME_REJECTED and event.details["refusal"] is None
@@ -410,12 +410,17 @@ def test_the_generation_entry_refuses_a_second_developer_answer_of_a_verifier_re
     assert ordinary.developer_generation_passes == 0
 
 
-def test_a_refused_source_approval_of_the_repair_ends_it_without_a_second_answer(tmp_path):
-    scene = Scene([V0, V1, V1], approve_source=[True, True, False])              # V0, the replayed V0, then V1 is refused as source
+def test_a_declined_review_of_the_repaired_complete_change_applies_nothing_and_asks_for_no_second_answer(tmp_path):
+    """APPROVAL-CONSOLIDATION-001 (87980c7): the repaired verifier is reviewed as source in the one complete-change review; declining it applies
+    nothing (neither the repair nor the owner) and the repair is not answered again."""
+    scene = Scene([V0, V1, V1], approve_source=[False])
     run = scene.run(tmp_path)
+    legacy = run.result.legacy_result
 
-    _assert_refused_and_untouched(run, scene, "VERIFIER_REPAIR_FAILED")
-    assert _counterfactual(run) == []
+    assert [sorted(paths) for paths in scene.source_approvals] == [sorted([LIB, TEST])]
+    assert legacy["status"] == "failed" and legacy["failure_category"] == "human_rejected", legacy.get("reason_codes")
+    assert _calls(run, "s6") == 2 and _authoritative_test(run) is None
+    assert not (run.workspace / LIB).exists()
 
 
 def test_a_repair_answer_for_the_owners_file_is_refused_and_the_owner_is_not_written(tmp_path):

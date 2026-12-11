@@ -454,3 +454,55 @@ def test_only_a_plan_worktree_enforce_run_that_is_not_a_prepared_mr_promises_the
     source = (pathlib.Path(__file__).parents[1] / "kriya/workflow/enforce_loop.py").read_text()
     assert "MutationApprovalLedger(final_change_review=plan_workspace_path != workspace_path and mr_mode is None)" in source
     assert MutationApprovalLedger().final_change_review is False
+
+
+def _plan_candidate_root(tmp_path):
+    listed = subprocess.run(["git", "-C", str(tmp_path / "ws"), "worktree", "list", "--porcelain"], check=True, capture_output=True, text=True).stdout
+    roots = [line.split(" ", 1)[1] for line in listed.splitlines() if line.startswith("worktree ")][1:]
+    (root,) = [r for r in roots if os.path.exists(os.path.join(r, OTHER))]
+    return root
+
+
+@pytest.mark.parametrize("approve", [True, False])
+def test_only_the_exact_displayed_and_approved_complete_change_is_applied(tmp_path, approve):
+    """APPROVAL-CONSOLIDATION-001, exact-subject protection end to end (replaces the deleted per-unit-era test of an approved changed subject).
+    The one final prompt shows the complete change; while the person is answering, the plan candidate changes underneath (stands for any later
+    writer). Approved or declined, the never-shown bytes never reach the project. MEASURED: the first refusal is the verified-candidate binding
+    (VERIFIED_CANDIDATE_EVIDENCE_STALE: the bytes are not the ones the gates verified); behind it the approval-subject binding refuses the same
+    write (APPROVAL_SUBJECT_STALE, proven at the commit seam: test_the_commit_refuses_every_approval_..._for_exactly_this_batch[approved_a_applying_b]).
+    Control: test_the_control_the_shown_complete_change_is_applied_exactly_as_shown."""
+    shown = []
+
+    def callback(files, reason):
+        del reason
+        shown.append({f["filepath"]: f["content"] for f in files})
+        with open(os.path.join(_plan_candidate_root(tmp_path), SERVICE), "w") as handle:
+            handle.write(NEVER_SHOWN)
+        return approve
+
+    run = harness.run_enforce(tmp_path, plan=_two_unit_plan(), units={"s1": (SERVICE, APPROVED), "s2": (OTHER, "OTHER = 1\n")},
+                              base_files={SERVICE: BASE, "shop/__init__.py": ""}, callback=callback)
+    assert len(shown) == 1 and sorted(shown[0]) == [OTHER, SERVICE], "one prompt, for the complete change as built"
+    assert "never shown to anyone" not in shown[0][SERVICE], "the person saw the change as built, not the later bytes"
+    assert (run.workspace / SERVICE).read_text() == BASE and not (run.workspace / OTHER).exists(), "zero mutation: the approved subject is gone"
+    result = run.result.legacy_result
+    assert result["status"] != "success"
+    if approve:
+        failure = result.get("workspace_commit_failure") or {}
+        assert (failure.get("reason_code"), failure.get("workspace_state")) == ("VERIFIED_CANDIDATE_EVIDENCE_STALE", "UNCHANGED"), failure
+    else:
+        assert result["failure_category"] == "human_rejected"
+
+
+def test_the_control_the_shown_complete_change_is_applied_exactly_as_shown(tmp_path):
+    shown = []
+
+    def callback(files, reason):
+        del reason
+        shown.append({f["filepath"]: f["content"] for f in files})
+        return True
+
+    run = harness.run_enforce(tmp_path, plan=_two_unit_plan(), units={"s1": (SERVICE, APPROVED), "s2": (OTHER, "OTHER = 1\n")},
+                              base_files={SERVICE: BASE, "shop/__init__.py": ""}, callback=callback)
+    assert len(shown) == 1 and sorted(shown[0]) == [OTHER, SERVICE]
+    assert (run.workspace / SERVICE).read_text() == APPROVED and (run.workspace / OTHER).read_text() == "OTHER = 1\n"

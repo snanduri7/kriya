@@ -239,9 +239,8 @@ def test_real_owner_recovery_generates_only_the_implicated_file_and_reports_no_m
         ("s3", "Lib.java"), ("s3", "Proto.java"), ("s5", "LibTest.java"), ("s3", "Lib.java")]
     assert len(run.proto_requests) == 1
     assert not [event for event in run.events if event.kind == "failure.recorded" and event.failure_type == "incomplete_generation"]
-    # the person was shown the two files once, then the repaired file alone
-    assert [(unit, sorted(Path(p).name for p in paths)) for unit, paths, _ in run.approvals if unit == "s3"] == [
-        ("s3", ["Lib.java", "Proto.java"]), ("s3", ["Lib.java"])]
+    # APPROVAL-CONSOLIDATION-001 (87980c7): the person is shown the complete change once, after the recovery and every gate
+    assert [sorted(Path(p).name for p in paths) for _unit, paths, _ in run.approvals] == [["Lib.java", "LibTest.java", "Proto.java"]]
     # every tests gate - the recovery's included - ran on a tree that holds the sibling: the gates see the complete project
     assert run.trees and all(proto_there and lib_there for proto_there, lib_there, _ in run.trees)
     assert (run.workspace / PROTO).read_text() == PROTO_SOURCE and (run.workspace / LIB).read_text() == real.FIXED
@@ -260,4 +259,4 @@ def test_real_owner_recovery_refuses_an_answer_for_the_sibling_it_was_not_asked_
     assert len(run.proto_requests) == 1                                           # and it was never requested again
     refused = [event for event in run.events if event.kind == "failure.recorded" and event.failure_type == "operation_contract"]
     assert len(refused) == 1 and "MODEL_EDIT_PROTOCOL_INVALID" in str(refused[0].message) and "Lib.java" in str(refused[0].message)
-    assert [(unit, sorted(Path(p).name for p in paths)) for unit, paths, _ in run.approvals if unit == "s3"][-1] == ("s3", ["Lib.java"])
+    assert [sorted(Path(p).name for p in paths) for _unit, paths, _ in run.approvals] == [["Lib.java", "LibTest.java", "Proto.java"]]   # one review
