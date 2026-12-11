@@ -2862,7 +2862,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                 actionable, blocking = deps.actionable_authority_failures(attempts)
                 digests = {a.get("requirement"): a.get("candidate_digest") for a in attempts if a.get("requirement") in actionable}
                 why = far.ineligibility(report, actionable, blocking,
-                                        far.unresolved_requirements(requirement_outcomes(obligation_ledger, requirement_set), closed))
+                                        far.unresolved_requirements(requirement_outcomes(obligation_ledger, requirement_set, contract=verification_contract), closed))
                 if why is not None:
                     if actionable or blocking:   # an authority took part in the failure: the decision not to repair is reported, typed
                         record(far.FINAL_AUTHORITY_REPAIR_INELIGIBLE, [], "", [], why, actionable, digests)
