@@ -118,7 +118,10 @@ _FILE_CONTENT = "FILE CONTENT:"
 _NO_CHANGE = "NO CHANGE NEEDED"
 
 SENTINEL_PREFIX = "<<<KRIYA:"
-_STRUCTURED_OPEN_RE = re.compile(r'^<<<KRIYA:(FILE|EDIT|NO_CHANGE) path="([^"]+)">>>$')
+# PROTOCOL-OPEN-SENTINEL-TOLERANCE-001: an opening line closed with ">>" instead of ">>>" is the same unambiguous block opening (measured: 8 sealed
+# answers, e.g. live run 20261211T125210-f2aa6195 s4 attempt 1 - a whole correct test file refused as INVALID_EDIT_PROTOCOL, one ~2-minute
+# Developer call spent to retype one character). Only the opening line's last bracket is tolerated; path, kind and every other line are unchanged.
+_STRUCTURED_OPEN_RE = re.compile(r'^<<<KRIYA:(FILE|EDIT|NO_CHANGE) path="([^"]+)">>>?$')
 _STRUCTURED_REDIRECT_RE = re.compile(r'^<<<KRIYA:REDIRECT to="([^"]+)">>>$')
 _STRUCTURED_SEARCH = "<<<KRIYA:SEARCH>>>"
 _STRUCTURED_REPLACE = "<<<KRIYA:REPLACE>>>"

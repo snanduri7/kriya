@@ -109,3 +109,21 @@ def test_a_sibling_anchored_on_source_the_request_did_not_carry_keeps_its_own_re
         loop_turns=[[]], compiles=[GREEN], base=BASE3, goal=GOAL3, enforce=True)
     assert requests == [A, B]
     assert result.get("quality_gates_passed") is True and _changed(workspace) == WANT
+
+
+def test_the_sealed_two_bracket_file_opening_is_one_file_block_and_a_pathless_opening_is_still_refused():
+    """PROTOCOL-OPEN-SENTINEL-TOLERANCE-001: live run 20261211T125210-f2aa6195 s4 attempt 1 (sealed answer, sha256 df804cf0...) opened its
+    complete test file with '">>' instead of '">>>' and was refused as INVALID_EDIT_PROTOCOL; it parses as that one file now. A malformed
+    opening that does not carry path="..." is still refused."""
+    import hashlib
+    from pathlib import Path
+
+    from kriya.agents.response_protocol import FILE, INVALID, parse_structured
+
+    answer = (Path(__file__).parent / "fixtures" / "developer_answer_20261211_125210" / "s4_attempt1.txt").read_text(encoding="utf-8")
+    path = "src/test/java/com/example/ProtocolParserTest.java"
+    assert answer.startswith(f'<<<KRIYA:FILE path="{path}">>\n')
+    assert hashlib.sha256(answer.encode()).hexdigest().startswith("df804cf069a76bdd")
+    parsed = parse_structured(answer, path)
+    assert parsed.kind == FILE and "public class ProtocolParserTest" in parsed.content
+    assert parse_structured(answer.replace(f'path="{path}">>', f'{path}>>>', 1), path).kind == INVALID

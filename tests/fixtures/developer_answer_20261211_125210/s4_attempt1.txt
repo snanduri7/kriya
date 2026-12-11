@@ -1,0 +1,162 @@
+<<<KRIYA:FILE path="src/test/java/com/example/ProtocolParserTest.java">>
+package com.example;
+
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
+
+public class ProtocolParserTest {
+
+    @Test
+    public void testRoundTrip() {
+        // Create a protocol with various field values
+        int protocolVersion = 1;
+        int softwareVersion = 2;
+        int dataLength = 5;
+        long time = 1234567890L; // Using a timestamp that fits in 32 bits
+        byte[] body = new byte[]{1, 2, 3, 4, 5};
+
+        Protocol protocol = new Protocol(protocolVersion, softwareVersion, dataLength, time, body);
+        
+        // Encode it
+        byte[] encoded = new ProtocolParser().encode(protocol);
+        
+        // Decode it back
+        Protocol decoded = new ProtocolParser().decode(encoded);
+        
+        // Verify all fields match
+        assertEquals(protocol.protocolVersion, decoded.protocolVersion);
+        assertEquals(protocol.softwareVersion, decoded.softwareVersion);
+        assertEquals(protocol.dataLength, decoded.dataLength);
+        assertEquals(protocol.time, decoded.time);
+        assertArrayEquals(protocol.body, decoded.body);
+    }
+
+    @Test
+    public void testRoundTripWithEmptyBody() {
+        // Create a protocol with empty body
+        int protocolVersion = 1;
+        int softwareVersion = 2;
+        int dataLength = 0;
+        long time = 1234567890L; // Using a timestamp that fits in 32 bits
+        byte[] body = new byte[0];
+
+        Protocol protocol = new Protocol(protocolVersion, softwareVersion, dataLength, time, body);
+        
+        // Encode it
+        byte[] encoded = new ProtocolParser().encode(protocol);
+        
+        // Decode it back
+        Protocol decoded = new ProtocolParser().decode(encoded);
+        
+        // Verify all fields match
+        assertEquals(protocol.protocolVersion, decoded.protocolVersion);
+        assertEquals(protocol.softwareVersion, decoded.softwareVersion);
+        assertEquals(protocol.dataLength, decoded.dataLength);
+        assertEquals(protocol.time, decoded.time);
+        assertArrayEquals(protocol.body, decoded.body);
+    }
+
+    @Test
+    public void testRoundTripWithLargeBody() {
+        // Create a protocol with a larger body
+        int protocolVersion = 1;
+        int softwareVersion = 2;
+        int dataLength = 1000;
+        long time = 1234567890L; // Using a timestamp that fits in 32 bits
+        byte[] body = new byte[dataLength];
+        for (int i = 0; i < dataLength; i++) {
+            body[i] = (byte) i;
+        }
+
+        Protocol protocol = new Protocol(protocolVersion, softwareVersion, dataLength, time, body);
+        
+        // Encode it
+        byte[] encoded = new ProtocolParser().encode(protocol);
+        
+        // Decode it back
+        Protocol decoded = new ProtocolParser().decode(encoded);
+        
+        // Verify all fields match
+        assertEquals(protocol.protocolVersion, decoded.protocolVersion);
+        assertEquals(protocol.softwareVersion, decoded.softwareVersion);
+        assertEquals(protocol.dataLength, decoded.dataLength);
+        assertEquals(protocol.time, decoded.time);
+        assertArrayEquals(protocol.body, decoded.body);
+    }
+
+    @Test
+    public void testTruncatedFrame() {
+        // Create a protocol with a small body
+        int protocolVersion = 1;
+        int softwareVersion = 2;
+        int dataLength = 5;
+        long time = 1234567890L; // Using a timestamp that fits in 32 bits
+        byte[] body = new byte[]{1, 2, 3, 4, 5};
+
+        Protocol protocol = new Protocol(protocolVersion, softwareVersion, dataLength, time, body);
+        
+        // Encode it
+        byte[] encoded = new ProtocolParser().encode(protocol);
+        
+        // Try to decode a truncated frame (shorter than header)
+        byte[] truncated = new byte[8]; // Shorter than the expected 9+5=14 bytes
+        System.arraycopy(encoded, 0, truncated, 0, 8);
+        
+        assertThrows(IllegalArgumentException.class, () -> {
+            new ProtocolParser().decode(truncated);
+        });
+    }
+
+    @Test
+    public void testDataLengthMismatch() {
+        // Create a protocol with a body
+        int protocolVersion = 1;
+        int softwareVersion = 2;
+        int dataLength = 5;
+        long time = 1234567890L; // Using a timestamp that fits in 32 bits
+        byte[] body = new byte[]{1, 2, 3, 4, 5};
+
+        Protocol protocol = new Protocol(protocolVersion, softwareVersion, dataLength, time, body);
+        
+        // Encode it
+        byte[] encoded = new ProtocolParser().encode(protocol);
+        
+        // Modify the header to have a different data length than the actual body
+        // Create a frame with incorrect data length in the header
+        byte[] badFrame = new byte[encoded.length];
+        System.arraycopy(encoded, 0, badFrame, 0, encoded.length);
+        // Set the data length field to 10 (incorrect)
+        badFrame[2] = (byte) ((10 >> 16) & 0xFF);
+        badFrame[3] = (byte) ((10 >> 8) & 0xFF);
+        badFrame[4] = (byte) (10 & 0xFF);
+        
+        assertThrows(IllegalArgumentException.class, () -> {
+            new ProtocolParser().decode(badFrame);
+        });
+    }
+
+    @Test
+    public void testOutOfRangeTimestamp() {
+        // Create a protocol with an out-of-range timestamp
+        int protocolVersion = 1;
+        int softwareVersion = 2;
+        int dataLength = 0;
+        long time = -1L; // Negative timestamp
+
+        Protocol protocol = new Protocol(protocolVersion, softwareVersion, dataLength, time, null);
+        
+        // Encode it
+        byte[] encoded = new ProtocolParser().encode(protocol);
+        
+        // Decode it back - should not throw because we only validate the data length
+        // and header integrity. The timestamp value itself is not validated beyond being
+        // a 4-byte field in big-endian format.
+        Protocol decoded = new ProtocolParser().decode(encoded);
+        
+        assertEquals(protocol.protocolVersion, decoded.protocolVersion);
+        assertEquals(protocol.softwareVersion, decoded.softwareVersion);
+        assertEquals(protocol.dataLength, decoded.dataLength);
+        assertEquals(protocol.time, decoded.time);
+    }
+}
+<<<KRIYA:END_FILE>>>

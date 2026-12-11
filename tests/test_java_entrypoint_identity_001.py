@@ -219,7 +219,7 @@ def test_a_project_without_a_pom_is_not_this_checks_subject(tmp_path):
 
 # ------------------------------------------------------------------ B. the active failure the next request names
 
-MALFORMED = f'<<<KRIYA:FILE path="{CONTROLLER}">>\n{CONTROLLER_SRC}<<<KRIYA:END_FILE>>>\n'      # run c1's attempt-1 shape: ">>" for ">>>"
+MALFORMED = f'<<<KRIYA:FILE {CONTROLLER}>>>\n{CONTROLLER_SRC}<<<KRIYA:END_FILE>>>\n'      # a malformed opening (no path="..."); run c1's ">>" shape is now tolerated (PROTOCOL-OPEN-SENTINEL-TOLERANCE-001)
 NO_CHANGE = f'The controller already calls the cached service.\n<<<KRIYA:NO_CHANGE path="{CONTROLLER}">>>\n'
 
 
