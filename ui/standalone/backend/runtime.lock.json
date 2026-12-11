@@ -14,10 +14,10 @@
   },
   "kriya_wheel": {
     "file": "kriya-0.1.0-py3-none-any.whl",
-    "sha256": "0ba1b79d501e9e86a26705eff4f82265e698afacf79bce4199a996770dcf8f27",
-    "commit": "4eec9b0",
-    "tree": "2500be51075c",
-    "accepted": "CANDIDATE (owner GO 2026-12-11 SKILL-DECISION-RECORD-001: a skill design decision is a decision record, not an artifact edge, 4eec9b0 on top of 63f9f21); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: 63f9f21 tree 5739b455b1d2 sha256 086c8a68... (0.0.21, planning refused skill decisions whose roles ran against depends_on)"
+    "sha256": "feba6933ef673a89cee8a7e8ce4042078db1ee764f3f64d923926e6788d757bf",
+    "commit": "426ea7e",
+    "tree": "96b0fa61310f",
+    "accepted": "CANDIDATE (owner GO 2026-12-11 KRIYA PRODUCT RECOVERY: a generated test is a revisable development artifact, VERIFIER-AS-DEVELOPMENT-ARTIFACT-001; one review of the complete change, APPROVAL-CONSOLIDATION-001; plus PROTOCOL-OPEN-SENTINEL-TOLERANCE-001 ed76236; 426ea7e on top of 4eec9b0); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: 4eec9b0 tree 2500be51075c sha256 0ba1b79d... (0.0.22, skill decision records)"
   },
   "requirements": {
     "file": "tests/certification/requirements.release.hashes.txt",
