@@ -22,4 +22,9 @@ async function start() {
     </StrictMode>,
   );
 }
-void start();
+// The static startup screen (index.html) stays until the first render replaces it. If starting fails, it says so instead of spinning forever.
+start().catch((error: unknown) => {
+  const text = document.getElementById('ck-boot-text');
+  if (text) { text.className = 'ck-boot-error'; text.textContent = `Kriya could not start: ${error instanceof Error ? error.message : String(error)}`; }
+  document.querySelector('.ck-boot-spinner')?.remove();
+});

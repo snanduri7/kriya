@@ -4,9 +4,16 @@
     <meta charset="utf-8" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'none'; media-src 'none'" />
     <title>Kriya</title>
+    <link rel="stylesheet" href="./startup.css" />
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="ck-boot" role="status" aria-live="polite" data-kriya-startup>
+        <div class="ck-boot-mark">Kriya</div>
+        <div class="ck-boot-spinner" aria-hidden="true"></div>
+        <div class="ck-boot-text" id="ck-boot-text">Starting Kriya…</div>
+      </div>
+    </div>
     <script type="module" src="./main.tsx"></script>
   </body>
 </html>

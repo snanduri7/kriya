@@ -1,0 +1,13 @@
+/*
+ * The startup screen (0.0.18): painted from the static HTML before any script runs, while the host verifies the bundled Kriya engine (signature, file manifest,
+ * identity - about 2 s). It fills the window in the cockpit's own colours, so a launch never shows an empty white page. React replaces it on first render.
+ * A linked file, never inline styles: the CSP allows style-src 'self' only.
+ */
+.ck-boot { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+  background: #0e1116; color: #e6edf3; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 13px; }
+.ck-boot-mark { font-size: 28px; font-weight: 600; letter-spacing: .5px; }
+.ck-boot-spinner { width: 22px; height: 22px; border-radius: 50%; border: 2px solid #2d3743; border-top-color: #6ea8fe; animation: ck-boot-spin .9s linear infinite; }
+.ck-boot-text { color: #a3b0be; }
+.ck-boot-error { color: #ff8179; max-width: 560px; text-align: center; white-space: pre-wrap; }
+@keyframes ck-boot-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ck-boot-spinner { animation: none; } }

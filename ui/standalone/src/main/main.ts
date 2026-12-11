@@ -467,9 +467,15 @@ function hardenSession() {
   s.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !details.url.startsWith('file://') }));
 }
 
+/** The cockpit's background (--ck-bg in ui/shared/src/cockpit/design/cockpit.css, and the startup screen's in src/renderer/startup.css). */
+const WINDOW_BACKGROUND = '#0e1116';
+const WINDOW_REVEAL_FALLBACK_MS = 3000;
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1400, height: 900, title: WINDOW_TITLE,
+    // No white flash at launch: the window paints in the cockpit's background colour and is shown only once the startup screen has painted.
+    backgroundColor: WINDOW_BACKGROUND, show: false,
     webPreferences: { ...WEB_PREFERENCES, ...(dev?.webPreferences ?? {}), preload: join(__dirname, 'preload.js'), additionalArguments: dev?.windowArgs ?? [] },
   });
   ownedWebContentsId = win.webContents.id;
@@ -485,6 +491,10 @@ function createWindow() {
   win.webContents.on('will-redirect', (e) => e.preventDefault());
   win.webContents.on('will-attach-webview', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // Shown on its first paint; a page that never paints still gets its window (never a running app with no window).
+  const reveal = () => { if (!win.isDestroyed() && !win.isVisible()) win.show(); };
+  win.once('ready-to-show', reveal);
+  setTimeout(reveal, WINDOW_REVEAL_FALLBACK_MS);
   void win.loadFile(RENDERER_INDEX);
   return win;
 }
