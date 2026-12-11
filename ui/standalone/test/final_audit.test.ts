@@ -21,13 +21,14 @@ describe('Electron main (product files) - items 2, 7, 10, 14', () => {
     }
   });
   it('the IPC surface is exactly the typed allowlist - a new channel fails here until it is classified', () => {
-    expect(Object.keys(IPC_CHANNELS).sort()).toEqual(['approveConfiguration', 'cancelQualification', 'cancelRun', 'chooseProjectParent', 'chooseWorkspace', 'clipboardWrite', 'createProject', 'decideApproval', 'decideRuntimeCommand', 'decideVerifierRepair', 'decideVerifierSemantic', 'executionState', 'forgetWorkspace', 'hostInfo', 'initializeProject', 'notifyRun', 'openInIde', 'openSkillsFolder', 'openTerminal', 'qualificationState', 'query', 'recentWorkspaces', 'recoverWorkspace', 'rememberWorkspace', 'revealWorkspace', 'settingGet', 'settingSet', 'startQualification', 'startRun', 'updateConfiguration', 'useBundledBackend']);
+    expect(Object.keys(IPC_CHANNELS).sort()).toEqual(['approveConfiguration', 'cancelQualification', 'cancelRun', 'chooseProjectParent', 'chooseWorkspace', 'clipboardWrite', 'createProject', 'decideApproval', 'decidePlanReview', 'decideRuntimeCommand', 'decideVerifierRepair', 'decideVerifierSemantic', 'executionState', 'forgetWorkspace', 'hostInfo', 'initializeProject', 'notifyRun', 'openInIde', 'openSkillsFolder', 'openTerminal', 'qualificationState', 'query', 'recentWorkspaces', 'recoverWorkspace', 'rememberWorkspace', 'revealWorkspace', 'settingGet', 'settingSet', 'startQualification', 'startRun', 'updateConfiguration', 'useBundledBackend']);
     // 23 + decideVerifierRepair (the third approval kind) + decideVerifierSemantic (VERIFIER-SEMANTIC-REVIEW-001, the fourth); pinned as the ONLY two additions in the next test.
     // OLD: 24 channels. NEW INVARIANT: 25, each classified here. The old count was right for its tree; a new review kind needs its own typed channel.
     // + useBundledBackend (self-contained application, owner GO 2026-12-03): argument-less; it can only CLEAR the host-owned override (pinned in the next test).
     // + DESKTOP-CONFIG-001 (owner GO 2026-12-10): updateConfiguration (typed, validated, Kriya writes), start/state/cancelQualification (native confirmation,
     // fixed argv `model qualify --model <validated name>`), openSkillsFolder (argument-less: <open folder>/skills). 31, pinned in the next test.
-    expect(ALLOWED_CHANNELS).toHaveLength(31);
+    // + decidePlanReview (PLAN-REVIEW-001, owner GO 2026-12-11; the fifth review kind - its classification was missed when it was added): 32.
+    expect(ALLOWED_CHANNELS).toHaveLength(32);
     const handled = [...read(MAIN, 'main.ts').matchAll(/ipcMain\.handle\(IPC_CHANNELS\.(\w+)/g)].map((m) => m[1]).sort();
     expect(handled).toEqual(Object.keys(IPC_CHANNELS).sort()); // every channel has exactly one handler, and nothing is handled that is not in the allowlist
     expect(read(MAIN, 'main.ts')).not.toMatch(/ipcMain\.(on|once|handleOnce)\(/);
@@ -38,7 +39,7 @@ describe('Electron main (product files) - items 2, 7, 10, 14', () => {
       'executionState', 'forgetWorkspace', 'hostInfo', 'initializeProject', 'notifyRun', 'openInIde', 'openTerminal', 'query', 'recentWorkspaces', 'recoverWorkspace',
       'rememberWorkspace', 'revealWorkspace', 'settingGet', 'settingSet', 'startRun'];
     expect(before.filter((name) => !(name in IPC_CHANNELS))).toEqual([]); // nothing that existed was dropped or renamed
-    expect(Object.keys(IPC_CHANNELS).filter((name) => !before.includes(name))).toEqual(['decideVerifierRepair', 'decideVerifierSemantic', 'useBundledBackend', 'updateConfiguration', 'startQualification', 'qualificationState', 'cancelQualification', 'openSkillsFolder']);
+    expect(Object.keys(IPC_CHANNELS).filter((name) => !before.includes(name))).toEqual(['decideVerifierRepair', 'decideVerifierSemantic', 'decidePlanReview', 'useBundledBackend', 'updateConfiguration', 'startQualification', 'qualificationState', 'cancelQualification', 'openSkillsFolder']);
     expect(IPC_CHANNELS.updateConfiguration).toBe('kriya:host:config:update');
     expect(IPC_CHANNELS.startQualification).toBe('kriya:host:model:qualify');
     expect(IPC_CHANNELS.openSkillsFolder).toBe('kriya:host:workspace:open-skills');
@@ -55,9 +56,13 @@ describe('Electron main (product files) - items 2, 7, 10, 14', () => {
     expect(body.replace(/\s+/g, ' ').trim()).toBe("ipcMain.handle(IPC_CHANNELS.decideVerifierRepair, async (event, raw: unknown) => { if (!fromOwnedRenderer(event)) throw new Error('unexpected sender'); return verifierRepairs.decide(raw); });");
     expect(read(MAIN, 'verifier_repair_host.ts')).toMatch(/validateDecideVerifierRepair\(/);
     // the fourth kind's handler is the same shape: the sender check, then its own host, which validates its own grammar (three words, never approve/reject)
-    const semantic = main.slice(main.indexOf('ipcMain.handle(IPC_CHANNELS.decideVerifierSemantic'), main.indexOf('ipcMain.handle(IPC_CHANNELS.approveConfiguration'));
+    const semantic = main.slice(main.indexOf('ipcMain.handle(IPC_CHANNELS.decideVerifierSemantic'), main.indexOf('ipcMain.handle(IPC_CHANNELS.decidePlanReview'));
     expect(semantic.replace(/\s+/g, ' ').trim()).toBe("ipcMain.handle(IPC_CHANNELS.decideVerifierSemantic, async (event, raw: unknown) => { if (!fromOwnedRenderer(event)) throw new Error('unexpected sender'); return verifierSemantics.decide(raw); });");
     expect(read(MAIN, 'verifier_semantic_host.ts')).toMatch(/validateDecideVerifierSemantic\(/);
+    // the fifth kind (PLAN-REVIEW-001) the same: the sender check, then its own host, which validates its own grammar
+    const planReview = main.slice(main.indexOf('ipcMain.handle(IPC_CHANNELS.decidePlanReview'));
+    expect(planReview.slice(0, planReview.indexOf('});') + 3).replace(/\s+/g, ' ').trim()).toBe("ipcMain.handle(IPC_CHANNELS.decidePlanReview, async (event, raw: unknown) => { if (!fromOwnedRenderer(event)) throw new Error('unexpected sender'); return planReviews.decide(raw); });");
+    expect(read(MAIN, 'plan_review_host.ts')).toMatch(/validateDecidePlanReview\(/);
     // "Use the bundled backend": the sender check, then its own host with NO argument (the renderer names nothing), and a restart only after it reported success
     const reset = main.slice(main.indexOf('ipcMain.handle(IPC_CHANNELS.useBundledBackend'), main.indexOf('ipcMain.handle(IPC_CHANNELS.recoverWorkspace'));
     expect(reset.replace(/\s*\/\/.*$/gm, '').replace(/\s+/g, ' ').trim()).toBe("ipcMain.handle(IPC_CHANNELS.useBundledBackend, async (event) => { if (!fromOwnedRenderer(event)) throw new Error('unexpected sender'); const result = await backendReset.useBundled(); if (result.ok) setTimeout(() => { app.relaunch(); app.quit(); }, 1500); return result; });");
