@@ -125,7 +125,7 @@ export function GoalClarificationCard({ workspace, runId, onCancel }: { workspac
             {questions.slice(0, 1).map((question) => (
               <label key={question.id} className="ck-option">
                 <span><strong>{question.question}</strong> <span className="muted small">(optional)</span></span>
-                <textarea rows={3} maxLength={CLARIFICATION_ANSWER_MAX} value={draftText} aria-label="Changes to the plan" onChange={(e) => setDraft({ [question.id]: { option: null, text: e.target.value } })} />
+                <textarea className="ck-edit-text" rows={10} maxLength={CLARIFICATION_ANSWER_MAX} value={draftText} aria-label="Changes to the plan" onChange={(e) => setDraft({ [question.id]: { option: null, text: e.target.value } })} />
               </label>
             ))}
             {'problem' in ready ? <p className="muted small">{ready.problem}</p> : null}
@@ -184,7 +184,7 @@ export function GoalClarificationCard({ workspace, runId, onCancel }: { workspac
                 ) : null}
                 <label className="ck-option">
                   <span className="muted small">{question.options.length ? 'Or answer in your own words' : 'Your answer'}</span>
-                  <textarea rows={2} maxLength={CLARIFICATION_ANSWER_MAX} value={entry.text} aria-label={`Your answer to question ${index + 1}`} onChange={(e) => set1({ option: e.target.value.trim() ? null : entry.option, text: e.target.value })} />
+                  <textarea className="ck-edit-text" rows={5} maxLength={CLARIFICATION_ANSWER_MAX} value={entry.text} aria-label={`Your answer to question ${index + 1}`} onChange={(e) => set1({ option: e.target.value.trim() ? null : entry.option, text: e.target.value })} />
                 </label>
               </fieldset>
             );

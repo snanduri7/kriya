@@ -400,3 +400,9 @@
 .ck-why ul { margin: 4px 0 0; padding-left: 18px; }
 .ck-why li { margin: 2px 0; }
 .ck-why-next { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+
+/* Editable answers (plan corrections, goal changes, clarification answers): full width, tall, resizable, never clipped by a scroll box. */
+.ck-why.ck-edit-panel { max-height: none; overflow: visible; white-space: normal; }
+.ck-edit-text { display: block; box-sizing: border-box; width: 100%; min-height: 9em; max-height: 70vh; margin: 6px 0; padding: 8px 10px;
+  resize: vertical; font: inherit; font-size: var(--ck-t-body, 13px); line-height: 1.45; color: var(--ck-fg); background: var(--ck-bg);
+  border: 1px solid var(--ck-line); border-radius: 6px; white-space: pre-wrap; }

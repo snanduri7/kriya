@@ -103,10 +103,10 @@ export function PlanReviewCard({ review, launchId }: { review: PendingPlanReview
         ) : null}
       </div>
       {changesOpen && !busy ? (
-        <div className="ck-why" data-testid="plan-corrections">
+        <div className="ck-why ck-edit-panel" data-testid="plan-corrections">
           <label htmlFor={`plan-corrections-${review.review_id}`}><strong>What should Kriya change in this plan?</strong></label>
-          <textarea id={`plan-corrections-${review.review_id}`} data-testid="plan-corrections-input" rows={4} value={corrections} onChange={(event) => setCorrections(event.target.value)} />
-          <div className="muted small">At most {PLAN_CORRECTIONS_MAX_CHARS} characters. Your changes become decisions Kriya must follow; Replan &amp; Review then asks the planner again (one planner call) and shows you the new plan.{corrections.length > 0 && problem !== null ? <strong> {problem}</strong> : null}</div>
+          <textarea id={`plan-corrections-${review.review_id}`} data-testid="plan-corrections-input" className="ck-edit-text" rows={12} value={corrections} onChange={(event) => setCorrections(event.target.value)} />
+          <div className="muted small">{corrections.length}/{PLAN_CORRECTIONS_MAX_CHARS} characters. Your changes become decisions Kriya must follow; Replan &amp; Review then asks the planner again (one planner call) and shows you the new plan.{corrections.length > 0 && problem !== null ? <strong> {problem}</strong> : null}</div>
           <div className="ck-runbar-head ck-decision">
             <span className="grow" />
             <button type="button" onClick={() => setChangesOpen(false)}>Back</button>
