@@ -29,6 +29,7 @@ public class ConfigurationDocument {
     private String loadError;
     private String notEditableMessage;
     private String notEditableReason;
+    private Review review;
     private String runtimeProfile;
     private ConfigurationDocumentSkills skills;
     private String workspace;
@@ -87,6 +88,15 @@ public class ConfigurationDocument {
     public String getNotEditableReason() { return notEditableReason; }
     @JsonProperty("not_editable_reason")
     public void setNotEditableReason(String value) { this.notEditableReason = value; }
+
+    /**
+     * PLAN-REVIEW-001: whether an interactive desktop run shows the validated plan for
+     * confirmation before any code is written.
+     */
+    @JsonProperty("review")
+    public Review getReview() { return review; }
+    @JsonProperty("review")
+    public void setReview(Review value) { this.review = value; }
 
     @JsonProperty("runtime_profile")
     public String getRuntimeProfile() { return runtimeProfile; }

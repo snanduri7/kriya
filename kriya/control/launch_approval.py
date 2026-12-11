@@ -230,6 +230,40 @@ async def await_verifier_semantic_decision(session: Any, review_id: str, fingerp
     return _owner.VerifierSemanticDecision.none(reason)
 
 
+def build_pending_plan_review(launch_id: str, workspace_identity_value: str, sequence: int, subject: Any) -> Dict[str, Any]:
+    """The pending PLAN REVIEW (PLAN-REVIEW-001, a fifth subject): the validated plan's summary and every binding, bound by ``candidate_digest`` (= the subject's
+    fingerprint). ``decisions`` lists the only words this review accepts; without ``changes_allowed`` Request Changes is not offered."""
+    digest = subject.fingerprint
+    requested = _now()
+    decisions = [word for word in _owner.PLAN_REVIEW_DECISIONS if subject.changes_allowed or word != _owner.PLAN_REVIEW_REQUEST_CHANGES]
+    return {
+        "review_id": review_identity(launch_id, workspace_identity_value, sequence, digest, "plan_review"), "sequence": sequence,
+        "kind": _owner.KIND_PLAN_REVIEW, "status": STATUS_PENDING, "requested_at": _stamp(requested),
+        "expires_at": _stamp(requested + timedelta(seconds=APPROVAL_WAIT_SECONDS)),
+        "candidate_digest": digest, "decisions": decisions, "changes_allowed": subject.changes_allowed,
+        "bindings": {"run_id": subject.run_id, "plan_hash": subject.plan_hash, "effective_goal_sha256": subject.effective_goal_sha256,
+                     "config_fingerprint": subject.config_fingerprint},
+        "plan_review": subject.summary,
+        "decision": None,
+    }
+
+
+async def await_plan_review_decision(session: Any, review_id: str, fingerprint: str, changes_allowed: bool) -> Any:
+    """The plan review's wait, over the SAME durable, fail-closed waiter as every other review. A durably recorded word of the closed table is the decision
+    (Request Changes only with the person's canonical corrections, read back from the durable record); anything else is NO decision with its reason."""
+    recorded = await _await_recorded(session, review_id, fingerprint, _semantic_status)
+    if isinstance(recorded, str) and recorded in _owner.PLAN_REVIEW_DECISIONS:
+        if recorded != _owner.PLAN_REVIEW_REQUEST_CHANGES:
+            return _owner.PlanReviewDecision(recorded, fingerprint)
+        persisted = _persisted_decision(session, review_id).get("rationale")
+        corrections = _owner.plan_review_corrections(persisted)
+        if not changes_allowed or corrections is None or corrections != persisted:
+            return _owner.PlanReviewDecision.none(_owner.PLAN_REVIEW_CORRECTIONS_MISSING)
+        return _owner.PlanReviewDecision(recorded, fingerprint, None, corrections)
+    reason = recorded.reason_code if isinstance(recorded, _owner.ApprovalOutcome) else _owner.APPROVAL_RESULT_UNRECOGNIZED
+    return _owner.PlanReviewDecision.none(reason)
+
+
 def _persisted_decision(session: Any, review_id: str) -> Dict[str, Any]:
     """The decision document the launch record holds for ``review_id`` (empty when the record holds another review or none)."""
     pending = session.record.get("pending_approval") or {}

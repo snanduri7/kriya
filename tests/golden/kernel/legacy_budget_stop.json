@@ -1337,7 +1337,7 @@
    "commit_transaction_id": null,
    "commits": [],
    "created_at": "<clock>",
-   "effective_config_fingerprint": "5772006189b3050914e8bc8c45293b3538617ce2b0df0b0cde60d8054d41f850",
+   "effective_config_fingerprint": "fc340a173d56a45d7ca65fdfbac1418a9ddfd122290e851ea81a15657049de14",
    "execution_plan": {
     "commit_strategy": "incremental_work_unit",
     "fingerprint": "4e1f0d6216887b277a2ea6a9dd288f5ed4cbfdf950ea32d497f1042c2b806596",

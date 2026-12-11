@@ -6,12 +6,13 @@ import java.io.IOException;
 import com.fasterxml.jackson.annotation.*;
 
 public enum AnswerSource {
-    FREE_TEXT, SELECTED_OPTION;
+    FREE_TEXT, PLAN_REVIEW, SELECTED_OPTION;
 
     @JsonValue
     public String toValue() {
         switch (this) {
             case FREE_TEXT: return "free_text";
+            case PLAN_REVIEW: return "plan_review";
             case SELECTED_OPTION: return "selected_option";
         }
         return null;
@@ -20,6 +21,7 @@ public enum AnswerSource {
     @JsonCreator
     public static AnswerSource forValue(String value) throws IOException {
         if (value.equals("free_text")) return FREE_TEXT;
+        if (value.equals("plan_review")) return PLAN_REVIEW;
         if (value.equals("selected_option")) return SELECTED_OPTION;
         throw new IOException("Cannot deserialize AnswerSource");
     }

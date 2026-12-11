@@ -26,6 +26,7 @@ rounds are ever asked (then ``GOAL_CLARIFICATION_ROUND_LIMIT``, a typed stop - n
 """
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import os
@@ -70,6 +71,16 @@ RECORD_UNTRUSTED = "CLARIFICATION_RECORD_UNTRUSTED"
 
 SOURCE_SELECTED_OPTION = "selected_option"
 SOURCE_FREE_TEXT = "free_text"
+# PLAN-REVIEW-001: corrections the person gave on the plan review. They are goal decisions like any answer (REQ-C), but they do not count as a
+# clarification QUESTION round (MAX_CLARIFICATION_ROUNDS); they have their own bound (MAX_PLAN_REVIEW_CORRECTIONS).
+SOURCE_PLAN_REVIEW = "plan_review"
+PLAN_REVIEW_STATUS = "PLAN_REVIEW"
+PLAN_REVIEW_CHANGES_REQUESTED = "PLAN_REVIEW_CHANGES_REQUESTED"
+PLAN_REVIEW_CANCELLED = "PLAN_REVIEW_CANCELLED"
+PLAN_REVIEW_UNANSWERED = "PLAN_REVIEW_UNANSWERED"
+PLAN_REVIEW_QUESTION_ID = "plan-review"
+PLAN_REVIEW_QUESTION = "What should Kriya change in this plan?"
+MAX_PLAN_REVIEW_CORRECTIONS = 3
 
 MAX_REQUIRED_QUESTIONS = 3
 MAX_CLARIFICATION_ROUNDS = 2
@@ -408,7 +419,9 @@ def clarification_gate(plan_text: str, *, goal: str, requirement_ids: Sequence[s
     assessment = assess_goal_understanding(plan_text, goal=goal, requirement_ids=requirement_ids, answered=bound)
     if assessment.required and not_asked is None:
         round_ = (bound.round if bound is not None else 0) + 1
-        raise GoalClarificationRequired(assessment, round=round_, limit_reached=round_ > MAX_CLARIFICATION_ROUNDS)
+        # PLAN-REVIEW-001: plan-review corrections are not question rounds; only rounds that answered questions count toward the limit.
+        question_rounds = len({a.round for a in bound.answers if a.source != SOURCE_PLAN_REVIEW}) if bound is not None else 0
+        raise GoalClarificationRequired(assessment, round=round_, limit_reached=question_rounds + 1 > MAX_CLARIFICATION_ROUNDS)
     return assessment
 
 
@@ -541,7 +554,7 @@ def pending_clarifications(workspace: str, limit: int = MAX_PENDING) -> List[Dic
             continue
         try:
             questions = load_question_set(workspace, run_id)
-            if questions is None or questions.get("status") != GOAL_CLARIFICATION_REQUIRED or not questions.get("questions"):
+            if questions is None or questions.get("status") not in (GOAL_CLARIFICATION_REQUIRED, PLAN_REVIEW_STATUS) or not questions.get("questions"):
                 continue
             if load_continuation(workspace, run_id) is not None:
                 continue
@@ -552,6 +565,7 @@ def pending_clarifications(workspace: str, limit: int = MAX_PENDING) -> List[Dic
             continue
         goal = str(questions.get("goal") or "")
         pending.append({"run_id": run_id, "created_at": questions.get("created_at"), "round": questions.get("round"),
+                        "kind": "plan_review" if questions.get("status") == PLAN_REVIEW_STATUS else "clarification",
                         "question_count": len(questions.get("questions") or []), "answered": answered,
                         "goal_excerpt": goal if len(goal) <= 240 else goal[:239] + "\u2026", "error": None})
     pending.sort(key=lambda p: (p["created_at"] or "", p["run_id"]), reverse=True)
@@ -589,10 +603,12 @@ def _answers_from(questions: Mapping[str, Any], raw: Any) -> List[ClarificationA
             raise ClarificationError(ANSWERS_INVALID, f"question {qid!r}: the answer is longer than {MAX_ANSWER} characters")
         given[qid] = ClarificationAnswer(qid, question["question"], re.sub(r"\s+", " ", answer), SOURCE_FREE_TEXT,
                                          question.get("goal_quote", ""), None, int(questions["round"]))
-    missing = [qid for qid in asked if qid not in given]
+    missing = [qid for qid in asked if qid not in given and not asked[qid].get("optional")]
     if missing:
         raise ClarificationError(ANSWERS_INVALID, f"every required question needs an answer; unanswered: {', '.join(missing)}")
-    return [given[qid] for qid in asked]
+    if questions.get("status") == PLAN_REVIEW_STATUS:   # PLAN-REVIEW-001: the person's corrections of the plan, recorded as such
+        given = {qid: dataclasses.replace(answer, source=SOURCE_PLAN_REVIEW) for qid, answer in given.items()}
+    return [given[qid] for qid in asked if qid in given]
 
 
 def submit_answers(workspace: str, run_id: str, raw_answers: Any) -> Dict[str, Any]:
@@ -603,9 +619,12 @@ def submit_answers(workspace: str, run_id: str, raw_answers: Any) -> Dict[str, A
     questions = load_question_set(workspace, run_id)
     if questions is None:
         raise ClarificationError(QUESTIONS_NOT_FOUND, f"run {run_id} has no goal clarification question set")
-    if questions.get("status") != GOAL_CLARIFICATION_REQUIRED or not questions.get("questions"):
+    if questions.get("status") not in (GOAL_CLARIFICATION_REQUIRED, PLAN_REVIEW_STATUS) or not questions.get("questions"):
         raise ClarificationError(ANSWERS_INVALID, f"run {run_id} has no open questions to answer ({questions.get('status')})")
     new = _answers_from(questions, raw_answers)
+    if questions.get("status") == PLAN_REVIEW_STATUS and new and questions.get("changes_allowed") is False:
+        raise ClarificationError(ANSWERS_INVALID, f"run {run_id}: no further plan corrections can be recorded (limit {MAX_PLAN_REVIEW_CORRECTIONS}); "
+                                                  "continue without changes or start a new goal")
     prior = [ClarificationAnswer(**a) for a in questions.get("prior_answers") or []]
     cumulative = [a.to_dict() for a in (*prior, *new)]
     body = {"format": ANSWERS_FORMAT, "run_id": run_id, "questions_digest": questions["questions_digest"],
@@ -708,3 +727,97 @@ def disclosure_for(assessment: ClarificationAssessment, not_asked: Optional[str]
         disclosure["not_asked"] = {"reason": not_asked, "questions": disclosure.pop("asked")}
         disclosure["asked"] = []
     return disclosure
+
+
+
+# -- PLAN-REVIEW-001 (owner GO 2026-12-11): the person's confirmation of the validated plan ---------------------------------------------------
+
+def plan_review_corrections_used(bound: Optional[BoundClarifications]) -> int:
+    return sum(1 for a in bound.answers if a.source == SOURCE_PLAN_REVIEW) if bound is not None else 0
+
+
+def plan_review_summary(plan: Any, *, goal: str, requirement_set: Any, bound: Optional[BoundClarifications],
+                        disclosure: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
+    """What the person is shown: the VALIDATED plan as it is - the goal, the requirements (with the person's earlier decisions), each unit (what it does,
+    the files it plans, what it depends on, how it is verified), the cross-unit choices it records, its invariants and acceptance criteria, and the
+    defaults the Planner disclosed. Nothing here is a model statement beyond what the validated plan itself says; it is a plan, not verified behaviour."""
+    def clip(text: Any, limit: int = 600) -> str:
+        value = str(text or "")
+        return value if len(value) <= limit else value[: limit - 1] + "\u2026"
+    units = []
+    for st in list(plan.subtasks)[:40]:
+        units.append({
+            "id": st.id, "description": clip(st.description), "depends_on": list(st.depends_on),
+            "files": [{"path": pf.path, "action": getattr(pf.action, "value", str(pf.action))} for pf in st.planned_files][:40],
+            "requirement_ids": list(getattr(st, "requirement_ids", []) or []),
+            "verification": [clip(" ".join(part for part in (getattr(vm, "verifier_kind", None) and getattr(vm.verifier_kind, "value", str(vm.verifier_kind)),
+                                                             vm.description) if part), 300) for vm in st.verification][:10],
+        })
+    choices = [{"id": rel.id, "selected": rel.selected_alternative, "alternatives": list(rel.alternatives),
+                "units": sorted(set(rel.producer_subtask_ids) | set(rel.consumer_subtask_ids)), "statement": clip(rel.relationship_statement, 300)}
+               for rel in plan.integration_relationships if rel.selected_alternative]
+    return {
+        "goal": clip(goal, 4000),
+        "requirements": [{"id": r.id, "text": clip(r.text, 400), "source": r.source} for r in list(requirement_set.requirements)[:60]],
+        "units": units,
+        "choices": choices,
+        "invariants": [{"id": gi.id, "text": clip(gi.statement, 300)} for gi in plan.global_invariants][:30],
+        "acceptance": [{"id": ac.id, "text": clip(ac.description, 300)} for ac in plan.acceptance_criteria][:30],
+        "assumptions": list((disclosure or {}).get("assumptions") or [])[:10],
+        "prior_corrections": [a.answer for a in (bound.answers if bound is not None else ()) if a.source == SOURCE_PLAN_REVIEW],
+        "note": "This is Kriya's validated plan. Nothing has been implemented or verified yet.",
+    }
+
+
+def save_plan_review_record(workspace: str, run_id: str, goal: str, bound: Optional[BoundClarifications], *, summary: Dict[str, Any],
+                            fingerprint: str, changes_allowed: bool) -> Dict[str, Any]:
+    """Written ONCE, BEFORE the person is asked: the durable record of this review (the plan summary, its fingerprint, the corrections question) in the same
+    human-decision store as a clarification question set. It is what survives an application restart: the review is found again as pending, and a linked
+    replan continues from it with every earlier decision (and any corrections) - never with an approval."""
+    from kriya.control.human_decision_store import write_document
+
+    question = {"id": PLAN_REVIEW_QUESTION_ID, "question": PLAN_REVIEW_QUESTION, "optional": True, "options": [], "goal_quote": "",
+                "why": "Your corrections become decisions Kriya plans by; leave it empty to replan the same goal.", "requirement_ids": []}
+    body = {
+        "format": QUESTIONS_FORMAT, "run_id": run_id, "goal": goal, "goal_sha256": goal_identity(goal),
+        "round": (bound.round if bound is not None else 0) + 1, "status": PLAN_REVIEW_STATUS,
+        "continues_from": bound.origin_run_id if bound is not None else None,
+        "prior_answers": [a.to_dict() for a in bound.answers] if bound is not None else [],
+        "questions": [question], "unasked": [], "assumptions": list(bound.defaults) if bound is not None else [],
+        "rejected": [], "plan_review": summary, "plan_review_fingerprint": fingerprint, "changes_allowed": changes_allowed, "created_at": _now(),
+    }
+    body["questions_digest"] = _digest({k: body[k] for k in ("run_id", "goal_sha256", "round", "questions", "prior_answers")})
+    questions_path, _ = _paths(workspace, run_id)
+    write_document(workspace, questions_path, body, exclusive=True)
+    return body
+
+
+class PlanReviewStopped(Exception):
+    """The typed end of a run at the plan review, before any Developer generation: the person requested changes (recorded as answers of this run's review
+    record - a linked replan continues from it), cancelled, or nobody decided (the review stays pending for a linked replan)."""
+
+    def __init__(self, reason_code: str, *, record: Optional[Dict[str, Any]], record_error: Optional[str], no_decision_reason: Optional[str] = None) -> None:
+        self.reason_code, self.record, self.record_error, self.no_decision_reason = reason_code, record, record_error, no_decision_reason
+        super().__init__(f"{reason_code}" + (f" ({no_decision_reason})" if no_decision_reason else ""))
+
+
+def plan_review_stop_result(stop: PlanReviewStopped, *, run_id: str) -> Dict[str, Any]:
+    """The run's typed result at the plan review. Changes requested or unanswered: ``clarification_required`` with this run's review record, so the desktop
+    offers the linked replan (Continue) exactly as for a clarification; cancelled: a failure that says nothing was generated."""
+    messages = {
+        PLAN_REVIEW_CHANGES_REQUESTED: "Your changes were recorded. Continue to replan with them (this asks the Planner again); you will review the new plan.",
+        PLAN_REVIEW_UNANSWERED: "The plan was not confirmed, so nothing was implemented. Continue to replan and review again (this asks the Planner again).",
+        PLAN_REVIEW_CANCELLED: "You cancelled the run at the plan review. No file was generated.",
+    }
+    message = messages[stop.reason_code] + (f" (the review record could not be saved: {stop.record_error})" if stop.record_error else "")
+    replan = stop.reason_code != PLAN_REVIEW_CANCELLED and stop.record is not None
+    return {
+        "status": "clarification_required" if replan else "failure", "quality_gates_passed": False, "files": [],
+        "failure_type": stop.reason_code, "failure_category": stop.reason_code, "reason_codes": [stop.reason_code], "error": message,
+        **({"goal_clarification": {"status": GOAL_CLARIFICATION_REQUIRED, "kind": "plan_review", "run_id": run_id,
+                                   "round": (stop.record or {}).get("round"), "question_count": len((stop.record or {}).get("questions") or []),
+                                   "questions_digest": (stop.record or {}).get("questions_digest"),
+                                   "continues_from": (stop.record or {}).get("continues_from")}} if replan else {}),
+        **({"plan_review": {"no_decision_reason": stop.no_decision_reason}} if stop.no_decision_reason else {}),
+        "run_id": run_id,
+    }

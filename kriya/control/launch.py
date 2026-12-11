@@ -222,6 +222,20 @@ class LaunchSession:
             return None
         return await_verifier_semantic_decision(self, pending["review_id"], pending["candidate_digest"])
 
+    def request_plan_review(self, subject: Any) -> Optional[Awaitable[Any]]:
+        """PLAN-REVIEW-001: the workflow asks the person to confirm the validated plan before any Developer generation. Records the pending PLAN REVIEW (a fifth
+        subject, the same pending-review record and waiter) and returns the awaitable that resolves to a PlanReviewDecision. None when no review could be recorded."""
+        from kriya.control.launch_approval import await_plan_review_decision, build_pending_plan_review
+
+        if self.review_channel is None:  # D2 M2: see request_change_approval
+            return None
+        self._review_sequence += 1
+        pending = build_pending_plan_review(self.launch_id, self._record["workspace"]["identity"], self._review_sequence, subject)
+        if not self._install_pending(pending):
+            self._review_sequence -= 1
+            return None
+        return await_plan_review_decision(self, pending["review_id"], pending["candidate_digest"], subject.changes_allowed)
+
     def _install_pending(self, pending: Dict[str, Any]) -> bool:
         """Make ``pending`` THE pending review (the previous one, if undecided, is expired into the history) and persist it; False - with the record unchanged - when it cannot be saved."""
         from kriya.control.launch_approval import HISTORY_MAX, STATUS_EXPIRED, STATUS_PENDING
@@ -495,6 +509,16 @@ def request_verifier_semantic_review(subject: Any) -> Optional[Awaitable[Any]]:
         return _ACTIVE.request_verifier_semantic_review(subject) if _ACTIVE is not None else None
     except Exception as error:  # observational: a failure to record means no semantic authority
         logger.error("Launch: verifier semantic review not requested (%s: %s)", type(error).__name__, error)
+        return None
+
+
+def request_plan_review(subject: Any) -> Optional[Awaitable[Any]]:
+    """For the plan-review channel of `kriya generate` (PLAN-REVIEW-001): inside a desktop launch, the awaitable that resolves to a PlanReviewDecision. None outside
+    a launch or when no review could be recorded."""
+    try:
+        return _ACTIVE.request_plan_review(subject) if _ACTIVE is not None else None
+    except Exception as error:  # observational: a failure to record means nobody confirmed the plan
+        logger.error("Launch: plan review not requested (%s: %s)", type(error).__name__, error)
         return None
 
 

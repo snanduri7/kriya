@@ -21,6 +21,8 @@ public class Bindings {
     private String runid;
     private String verificationContractDigest;
     private String failureIdentity;
+    private String configFingerprint;
+    private String effectiveGoalSha256;
 
     @JsonProperty("goal_digest")
     public String getGoalDigest() { return goalDigest; }
@@ -66,4 +68,14 @@ public class Bindings {
     public String getFailureIdentity() { return failureIdentity; }
     @JsonProperty("failure_identity")
     public void setFailureIdentity(String value) { this.failureIdentity = value; }
+
+    @JsonProperty("config_fingerprint")
+    public String getConfigFingerprint() { return configFingerprint; }
+    @JsonProperty("config_fingerprint")
+    public void setConfigFingerprint(String value) { this.configFingerprint = value; }
+
+    @JsonProperty("effective_goal_sha256")
+    public String getEffectiveGoalSha256() { return effectiveGoalSha256; }
+    @JsonProperty("effective_goal_sha256")
+    public void setEffectiveGoalSha256(String value) { this.effectiveGoalSha256 = value; }
 }

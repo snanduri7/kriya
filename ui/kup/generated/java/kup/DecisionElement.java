@@ -6,23 +6,29 @@ import java.io.IOException;
 import com.fasterxml.jackson.annotation.*;
 
 public enum DecisionElement {
-    CANNOT_DECIDE, EXPECTATION_INVALID, EXPECTATION_VALID;
+    APPROVE, CANCEL, CANNOT_DECIDE, EXPECTATION_INVALID, EXPECTATION_VALID, REQUEST_CHANGES;
 
     @JsonValue
     public String toValue() {
         switch (this) {
+            case APPROVE: return "approve";
+            case CANCEL: return "cancel";
             case CANNOT_DECIDE: return "cannot_decide";
             case EXPECTATION_INVALID: return "expectation_invalid";
             case EXPECTATION_VALID: return "expectation_valid";
+            case REQUEST_CHANGES: return "request_changes";
         }
         return null;
     }
 
     @JsonCreator
     public static DecisionElement forValue(String value) throws IOException {
+        if (value.equals("approve")) return APPROVE;
+        if (value.equals("cancel")) return CANCEL;
         if (value.equals("cannot_decide")) return CANNOT_DECIDE;
         if (value.equals("expectation_invalid")) return EXPECTATION_INVALID;
         if (value.equals("expectation_valid")) return EXPECTATION_VALID;
+        if (value.equals("request_changes")) return REQUEST_CHANGES;
         throw new IOException("Cannot deserialize DecisionElement");
     }
 }

@@ -1515,7 +1515,7 @@
     }
    ],
    "created_at": "<clock>",
-   "effective_config_fingerprint": "ed6e59b6e919ec8b85a4911ae3637e42689fc4534b6ae64a2d428a1ad7fa2486",
+   "effective_config_fingerprint": "0d17d550611253a39b12d99223cd1cff229881b994bad52744c8c760695b4e11",
    "execution_plan": {
     "commit_strategy": "incremental_work_unit",
     "fingerprint": "4e1f0d6216887b277a2ea6a9dd288f5ed4cbfdf950ea32d497f1042c2b806596",

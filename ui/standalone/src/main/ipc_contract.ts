@@ -32,6 +32,8 @@ export const IPC_CHANNELS = {
   decideVerifierRepair: 'kriya:host:execution:decide-verifier-repair',
   // The verifier SEMANTIC review decision (VERIFIER-SEMANTIC-REVIEW-001): one of three words of its own. See verifier_semantic_host.ts.
   decideVerifierSemantic: 'kriya:host:execution:decide-verifier-semantic',
+  // PLAN-REVIEW-001: the person's decision on Kriya's validated plan (approve / request_changes with corrections / cancel). See plan_review_host.ts.
+  decidePlanReview: 'kriya:host:execution:decide-plan-review',
   // GUI configuration approval: ONE typed action ({workspace, fingerprint}) that asks Kriya to record the approval for the configuration the person reviewed.
   // Deliberately NOT part of the generic query channel (`configuration.approve` is refused there, like `workspace.create`); the renderer can never name a setting,
   // a value, a path or a digest to trust. See config_approval_host.ts.
@@ -490,6 +492,40 @@ export function validateDecideVerifierSemantic(v: unknown): ValidationResult<Dec
   const problem = semanticRationaleProblem(v.rationale);
   if (problem !== null) return { ok: false, message: problem };
   return { ok: true, value: { ...base, rationale: v.rationale as string } };
+}
+
+export const PLAN_REVIEW_DECISION_WORDS = ['approve', 'request_changes', 'cancel'] as const;
+export interface DecidePlanReviewRequest { workspace: string; launch_id: string; review_id: string; plan_fingerprint: string; decision: (typeof PLAN_REVIEW_DECISION_WORDS)[number]; corrections?: string }
+/** Kriya's own bound (kriya/policy/approval.py PLAN_REVIEW_CORRECTIONS_MAX_CHARS, code points). */
+export const PLAN_CORRECTIONS_MAX_CHARS = 2000;
+// eslint-disable-next-line no-control-regex -- control characters other than line break and tab are exactly what is refused
+const CORRECTIONS_REFUSED = /[\u0000-\u0008\u000b-\u001f\u007f]/u;
+/** Why `text` is not corrections Kriya will record, or null. Nothing is repaired: the renderer trims before sending, so what Kriya records is what was typed. */
+export function planCorrectionsProblem(text: unknown): string | null {
+  if (typeof text !== 'string' || text.trim().length === 0) return 'Say what Kriya should change in the plan.';
+  if (text !== text.trim()) return 'corrections must be trimmed before they are sent';
+  if ([...text].length > PLAN_CORRECTIONS_MAX_CHARS) return `Keep the changes under ${PLAN_CORRECTIONS_MAX_CHARS} characters.`;
+  if (CORRECTIONS_REFUSED.test(text)) return 'The changes contain a character that cannot be recorded.';
+  return null;
+}
+/** Plan review decision (PLAN-REVIEW-001): exactly these five fields, plus - for request_changes only, and required with it - the person's corrections. */
+export function validateDecidePlanReview(v: unknown): ValidationResult<DecidePlanReviewRequest> {
+  const keys = isObj(v) ? Object.keys(v).sort().join() : '';
+  if (!isObj(v) || (keys !== 'decision,launch_id,plan_fingerprint,review_id,workspace' && keys !== 'corrections,decision,launch_id,plan_fingerprint,review_id,workspace')) return { ok: false, message: 'decidePlanReview takes exactly workspace, launch_id, review_id, plan_fingerprint and decision (and corrections with request_changes only)' };
+  const w = validateWorkspacePath(v.workspace); if (!w.ok) return w;
+  if (typeof v.launch_id !== 'string' || !LAUNCH_ID_RE.test(v.launch_id)) return { ok: false, message: 'launch_id must have the shape YYYYMMDDTHHMMSS-xxxxxxxx' };
+  if (typeof v.review_id !== 'string' || !REVIEW_ID_RE.test(v.review_id)) return { ok: false, message: 'review_id is malformed' };
+  if (typeof v.plan_fingerprint !== 'string' || !COMMAND_FINGERPRINT_RE.test(v.plan_fingerprint)) return { ok: false, message: 'plan_fingerprint is malformed' };
+  const decision = PLAN_REVIEW_DECISION_WORDS.find((word) => word === v.decision);
+  if (decision === undefined) return { ok: false, message: 'decision must be approve, request_changes or cancel' };
+  const base = { workspace: w.value, launch_id: v.launch_id, review_id: v.review_id, plan_fingerprint: v.plan_fingerprint, decision };
+  if (decision !== 'request_changes') {
+    if ('corrections' in v) return { ok: false, message: `${decision} carries no corrections` };
+    return { ok: true, value: base };
+  }
+  const problem = planCorrectionsProblem(v.corrections);
+  if (problem !== null) return { ok: false, message: problem };
+  return { ok: true, value: { ...base, corrections: v.corrections as string } };
 }
 
 export interface InitializeProjectRequest { workspace: string }

@@ -48,7 +48,7 @@ function harness(over: Partial<VerifierSemanticDeps> = {}, answer: ChannelAnswer
 
 describe('decision validity is per review kind', () => {
   it('the fourth kind follows the three earlier ones, which keep exactly the binary words; the protocol version is unchanged', () => {
-    expect([...KINDS]).toEqual(['change_approval', 'runtime_command', 'verifier_defect_repair_authorization', 'verifier_semantic_review']);
+    expect([...KINDS]).toEqual(['change_approval', 'runtime_command', 'verifier_defect_repair_authorization', 'verifier_semantic_review', 'plan_review']);   // PLAN-REVIEW-001: the fifth
     expect(VERIFIER_SEMANTIC_KIND).toBe('verifier_semantic_review');
     expect(REVIEW_CHANNEL_VERSION).toBe(1);
     expect(Object.keys(DECISIONS_BY_KIND).sort()).toEqual([...KINDS].sort());

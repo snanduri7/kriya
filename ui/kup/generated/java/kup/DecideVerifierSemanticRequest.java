@@ -27,7 +27,7 @@ public class DecideVerifierSemanticRequest {
     @JsonAnySetter
     public void setAdditionalProperty(String name, Object value) { additionalProperties.put(name, value); }
 
-    private DecisionElement decision;
+    private DecideVerifierSemanticRequestDecision decision;
     private String launchid;
     private String rationale;
     private String reviewid;
@@ -35,9 +35,9 @@ public class DecideVerifierSemanticRequest {
     private String workspace;
 
     @JsonProperty("decision")
-    public DecisionElement getDecision() { return decision; }
+    public DecideVerifierSemanticRequestDecision getDecision() { return decision; }
     @JsonProperty("decision")
-    public void setDecision(DecisionElement value) { this.decision = value; }
+    public void setDecision(DecideVerifierSemanticRequestDecision value) { this.decision = value; }
 
     @JsonProperty("launch_id")
     public String getLaunchid() { return launchid; }

@@ -24,7 +24,8 @@ const CAPABILITY_RE = /^[0-9a-f]{64}$/;
 // review is never offered and Kriya answers 'not authorized' (the safe routing): the table is what makes the subject reachable.
 // The fourth kind (VERIFIER-SEMANTIC-REVIEW-001, owner ruling 2026-11-14): the person's semantic decision about one INITIAL generated verifier. Same rule: a host that does not list it
 // refuses the review frame (the channel fails closed before anything is recorded), so Kriya obtains no decision.
-export const KINDS = ['change_approval', 'runtime_command', 'verifier_defect_repair_authorization', 'verifier_semantic_review'] as const;
+// The fifth kind (PLAN-REVIEW-001, owner GO 2026-12-11): the person's confirmation of Kriya's validated plan before any Developer generation.
+export const KINDS = ['change_approval', 'runtime_command', 'verifier_defect_repair_authorization', 'verifier_semantic_review', 'plan_review'] as const;
 export type ReviewKind = (typeof KINDS)[number];
 /** A decision word is valid per REVIEW KIND, never globally (the mirror of kriya/policy/approval.py DECISIONS_BY_KIND). The semantic review has its own three words and never
  * approve/reject: on the verifier-repair card "approve" means the verifier is WRONG, the opposite polarity, so the words are not shared. */
@@ -32,10 +33,12 @@ export const BINARY_DECISIONS = ['approve', 'reject'] as const;
 export const VERIFIER_SEMANTIC_DECISIONS = ['expectation_valid', 'expectation_invalid', 'cannot_decide'] as const;
 export type BinaryDecision = (typeof BINARY_DECISIONS)[number];
 export type VerifierSemanticDecisionWord = (typeof VERIFIER_SEMANTIC_DECISIONS)[number];
-export type ReviewDecision = BinaryDecision | VerifierSemanticDecisionWord;
+export const PLAN_REVIEW_DECISIONS = ['approve', 'request_changes', 'cancel'] as const;
+export type PlanReviewDecisionWord = (typeof PLAN_REVIEW_DECISIONS)[number];
+export type ReviewDecision = BinaryDecision | VerifierSemanticDecisionWord | PlanReviewDecisionWord;
 export const DECISIONS_BY_KIND: Readonly<Record<ReviewKind, readonly ReviewDecision[]>> = {
   change_approval: BINARY_DECISIONS, runtime_command: BINARY_DECISIONS, verifier_defect_repair_authorization: BINARY_DECISIONS,
-  verifier_semantic_review: VERIFIER_SEMANTIC_DECISIONS,
+  verifier_semantic_review: VERIFIER_SEMANTIC_DECISIONS, plan_review: PLAN_REVIEW_DECISIONS,
 };
 export const decisionValidForKind = (kind: ReviewKind, decision: string): boolean => (DECISIONS_BY_KIND[kind] as readonly string[]).includes(decision);
 

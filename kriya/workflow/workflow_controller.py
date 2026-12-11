@@ -194,8 +194,10 @@ from kriya.workflow.edit_safety import (
 from kriya.workflow.execution_plan import PlanSourceKind
 from kriya.workflow.goal_clarification import (
     GoalClarificationRequired,
+    PlanReviewStopped,
     bound_clarifications,
     goal_clarification_fields,
+    plan_review_stop_result,
     save_question_set,
 )
 from kriya.workflow.goal_clarification import stop_result as clarification_stop_result
@@ -1542,6 +1544,10 @@ class WorkflowController:
                     record_error = f"{type(error).__name__}: {error}"
                     logger.error(f"WorkflowController enforce run {run_id!r}: goal clarification questions not saved: {record_error}")
                 legacy_result = clarification_stop_result(stop, run_id=run_id, record=record, record_error=record_error, bound=bound)
+            except PlanReviewStopped as stop:
+                # PLAN-REVIEW-001: the run ended at the plan review, before any Developer generation (changes requested, cancelled or unanswered).
+                logger.info(f"WorkflowController enforce run {run_id!r}: plan review: {stop}")
+                legacy_result = plan_review_stop_result(stop, run_id=run_id)
             except AdmissionRefusal as e:
                 # VERIFICATION-CONTRACT-003 (D3): GoalAdmissionError or VerificationAuthorityRequired,
                 # both before any retrieval, planning or model call.

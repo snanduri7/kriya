@@ -235,6 +235,9 @@ _SECURITY_AUTHORITY_FIELDS: frozenset = frozenset({
     # S3 (OI-99): enabling values only (see _VALUE_GATED_FIELDS; the restricting
     # value is REPOSITORY_SAFE through value_gated_field_classification()).
     ("autonomy", "self_correction_loop_enabled"), ("autonomy", "web_lookup_auto_approve"),
+    # PLAN-REVIEW-001 (owner GO 2026-12-11): a repository may switch the plan confirmation ON (True is REPOSITORY_SAFE through
+    # _VALUE_GATED_FIELDS); switching it off removes a human check, so only the person (an approved configuration) may.
+    ("autonomy", "confirm_plan_before_implementation"),
     ("llm", "base_url"), ("embedding", "base_url"), ("search", "base_url"),
     # INF-001: which runtime adapter serves the model - which native identity
     # endpoints are probed and whether a context window is sent.
@@ -371,6 +374,7 @@ def path_field_classification(leaf_key: str, resolved_value: str, container_root
 _VALUE_GATED_FIELDS: Dict[FieldPath, Any] = {
     ("autonomy", "self_correction_loop_enabled"): False,
     ("autonomy", "web_lookup_auto_approve"): False,
+    ("autonomy", "confirm_plan_before_implementation"): True,
 }
 
 

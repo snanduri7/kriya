@@ -20,6 +20,7 @@ import { useWorkspace } from './workspace';
 export const CLARIFICATION_ANSWER_MAX = 2000;
 type Question = GoalClarificationStatus['questions']['questions'][number];
 type Draft = Record<string, { option: string | null; text: string }>;
+type PlanSummary = { units?: Array<{ id: string; description?: string; files?: Array<{ path?: string; action?: string }> }> };
 type Load = { state: 'loading' } | { state: 'ready'; data: GoalClarificationStatus } | { state: 'error'; error: ProviderError };
 
 const REASON_WORDS: Record<string, string> = {
@@ -41,6 +42,8 @@ export function clarificationAnswers(questions: readonly Question[], draft: Draf
     } else if (text) {
       if ([...text].length > CLARIFICATION_ANSWER_MAX) return { problem: `An answer is longer than ${CLARIFICATION_ANSWER_MAX} characters.` };
       answers.push({ question_id: question.id, text });
+    } else if ((question as { optional?: unknown }).optional === true) {
+      // PLAN-REVIEW-001: the plan review's one question is optional - an empty answer replans the same goal with every earlier decision
     } else {
       return { problem: 'Answer every question before submitting.' };
     }
@@ -76,6 +79,9 @@ export function GoalClarificationCard({ workspace, runId, onCancel }: { workspac
   const continuedBy = (continuation as { continued_by?: unknown } | null | undefined)?.continued_by;
   const continued = Array.isArray(continuedBy) && continuedBy.length > 0;
   const assumptions = (set.assumptions ?? []) as Array<Record<string, unknown>>;
+  // PLAN-REVIEW-001: a run that stopped at the plan review (changes requested, or nobody decided - e.g. the application was closed). Its plan summary is shown;
+  // Replan & Review records the (optional) changes and starts a linked run that plans again with them and asks for review again. It never approves the old plan.
+  const planReview = (set as { status?: unknown }).status === 'PLAN_REVIEW' ? ((set as { plan_review?: PlanSummary }).plan_review ?? {}) : null;
 
   const submit = async () => {
     if (!('answers' in ready) || submitting) return;
@@ -92,6 +98,49 @@ export function GoalClarificationCard({ workspace, runId, onCancel }: { workspac
     setNonce((n) => n + 1);
     await ex.continueClarification(runId);
   };
+
+  if (planReview !== null) {
+    const units = planReview.units ?? [];
+    const changes = submitted ? submitted.answers.filter((a) => (a.round ?? set.round) === set.round && a.answer) : [];
+    const draftText = draft[questions[0]?.id ?? '']?.text ?? '';
+    return (
+      <section className="ck-outcome ck-clarification" aria-label="Plan review" data-testid="plan-review-stopped" data-state={continued ? 'continued' : submitted ? 'submitted' : 'open'}>
+        <h3>Plan Review</h3>
+        <p>Kriya stopped before writing any code{submitted && changes.length ? ': you asked for changes to its plan' : ': the plan was not confirmed'}. Nothing was changed in your folder.</p>
+        <div className="ck-goalline"><span className="muted">Goal</span><div className="small">{goal}</div></div>
+        <details>
+          <summary>The plan Kriya proposed ({units.length} {units.length === 1 ? 'step' : 'steps'})</summary>
+          <ol>{units.map((u) => <li key={u.id}><span className="mono small">{u.id}</span> {u.description}{(u.files ?? []).length ? <div className="muted small mono">{(u.files ?? []).map((f) => `${f.action ?? ''} ${f.path ?? ''}`.trim()).join(' · ')}</div> : null}</li>)}</ol>
+        </details>
+        {continued ? <p className="muted small" data-testid="clarification-continued">A run already replanned from this review ({(continuedBy as string[]).join(', ')}).</p> : submitted ? (
+          <>
+            {changes.length ? <><h4>Your changes</h4><ul className="ck-list">{changes.map((a) => <li key={a.question_id}>{a.answer}</li>)}</ul></> : <p className="muted small">No changes: the same goal is planned again.</p>}
+            <div className="ck-current-actions">
+              <button type="button" className="ck-primary" disabled={ex.starting || ex.locked} onClick={() => void ex.continueClarification(runId)}>{ex.starting ? 'Starting…' : 'Replan & Review'}</button>
+              <button type="button" onClick={onCancel}>Close</button>
+            </div>
+          </>
+        ) : (
+          <form onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+            {questions.slice(0, 1).map((question) => (
+              <label key={question.id} className="ck-option">
+                <span><strong>{question.question}</strong> <span className="muted small">(optional)</span></span>
+                <textarea rows={3} maxLength={CLARIFICATION_ANSWER_MAX} value={draftText} aria-label="Changes to the plan" onChange={(e) => setDraft({ [question.id]: { option: null, text: e.target.value } })} />
+              </label>
+            ))}
+            {'problem' in ready ? <p className="muted small">{ready.problem}</p> : null}
+            {refused ? <p role="alert">{refused}</p> : null}
+            <div className="ck-current-actions">
+              <button type="submit" className="ck-primary" disabled={!('answers' in ready) || submitting || ex.starting || ex.locked}>{submitting ? 'Saving…' : 'Replan & Review'}</button>
+              <button type="button" onClick={onCancel}>Close</button>
+            </div>
+            <p className="muted small">Replan &amp; Review asks the planner again (one planner call) with your changes and every earlier decision, then shows you the new plan before any code is written.</p>
+          </form>
+        )}
+        {ex.refusal ? <p role="alert">The replan was not started: {ex.refusal.message}</p> : null}
+      </section>
+    );
+  }
 
   return (
     <section className="ck-outcome ck-clarification" aria-label="Clarification required" data-testid="goal-clarification" data-state={continued ? 'continued' : submitted ? 'submitted' : 'open'}>

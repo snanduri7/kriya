@@ -41,9 +41,12 @@ from kriya.policy.approval import (
     ALL_DECISIONS,
     BINARY_DECISIONS,
     EXPECTATION_INVALID,
+    KIND_PLAN_REVIEW,
     KIND_VERIFIER_SEMANTIC,
     KINDS,
+    PLAN_REVIEW_REQUEST_CHANGES,
     decision_valid_for_kind,
+    plan_review_corrections,
     verifier_semantic_rationale,
 )
 
@@ -158,6 +161,8 @@ def rationale_refused(kind: str, decision: str, rationale: Any) -> bool:
     unchanged); every other decision carries none."""
     if kind == KIND_VERIFIER_SEMANTIC and decision == EXPECTATION_INVALID:
         return not isinstance(rationale, str) or verifier_semantic_rationale(rationale) != rationale
+    if kind == KIND_PLAN_REVIEW and decision == PLAN_REVIEW_REQUEST_CHANGES:   # PLAN-REVIEW-001: the person's corrections, exactly canonical
+        return not isinstance(rationale, str) or plan_review_corrections(rationale) != rationale
     return rationale is not None
 
 

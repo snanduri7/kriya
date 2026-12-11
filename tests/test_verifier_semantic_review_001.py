@@ -109,12 +109,13 @@ def _run(ws, scenario, subject=None):
 # ------------------------------------------------------------------ the closed tables
 
 def test_decision_validity_is_per_review_kind_and_the_earlier_kinds_keep_exactly_their_words():
-    assert KINDS == ("change_approval", "runtime_command", "verifier_defect_repair_authorization", "verifier_semantic_review")
+    assert KINDS == ("change_approval", "runtime_command", "verifier_defect_repair_authorization", "verifier_semantic_review", "plan_review")
     assert set(DECISIONS_BY_KIND) == set(KINDS)
     for kind in (KIND_CHANGE, KIND_RUNTIME, KIND_VERIFIER_REPAIR):
         assert DECISIONS_BY_KIND[kind] == ("approve", "reject")
     assert DECISIONS_BY_KIND[KIND_VERIFIER_SEMANTIC] == VERIFIER_SEMANTIC_DECISIONS == ("expectation_valid", "expectation_invalid", "cannot_decide")
-    assert ALL_DECISIONS == ("approve", "reject", "expectation_valid", "expectation_invalid", "cannot_decide")
+    assert DECISIONS_BY_KIND["plan_review"] == ("approve", "request_changes", "cancel")   # PLAN-REVIEW-001
+    assert ALL_DECISIONS == ("approve", "reject", "expectation_valid", "expectation_invalid", "cannot_decide", "request_changes", "cancel")
     for kind in KINDS:
         for word in ALL_DECISIONS:
             assert decision_valid_for_kind(kind, word) is (word in DECISIONS_BY_KIND[kind])
@@ -570,7 +571,7 @@ def test_kriya_generate_wires_the_semantic_channel_beside_the_three_existing_one
     import kriya.cli as cli
     source = inspect.getsource(cli)
     assert "lambda subject: _verifier_repair_decision(subject, yes),\n" in source
-    assert "lambda subject: _verifier_semantic_decision(subject, yes))" in source
+    assert "lambda subject: _verifier_semantic_decision(subject, yes),\n" in source and "_plan_review_decision)" in source
 
 
 # ------------------------------------------------------------------ DESKTOP-VERIFIER-RATIONALE-001 (owner GO 2026-12-05, live-6)

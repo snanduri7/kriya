@@ -212,7 +212,7 @@
     }
    ],
    "created_at": "<clock>",
-   "effective_config_fingerprint": "8a9f66f85ad3681e0c2dd87ff5742a2c6cd9008909ca6e56d7e85e2d12da5d27",
+   "effective_config_fingerprint": "0acd8e75ed06902cf2b63a83c09b79f4fa88c77246c87764be77faf296d0e283",
    "execution_plan": {
     "commit_strategy": "incremental_work_unit",
     "fingerprint": "e9f4bf17f8148e3f111379c3c07e4cf1410a7d10babc8d04e50da4da55a87f51",
@@ -378,7 +378,7 @@
    "commit_transaction_id": null,
    "commits": [],
    "created_at": "<clock>",
-   "effective_config_fingerprint": "8a9f66f85ad3681e0c2dd87ff5742a2c6cd9008909ca6e56d7e85e2d12da5d27",
+   "effective_config_fingerprint": "0acd8e75ed06902cf2b63a83c09b79f4fa88c77246c87764be77faf296d0e283",
    "execution_plan": {
     "commit_strategy": "incremental_work_unit",
     "fingerprint": "e9f4bf17f8148e3f111379c3c07e4cf1410a7d10babc8d04e50da4da55a87f51",

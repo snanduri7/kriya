@@ -437,6 +437,9 @@ class AutonomyConfig(BaseModel):
     model_config = ConfigDict(revalidate_instances="always")
 
     mode: str = Field(default="human-in-the-loop")
+    # PLAN-REVIEW-001 (owner GO 2026-12-11): an interactive desktop run shows the validated plan and waits for Approve / Request Changes / Cancel before any
+    # Developer generation. Only a desktop launch has the channel to ask; CLI, CI and qualification runs never pause, whatever this value.
+    confirm_plan_before_implementation: bool = Field(default=True)
 
     @field_validator("mode", mode="before")
     @classmethod

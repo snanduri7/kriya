@@ -3278,6 +3278,19 @@ def _verifier_repair_decision(subject: Any, yes: bool) -> Any:
     return VerifierRepairDecision(subject.fingerprint if answer.approved else None)
 
 
+def _plan_review_decision(subject: Any) -> Any:
+    """PLAN-REVIEW-001: inside a desktop launch, the awaitable that resolves to the person's PlanReviewDecision; a launch that cannot hold the review yields NO
+    decision (the run stops before any generation, never continues unconfirmed). Outside a launch (CLI, CI, qualification) None: never asked, the run continues
+    exactly as before."""
+    from kriya.control.launch import launch_active, request_plan_review
+    from kriya.policy.approval import APPROVAL_LAUNCH_CANNOT_ASK, PlanReviewDecision
+
+    awaiting = request_plan_review(subject)
+    if awaiting is not None:
+        return awaiting
+    return PlanReviewDecision.none(APPROVAL_LAUNCH_CANNOT_ASK) if launch_active() else None
+
+
 def _verifier_semantic_decision(subject: Any, yes: bool) -> Any:
     """The `kriya generate` answer to a VERIFIER SEMANTIC REVIEW (VERIFIER-SEMANTIC-REVIEW-001; a fourth subject: a person's decision whether ONE exact initial
     verifier's expectation is correct under the canonical contract). Inside a desktop launch it is held as a typed pending review and the awaitable that resolves
@@ -3527,7 +3540,8 @@ def _generate_impl(ctx, goal, file, yes, knowledge_policy, ack_knowledge_gap,
 
     on_approval = TypedApprovalCallback(on_change_approval, lambda subject: _runtime_command_decision(subject, yes),
                                         lambda subject: _verifier_repair_decision(subject, yes),
-                                        lambda subject: _verifier_semantic_decision(subject, yes))
+                                        lambda subject: _verifier_semantic_decision(subject, yes),
+                                        _plan_review_decision)
 
     def on_skill_gap(reason: str, skill_names: List[str]) -> Optional[str]:
         from kriya.control.launch import (

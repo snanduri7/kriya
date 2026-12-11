@@ -4,7 +4,7 @@ package kup;
 
 import com.fasterxml.jackson.annotation.*;
 
-public class Invariant {
+public class UnitFile {
     // Added by generate.mjs: unknown properties are preserved verbatim (P-24).
     private final java.util.Map<String, Object> additionalProperties = new java.util.LinkedHashMap<>();
     @JsonAnyGetter
@@ -12,16 +12,16 @@ public class Invariant {
     @JsonAnySetter
     public void setAdditionalProperty(String name, Object value) { additionalProperties.put(name, value); }
 
-    private String id;
-    private String text;
+    private String action;
+    private String path;
 
-    @JsonProperty("id")
-    public String getid() { return id; }
-    @JsonProperty("id")
-    public void setid(String value) { this.id = value; }
+    @JsonProperty("action")
+    public String getAction() { return action; }
+    @JsonProperty("action")
+    public void setAction(String value) { this.action = value; }
 
-    @JsonProperty("text")
-    public String getText() { return text; }
-    @JsonProperty("text")
-    public void setText(String value) { this.text = value; }
+    @JsonProperty("path")
+    public String getPath() { return path; }
+    @JsonProperty("path")
+    public void setPath(String value) { this.path = value; }
 }

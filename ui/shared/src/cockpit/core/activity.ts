@@ -64,6 +64,15 @@ export function activityFromLaunch(status: LaunchStatus | null): ActivityEntry[]
   out.push({ key: 'launch.requested', text: 'Run started', tone: 'info', at: launch.requested_at ?? null, source: 'launch.requested_at' });
   const reviews = [...(launch.approval_history ?? []), ...(launch.pending_approval ? [launch.pending_approval] : [])];
   for (const review of reviews) {
+    if (review.kind === 'plan_review') {
+      // PLAN-REVIEW-001: the person's confirmation of the validated plan, before any generation.
+      out.push({ key: `${review.review_id}:asked`, text: 'Waiting for you to review the plan', tone: 'wait', at: review.requested_at ?? null, source: 'launch.pending_approval.requested_at' });
+      const word = review.decision?.decision ?? null;
+      const text = review.status === 'DECIDED' && word === 'approve' ? 'You approved the plan' : review.status === 'DECIDED' && word === 'request_changes' ? 'You requested changes to the plan'
+        : review.status === 'DECIDED' && word === 'cancel' ? 'You cancelled the run at the plan review' : review.status === 'EXPIRED' ? 'The plan review ended with no decision' : null;
+      if (text) out.push({ key: `${review.review_id}:decided`, text, tone: word === 'approve' ? 'ok' : 'info', at: review.decision?.decided_at ?? null, source: 'launch.pending_approval.decision' });
+      continue;
+    }
     if (review.kind === 'verifier_semantic_review') {
       // the fourth subject: whether an INITIAL verifier expects the right thing. The recorded WORD is shown; an expiry is not a decision.
       out.push({ key: `${review.review_id}:asked`, text: 'Waiting for your decision about what a verifier expects', tone: 'wait', at: review.requested_at ?? null, source: 'launch.pending_approval.requested_at' });

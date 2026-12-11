@@ -45,9 +45,14 @@ from kriya.control.run_coordinator import ResumeLedgerRefused, open_work_ledger
 from kriya.core.state_paths import resolve_state_directory
 from kriya.memory.project_store import project_store_path
 from kriya.policy.approval import (
+    PLAN_REVIEW_APPROVE,
+    PLAN_REVIEW_CANCEL,
+    PLAN_REVIEW_REQUEST_CHANGES,
     MutationApprovalLedger,
+    PlanReviewSubject,
     TypedApprovalCallback,
     VerifierRepairSubject,
+    ask_plan_review,
     ask_verifier_repair,
     verifier_repair_matches,
     verifier_repair_reviewable,
@@ -65,7 +70,14 @@ from kriya.workflow.control_context import WorkflowControlContext
 from kriya.workflow.execution_units import select_execution_units
 from kriya.workflow.failure import Failure
 from kriya.workflow.goal_clarification import (
+    MAX_PLAN_REVIEW_CORRECTIONS,
     PLAN_CLARIFICATION_UNSERVED,
+    PLAN_REVIEW_CANCELLED,
+    PLAN_REVIEW_CHANGES_REQUESTED,
+    PLAN_REVIEW_QUESTION_ID,
+    PLAN_REVIEW_UNANSWERED,
+    ClarificationError,
+    PlanReviewStopped,
     asking_suppressed,
     authoritative_decisions_block,
     bound_clarifications,
@@ -73,6 +85,11 @@ from kriya.workflow.goal_clarification import (
     clarification_statements,
     disclosure_for,
     grounded_goal,
+    mark_continued,
+    plan_review_corrections_used,
+    plan_review_summary,
+    save_plan_review_record,
+    submit_answers,
     unserved_clarifications,
 )
 from kriya.workflow.outcome import render_terminal_diagnostics, workspace_commit_failure_fields
@@ -1643,6 +1660,18 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
         if mr_prepared is not None:
             mr_prepare.check_admitted_plan(mr_prepared, plan_hash=admitted_plan_hash, effective_plan_hash=admitted_effective_plan_hash,
                                            repair_attempts=repair_attempts)
+        # PLAN-REVIEW-001 (owner GO 2026-12-11): an interactive desktop run shows the person the VALIDATED plan and waits for Approve / Request Changes /
+        # Cancel here - after admission, before any Developer generation. Never for a resumed run, a run whose goal identity is bound (sealed acceptance,
+        # requirement contract, verification authority, dispositions) or an MR part (asking_suppressed), a run without a plan-review channel (CLI, CI,
+        # qualification), or when the person switched it off. Approve continues THIS run with no model call; anything else ends it (PlanReviewStopped).
+        review_callback = legacy_kwargs.get("approval_callback")
+        if (isinstance(review_callback, TypedApprovalCallback) and review_callback.plan_review is not None
+                and not (legacy_kwargs.get("resume") or legacy_kwargs.get("resume_id"))
+                and kernel_config is not None and getattr(kernel_config.autonomy, "confirm_plan_before_implementation", True) is True
+                and asking_suppressed(deps.workflow_engine, mr_mode) is None):
+            await plan_review_gate(review_callback, plan=plan, plan_hash=admitted_effective_plan_hash, goal=goal, requirement_set=requirement_set,
+                                   bound=run_clarifications, engine=deps.workflow_engine, kernel_config=kernel_config,
+                                   workspace_path=workspace_path, run_id=run_id, ledger=ledger, logger=deps.logger)
 
         execution_context = await deps._build_context(
             goal, plan, workspace_path, route, control_context, control_state,
@@ -5971,6 +6000,64 @@ DEPENDENT_VERIFICATION_PENDING_ROLES = frozenset({"owner_recovery", "may_change_
 # Spelled here, not imported: verified_no_change's own imports reach back into this module (an import cycle the
 # architecture guard refuses); tests/test_enforce_no_change_established_upstream_001.py pins the two equal.
 _NO_CHANGE_COMPLETION_KINDS = ("VERIFIED_NO_CHANGE", "NO_CHANGE_DEFERRED_TO_RUNTIME_VERIFIER", "NO_CHANGE_ESTABLISHED_UPSTREAM")
+
+
+async def plan_review_gate(callback: Any, *, plan: EngineeringPlan, plan_hash: str, goal: str, requirement_set: Any, bound: Any, engine: Any,
+                           kernel_config: Any, workspace_path: str, run_id: str, ledger: Any, logger: Any) -> None:
+    """PLAN-REVIEW-001: the review of the validated plan. Returns only on an Approve bound to exactly this subject; raises PlanReviewStopped otherwise.
+
+    The review record (summary, fingerprint, corrections question) is written to the human-decision store BEFORE the person is asked, so an application
+    restart finds it again and a linked replan carries every decision forward - never an approval. Request Changes records the corrections as this
+    record's answers (REQ-C requirements of the replan: they reach its Planner, Developer, Reviewer and recovery requests through the requirements)."""
+    from kriya.control.checkpoint import compute_config_fingerprint
+    from kriya.workflow.requirements import goal_identity
+
+    summary = plan_review_summary(plan, goal=goal, requirement_set=requirement_set, bound=bound,
+                                  disclosure=getattr(engine, "goal_clarification_disclosure", None))
+    changes_allowed = plan_review_corrections_used(bound) < MAX_PLAN_REVIEW_CORRECTIONS
+    subject = PlanReviewSubject(run_id=run_id, plan_hash=plan_hash,
+                                effective_goal_sha256=bound.effective_goal_sha256 if bound is not None else goal_identity(goal),
+                                config_fingerprint=compute_config_fingerprint(kernel_config.model_dump()), changes_allowed=changes_allowed,
+                                summary=summary)
+    try:
+        record = save_plan_review_record(workspace_path, run_id, goal, bound, summary=summary, fingerprint=subject.fingerprint,
+                                         changes_allowed=changes_allowed)
+    except Exception as error:   # no durable review, no confirmation: the run stops before any generation, and says why
+        logger.error("Run %r: the plan review could not be recorded (%s: %s)", run_id, type(error).__name__, error)
+        raise PlanReviewStopped(PLAN_REVIEW_UNANSWERED, record=None, record_error=f"{type(error).__name__}: {error}",
+                                no_decision_reason="PLAN_REVIEW_RECORD_UNSAVED") from error
+    ledger.record_and_persist(workspace_path, "plan_review.requested", run_id=run_id, fingerprint=subject.fingerprint, plan_hash=plan_hash,
+                              changes_allowed=changes_allowed)
+    logger.info("PLAN REVIEW: waiting for the person to confirm the validated plan (%d units)", len(plan.subtasks))
+    decision = await ask_plan_review(callback, subject)
+    word = decision.decision if decision is not None else None
+    reason = decision.no_decision_reason if decision is not None else "PLAN_REVIEW_NOT_ASKED"
+    bound_to_subject = decision is not None and decision.fingerprint == subject.fingerprint
+    ledger.record_and_persist(workspace_path, "plan_review.decided", run_id=run_id, decision=word if bound_to_subject else None,
+                              no_decision_reason=None if bound_to_subject else (reason or "PLAN_REVIEW_STALE_DECISION"), fingerprint=subject.fingerprint)
+
+    def resolved() -> None:
+        try:
+            mark_continued(workspace_path, run_id, run_id)   # informational: the record is no longer offered as pending
+        except Exception as error:
+            logger.warning("Run %r: plan review not marked resolved (%s)", run_id, type(error).__name__)
+
+    if bound_to_subject and word == PLAN_REVIEW_APPROVE:
+        resolved()
+        logger.info("PLAN REVIEW: approved - continuing to implementation")
+        return
+    if bound_to_subject and word == PLAN_REVIEW_REQUEST_CHANGES:
+        try:
+            submit_answers(workspace_path, run_id, [{"question_id": PLAN_REVIEW_QUESTION_ID, "text": decision.corrections}])
+        except ClarificationError as error:
+            raise PlanReviewStopped(PLAN_REVIEW_UNANSWERED, record=record, record_error=f"{error.code}: {error.message}",
+                                    no_decision_reason="PLAN_REVIEW_CORRECTIONS_NOT_RECORDED") from error
+        raise PlanReviewStopped(PLAN_REVIEW_CHANGES_REQUESTED, record=record, record_error=None)
+    if bound_to_subject and word == PLAN_REVIEW_CANCEL:
+        resolved()
+        raise PlanReviewStopped(PLAN_REVIEW_CANCELLED, record=record, record_error=None)
+    raise PlanReviewStopped(PLAN_REVIEW_UNANSWERED, record=record, record_error=None,
+                            no_decision_reason=reason if decision is not None and not decision.decision else "PLAN_REVIEW_STALE_DECISION")
 
 
 def final_repair_allowed(mr_mode: Optional[str], mr_prepared: Optional[Mapping[str, Any]], *, resumed: bool) -> bool:

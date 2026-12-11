@@ -1,4 +1,4 @@
-import type { ApproveConfigurationRequest, ApproveConfigurationResult, InitializeProjectRequest, InitializeProjectResult, DecideApprovalRequest, DecideApprovalResult, DecideRuntimeCommandRequest, DecideVerifierRepairRequest, DecideVerifierSemanticRequest, DecideRuntimeCommandResult, ExecutionState, KupEnvelope, KupRequest, StartRunRequest, StartRunResult } from '../model/kup';
+import type { ApproveConfigurationRequest, ApproveConfigurationResult, InitializeProjectRequest, InitializeProjectResult, DecideApprovalRequest, DecideApprovalResult, DecideRuntimeCommandRequest, DecideVerifierRepairRequest, DecideVerifierSemanticRequest, DecidePlanReviewRequest, DecideRuntimeCommandResult, ExecutionState, KupEnvelope, KupRequest, StartRunRequest, StartRunResult } from '../model/kup';
 
 /**
  * The ONE host boundary (gate A-2, P-R1). Every capability a host supplies to
@@ -115,6 +115,9 @@ export interface ExecutionHostPort {
    * under the canonical contract, as one of its own three words (`expectation_valid` / `expectation_invalid` / `cannot_decide`; never approve/reject). The host re-proves the pending review
    * and shows a NATIVE confirmation for the two words that carry authority. A native Cancel answers `CONFIRMATION_DECLINED` and sends nothing. Absent on a host that cannot. */
   decideVerifierSemantic?(request: DecideVerifierSemanticRequest): Promise<DecideRuntimeCommandResult>;
+  /** Plan review (PLAN-REVIEW-001): the person's decision on Kriya's validated plan before any generation - approve, request_changes (with corrections) or cancel - relayed
+   * over the run's private review channel. Absent on a host that cannot: the run is then never paused for it. */
+  decidePlanReview?(request: DecidePlanReviewRequest): Promise<DecideRuntimeCommandResult>;
   /** Configuration approval: the host forwards ONE typed request ({workspace, fingerprint of the configuration the person reviewed}) to Kriya's `configuration.approve` and reports Kriya's answer.
    * It never approves "whatever is current", never carries a setting, value or path, and holds no authority: Kriya re-resolves the configuration and refuses (APPROVAL_STALE) if it changed. Absent on a host with no execution backend. */
   approveConfiguration?(request: ApproveConfigurationRequest): Promise<ApproveConfigurationResult>;

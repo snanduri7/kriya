@@ -887,7 +887,8 @@ export interface LaunchStatus {
       | PendingChangeReview
       | PendingRuntimeCommandReview
       | PendingVerifierRepairAuthorization
-      | PendingVerifierSemanticReview;
+      | PendingVerifierSemanticReview
+      | PendingPlanReview;
     /**
      * Earlier reviews of this launch (a retry produced a new candidate), oldest first; none of them can be decided any more.
      */
@@ -896,6 +897,7 @@ export interface LaunchStatus {
       | PendingRuntimeCommandReview
       | PendingVerifierRepairAuthorization
       | PendingVerifierSemanticReview
+      | PendingPlanReview
     )[];
     /**
      * The human decision the run reached and the desktop cannot make (never auto-approved): which kind, the reason Kriya gave, and the recorded details.
@@ -1222,6 +1224,83 @@ export interface PendingVerifierSemanticReview {
   } | null;
   [k: string]: unknown;
 }
+/**
+ * A PLAN REVIEW (PLAN-REVIEW-001, owner GO 2026-12-11; a fifth subject): the person confirms Kriya's VALIDATED plan before any Developer generation. approve continues the same run; request_changes ends it with the person's corrections recorded as goal decisions of a linked replan; cancel ends it with nothing generated. EXPIRED with a null decision means nobody decided. `candidate_digest` binds the run, the admitted plan, the effective goal identity and the effective configuration. `plan_review` is what is shown: a plan, not verified behaviour.
+ */
+export interface PendingPlanReview {
+  review_id: string;
+  sequence: number;
+  kind: 'plan_review';
+  status: 'PENDING' | 'DECIDED' | 'EXPIRED';
+  requested_at: string;
+  expires_at: string;
+  candidate_digest: string;
+  decisions: ('approve' | 'request_changes' | 'cancel')[];
+  changes_allowed: boolean;
+  bindings: {
+    run_id: string;
+    plan_hash: string;
+    effective_goal_sha256: string;
+    config_fingerprint: string;
+    [k: string]: unknown;
+  };
+  plan_review: PlanReviewSummary;
+  decision: {
+    decision?: string | null;
+    decided_at?: string;
+    source?: string;
+    rationale?: string;
+    [k: string]: unknown;
+  } | null;
+  [k: string]: unknown;
+}
+/**
+ * PLAN-REVIEW-001: the validated plan as shown to the person.
+ */
+export interface PlanReviewSummary {
+  goal?: string;
+  requirements?: {
+    id?: string;
+    text?: string;
+    source?: string;
+    [k: string]: unknown;
+  }[];
+  units?: {
+    id?: string;
+    description?: string;
+    depends_on?: string[];
+    files?: {
+      path?: string;
+      action?: string;
+      [k: string]: unknown;
+    }[];
+    requirement_ids?: string[];
+    verification?: string[];
+    [k: string]: unknown;
+  }[];
+  choices?: {
+    id?: string;
+    selected?: string;
+    alternatives?: string[];
+    units?: string[];
+    statement?: string;
+    [k: string]: unknown;
+  }[];
+  invariants?: {
+    id?: string;
+    text?: string;
+    [k: string]: unknown;
+  }[];
+  acceptance?: {
+    id?: string;
+    text?: string;
+    [k: string]: unknown;
+  }[];
+  assumptions?: unknown[];
+  prior_corrections?: string[];
+  note?: string;
+  [k: string]: unknown;
+}
 
 // ---- RunLog (workspace.schema.json#/$defs/RunLog) ----
 export type RunLogLevel = 'DEBUG' | 'INFO' | 'WARNING' | 'ERROR' | 'CRITICAL';
@@ -1425,6 +1504,13 @@ export interface ConfigurationDocument {
     endpoint?: string;
     [k: string]: unknown;
   }[];
+  /**
+   * PLAN-REVIEW-001: whether an interactive desktop run shows the validated plan for confirmation before any code is written.
+   */
+  review?: {
+    confirm_plan_before_implementation?: boolean;
+    [k: string]: unknown;
+  };
   skills?: null | {
     load_global: boolean;
     load_cwd: boolean;
@@ -1554,7 +1640,7 @@ export interface GoalClarificationAnswer {
   question_id: string;
   question: string;
   answer: string;
-  source: 'selected_option' | 'free_text';
+  source: 'selected_option' | 'free_text' | 'plan_review';
   option_id?: string | null;
   goal_quote?: string;
   round?: number;

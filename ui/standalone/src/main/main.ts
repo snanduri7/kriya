@@ -28,6 +28,7 @@ import { WorkspaceRegistry } from './workspace_host';
 import { ApprovalHost } from './approval_host';
 import { RuntimeCommandHost, confirmationDialog as runtimeConfirmationDialog, isRunResponse } from './runtime_command_host';
 import { VerifierRepairHost, confirmationDialog as verifierConfirmationDialog, isAuthorizeResponse } from './verifier_repair_host';
+import { PlanReviewHost } from './plan_review_host';
 import { VerifierSemanticHost, semanticConfirmationDialog, isSemanticCommitResponse, type SemanticVerifierIdentity } from './verifier_semantic_host';
 import { ConfigApprovalHost, confirmationDialog, isApproveResponse, projectLabel } from './config_approval_host';
 import { ProjectSetupHost } from './project_setup_host';
@@ -84,6 +85,7 @@ let approvals: ApprovalHost;
 let runtimeCommands: RuntimeCommandHost;
 let verifierRepairs: VerifierRepairHost;
 let verifierSemantics: VerifierSemanticHost;
+let planReviews: PlanReviewHost;
 let configApprovals: ConfigApprovalHost;
 let projectSetup: ProjectSetupHost;
 let configEdits: ConfigEditHost;
@@ -405,6 +407,10 @@ function registerIpc() {
     if (!fromOwnedRenderer(event)) throw new Error('unexpected sender');
     return verifierSemantics.decide(raw);
   });
+  ipcMain.handle(IPC_CHANNELS.decidePlanReview, async (event, raw: unknown) => {
+    if (!fromOwnedRenderer(event)) throw new Error('unexpected sender');
+    return planReviews.decide(raw);
+  });
   ipcMain.handle(IPC_CHANNELS.approveConfiguration, async (event, raw: unknown) => {
     if (!fromOwnedRenderer(event)) throw new Error('unexpected sender');
     return configApprovals.approve(raw);
@@ -628,6 +634,7 @@ app.whenReady().then(async () => {
     status: (workspace, launchId) => kupQuery({ operation: 'launch.status', workspace, launch_id: launchId }),
     confirm: confirmVerifierSemantic, currentWorkspace: () => workspaces.current(), log: dev?.traceLine,
   });
+  planReviews = new PlanReviewHost({ channel: reviewChannels, prepare: prepareExecution, currentWorkspace: () => workspaces.current(), log: dev?.traceLine });
   workspaces = new WorkspaceRegistry({
     getRecent: () => settings.get('recentWorkspaces'), setRecent: (list) => settings.set('recentWorkspaces', list),
     getCurrent: () => settings.get('workspacePath'), setCurrent: (path) => settings.set('workspacePath', path),

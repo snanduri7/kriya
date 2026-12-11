@@ -184,6 +184,12 @@ export function ConfigurationEditor() {
           {skillsNote ? <div className="muted small" role="status">{skillsNote}</div> : null}
         </Panel>
       ) : null}
+      {d.review && advanced === null ? (
+        <Panel title="Runs">
+          <label className="ck-check"><input type="checkbox" aria-label="Confirm plan before implementation" checked={Boolean(value('autonomy.confirm_plan_before_implementation', d.review.confirm_plan_before_implementation ?? true))} onChange={(e) => set('autonomy.confirm_plan_before_implementation', e.target.checked)} disabled={!d.editable} /> Confirm plan before implementation</label>
+          <p className="muted small" style={{ margin: 0 }}>Kriya shows its validated plan and waits for Approve, Request Changes or Cancel before writing any code. Turning this off is a change that needs your approval.</p>
+        </Panel>
+      ) : null}
       {d.editable ? (
         <div className={`ck-savebar${dirty || advanced !== null ? ' dirty' : ''}`} role="region" aria-label="Save configuration bar">
           <div className="ck-savebar-row">

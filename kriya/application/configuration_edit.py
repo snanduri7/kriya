@@ -354,8 +354,10 @@ def document(workspace: str) -> Dict[str, Any]:
     from kriya.core.model_qualification import admission_enforced
 
     data.update(runtime_profile=state.config_dict.get("runtime_profile"), admission_enforced=bool(admission_enforced(cfg)),
-                bindings=_bindings(cfg, state.config_dict), skills=_skills_view(cfg, workspace))
-    paths = ["skills.disabled", "skills.load_global", "skills.load_cwd"]
+                bindings=_bindings(cfg, state.config_dict), skills=_skills_view(cfg, workspace),
+                # PLAN-REVIEW-001: whether an interactive desktop run shows the validated plan for confirmation before any code is written
+                review={"confirm_plan_before_implementation": cfg.autonomy.confirm_plan_before_implementation})
+    paths = ["skills.disabled", "skills.load_global", "skills.load_cwd", "autonomy.confirm_plan_before_implementation"]
     for binding in data["bindings"]:
         prefix = binding["path"]
         paths += [f"{prefix}.model", f"{prefix}.temperature", f"{prefix}.max_tokens", f"{prefix}.reasoning", binding["context_window_path"],

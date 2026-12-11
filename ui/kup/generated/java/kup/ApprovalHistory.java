@@ -38,6 +38,14 @@ import java.util.List;
  * contract digests, the unit's plan-declared criteria and invariants, the review phase and,
  * for a failing verifier, the failure identity). `verified` is Kriya's own read-time
  * re-proof; a review that is not verified is never offered for a decision.
+ *
+ * A PLAN REVIEW (PLAN-REVIEW-001, owner GO 2026-12-11; a fifth subject): the person
+ * confirms Kriya's VALIDATED plan before any Developer generation. approve continues the
+ * same run; request_changes ends it with the person's corrections recorded as goal
+ * decisions of a linked replan; cancel ends it with nothing generated. EXPIRED with a null
+ * decision means nobody decided. `candidate_digest` binds the run, the admitted plan, the
+ * effective goal identity and the effective configuration. `plan_review` is what is shown:
+ * a plan, not verified behaviour.
  */
 public class ApprovalHistory {
     // Added by generate.mjs: unknown properties are preserved verbatim (P-24).
@@ -86,11 +94,13 @@ public class ApprovalHistory {
     private String verifierUnitid;
     private List<AcceptanceCriterion> acceptanceCriteria;
     private List<DecisionElement> decisions;
-    private List<Invariant> invariants;
+    private List<ApprovalHistoryInvariant> invariants;
     private String outcome;
     private ReviewPhase reviewPhase;
     private String semanticAuthorityFingerprint;
     private String semanticFingerprint;
+    private Boolean changesAllowed;
+    private PlanReview planReview;
 
     /**
      * Equal to command_fingerprint: the digest the decision must carry.
@@ -357,9 +367,9 @@ public class ApprovalHistory {
      * bound by the fingerprint.
      */
     @JsonProperty("invariants")
-    public List<Invariant> getInvariants() { return invariants; }
+    public List<ApprovalHistoryInvariant> getInvariants() { return invariants; }
     @JsonProperty("invariants")
-    public void setInvariants(List<Invariant> value) { this.invariants = value; }
+    public void setInvariants(List<ApprovalHistoryInvariant> value) { this.invariants = value; }
 
     /**
      * The verifier's own deterministic gate output (bounded, display-redacted); shown, not
@@ -397,4 +407,14 @@ public class ApprovalHistory {
     public String getSemanticFingerprint() { return semanticFingerprint; }
     @JsonProperty("semantic_fingerprint")
     public void setSemanticFingerprint(String value) { this.semanticFingerprint = value; }
+
+    @JsonProperty("changes_allowed")
+    public Boolean getChangesAllowed() { return changesAllowed; }
+    @JsonProperty("changes_allowed")
+    public void setChangesAllowed(Boolean value) { this.changesAllowed = value; }
+
+    @JsonProperty("plan_review")
+    public PlanReview getPlanReview() { return planReview; }
+    @JsonProperty("plan_review")
+    public void setPlanReview(PlanReview value) { this.planReview = value; }
 }

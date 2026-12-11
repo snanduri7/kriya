@@ -28,6 +28,7 @@ const api = {
   decideRuntimeCommand: (request: unknown) => ipcRenderer.invoke(IPC_CHANNELS.decideRuntimeCommand, request),
   decideVerifierRepair: (request: unknown) => ipcRenderer.invoke(IPC_CHANNELS.decideVerifierRepair, request),
   decideVerifierSemantic: (request: unknown) => ipcRenderer.invoke(IPC_CHANNELS.decideVerifierSemantic, request),
+  decidePlanReview: (request: unknown) => ipcRenderer.invoke(IPC_CHANNELS.decidePlanReview, request),
   approveConfiguration: (request: unknown) => ipcRenderer.invoke(IPC_CHANNELS.approveConfiguration, request),
   initializeProject: (request: unknown) => ipcRenderer.invoke(IPC_CHANNELS.initializeProject, request),
   updateConfiguration: (request: unknown) => ipcRenderer.invoke(IPC_CHANNELS.updateConfiguration, request),

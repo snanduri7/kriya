@@ -11,6 +11,7 @@ The live path is exercised through the REAL WorkflowController (enforce mode) wi
      is a typed stop;
   5. identity: no answer = the unchanged goal identity; answers change the effective identity; a closed requirement contract refuses them.
 """
+import dataclasses
 import json
 import sys
 from pathlib import Path
@@ -189,7 +190,9 @@ async def test_an_answered_question_is_never_asked_again_and_new_rounds_are_boun
     we, result = await _controller_run(tmp_path, [_plan_text([_decision(qid="qX")]), BOUNDARY], bound=bound)
     assert result is None and we.planner.run.await_count == 2
     # a genuinely new question past the last round: typed GOAL_CLARIFICATION_ROUND_LIMIT, nothing generated
-    last = gc.BoundClarifications(bound.origin_run_id, bound.goal, bound.goal_sha256, bound.answers, gc.MAX_CLARIFICATION_ROUNDS, bound.answers_digest)
+    # PLAN-REVIEW-001: the limit counts the rounds that answered QUESTIONS (plan-review corrections are not question rounds), so the last round's answer is in it
+    answers = tuple(dataclasses.replace(a, round=r) for r in range(1, gc.MAX_CLARIFICATION_ROUNDS + 1) for a in bound.answers)
+    last = gc.BoundClarifications(bound.origin_run_id, bound.goal, bound.goal_sha256, answers, gc.MAX_CLARIFICATION_ROUNDS, bound.answers_digest)
     new_question = _decision(qid="q7", quote="Keep the public API unchanged", question="May the constructor gain a parameter?")
     we, result = await _controller_run(tmp_path, [_plan_text([new_question]), BOUNDARY], bound=last)
     assert result.legacy_result["failure_type"] == gc.GOAL_CLARIFICATION_ROUND_LIMIT and not we.run_generation_workflow.called
@@ -438,3 +441,156 @@ def test_reqc_closes_only_on_its_own_closure_evidence_through_the_one_requiremen
     assert requirement_outcomes(ledger, reqs) == {"REQ-1": RequirementOutcome.CLOSED_BY_EVIDENCE, "REQ-C1": RequirementOutcome.UNVERIFIED}
     close("REQ-C1")
     assert requirement_outcomes(ledger, reqs) == {"REQ-1": RequirementOutcome.CLOSED_BY_EVIDENCE, "REQ-C1": RequirementOutcome.CLOSED_BY_EVIDENCE}
+
+
+# ---------------------------------------------------------------- PLAN-REVIEW-001 (owner GO 2026-12-11): confirm the validated plan before the Developer
+# Through the REAL enforce terminal (tests/test_e12_enforce_characterization.py helpers: only the Planner and the unit are scripted).
+
+def _reviewer(answer_for):
+    from kriya.policy.approval import TypedApprovalCallback
+    seen = []
+
+    def review(subject):
+        seen.append(subject)
+        return answer_for(subject)
+    return TypedApprovalCallback(lambda files, reason: True, lambda subject: None, plan_review_callback=review), seen
+
+
+async def _reviewed_run(tmp_path, answer_for, *, bound=None, plan_units=None, **autonomy):
+    from test_e12_enforce_characterization import _enforce, _enforce_engine, _plan_of, _unit
+
+    from kriya.control.run_coordinator import begin_mutating_run
+    we = _enforce_engine(tmp_path, **autonomy)
+    we.goal_clarifications = bound
+    callback, seen = _reviewer(answer_for)
+    with begin_mutating_run(str(tmp_path)):
+        result, calls = await _enforce(we, tmp_path, _plan_of(*(plan_units or [_unit("s1")])), goal=TERMINAL_GOAL, approval_callback=callback)
+    return we, result.legacy_result, calls, seen
+
+
+@pytest.mark.usefixtures("bound_workspace")
+@pytest.mark.asyncio
+async def test_plan_review_shows_the_validated_plan_and_approve_continues_the_same_run_without_a_model_call(tmp_path):
+    from kriya.policy.approval import PlanReviewDecision
+    we, legacy, calls, seen = await _reviewed_run(tmp_path, lambda s: PlanReviewDecision("approve", s.fingerprint))
+    assert len(seen) == 1 and we.planner.run.await_count == 1                   # one Planner call: the review added none
+    assert [c["current_subtask_id"] for c in calls] == ["s1"]                   # the same run reached the Developer after Approve
+    summary = seen[0].summary
+    assert summary["goal"] == TERMINAL_GOAL and [u["id"] for u in summary["units"]] == ["s1"]
+    assert summary["units"][0]["files"] == [{"path": "a.py", "action": "create"}] and summary["requirements"][0]["id"] == "REQ-1"
+    assert gc.pending_clarifications(str(tmp_path)) == []                       # an approved review is not offered again
+    assert legacy["run_id"] and legacy.get("failure_type") not in (gc.PLAN_REVIEW_UNANSWERED, gc.PLAN_REVIEW_CHANGES_REQUESTED)
+
+
+@pytest.mark.usefixtures("bound_workspace")
+@pytest.mark.asyncio
+async def test_request_changes_stops_before_the_developer_and_the_linked_replan_carries_the_correction_to_planner_and_developer(tmp_path):
+    from test_e12_enforce_characterization import _unit
+
+    from kriya.policy.approval import PlanReviewDecision
+    _we, legacy, calls, seen = await _reviewed_run(
+        tmp_path, lambda s: PlanReviewDecision("request_changes", s.fingerprint, None, "Use a bounded LRU cache of 100 entries"))
+    assert calls == [] and legacy["failure_type"] == gc.PLAN_REVIEW_CHANGES_REQUESTED and legacy["status"] == "clarification_required"
+    assert legacy["goal_clarification"]["kind"] == "plan_review"
+    bound = gc.bind_continuation(str(tmp_path), legacy["run_id"])              # the linked replan, exactly as the continuation CLI binds it
+    correction = "User decision - What should Kriya change in this plan? Answer: Use a bounded LRU cache of 100 entries"
+    assert bound.statements == (correction,) and bound.answers[0].source == gc.SOURCE_PLAN_REVIEW
+    from kriya.policy.approval import PlanReviewDecision as D
+    we2, legacy2, calls2, seen2 = await _reviewed_run(tmp_path, lambda s: D("approve", s.fingerprint), bound=bound,
+                                                      plan_units=[_unit("s1", requirement_ids=["REQ-1", "REQ-C1"])])
+    assert "REQ-C1: Q: What should Kriya change in this plan?  A: Use a bounded LRU cache of 100 entries" in we2.planner.run.await_args_list[0].args[0]
+    assert len(seen2) == 1 and seen2[0].fingerprint != seen[0].fingerprint     # a fresh review of the new plan; the old one is never reused
+    assert seen2[0].summary["prior_corrections"] == ["Use a bounded LRU cache of 100 entries"]
+    assert [c["current_subtask_id"] for c in calls2] == ["s1"] and "Use a bounded LRU cache of 100 entries" in json.dumps(calls2[0], default=str)
+    assert legacy2["continues_from"] == legacy["run_id"]
+
+
+@pytest.mark.usefixtures("bound_workspace")
+@pytest.mark.asyncio
+async def test_cancel_generates_nothing_and_a_stale_or_missing_decision_never_continues_and_survives_a_restart(tmp_path):
+    from kriya.policy.approval import PlanReviewDecision
+    _we, legacy, calls, _seen = await _reviewed_run(tmp_path, lambda s: PlanReviewDecision("cancel", s.fingerprint))
+    assert calls == [] and legacy["failure_type"] == gc.PLAN_REVIEW_CANCELLED and legacy["status"] == "failure"
+    # an Approve bound to another plan (changed identity) is never honoured: the run stops unconfirmed
+    _we, legacy, calls, _seen = await _reviewed_run(tmp_path, lambda s: PlanReviewDecision("approve", "sha256:" + "0" * 64))
+    assert calls == [] and legacy["failure_type"] == gc.PLAN_REVIEW_UNANSWERED
+    # nobody decided (the app quit, the review expired): nothing generated; after a "restart" the review is found again with its plan summary,
+    # and a replan without corrections binds every earlier decision
+    _we, legacy, calls, _seen = await _reviewed_run(tmp_path, lambda s: PlanReviewDecision.none("APPROVAL_REVIEW_EXPIRED"))
+    assert calls == [] and legacy["failure_type"] == gc.PLAN_REVIEW_UNANSWERED and legacy["status"] == "clarification_required"
+    pending = [p for p in gc.pending_clarifications(str(tmp_path)) if p["run_id"] == legacy["run_id"]]
+    assert pending and pending[0]["kind"] == "plan_review"
+    view = gc.clarification_status(str(tmp_path), legacy["run_id"])
+    assert view["questions"]["plan_review"]["units"][0]["id"] == "s1" and view["questions"]["questions"][0]["optional"] is True
+    gc.submit_answers(str(tmp_path), legacy["run_id"], [])
+    assert gc.bind_continuation(str(tmp_path), legacy["run_id"]).statements == ()
+
+
+@pytest.mark.usefixtures("bound_workspace")
+@pytest.mark.asyncio
+async def test_a_run_without_a_review_channel_or_with_the_review_switched_off_never_pauses(tmp_path):
+    from test_e12_enforce_characterization import _enforce, _enforce_engine, _plan_of, _unit
+
+    from kriya.control.run_coordinator import begin_mutating_run
+    we = _enforce_engine(tmp_path)
+    with begin_mutating_run(str(tmp_path)):   # CLI / CI / qualification: a plain callback has no plan-review channel
+        _result, calls = await _enforce(we, tmp_path, _plan_of(_unit("s1")), goal=TERMINAL_GOAL, approval_callback=lambda files, reason: True)
+    assert [c["current_subtask_id"] for c in calls] == ["s1"]
+    _we, _legacy, calls, seen = await _reviewed_run(tmp_path, lambda s: None, confirm_plan_before_implementation=False)
+    assert seen == [] and [c["current_subtask_id"] for c in calls] == ["s1"]
+
+
+def test_plan_review_over_the_real_desktop_channel_carries_approve_and_the_persons_corrections_and_refuses_changes_without_them(tmp_path):
+    """The live desktop path (a real LaunchSession, the real private review channel and waiter, the host simulator deciding on the socket):
+    Approve arrives bound; Request Changes arrives with the person's exact corrections read back from the durable record; Request Changes without
+    corrections is refused on the channel (the review stays open, nothing is decided)."""
+    import asyncio
+    import copy
+
+    from test_launch_approval import _session, _wait_pending
+
+    from kriya.control import launch as launch_module
+    from kriya.control.persistence import load_launch_record
+    from kriya.control.run_coordinator import begin_mutating_run
+    from kriya.policy.approval import PlanReviewDecision, PlanReviewSubject
+
+    def run(scenario, folder):
+        folder.mkdir()
+        subject = PlanReviewSubject(run_id="20261211T120000-abcdef12", plan_hash="sha256:" + "2c" * 32, effective_goal_sha256="g" * 64,
+                                    config_fingerprint="c" * 64, changes_allowed=True, summary={"goal": GOAL, "units": [{"id": "s1"}]})
+        canonical, session, host = _session(folder)
+        out = {}
+
+        async def main_():
+            awaiting = launch_module.request_plan_review(subject)
+            assert awaiting is not None
+            task = asyncio.ensure_future(awaiting)
+            pending = await _wait_pending(canonical)
+            out["pending"] = copy.deepcopy(pending)
+            out["scenario"] = await asyncio.to_thread(scenario, host, pending)
+            out["decision"] = await asyncio.wait_for(task, 20)
+            out["record"] = load_launch_record(canonical, session.launch_id)["pending_approval"]
+        try:
+            with begin_mutating_run(canonical):
+                asyncio.run(main_())
+        finally:
+            session.finish(0, None, None)
+            host.close()
+        return subject, out
+
+    subject, out = run(lambda host, pending: host.decide("approve"), tmp_path / "a")
+    assert out["pending"]["kind"] == "plan_review" and out["pending"]["plan_review"]["units"] == [{"id": "s1"}]
+    assert out["pending"]["decisions"] == ["approve", "request_changes", "cancel"] and out["pending"]["candidate_digest"] == subject.fingerprint
+    assert out["decision"] == PlanReviewDecision("approve", subject.fingerprint) and out["record"]["status"] == "DECIDED"
+
+    corrections = "Keep the cache in memory.\nBound it to 100 entries."
+    subject, out = run(lambda host, pending: host.decide("request_changes", rationale=corrections), tmp_path / "b")
+    assert out["decision"] == PlanReviewDecision("request_changes", subject.fingerprint, None, corrections)
+    assert out["record"]["decision"]["rationale"] == corrections
+
+    def refused_then_cancel(host, pending):
+        refused = host.decide("request_changes")
+        return refused, host.decide("cancel")
+    subject, out = run(refused_then_cancel, tmp_path / "c")
+    assert out["scenario"][0]["accepted"] is False and out["scenario"][1]["accepted"] is True
+    assert out["decision"] == PlanReviewDecision("cancel", subject.fingerprint)

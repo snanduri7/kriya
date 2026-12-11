@@ -228,7 +228,10 @@ class TypedApprovalCallback:
 
     def __init__(self, change_callback: Callable[[List[Any], str], Any], runtime_command_callback: Callable[[RuntimeCommandSubject], Any],
                  verifier_repair_callback: Optional[Callable[["VerifierRepairSubject"], Any]] = None,
-                 verifier_semantic_callback: Optional[Callable[["VerifierSemanticSubject"], Any]] = None) -> None:
+                 verifier_semantic_callback: Optional[Callable[["VerifierSemanticSubject"], Any]] = None,
+                 plan_review_callback: Optional[Callable[["PlanReviewSubject"], Any]] = None) -> None:
+        # The fifth typed subject (PLAN-REVIEW-001). None = never asked: the run continues as it always did (CLI, CI, qualification).
+        self.plan_review = plan_review_callback
         self._change_callback = change_callback
         self.runtime_command_review = runtime_command_callback
         # The third typed subject (VERIFIER_DEFECT_REPAIR_AUTHORIZATION). None = this channel cannot put it to a person: it is then never asked.
@@ -468,7 +471,8 @@ REFUSAL_CODES = ("INVALID_REQUEST", "LAUNCH_NOT_FOUND", "LAUNCH_RECORD_UNREADABL
 KIND_CHANGE, KIND_RUNTIME = "change_approval", "runtime_command"
 KIND_VERIFIER_REPAIR = "verifier_defect_repair_authorization"
 KIND_VERIFIER_SEMANTIC = "verifier_semantic_review"
-KINDS = (KIND_CHANGE, KIND_RUNTIME, KIND_VERIFIER_REPAIR, KIND_VERIFIER_SEMANTIC)
+KIND_PLAN_REVIEW = "plan_review"   # PLAN-REVIEW-001: the person's confirmation of the validated plan before any Developer generation
+KINDS = (KIND_CHANGE, KIND_RUNTIME, KIND_VERIFIER_REPAIR, KIND_VERIFIER_SEMANTIC, KIND_PLAN_REVIEW)
 
 # VERIFIER-SEMANTIC-REVIEW-001 (WS3-B): a decision is valid per REVIEW KIND, never globally. The three earlier kinds keep exactly the binary vocabulary; the
 # semantic review has its own three words and accepts neither "approve" nor "reject" (on the replay card "approve" means the verifier is WRONG - the opposite
@@ -480,6 +484,7 @@ VERIFIER_SEMANTIC_DECISIONS = (EXPECTATION_VALID, EXPECTATION_INVALID, CANNOT_DE
 DECISIONS_BY_KIND: Dict[str, Tuple[str, ...]] = {
     KIND_CHANGE: BINARY_DECISIONS, KIND_RUNTIME: BINARY_DECISIONS, KIND_VERIFIER_REPAIR: BINARY_DECISIONS,
     KIND_VERIFIER_SEMANTIC: VERIFIER_SEMANTIC_DECISIONS,
+    KIND_PLAN_REVIEW: ("approve", "request_changes", "cancel"),
 }
 ALL_DECISIONS = tuple(dict.fromkeys(word for words in DECISIONS_BY_KIND.values() for word in words))
 
@@ -1005,3 +1010,84 @@ class _PolicyRuntimeCommandReview:
 
 
 RUNTIME_COMMAND_REVIEW: RuntimeCommandReviewPort = _PolicyRuntimeCommandReview()
+
+
+
+# ----------------------------------------------------------------------------- plan review (PLAN-REVIEW-001, owner GO 2026-12-11)
+# The person confirms Kriya's understanding - the VALIDATED plan, shown as it is - before any Developer generation. It is not a security approval, a source
+# approval or verification evidence: Approve lets the same run continue to implementation; Request Changes ends the run with the person's corrections recorded
+# as goal decisions (REQ-C requirements of a linked replan); Cancel ends it with nothing generated. No decision (expired, host gone) is none of these.
+PLAN_REVIEW_APPROVE, PLAN_REVIEW_REQUEST_CHANGES, PLAN_REVIEW_CANCEL = "approve", "request_changes", "cancel"
+PLAN_REVIEW_DECISIONS = (PLAN_REVIEW_APPROVE, PLAN_REVIEW_REQUEST_CHANGES, PLAN_REVIEW_CANCEL)
+PLAN_REVIEW_CORRECTIONS_MAX_CHARS = 2000
+PLAN_REVIEW_NOT_ASKED = "PLAN_REVIEW_NOT_ASKED"
+PLAN_REVIEW_CORRECTIONS_MISSING = "PLAN_REVIEW_CORRECTIONS_MISSING"
+
+
+def plan_review_corrections(text: Any) -> Optional[str]:
+    """The canonical corrections text of a ``request_changes`` decision, or None: a non-empty string of at most PLAN_REVIEW_CORRECTIONS_MAX_CHARS, no control
+    character other than a line break or tab, unchanged by the one redaction owner, and already trimmed (nothing is repaired here)."""
+    if not isinstance(text, str) or not text or text != text.strip() or len(text) > PLAN_REVIEW_CORRECTIONS_MAX_CHARS:
+        return None
+    if re.search(r"[\x00-\x08\x0b-\x1f\x7f]", text) or redact_value(text) != text:
+        return None
+    return text
+
+
+@dataclass(frozen=True)
+class PlanReviewSubject:
+    """What the person is asked to confirm: the exact validated plan of this run. ``fingerprint`` binds the run, the admitted plan's content hash, the effective
+    goal identity (goal plus every bound decision), the effective configuration fingerprint and whether corrections may be requested; ``summary`` is shown."""
+
+    run_id: str
+    plan_hash: str
+    effective_goal_sha256: str
+    config_fingerprint: str
+    changes_allowed: bool
+    summary: Dict[str, Any]
+
+    @property
+    def fingerprint(self) -> str:
+        return _sha(json.dumps({"kind": KIND_PLAN_REVIEW, "run_id": self.run_id, "plan_hash": self.plan_hash,
+                                "effective_goal_sha256": self.effective_goal_sha256, "config_fingerprint": self.config_fingerprint,
+                                "changes_allowed": self.changes_allowed}, separators=(",", ":"), sort_keys=True))
+
+
+@dataclass(frozen=True)
+class PlanReviewDecision:
+    """A person's plan-review decision bound to the subject fingerprint, or NO decision (``decision`` None, with the reason nobody decided)."""
+
+    decision: Optional[str]
+    fingerprint: Optional[str]
+    no_decision_reason: Optional[str] = None
+    corrections: Optional[str] = None
+
+    def __post_init__(self) -> None:
+        if self.decision is None:
+            if self.fingerprint is not None or not self.no_decision_reason or self.corrections is not None:
+                raise ValueError("a plan-review non-decision carries no fingerprint and no corrections, and says why nobody decided")
+        elif self.decision not in PLAN_REVIEW_DECISIONS or not self.fingerprint or self.no_decision_reason is not None:
+            raise ValueError(f"plan-review decision {self.decision!r} is not a bound decision of the closed table")
+        elif (self.decision == PLAN_REVIEW_REQUEST_CHANGES) != (self.corrections is not None) or (
+                self.corrections is not None and plan_review_corrections(self.corrections) != self.corrections):
+            raise ValueError("request_changes carries the canonical corrections text, and only it does")
+
+    def __bool__(self) -> bool:
+        raise TypeError("a PlanReviewDecision has no truth value; compare .decision")
+
+    @classmethod
+    def none(cls, reason: str) -> "PlanReviewDecision":
+        return cls(None, None, reason)
+
+
+async def ask_plan_review(callback: Any, subject: PlanReviewSubject) -> Optional[PlanReviewDecision]:
+    """None when this run has no plan-review channel (it is never asked and continues as before); otherwise the person's decision or a no-decision.
+    The wait is a human wait: no run budget runs while the person reads the plan."""
+    review = getattr(callback, "plan_review", None) if isinstance(callback, TypedApprovalCallback) else None
+    if review is None:
+        return None
+    with human_wait():
+        answer = await await_if_awaitable(review(subject))
+    if answer is None:
+        return None
+    return answer if isinstance(answer, PlanReviewDecision) else PlanReviewDecision.none(APPROVAL_RESULT_UNRECOGNIZED)

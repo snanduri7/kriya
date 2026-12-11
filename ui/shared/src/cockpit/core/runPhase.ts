@@ -102,6 +102,9 @@ export function runPhase(run: RunView): RunPhase {
   if (run.verifierReview) {
     return { ...base, state: 'WAITING_FOR_APPROVAL', label: 'Waiting for your decision about a verifier', detail: 'Kriya paused the run. A verifier is never repaired unless you decide it conflicts with the contract.', tone: 'warn', needsAction: true, steps: reviewSteps };
   }
+  if (run.planReview) {
+    return { ...base, state: 'WAITING_FOR_APPROVAL', label: 'Waiting for you to review the plan', detail: 'Kriya paused before writing any code. Approve the plan, request changes, or cancel.', tone: 'warn', needsAction: true, steps: reviewSteps };
+  }
   if (run.semanticReview) {
     return { ...base, state: 'WAITING_FOR_APPROVAL', label: 'Waiting for your decision about what a verifier expects', detail: 'Kriya paused the run. A generated verifier is evidence, not the truth: only your decision gives its expectation authority.', tone: 'warn', needsAction: true, steps: reviewSteps };
   }

@@ -46,6 +46,15 @@ export type PendingVerifierSemanticReview = Extract<AnyPendingReview, { kind: 'v
 /** The only decision words of a verifier semantic review. Never approve/reject: on the repair card "approve" means the verifier is WRONG, the opposite polarity. */
 export const VERIFIER_SEMANTIC_WORDS = ['expectation_valid', 'expectation_invalid', 'cannot_decide'] as const;
 export type VerifierSemanticWord = (typeof VERIFIER_SEMANTIC_WORDS)[number];
+/** The PLAN REVIEW a run is waiting on (PLAN-REVIEW-001): the person confirms Kriya's validated plan before any generation. A fifth subject with its own words. */
+export type PendingPlanReviewView = Extract<AnyPendingReview, { kind: 'plan_review' }>;
+export const PLAN_REVIEW_WORDS = ['approve', 'request_changes', 'cancel'] as const;
+export type PlanReviewWord = (typeof PLAN_REVIEW_WORDS)[number];
+export type PlanDecisionState =
+  | { state: 'idle' }
+  | { state: 'submitting'; reviewId: string; decision: PlanReviewWord }
+  | { state: 'refused'; reviewId: string; decision: PlanReviewWord; code: string; message: string }
+  | { state: 'accepted'; reviewId: string; decision: PlanReviewWord };
 export type SemanticDecisionState =
   | { state: 'idle' }
   | { state: 'submitting'; reviewId: string; decision: VerifierSemanticWord }
@@ -92,6 +101,8 @@ export interface RunView {
   verifierReview: PendingVerifierRepairReview | null;
   /** The VERIFIER SEMANTIC review the run is waiting on right now (a fourth distinct subject). Absent or null when none; never set together with another review. */
   semanticReview?: PendingVerifierSemanticReview | null;
+  /** The PLAN REVIEW the run is waiting on right now (PLAN-REVIEW-001). Absent or null when none. */
+  planReview?: PendingPlanReviewView | null;
   timing: RunTiming;
 }
 
@@ -193,6 +204,11 @@ export interface ExecutionApi {
   /** `rationale` (DESKTOP-VERIFIER-RATIONALE-001): required with `expectation_invalid`, the person's text; it is normalized (trimmed) here, once, and that exact value is what the
    * application confirms and Kriya records. */
   decideVerifierSemantic(decision: VerifierSemanticWord, displayedReviewId: string, displayedFingerprint: string, rationale?: string): Promise<void>;
+  /** PLAN-REVIEW-001: this host can take a plan-review decision. */
+  canDecidePlanReview: boolean;
+  planDecision: PlanDecisionState;
+  /** Record ONE plan-review word for the review pending NOW; `corrections` is required with request_changes (trimmed here, once). */
+  decidePlanReview(decision: PlanReviewWord, displayedReviewId: string, displayedFingerprint: string, corrections?: string): Promise<void>;
 }
 
 export type DecisionState =
@@ -235,6 +251,7 @@ export function notificationFor(run: RunView): { kind: NotifyKind; key: string }
   if (run.stage !== 'finished' && run.review) return { kind: 'approval_required', key: `approval_required:${run.launchId}:${run.review.review_id}` };
   if (run.stage !== 'finished' && run.runtimeReview) return { kind: 'runtime_approval_required', key: `runtime_approval_required:${run.launchId}:${run.runtimeReview.review_id}` };
   if (run.stage !== 'finished' && run.verifierReview) return { kind: 'approval_required', key: `approval_required:${run.launchId}:${run.verifierReview.review_id}` };
+  if (run.stage !== 'finished' && run.planReview) return { kind: 'approval_required', key: `approval_required:${run.launchId}:${run.planReview.review_id}` };
   if (run.stage !== 'finished' && run.semanticReview) return { kind: 'approval_required', key: `approval_required:${run.launchId}:${run.semanticReview.review_id}` };
   if (run.stage === 'finished' && run.outcome) {
     if (run.outcome.kind === 'rejected') return null; // the person just decided this themselves
@@ -276,7 +293,7 @@ function deriveCore(status: LaunchStatus | null, notRecorded: boolean, host: Exe
     // A verifier-repair authorization never ends a run by itself (a rejection or an expiry only means no repair was authorized; the run went on): it is never the run's outcome.
     const lastReview = launch.pending_approval ?? null;
     // Nor is a verifier semantic review: what the run did with the decision (or with none) is in the run's own record, never inferred from the review's status here.
-    const review = lastReview && lastReview.kind !== 'verifier_defect_repair_authorization' && lastReview.kind !== 'verifier_semantic_review' ? lastReview : null;
+    const review = lastReview && lastReview.kind !== 'verifier_defect_repair_authorization' && lastReview.kind !== 'verifier_semantic_review' && lastReview.kind !== 'plan_review' ? lastReview : null;
     const succeeded = record.found && record.terminal_status === 'SUCCESS';
     // The RunRecord is the authority: a run that reached SUCCESS was not stopped by any decision, whatever was noted along the way.
     if (review && !succeeded && review.status === 'REJECTED') {
@@ -341,6 +358,57 @@ export function activeVerifierRepairReview(status: LaunchStatus | null): Pending
 export function activeVerifierSemanticReview(status: LaunchStatus | null): PendingVerifierSemanticReview | null {
   const pending = status?.launch.pending_approval ?? null;
   return status && pending && pending.kind === 'verifier_semantic_review' && status.launch.phase === 'RUNNING' && status.liveness === 'live' && pending.status === 'PENDING' ? pending : null;
+}
+
+/** The PLAN REVIEW a run is waiting on RIGHT NOW (same liveness rules as `activeReview`). */
+export function activePlanReview(status: LaunchStatus | null): PendingPlanReviewView | null {
+  const pending = status?.launch.pending_approval ?? null;
+  return status && pending && pending.kind === 'plan_review' && status.launch.phase === 'RUNNING' && status.liveness === 'live' && pending.status === 'PENDING' ? pending : null;
+}
+
+/** PLAN-REVIEW-001: Kriya's bound of plan corrections (kriya/policy/approval.py PLAN_REVIEW_CORRECTIONS_MAX_CHARS, code points). */
+export const PLAN_CORRECTIONS_MAX_CHARS = 2000;
+// eslint-disable-next-line no-control-regex -- control characters other than line break and tab are exactly what is refused
+const CORRECTIONS_REFUSED = /[\u0000-\u0008\u000b-\u001f\u007f]/u;
+export function planCorrectionsProblem(text: string): string | null {
+  if (text.length === 0) return 'Say what Kriya should change in the plan.';
+  if ([...text].length > PLAN_CORRECTIONS_MAX_CHARS) return `Keep the changes under ${PLAN_CORRECTIONS_MAX_CHARS} characters.`;
+  if (CORRECTIONS_REFUSED.test(text)) return 'The changes contain a character that cannot be recorded.';
+  return null;
+}
+
+/** One plan-review decision at a time on the review pending NOW, for the fingerprint that was SHOWN. */
+export function createPlanReviewDecider(deps: { port: ExecutionHostPort; run(): RunView | null; set(state: PlanDecisionState): void }): (choice: PlanReviewWord, displayedReviewId: string, displayedFingerprint: string, corrections?: string) => Promise<void> {
+  let busy = false;
+  return async (choice, displayedReviewId, displayedFingerprint, corrections) => {
+    const current = deps.run();
+    const review = current?.planReview ?? null;
+    const decide = deps.port.decidePlanReview?.bind(deps.port);
+    if (!current || !review || busy || !decide || !PLAN_REVIEW_WORDS.includes(choice)) return;
+    if (review.review_id !== displayedReviewId || review.candidate_digest !== displayedFingerprint) {
+      deps.set({ state: 'refused', reviewId: review.review_id, decision: choice, code: 'STALE_REVIEW', message: 'The plan changed while you were reviewing it. Review the updated plan.' });
+      return;
+    }
+    const normalized = choice === 'request_changes' ? (corrections ?? '').trim() : undefined;
+    const problem = normalized === undefined ? null : planCorrectionsProblem(normalized);
+    if (problem !== null) {
+      deps.set({ state: 'refused', reviewId: review.review_id, decision: choice, code: 'CORRECTIONS_REQUIRED', message: problem });
+      return;
+    }
+    busy = true;
+    deps.set({ state: 'submitting', reviewId: review.review_id, decision: choice });
+    let answer: DecideRuntimeCommandResult;
+    try {
+      answer = await decide({ workspace: current.workspace, launch_id: current.launchId, review_id: review.review_id, plan_fingerprint: review.candidate_digest, decision: choice,
+        ...(normalized !== undefined ? { corrections: normalized } : {}) });
+    } catch (error) {
+      answer = { accepted: false, code: 'HOST_ERROR', message: error instanceof Error ? error.message : String(error), launch_id: null, review_id: null, decision: null, decided_at: null };
+    } finally {
+      busy = false;
+    }
+    if (answer.accepted) deps.set({ state: 'accepted', reviewId: review.review_id, decision: choice });
+    else deps.set({ state: 'refused', reviewId: review.review_id, decision: choice, code: answer.code, message: answer.message });
+  };
 }
 
 /** DESKTOP-VERIFIER-RATIONALE-001: Kriya's bound of an `expectation_invalid` rationale (kriya/policy/approval.py, counted in code points). */
@@ -527,6 +595,7 @@ export function ExecutionProvider({ provider, selection, acquire, intervals = DE
   const [runtimeDecision, setRuntimeDecision] = useState<RuntimeDecisionState>({ state: 'idle' });
   const [verifierDecision, setVerifierDecision] = useState<RuntimeDecisionState>({ state: 'idle' });
   const [semanticDecision, setSemanticDecision] = useState<SemanticDecisionState>({ state: 'idle' });
+  const [planDecision, setPlanDecision] = useState<PlanDecisionState>({ state: 'idle' });
   const [cancel, setCancel] = useState<CancelState>({ phase: 'idle' });
   const [recoverState, setRecoverState] = useState<RecoverState>({ running: false, note: null });
   const cancelRef = useRef(false);
@@ -679,8 +748,9 @@ export function ExecutionProvider({ provider, selection, acquire, intervals = DE
         const runtimeReview = outcome ? null : activeRuntimeCommandReview(data);
         const verifierReview = outcome ? null : activeVerifierRepairReview(data);
         const semanticReview = outcome ? null : activeVerifierSemanticReview(data);
+        const planReview = outcome ? null : activePlanReview(data);
         return {
-          ...prev, host: hostState ?? prev.host, status: data ?? prev.status, progress, stage, outcome, review, runtimeReview, verifierReview, semanticReview,
+          ...prev, host: hostState ?? prev.host, status: data ?? prev.status, progress, stage, outcome, review, runtimeReview, verifierReview, semanticReview, planReview,
           statusError: status.ok || notRecorded ? null : status.error,
           timing: { ...prev.timing, recordSeenAt: prev.timing.recordSeenAt ?? (data ? now : null), terminalAt: outcome ? now : null },
         };
@@ -733,6 +803,10 @@ export function ExecutionProvider({ provider, selection, acquire, intervals = DE
   useEffect(() => { semanticDeciderRef.current = port ? createVerifierSemanticDecider({ port, run: () => runRef.current, set: setSemanticDecision }) : null; }, [port]);
   const decideVerifierSemantic = useCallback(async (choice: VerifierSemanticWord, displayedReviewId: string, displayedFingerprint: string, rationale?: string) => { await semanticDeciderRef.current?.(choice, displayedReviewId, displayedFingerprint, rationale); }, []);
   const canDecideVerifierSemantic = typeof port?.decideVerifierSemantic === 'function';
+  const planDeciderRef = useRef<ReturnType<typeof createPlanReviewDecider> | null>(null);
+  useEffect(() => { planDeciderRef.current = port ? createPlanReviewDecider({ port, run: () => runRef.current, set: setPlanDecision }) : null; }, [port]);
+  const decidePlanReview = useCallback(async (choice: PlanReviewWord, displayedReviewId: string, displayedFingerprint: string, corrections?: string) => { await planDeciderRef.current?.(choice, displayedReviewId, displayedFingerprint, corrections); }, []);
+  const canDecidePlanReview = typeof port?.decidePlanReview === 'function';
 
   const dismiss = useCallback(() => { setCancel((c) => (c.phase === 'cancelling' ? c : { phase: 'idle' })); setRun((prev) => (prev && prev.stage === 'finished' ? null : prev)); }, []);
   // NEW GOAL = a blank composer; RUN AGAIN = the same goal (B3). Both only act on a FINISHED run: a run in progress is never discarded by either.
@@ -805,7 +879,8 @@ export function ExecutionProvider({ provider, selection, acquire, intervals = DE
   const shownDecision = useMemo<DecisionState>(() => (decision.state === 'idle' || (run?.review && decision.reviewId !== run.review.review_id) ? { state: 'idle' } : decision), [decision, run]);
   const shownVerifierDecision = useMemo<RuntimeDecisionState>(() => (verifierDecision.state === 'idle' || (run?.verifierReview && verifierDecision.reviewId !== run.verifierReview.review_id) ? { state: 'idle' } : verifierDecision), [verifierDecision, run]);
   const shownSemanticDecision = useMemo<SemanticDecisionState>(() => (semanticDecision.state === 'idle' || (run?.semanticReview && semanticDecision.reviewId !== run.semanticReview.review_id) ? { state: 'idle' } : semanticDecision), [semanticDecision, run]);
-  const value = useMemo<ExecutionApi>(() => ({ canDecideVerifierSemantic, semanticDecision: shownSemanticDecision, decideVerifierSemantic, available: port !== null, goal, setGoal, preflight, refreshPreflight, preflightStale, canApproveConfiguration, approveConfiguration, canInitializeProject, initializeProject, starting, refusal, start, run, locked, dismiss, newGoal, runAgain, rerun, continueClarification, dismissedClarifications, dismissClarification, canCancel: Boolean(port?.cancelRun) && run !== null && run.stage !== 'finished' && cancel.phase === 'idle', cancelState: cancel, cancelRun, canRecover: typeof provider.desktop?.recoverWorkspace === 'function', recoverProject, recoverState, decision: shownDecision, decide, canDecideRuntimeCommand, runtimeDecision: shownRuntimeDecision, decideRuntimeCommand, canDecideVerifierRepair, verifierDecision: shownVerifierDecision, decideVerifierRepair }),
-    [canDecideVerifierSemantic, shownSemanticDecision, decideVerifierSemantic, port, goal, preflight, refreshPreflight, preflightStale, canApproveConfiguration, approveConfiguration, canInitializeProject, initializeProject, starting, refusal, start, run, locked, dismiss, newGoal, runAgain, rerun, continueClarification, dismissedClarifications, dismissClarification, cancel, cancelRun, recoverProject, recoverState, provider, shownDecision, decide, canDecideRuntimeCommand, shownRuntimeDecision, decideRuntimeCommand, canDecideVerifierRepair, shownVerifierDecision, decideVerifierRepair]);
+  const shownPlanDecision = useMemo<PlanDecisionState>(() => (planDecision.state === 'idle' || (run?.planReview && planDecision.reviewId !== run.planReview.review_id) ? { state: 'idle' } : planDecision), [planDecision, run]);
+  const value = useMemo<ExecutionApi>(() => ({ canDecidePlanReview, planDecision: shownPlanDecision, decidePlanReview, canDecideVerifierSemantic, semanticDecision: shownSemanticDecision, decideVerifierSemantic, available: port !== null, goal, setGoal, preflight, refreshPreflight, preflightStale, canApproveConfiguration, approveConfiguration, canInitializeProject, initializeProject, starting, refusal, start, run, locked, dismiss, newGoal, runAgain, rerun, continueClarification, dismissedClarifications, dismissClarification, canCancel: Boolean(port?.cancelRun) && run !== null && run.stage !== 'finished' && cancel.phase === 'idle', cancelState: cancel, cancelRun, canRecover: typeof provider.desktop?.recoverWorkspace === 'function', recoverProject, recoverState, decision: shownDecision, decide, canDecideRuntimeCommand, runtimeDecision: shownRuntimeDecision, decideRuntimeCommand, canDecideVerifierRepair, verifierDecision: shownVerifierDecision, decideVerifierRepair }),
+    [canDecidePlanReview, shownPlanDecision, decidePlanReview, canDecideVerifierSemantic, shownSemanticDecision, decideVerifierSemantic, port, goal, preflight, refreshPreflight, preflightStale, canApproveConfiguration, approveConfiguration, canInitializeProject, initializeProject, starting, refusal, start, run, locked, dismiss, newGoal, runAgain, rerun, continueClarification, dismissedClarifications, dismissClarification, cancel, cancelRun, recoverProject, recoverState, provider, shownDecision, decide, canDecideRuntimeCommand, shownRuntimeDecision, decideRuntimeCommand, canDecideVerifierRepair, shownVerifierDecision, decideVerifierRepair]);
   return <ExecutionContext.Provider value={value}>{children}</ExecutionContext.Provider>;
 }
