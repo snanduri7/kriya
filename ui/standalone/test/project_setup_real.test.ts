@@ -53,27 +53,22 @@ describe.skipIf(!available)('Project Setup against real Kriya', () => {
   }, 120_000);
   afterAll(async () => { await service?.stop(); if (base) rmSync(base, { recursive: true, force: true }); });
 
-  it('the whole journey: empty folder is runnable -> the preview names the qualified profile -> Setup REFUSES unqualified models and writes nothing -> the profile is NOT approved -> the GUI approval makes it ready -> a second setup never overwrites', async () => {
+  it('the whole journey: empty folder -> the preview names the qualified profile -> Setup writes it (qualification is advisory) -> the profile is NOT approved -> the GUI approval makes it ready -> a second setup never overwrites', async () => {
     const ws = folder('journey'); open = ws;
     // 1. a brand-new empty folder: nothing to approve, but this HOME qualifies no model, so its built-in default models are not admitted
-    //    (DESKTOP-ONBOARDING-001, owner ruling 2026-12-03: an unconfigured folder runs only on QUALIFIED defaults; setup itself is not required)
+    //    (DESKTOP-ONBOARDING-001, owner ruling 2026-12-03: an unconfigured folder runs only on QUALIFIED defaults; Project Setup is the way out)
     expect(await blockers(ws)).toEqual(['MODELS_NOT_QUALIFIED']);
     expect(((await send({ operation: 'configuration.approval_status', workspace: ws })).data as Json)).toMatchObject({ status: 'not_required', protected_fields: [] });
     // 2. DESKTOP-ONBOARDING-001: the real project.recommendation. This HOME is temporary, so no model is qualified here (stale since 3a9f158: the
     //    journey used to expect the unqualified defaults to be written). The preview says so and names the qualified profile, not the defaults.
     const preview = (await send({ operation: 'project.recommendation', workspace: ws })).data as Json;
-    expect(preview).toMatchObject({ workspace: ws, existing_configuration: null, file: 'kriya.yaml', qualified: false, can_initialize: false });
+    expect(preview).toMatchObject({ workspace: ws, existing_configuration: null, file: 'kriya.yaml', qualified: false, can_initialize: true });
     expect(preview.summary).toMatchObject({ model: 'qwen3-coder:30b-kriya-60a16193a400', workflow: 'enforce', runtime_profile: 'production', qualification: 'NOT_QUALIFIED' });
-    expect(preview.problems.length).toBeGreaterThan(0);
     expect(readdirSync(ws)).toEqual([]); // the preview wrote nothing
-    // 3. the refusal control: Setup assesses again, refuses, and writes nothing
-    const refused = await setup.initialize({ workspace: ws });
-    expect(refused).toMatchObject({ initialized: false, code: 'INVALID_REQUEST', reason: 'model_not_qualified' });
-    expect(readdirSync(ws)).toEqual([]);
-    // 4. what a qualified host's Setup writes is the previewed document byte for byte (tests/test_kup_project_init.py::test_the_preview_is_exactly_what_setup_then_writes);
-    //    the rest of the journey continues on exactly that document.
-    writeFileSync(join(ws, 'kriya.yaml'), preview.document);
+    // 3. Setup writes exactly the previewed document (an unqualified model is advisory, never a refusal)
+    expect(await setup.initialize({ workspace: ws })).toMatchObject({ initialized: true });
     const yaml = readFileSync(join(ws, 'kriya.yaml'), 'utf8');
+    expect(yaml).toBe(preview.document);
     expect(yaml).toMatch(/^# Kriya project configuration - created by Project Setup\./);
     expect(yaml).toMatch(/workflow_controller:\n {2}enabled: true\n {2}mode: enforce/);
     // 3. NOT approved: Kriya now says approval is required, and readiness carries the blocker; no authority artifact exists
@@ -86,12 +81,9 @@ describe.skipIf(!available)('Project Setup against real Kriya', () => {
     // 4. the GUI's approval path (the same backend authority path as the CLI) bound to what was reviewed
     expect((await approvals.approve({ workspace: ws, fingerprint: status.fingerprint })).approved).toBe(true);
     expect(await blockers(ws)).not.toContain('CONFIG_AUTHORITY_REFUSED');
-    // DESKTOP-CONFIG-001: a configured production folder is assessed by the same admission a run start applies; this HOME qualifies no model, so readiness
-    // says so now (before Start Run), in admission's words, with the Settings -> Qualify hint - the run would have been refused before any model call anyway.
+    // A configured production folder is assessed by the same admission a run start applies; under advisory admission an unqualified model is no blocker.
     const after = (await send({ operation: 'execution.preflight', workspace: ws })).data as Json;
-    expect(after.blockers.map((b: Json) => b.code)).toEqual(['MODELS_NOT_QUALIFIED']);
-    expect(after.blockers[0].message).toMatch(/qwen3-coder:30b-kriya-60a16193a400/);
-    expect(after.blockers[0].message).toMatch(/Open Settings to qualify a model \(Qualify\)/);
+    expect(after.blockers.map((b: Json) => b.code)).not.toContain('MODELS_NOT_QUALIFIED');
     expect(cli(ws, 'inspect').stdout).toContain('is CURRENT and covers all pending fields');
     // 5. a second setup refuses and the file is untouched
     const again = await setup.initialize({ workspace: ws });

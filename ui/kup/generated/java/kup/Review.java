@@ -17,9 +17,27 @@ public class Review {
     public void setAdditionalProperty(String name, Object value) { additionalProperties.put(name, value); }
 
     private Boolean confirmPlanBeforeImplementation;
+    private Long generationTimeBudgetSeconds;
+    private Long selfCorrectionLoopMaxTurns;
 
     @JsonProperty("confirm_plan_before_implementation")
     public Boolean getConfirmPlanBeforeImplementation() { return confirmPlanBeforeImplementation; }
     @JsonProperty("confirm_plan_before_implementation")
     public void setConfirmPlanBeforeImplementation(Boolean value) { this.confirmPlanBeforeImplementation = value; }
+
+    /**
+     * autonomy.generation_time_budget_seconds as the run resolves it (null = no bound).
+     */
+    @JsonProperty("generation_time_budget_seconds")
+    public Long getGenerationTimeBudgetSeconds() { return generationTimeBudgetSeconds; }
+    @JsonProperty("generation_time_budget_seconds")
+    public void setGenerationTimeBudgetSeconds(Long value) { this.generationTimeBudgetSeconds = value; }
+
+    /**
+     * autonomy.self_correction_loop_max_turns as the run resolves it.
+     */
+    @JsonProperty("self_correction_loop_max_turns")
+    public Long getSelfCorrectionLoopMaxTurns() { return selfCorrectionLoopMaxTurns; }
+    @JsonProperty("self_correction_loop_max_turns")
+    public void setSelfCorrectionLoopMaxTurns(Long value) { this.selfCorrectionLoopMaxTurns = value; }
 }

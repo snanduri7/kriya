@@ -1547,6 +1547,14 @@ export interface ConfigurationDocument {
    */
   review?: {
     confirm_plan_before_implementation?: boolean;
+    /**
+     * autonomy.generation_time_budget_seconds as the run resolves it (null = no bound).
+     */
+    generation_time_budget_seconds?: number | null;
+    /**
+     * autonomy.self_correction_loop_max_turns as the run resolves it.
+     */
+    self_correction_loop_max_turns?: number;
     [k: string]: unknown;
   };
   skills?: null | {

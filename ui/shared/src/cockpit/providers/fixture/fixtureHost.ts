@@ -143,7 +143,7 @@ export class FixtureHost implements HostAdapter {
   readonly configUpdates: UpdateConfigurationRequest[] = [];
   /** DESKTOP-CONFIG-001 (fixture): every Qualify request (the fixture runs nothing; it answers as if the native confirmation was cancelled). */
   readonly qualificationRequests: Array<{ workspace: string; models: string[] }> = [];
-  private configDoc: { digest: string; model: string; fallback: string; temperature: number; disabled: string[] } | null = null;
+  private configDoc: { digest: string; model: string; fallback: string; temperature: number; disabled: string[]; budget: number | null; turns: number } | null = null;
   private configPrimaryFailed = false;
   private readonly evidenceContent: boolean;
   private readonly liveCapture: 'full' | 'digest_only';
@@ -184,7 +184,7 @@ export class FixtureHost implements HostAdapter {
     this.recommendation = options.recommendation ?? null;
     this.configPrimaryFailed = options.configEditor === 'primary-failed';
     if (options.configEditor) {
-      this.configDoc = { digest: `sha256:${'a'.repeat(64)}`, model: 'qwen3-coder:30b', fallback: 'qwen3.6:35b', temperature: 0.7, disabled: [] };
+      this.configDoc = { digest: `sha256:${'a'.repeat(64)}`, model: 'qwen3-coder:30b', fallback: 'qwen3.6:35b', temperature: 0.7, disabled: [], budget: 2400, turns: 4 };
       this.config = {
         updateConfiguration: async (request: UpdateConfigurationRequest): Promise<UpdateConfigurationResult> => {
           this.configUpdates.push(request);
@@ -196,6 +196,8 @@ export class FixtureHost implements HostAdapter {
             if (change.path === 'llm_chain[0].model') doc.fallback = String(change.value);
             if (change.path === 'llm.temperature') doc.temperature = Number(change.value);
             if (change.path === 'skills.disabled') doc.disabled = change.value as string[];
+            if (change.path === 'autonomy.generation_time_budget_seconds') doc.budget = change.value as number | null;
+            if (change.path === 'autonomy.self_correction_loop_max_turns') doc.turns = Number(change.value);
           }
           doc.digest = `sha256:${String(this.configUpdates.length).padStart(64, 'b')}`;
           return { ok: true, code: null, message: null, reason: null, data: { workspace: request.workspace, file: `${request.workspace}/kriya.yaml`, outcome: 'saved', previous_digest: previous, digest: doc.digest, changed_protected_fields: [], approval_required: false, approval_fields: [], history_file: null,
@@ -602,6 +604,7 @@ export class FixtureHost implements HostAdapter {
           workspace: request.workspace, file: `${request.workspace}/kriya.yaml`, editable: true, not_editable_reason: null, not_editable_message: null, digest: doc.digest,
           document: `# fixture\nllm:\n  model: "${doc.model}"\n`, load_error: null, runtime_profile: 'production', admission_enforced: true, history_directory: '/fixture/state/config-history',
           bindings: [binding('primary', 'llm', doc.model, doc.temperature), binding('fallback', 'llm_chain[0]', doc.fallback, 0.2)],
+          review: { confirm_plan_before_implementation: true, generation_time_budget_seconds: doc.budget, self_correction_loop_max_turns: doc.turns },
           skills: { load_global: true, load_cwd: true, disabled: doc.disabled, available: [{ id: 'spring-boot', name: 'spring-boot', description: 'Spring Boot', scope: 'installation', enabled: !doc.disabled.includes('spring-boot') }], error: null, project_folder: `${request.workspace}/skills`, project_folder_exists: false },
           fields: [{ path: 'llm.model', classification: 'repository_safe', approval: 'not_required', qualification: 'affected' }, { path: 'llm.context_policy.max_context_tokens', classification: 'security_authority', approval: 'required', qualification: 'unaffected' }],
         }, this.live, null);

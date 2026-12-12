@@ -48,6 +48,7 @@ HISTORY_KEEP = 50
 _SEGMENT = re.compile(r"^(?P<key>[A-Za-z_][A-Za-z0-9_]{0,63})(?:\[(?P<index>[0-9]{1,3})\])?$")
 MAX_PATH_CHARS = 256
 # The inference identity a qualification record binds (MODEL-QUAL-IDENTITY-001): changing one of these on a binding makes its record stale.
+MODEL_BINDING_ALIAS_CONFLICT_CODE = "MODEL_BINDING_ALIAS_CONFLICT"  # kriya/config/config.py C-09 validator's message prefix
 _INFERENCE_KEYS = ("model", "temperature", "reasoning", "reviewer_temperature", "retry_temperature", "extra_body", "context_window")
 
 # Reason codes of a refused edit (closed table).
@@ -219,6 +220,12 @@ def _validate_candidate(target: str, text: str):
         state, cfg = _resolve(staging)
     except Exception as error:  # noqa: BLE001 - every resolution/schema failure of the candidate is the typed refusal below
         _unlink(staging)
+        if MODEL_BINDING_ALIAS_CONFLICT_CODE in str(error):
+            # The one refusal a Settings user meets by choosing one model for two roles (C-09): said in the editor's words, with the fix.
+            raise _refuse("the configuration was not saved: the same model is chosen for two roles (for example Primary and Fallback) with "
+                          "different settings, and a model name can have only one set of settings. Choose a different model for one of them "
+                          "(a fallback to the same model would only retry the model that just failed).",
+                          "model_binding_alias_conflict", CONFIG_LOAD_FAILED) from error
         raise _refuse(f"the configuration was not saved: it does not validate ({type(error).__name__}: {redact_text(str(error))[:600]})",
                       "invalid_configuration", CONFIG_LOAD_FAILED) from error
     return staging, state, cfg
@@ -356,8 +363,12 @@ def document(workspace: str) -> Dict[str, Any]:
     data.update(runtime_profile=state.config_dict.get("runtime_profile"), admission_enforced=bool(admission_enforced(cfg)),
                 bindings=_bindings(cfg, state.config_dict), skills=_skills_view(cfg, workspace),
                 # PLAN-REVIEW-001: whether an interactive desktop run shows the validated plan for confirmation before any code is written
-                review={"confirm_plan_before_implementation": cfg.autonomy.confirm_plan_before_implementation})
-    paths = ["skills.disabled", "skills.load_global", "skills.load_cwd", "autonomy.confirm_plan_before_implementation"]
+                review={"confirm_plan_before_implementation": cfg.autonomy.confirm_plan_before_implementation,
+                        # the run's own bounds, edited here rather than only in YAML: the generation time bound and the self-correction turns
+                        "generation_time_budget_seconds": cfg.autonomy.generation_time_budget_seconds,
+                        "self_correction_loop_max_turns": cfg.autonomy.self_correction_loop_max_turns})
+    paths = ["skills.disabled", "skills.load_global", "skills.load_cwd", "autonomy.confirm_plan_before_implementation",
+             "autonomy.generation_time_budget_seconds", "autonomy.self_correction_loop_max_turns"]
     for binding in data["bindings"]:
         prefix = binding["path"]
         paths += [f"{prefix}.model", f"{prefix}.temperature", f"{prefix}.max_tokens", f"{prefix}.reasoning", binding["context_window_path"],

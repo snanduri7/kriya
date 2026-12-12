@@ -66,6 +66,13 @@ export function ConfigurationEditor() {
   const required = enforced && models.state === 'ready' && models.data.qualification.mode === 'required';
   const needing = enforced ? modelsNeedingQualification(rows) : [];
   const blockedWhy = (model: string) => (models.state === 'ready' ? models.data.qualification.bindings.find((row) => row.model === model && row.admission === 'blocked')?.admission_reasons ?? null : null);
+  // C-09: a model name has exactly one set of settings, so two cards may not name the same model (Kriya refuses the save; say it before Save, on the card).
+  const chosenModel = (b: Binding) => String(value(`${b.path}.model`, b.model));
+  const sameModelAs = (b: Binding): Binding | null => {
+    const index = d.bindings.indexOf(b);
+    return d.bindings.slice(0, index).find((other) => chosenModel(other).toLowerCase() === chosenModel(b).toLowerCase()) ?? null;
+  };
+  const duplicateModel = d.bindings.some((b) => sameModelAs(b) !== null);
   const canQualify = q.available && !dirty && !q.running && !ex.locked;
   const qualifyBlockedWhy = dirty ? 'Save your changes first' : q.running ? 'A qualification is running' : ex.locked ? 'Wait for the run to finish' : null;
 
@@ -100,6 +107,7 @@ export function ConfigurationEditor() {
             <button type="button" disabled={!canQualify || changed} title={changed ? 'Save your changes first' : qualifyBlockedWhy ?? undefined} onClick={() => { void q.start([model]); }}>{status?.status === 'NOT_QUALIFIED' ? `Qualify ${model} again…` : `Qualify ${model}…`}</button>
           ) : null}
         </div>
+        {sameModelAs(b) ? <div className="ck-state" role="alert" data-testid="same-model-conflict"><strong>{words.title} is the same model as {(ROLE_WORDS[sameModelAs(b)!.role] ?? { title: sameModelAs(b)!.role }).title}.</strong> A model can have only one set of settings, and a fallback to the same model would only retry the model that just failed. Choose a different model.</div> : null}
         {!changed && blockedWhy(model) ? <div className="ck-state" role="alert"><strong>A run cannot use this model:</strong> {blockedWhy(model)!.join('; ')}</div> : null}
         {status && !qualified ? <QualificationWhy status={status.status} reasons={status.reasons} onChooseOther={d.editable ? () => {
           const select = document.getElementById(selectId);
@@ -193,6 +201,17 @@ export function ConfigurationEditor() {
         <Panel title="Runs">
           <label className="ck-check"><input type="checkbox" aria-label="Confirm plan before implementation" checked={Boolean(value('autonomy.confirm_plan_before_implementation', d.review.confirm_plan_before_implementation ?? true))} onChange={(e) => set('autonomy.confirm_plan_before_implementation', e.target.checked)} disabled={!d.editable} /> Confirm plan before implementation</label>
           <p className="muted small" style={{ margin: 0 }}>Kriya shows its validated plan and waits for Approve, Request Changes or Cancel before writing any code. Turning this off is a change that needs your approval.</p>
+          <div className="ck-field-grid">
+            <label className="ck-field"><span>Time budget (minutes) {(effect('autonomy.generation_time_budget_seconds')?.approval === 'required') ? <Badge tone="warn">over 60 needs approval</Badge> : null}</span>
+              <input aria-label="Time budget minutes" type="number" min="1" max="120" step="5"
+                value={(() => { const seconds = value('autonomy.generation_time_budget_seconds', d.review.generation_time_budget_seconds ?? null); return typeof seconds === 'number' ? String(Math.round(seconds / 60)) : ''; })()}
+                onChange={(e) => { const minutes = numberOrNull(e.target.value); set('autonomy.generation_time_budget_seconds', minutes === null ? null : Math.round(minutes * 60)); }} disabled={!d.editable} /></label>
+            <label className="ck-field"><span>Self-correction turns {(effect('autonomy.self_correction_loop_max_turns')?.approval === 'required') ? <Badge tone="warn">needs approval</Badge> : null}</span>
+              <input aria-label="Self-correction turns" type="number" min="1" max="20" step="1"
+                value={String(value('autonomy.self_correction_loop_max_turns', d.review.self_correction_loop_max_turns ?? ''))}
+                onChange={(e) => set('autonomy.self_correction_loop_max_turns', numberOrNull(e.target.value))} disabled={!d.editable} /></label>
+          </div>
+          <p className="muted small" style={{ margin: 0 }}>The time budget bounds one run&apos;s generation (up to 60 minutes saves as is; up to 120 needs your approval). Self-correction turns are how many times the Developer may fix its own build or test failure in one unit.</p>
         </Panel>
       ) : null}
       {d.editable ? (
@@ -211,7 +230,8 @@ export function ConfigurationEditor() {
             ) : (
               <>
                 <button type="button" disabled={!dirty || saving} onClick={() => setEdits({})}>Discard changes</button>
-                <button type="button" className="ck-primary ck-cta" disabled={!dirty || saving} onClick={() => { void saveEdits(); }}>{saving ? 'Saving…' : 'Save configuration'}</button>
+                {duplicateModel ? <span className="muted small">Choose different models first</span> : null}
+                <button type="button" className="ck-primary ck-cta" disabled={!dirty || saving || duplicateModel} title={duplicateModel ? 'Two model cards name the same model' : undefined} onClick={() => { void saveEdits(); }}>{saving ? 'Saving…' : 'Save configuration'}</button>
               </>
             )}
           </div>

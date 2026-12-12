@@ -57,6 +57,46 @@ describe('Settings: configuration editor', () => {
     expect(await within(editor).findByText('Nothing was started.')).toBeInTheDocument(); // the fixture answers as a cancelled confirmation
   });
 
+  // Decision (C-09 in the editor's words): one model chosen for two cards is said on the card and Save is held - never a raw validation error after Save.
+  it('the same model as Primary and Fallback is named on the card and Save stays disabled until a different model is chosen', async () => {
+    const { host } = renderWorkspaceShell({ fixture: { workspace: '/fixture/workspace', configEditor: true } });
+    await openSettings();
+    const editor = await screen.findByTestId('configuration-editor');
+    const bar = within(editor).getByRole('region', { name: 'Save configuration bar' });
+    const primary = await within(editor).findByRole('combobox', { name: 'llm model' });
+    const fallback = within(editor).getByRole('combobox', { name: 'llm_chain[0] model' });
+    await waitFor(() => expect(within(primary).getByRole('option', { name: 'qwen4:latest' })).toBeInTheDocument());
+    fireEvent.change(primary, { target: { value: 'qwen4:latest' } });
+    fireEvent.change(fallback, { target: { value: 'qwen4:latest' } });
+    const conflict = within(editor).getByTestId('same-model-conflict');
+    expect(conflict).toHaveTextContent('Fallback model is the same model as Primary model.');
+    expect(within(editor).getAllByTestId('same-model-conflict')).toHaveLength(1);
+    expect(within(bar).getByRole('button', { name: 'Save configuration' })).toBeDisabled();
+    fireEvent.change(fallback, { target: { value: 'qwen3-coder:30b' } });
+    expect(within(editor).queryByTestId('same-model-conflict')).toBeNull();
+    fireEvent.click(within(bar).getByRole('button', { name: 'Save configuration' }));
+    await screen.findByTestId('configuration-saved');
+    expect(host.configUpdates).toHaveLength(1);
+    expect(JSON.parse(host.configUpdates[0]!.changes_json!)).toEqual([{ path: 'llm.model', value: 'qwen4:latest' }, { path: 'llm_chain[0].model', value: 'qwen3-coder:30b' }]);
+  });
+
+  // Decision: the run's own bounds are edited here (minutes shown, seconds saved), not only in YAML.
+  it('the time budget (minutes) and self-correction turns are shown from Kriya and saved as the exact autonomy fields', async () => {
+    const { host } = renderWorkspaceShell({ fixture: { workspace: '/fixture/workspace', configEditor: true } });
+    await openSettings();
+    const editor = await screen.findByTestId('configuration-editor');
+    const budget = await within(editor).findByRole('spinbutton', { name: 'Time budget minutes' });
+    const turns = within(editor).getByRole('spinbutton', { name: 'Self-correction turns' });
+    expect(budget).toHaveValue(40);
+    expect(turns).toHaveValue(4);
+    fireEvent.change(budget, { target: { value: '60' } });
+    fireEvent.change(turns, { target: { value: '8' } });
+    fireEvent.click(within(within(editor).getByRole('region', { name: 'Save configuration bar' })).getByRole('button', { name: 'Save configuration' }));
+    await screen.findByTestId('configuration-saved');
+    expect(JSON.parse(host.configUpdates[0]!.changes_json!)).toEqual([{ path: 'autonomy.generation_time_budget_seconds', value: 3600 }, { path: 'autonomy.self_correction_loop_max_turns', value: 8 }]);
+    expect(await within(editor).findByRole('spinbutton', { name: 'Time budget minutes' })).toHaveValue(60);
+  });
+
   it('a host that does not offer configuration.document shows no editor', async () => {
     renderWorkspaceShell({ fixture: { workspace: '/fixture/workspace' } });
     await openSettings();

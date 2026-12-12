@@ -41,10 +41,15 @@ export class ConfigEditHost {
         this.deps.log?.(`configuration.update: ${error instanceof Error ? error.message : String(error)}`);
         return refused('HOST_ERROR', 'Kriya could not be asked to save the configuration; nothing was saved');
       }
-      if (!isObject(envelope)) return refused('HOST_ERROR', 'Kriya gave no answer; nothing was saved');
-      if (envelope.ok === true && isObject(envelope.envelope)) return { ok: true, data: envelope.envelope.data ?? null, code: null, message: null, reason: null };
-      const error = isObject(envelope.error) ? envelope.error : {};
-      return refused(typeof error.code === 'string' ? error.code : 'HOST_ERROR', typeof error.message === 'string' ? error.message : 'the configuration was not saved', typeof error.reason === 'string' ? error.reason : null);
+      // The answer is the KUP envelope itself ({..., data, error}), exactly as every other KUP host reads it: the service transport unwraps its own frame. A save that Kriya
+      // made is a success here; reading any other shape as a refusal would report a written file as "not saved" (measured 2026-12-12, 0.0.31).
+      if (!isObject(envelope) || !('error' in envelope) || !('data' in envelope)) return refused('INVALID_RESPONSE', 'Kriya returned something that is not a KUP envelope; reload the configuration to see what is on disk');
+      if (isObject(envelope.error)) {
+        const error = envelope.error;
+        return refused(typeof error.code === 'string' ? error.code : 'HOST_ERROR', typeof error.message === 'string' ? error.message : 'the configuration was not saved', typeof error.reason === 'string' ? error.reason : null);
+      }
+      if (!isObject(envelope.data)) return refused('INVALID_RESPONSE', 'Kriya did not report what it saved; reload the configuration to see what is on disk');
+      return { ok: true, data: envelope.data, code: null, message: null, reason: null };
     } finally {
       this.inFlight = false;
     }

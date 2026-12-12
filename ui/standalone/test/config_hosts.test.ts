@@ -11,9 +11,13 @@ import { QualifyHost, type QualifyChild, type QualifyInvocation } from '../src/m
 const WS = '/Users/me/project';
 const DIGEST = 'sha256:' + 'a'.repeat(64);
 
+// The exact shape kupQuery hands a host: the KUP envelope the service transport unwrapped (kriya_service.ts completes with `message.envelope`), or the host's own
+// errorEnvelope - never the transport frame {ok, envelope}.
+const kup = (data: unknown, error: unknown = null) => ({ schema_version: 1, operation: 'configuration.update', request_id: 'r1', observed_at: '2026-12-12T00:00:00Z', source: null, consistency: null, data, error });
+
 describe('ConfigEditHost', () => {
   const host = (sent: unknown[], over: Partial<{ ws: string | null; run: boolean; answer: unknown }> = {}) => new ConfigEditHost({
-    update: async (request) => { sent.push(request); return over.answer ?? { ok: true, envelope: { data: { outcome: 'saved', digest: DIGEST } } }; },
+    update: async (request) => { sent.push(request); return over.answer ?? kup({ outcome: 'saved', digest: DIGEST }); },
     currentWorkspace: () => (over.ws === undefined ? WS : over.ws),
     runActive: () => over.run ?? false,
   });
@@ -27,9 +31,17 @@ describe('ConfigEditHost', () => {
 
   it('passes Kriya\'s refusal through (a stale document is CONFIGURATION_STALE, never retried or overwritten)', async () => {
     const sent: unknown[] = [];
-    const answer = { ok: false, error: { code: 'CONFIGURATION_STALE', message: 'changed', reason: 'configuration_changed' } };
+    const answer = kup(null, { code: 'CONFIGURATION_STALE', message: 'changed', reason: 'configuration_changed', database_state: null });
     expect(await host(sent, { answer }).update({ workspace: WS, base_digest: DIGEST, document: 'llm: {}\n' })).toMatchObject({ ok: false, code: 'CONFIGURATION_STALE', reason: 'configuration_changed' });
     expect(sent).toHaveLength(1);
+  });
+
+  it('a save Kriya made is reported as saved, never as HOST_ERROR (the 0.0.31 false "not saved"); a non-envelope answer is not a success', async () => {
+    const saved = await host([], { answer: kup({ outcome: 'saved', digest: DIGEST, changed_protected_fields: ['llm.model'] }) }).update({ workspace: WS, base_digest: DIGEST, changes_json: '[]' });
+    expect(saved).toMatchObject({ ok: true, code: null, data: { outcome: 'saved' } });
+    // the transport frame itself (what the host used to expect) is not a KUP envelope
+    expect(await host([], { answer: { ok: true, envelope: { data: { outcome: 'saved' } } } }).update({ workspace: WS, base_digest: DIGEST, changes_json: '[]' })).toMatchObject({ ok: false, code: 'INVALID_RESPONSE' });
+    expect(await host([], { answer: kup(null) }).update({ workspace: WS, base_digest: DIGEST, changes_json: '[]' })).toMatchObject({ ok: false, code: 'INVALID_RESPONSE' });
   });
 
   it('sends nothing for another folder, during a run, or for an ambiguous request', async () => {

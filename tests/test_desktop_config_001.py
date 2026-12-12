@@ -240,3 +240,37 @@ def test_kup_update_is_dispatched_and_refuses_ambiguous_requests(folder):
     assert ok["data"]["outcome"] == "valid", ok
     assert configuration_edit._digest(Path(folder, "kriya.yaml").read_bytes()) == digest  # noqa: SLF001 - validate_only writes nothing
     shutil.rmtree(Path(folder) / ".kriya", ignore_errors=True)
+
+
+def test_one_model_for_primary_and_fallback_is_refused_in_plain_words_and_nothing_is_written(folder):
+    """Decision (owner 0.0.31 live, 2026-12-12): choosing the primary's model for the fallback too is refused as one plain sentence with the fix
+    (reason model_binding_alias_conflict), not a raw validation dump, and the file is unchanged; a different fallback saves."""
+    _profile_without_unknown(folder)
+    conf, ctx = _service(folder)
+    doc = conf.document(ctx, folder)
+    target = Path(folder, "kriya.yaml")
+    with pytest.raises(ApplicationRefusal) as same:
+        conf.update(ctx, folder, doc["digest"], changes=[{"path": "llm.model", "value": "qwen4:latest"},
+                                                         {"path": "llm_chain[0].model", "value": "qwen4:latest"}])
+    assert same.value.reason_code == "CONFIG_LOAD_FAILED" and same.value.extra["reason"] == "model_binding_alias_conflict"
+    assert "same model is chosen for two roles" in same.value.message and "ValidationError" not in same.value.message
+    assert configuration_edit._digest(target.read_bytes()) == doc["digest"]  # noqa: SLF001 - unchanged bytes
+    saved = conf.update(ctx, folder, doc["digest"], changes=[{"path": "llm.model", "value": "qwen4:latest"}])
+    assert saved["outcome"] == "saved"
+
+
+def test_run_bounds_are_shown_and_saved_through_settings(folder):
+    """Decision: the time budget and the self-correction turns are in the Settings document (as the run resolves them) with their authority
+    effect, and a save of 2700 s / 6 turns writes exactly those values and asks for no approval (the turn bound is repository-safe: only enabling
+    the loop is authority; a budget up to the one-hour ceiling only tightens)."""
+    _profile_without_unknown(folder)
+    conf, ctx = _service(folder)
+    doc = conf.document(ctx, folder)
+    assert set(doc["review"]) >= {"generation_time_budget_seconds", "self_correction_loop_max_turns"}
+    effects = {field["path"]: field for field in doc["fields"]}
+    assert effects["autonomy.self_correction_loop_max_turns"]["approval"] == "not_required"
+    result = conf.update(ctx, folder, doc["digest"], changes=[{"path": "autonomy.generation_time_budget_seconds", "value": 2700},
+                                                              {"path": "autonomy.self_correction_loop_max_turns", "value": 6}])
+    assert result["outcome"] == "saved" and result["changed_protected_fields"] == []
+    after = conf.document(ctx, folder)["review"]
+    assert after["generation_time_budget_seconds"] == 2700 and after["self_correction_loop_max_turns"] == 6
