@@ -130,6 +130,7 @@ from kriya.control.state import (
 )
 from kriya.core.attempt_evidence import scope as attempt_evidence_scope
 from kriya.core.llm import InferenceDeadlineError, model_calls_forbidden
+from kriya.core.token_budget import ContextBudgetUnsatisfiableError
 from kriya.policy.filesystem import WriteScopeMode
 from kriya.repository.bound_tree import BoundTreeError
 from kriya.static_analysis.service import (
@@ -227,7 +228,7 @@ from kriya.workflow.obligations import (
 
 # E11 re-exports (tests/architecture/test_facades.py PARTIAL_FACADES): the recovery types and the gate-failure set moved
 # to owner_recovery with the owner recovery, importable from here as before. Removed in P1.
-from kriya.workflow.outcome import deadline_stop_result
+from kriya.workflow.outcome import budget_refusal_result, deadline_stop_result
 from kriya.workflow.owner_recovery import _GATE_FAILURE_TYPES as _GATE_FAILURE_TYPES
 from kriya.workflow.owner_recovery import ArtifactOwnerResolutionBasis as ArtifactOwnerResolutionBasis
 from kriya.workflow.owner_recovery import OwnerResolution as OwnerResolution
@@ -1638,6 +1639,11 @@ class WorkflowController:
                 # execute() as a raw InferenceDeadlineError, the same shape the direct pipeline had): the same typed stop, built by the one shared owner.
                 logger.error(f"WorkflowController enforce run {run_id!r}: generation deadline stopped a model call: {e}")
                 legacy_result = deadline_stop_result(e, goal=goal, workspace_path=workspace_path, run_id=run_id)
+            except ContextBudgetUnsatisfiableError as e:
+                # TOKENIZER-OVERHEAD-001: a request refused before dispatch (it cannot fit the model's window / output budget) is a typed stop,
+                # not a raw exception: the run ends with its category and reason code, and nothing was sent to the model.
+                logger.error(f"WorkflowController enforce run {run_id!r}: a model request was refused before dispatch: {e}")
+                legacy_result = budget_refusal_result(e, goal=goal, workspace_path=workspace_path, run_id=run_id)
             except (ContractRegistryCorruptError, ArtifactRegistryCorruptError) as e:
                 # W3-5 (ENFORCE-RUN-CORRUPT-REGISTRY-RAISES-INSTEAD-OF-NEEDS-REVIEW-001, owner decision 2026-10-30): an unreadable registry is
                 # never read as empty (PRD-029 / Step 6), so the run stops before any file is written or any registry is overwritten - but it

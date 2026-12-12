@@ -841,10 +841,38 @@ def test_the_runtime_tokenizer_ceiling_is_the_largest_any_current_record_measure
     second = request_settings(temperature=0.7, reasoning=False, extra_body=None)
     for settings, ceiling, floor in ((first, 8.0, 3.0), (second, 9.5, 2.5)):
         record = mq.build_record(fingerprint, [], settings=settings)
-        record["measured_limits"] = {"bytes_per_token_ceiling": ceiling, "bytes_per_token_floor": floor}
+        record["measured_limits"] = {"bytes_per_token_ceiling": ceiling, "bytes_per_token_floor": floor,
+                                     "tokenizer_measurement_version": mq.TOKENIZER_MEASUREMENT_VERSION}
         mq.save_record(record)
     limits = mq.measured_limits_for(fingerprint, settings=first)
     assert limits["bytes_per_token_ceiling"] == 9.5 and limits["bytes_per_token_floor"] == 2.5
+
+
+def test_tokenizer_limits_measured_with_the_template_counted_as_content_never_size_a_request():
+    """TOKENIZER-OVERHEAD-001 (owner GO 0.0.34): qwen4's record (single small probes) holds a 1.57 floor; its real requests ran at
+    3.85-4.31 B/token and the floor refused a Planner prompt Ollama counted as 24,338 tokens. Such a record keeps every other result, but its
+    tokenizer limits never contribute; a record measured net of the template does, even beside an old one of the same runtime."""
+    from kriya.core import model_qualification as mq
+    from kriya.core.inference_settings import request_settings
+
+    fingerprint = _pinned_fp(num_ctx=32768)
+    old_settings = request_settings(temperature=0.7, reasoning=False, extra_body=None)
+    old = mq.build_record(fingerprint, [], settings=old_settings)
+    old["measured_limits"] = {"bytes_per_token_floor": 1.5694, "non_ascii_bytes_per_token_floor": 2.6646,
+                              "bytes_per_token_ceiling": 8.0, "reasoning_tokens_max": 512}
+    mq.save_record(old)
+    limits = mq.measured_limits_for(fingerprint, settings=old_settings)
+    assert "bytes_per_token_floor" not in limits and "bytes_per_token_ceiling" not in limits
+    assert limits["reasoning_tokens_max"] == 512  # the record's other results still apply
+    new_settings = request_settings(temperature=0.2, reasoning=False, extra_body=None)
+    new = mq.build_record(fingerprint, [], settings=new_settings)
+    new["measured_limits"] = {"bytes_per_token_floor": 3.4, "bytes_per_token_ceiling": 9.0,
+                              "tokenizer_measurement_version": mq.TOKENIZER_MEASUREMENT_VERSION}
+    mq.save_record(new)
+    assert mq.measured_limits_for(fingerprint, settings=old_settings)["bytes_per_token_floor"] == 3.4  # never the old 1.5694
+    assert mq._tokenizer_measured_net_of_overhead({"measured_limits": {"tokenizer_measurement_version": True}}) is False  # noqa: SLF001
+    older = {"measured_limits": {"tokenizer_measurement_version": mq.TOKENIZER_MEASUREMENT_VERSION - 1}}
+    assert mq._tokenizer_measured_net_of_overhead(older) is False  # noqa: SLF001 - a later method change retires earlier floors
 
 
 def test_the_qualification_timeout_probe_really_times_out(server):

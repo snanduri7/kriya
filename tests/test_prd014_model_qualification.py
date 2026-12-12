@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 from click.testing import CliRunner
@@ -188,8 +189,8 @@ def test_tokenizer_measurement_derives_margined_ascii_and_non_ascii_floors_from_
 
     results = [
         _result("x", status=CompletionStatus.OUTPUT_TRUNCATED, finish_reason="length",
-                prompt_tokens=tokens(name, text), tokens_estimated=False)
-        for name, text in mq.TOKENIZER_CORPORA.items()
+                prompt_tokens=tokens(name, probe), tokens_estimated=False)
+        for name, text in mq.TOKENIZER_CORPORA.items() for probe in (text, mq._repeated_probe(text))  # noqa: SLF001
     ]
     measured = run(mq.case_tokenizer_measurement, FakeLLM(*results))
     assert measured.status == mq.PASS
@@ -200,8 +201,41 @@ def test_tokenizer_measurement_derives_margined_ascii_and_non_ascii_floors_from_
     assert measured.measured["non_ascii_bytes_per_token_floor"] == pytest.approx(1.8, rel=0.05)
 
 
+def test_tokenizer_measurement_is_net_of_the_requests_fixed_cost():
+    """TOKENIZER-OVERHEAD-001: a fixed per-request cost (the chat template; qwen4 measured ~100+ tokens of it) never lowers the rate. A
+    tokenizer at 4.2 B/token behind a 120-token template measures 4.2 per class, so the floor is 4.2 x 0.9 - the single-probe method read
+    the same server as ~1.7 (the measured qwen4 floor), which the last assertion pins as the defect."""
+    class Templated:
+        async def complete_result(self, system, text, **_):
+            return SimpleNamespace(prompt_tokens=120 + round(len(text.encode()) / 4.2), tokens_estimated=False)
+
+    measured = run(mq.case_tokenizer_measurement, Templated())
+    assert measured.status == mq.PASS
+    assert all(v == pytest.approx(4.2, rel=0.02) for v in measured.evidence["ascii_bytes_per_token"].values())
+    assert measured.measured["bytes_per_token_floor"] == pytest.approx(4.2 * 0.9, rel=0.02)
+    assert measured.measured["tokenizer_measurement_version"] == mq.TOKENIZER_MEASUREMENT_VERSION
+    assert all(v == pytest.approx(120, abs=2) for v in measured.evidence["request_overhead_tokens"].values())
+    single = min(len(t.encode()) / (120 + round(len(t.encode()) / 4.2)) for n, t in mq.TOKENIZER_CORPORA.items() if n != "unicode")
+    assert single < 2.0  # what the old method would have recorded for this server
+
+
+def test_tokenizer_measurement_that_cannot_separate_the_fixed_cost_is_unavailable():
+    class Flat:
+        async def complete_result(self, system, text, **_):
+            return SimpleNamespace(prompt_tokens=50, tokens_estimated=False)
+
+    assert run(mq.case_tokenizer_measurement, Flat()).status == mq.UNAVAILABLE
+
+    class OneFlat:  # every class grows except JSON: its rate cannot be separated, so no floor is published (JSON is in the minimum)
+        async def complete_result(self, system, text, **_):
+            grows = not text.lstrip().startswith("{")
+            return SimpleNamespace(prompt_tokens=120 + (len(text.encode()) // 4 if grows else 0), tokens_estimated=False)
+
+    assert run(mq.case_tokenizer_measurement, OneFlat()).status == mq.UNAVAILABLE
+
+
 def test_tokenizer_measurement_without_reported_usage_is_unavailable():
-    results = [_result("x", prompt_tokens=10, tokens_estimated=True) for _ in mq.TOKENIZER_CORPORA]
+    results = [_result("x", prompt_tokens=10, tokens_estimated=True) for _ in range(2 * len(mq.TOKENIZER_CORPORA))]
     assert run(mq.case_tokenizer_measurement, FakeLLM(*results)).status == mq.UNAVAILABLE
 
 
@@ -284,9 +318,10 @@ def test_runtime_drift_finds_no_record_for_the_new_identity():
 
 def test_measured_limits_are_used_only_from_a_current_record():
     record = _record()
-    record["measured_limits"] = {"bytes_per_token_floor": 3.1}
+    current = {"bytes_per_token_floor": 3.1, "tokenizer_measurement_version": mq.TOKENIZER_MEASUREMENT_VERSION}
+    record["measured_limits"] = dict(current)
     mq.save_record(record)
-    assert mq.measured_limits_for(_fp(), settings=_settings()) == {"bytes_per_token_floor": 3.1}
+    assert mq.measured_limits_for(_fp(), settings=_settings()) == current
     record["adapter_version"] = "old"
     mq.save_record(record)
     assert mq.measured_limits_for(_fp(), settings=_settings()) == {}

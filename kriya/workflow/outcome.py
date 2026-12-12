@@ -289,6 +289,22 @@ def deadline_stop_result(error: Any, *, goal: str, workspace_path: str, run_id: 
             "goal": goal, "workspace_path": workspace_path, "run_id": run_id}
 
 
+def budget_refusal_result(error: Any, *, goal: str, workspace_path: str, run_id: Optional[str]) -> Dict[str, Any]:
+    """TOKENIZER-OVERHEAD-001 (owner GO 0.0.34): the ONE result of a run whose model request was refused BEFORE dispatch because it cannot
+    fit the model's context window (CONTEXT_BUDGET_UNSATISFIABLE) or output budget (OUTPUT_BUDGET_UNSATISFIABLE) - measured: a Planner refusal
+    escaped the enforce controller as a raw exception, so the run ended with no failure category and the desktop could only say "could not
+    complete the requested change". The existing failed contract with the category the recovery coordinator already uses for the same
+    refusal; nothing was sent to the model, no candidate exists, no retry."""
+    from kriya.core.token_budget import OUTPUT_BUDGET_UNSATISFIABLE
+
+    code = getattr(error, "reason_code", None) or "CONTEXT_BUDGET_UNSATISFIABLE"
+    category = "output_budget_unsatisfiable" if code == OUTPUT_BUDGET_UNSATISFIABLE else "context_budget_unsatisfiable"
+    message = str(error)
+    return {"status": "failure", "quality_gates_passed": False, "files": [], "failure_category": category,
+            "reason_codes": [code], "error": message, "environment_failure": message,
+            "goal": goal, "workspace_path": workspace_path, "run_id": run_id}
+
+
 def failure_report_dicts(state: RunState) -> List[Dict[str, Any]]:
     """MA7.6 (kriya/workflow/failure_reporting.py) - additive, NOT a
     replacement for failure_category: that field answers "why did the retry

@@ -21,6 +21,8 @@ export interface FixtureExecutionOptions {
   security?: NonNullable<ExecutionPreflight['security']>;
   /** How the next launch ends (default 'success'). */
   outcome?: FixtureOutcome;
+  /** A failed launch ends as Kriya's typed pre-dispatch budget refusal (TOKENIZER-OVERHEAD-001): its category and recorded message. */
+  budgetRefusal?: { category: 'context_budget_unsatisfiable' | 'output_budget_unsatisfiable'; error: string };
   /** The RunRecord's commit result of a successful run (default COMMITTED; the real controlled body records NO_COMMIT). */
   commitResult?: string;
   /** Folders whose preflight carries a blocker (code -> message), besides the built-in /fixture/blocked. */
@@ -430,6 +432,7 @@ export class FixtureExecution {
       ...(asking ? { workflow_status: 'clarification_required', failure_category: 'GOAL_CLARIFICATION_REQUIRED', error: `Kriya needs ${CLARIFICATION_QUESTIONS.length} decision(s) from you before it can plan this goal.`,
         goal_clarification: { status: 'GOAL_CLARIFICATION_REQUIRED', run_id: LAUNCH_ID, round: 1, question_count: CLARIFICATION_QUESTIONS.length, questions_digest: 'sha256:' + 'c1'.repeat(32), assumptions: 1, rejected: 0 } } : {}),
       ...(this.continuedBy.length && ok ? { continues_from: LAUNCH_ID } : {}),
+      ...(outcome === 'failure' && this.options.budgetRefusal ? { failure_category: this.options.budgetRefusal.category, error: this.options.budgetRefusal.error } : {}),
       ...(outcome === 'failure' && this.options.membershipStop ? { membership_authority: { reason_code: 'BOUND_TREE_NON_GIT_WORKSPACE_NOT_EMPTY', paths: this.options.membershipStop.paths } } : {}),
     } : null;
     const pending = this.pendingReview();

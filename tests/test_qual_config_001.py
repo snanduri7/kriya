@@ -10,6 +10,7 @@ import ast
 import asyncio
 import os
 import pathlib
+from types import SimpleNamespace
 
 import pytest
 from click.testing import CliRunner
@@ -265,7 +266,7 @@ def test_a_pre_qual_config_record_counts_only_under_the_v3_policy():
 
 def test_measured_limits_come_only_from_a_record_under_the_configured_policy(monkeypatch):
     record = mq.build_record(_fp(), [mq.CaseResult("tokenizer_measurement", mq.PASS,
-                                                   measured={"bytes_per_token_floor": 3.0})],
+                                                   measured={"bytes_per_token_floor": 3.0, "tokenizer_measurement_version": mq.TOKENIZER_MEASUREMENT_VERSION})],
                              settings=_settings(), policy=ModelQualificationConfig())
     mq.save_record(record)
     changed = AppConfig(model_qualification={"measurement": {"bytes_per_token_margin": 0.5}})
@@ -379,9 +380,12 @@ def test_measurement_margins_come_from_policy():
     assert mq.measured_limits(cases)["reasoning_tokens_max"] == 150
     assert mq.measured_limits(cases, policy)["reasoning_tokens_max"] == 300
 
+    class _Usage:  # TOKENIZER-OVERHEAD-001: a fixed request cost plus a count that grows with the text, as a real tokenizer's does
+        async def complete_result(self, system, text, **_):
+            return SimpleNamespace(prompt_tokens=40 + len(text.encode()) // 4, tokens_estimated=False)
+
     def usage():
-        return FakeLLM(*[_result("x", status=CompletionStatus.OUTPUT_TRUNCATED, finish_reason="length",
-                                 prompt_tokens=100, tokens_estimated=False) for _ in mq.TOKENIZER_CORPORA])
+        return _Usage()
 
     margin = _policy()
     margin.measurement.bytes_per_token_margin = 0.5

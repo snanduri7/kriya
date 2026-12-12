@@ -336,8 +336,10 @@ async def test_a_qualified_tokenizer_ratio_is_used_for_the_exact_runtime(monkeyp
     )
     assert first.runtime_fingerprint == resolved.digest
     from kriya.core.inference_settings import role_inference_settings
+    from kriya.core.model_qualification import TOKENIZER_MEASUREMENT_VERSION
 
-    record = build_record(resolved, [CaseResult(c, "PASS", measured={"bytes_per_token_floor": 3.2}
+    record = build_record(resolved, [CaseResult(c, "PASS", measured={"bytes_per_token_floor": 3.2,
+                                                          "tokenizer_measurement_version": TOKENIZER_MEASUREMENT_VERSION}
                                                 if c == "tokenizer_measurement" else {}) for c in CAPABILITIES],
                           settings=role_inference_settings(llm.config, "developer", llm.config.llm.model))
     save_record(record)

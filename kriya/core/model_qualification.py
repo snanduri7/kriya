@@ -1033,6 +1033,11 @@ def _runtime_current(record: Dict[str, Any], fingerprint: ModelRuntimeFingerprin
             and bool(record.get("inference_settings_digest")))
 
 
+def _tokenizer_measured_net_of_overhead(record: Dict[str, Any]) -> bool:
+    version = (record.get("measured_limits") or {}).get("tokenizer_measurement_version")
+    return isinstance(version, int) and not isinstance(version, bool) and version >= TOKENIZER_MEASUREMENT_VERSION
+
+
 def measured_limits_for(fingerprint: ModelRuntimeFingerprint, config: Any = None, *,
                         settings: InferenceSettings) -> Dict[str, Any]:
     """Measured limits for this exact runtime. Identity-scoped limits (e.g.
@@ -1052,10 +1057,14 @@ def measured_limits_for(fingerprint: ModelRuntimeFingerprint, config: Any = None
     limits = dict(record.get("measured_limits") or {}) if current and record else {}
     for key in RUNTIME_SCOPED_LIMITS:
         limits.pop(key, None)
+        # TOKENIZER-OVERHEAD-001: a tokenizer limit measured on single small probes counted the chat template as content (qwen4: a 1.57
+        # floor against 3.85-4.31 B/token measured on its real requests); only a record measured net of that cost contributes - an older
+        # one keeps every other result and its tokenizer limits fall back to the calibrated defaults until it is qualified again.
         values = [
             stored["measured_limits"][key] for stored in _stored_records()
             if _runtime_current(stored, fingerprint, policy_digest)
             and isinstance((stored.get("measured_limits") or {}).get(key), (int, float))
+            and _tokenizer_measured_net_of_overhead(stored)
         ]
         if values:
             limits[key] = max(values) if key in _RUNTIME_SCOPED_CEILINGS else min(values)
@@ -1758,49 +1767,76 @@ async def case_endpoint_restart_semantics(llm, model, ctx):
     })
 
 
+# TOKENIZER-OVERHEAD-001 (owner GO 0.0.34, 2026-12-12): each class is measured at two sizes and the DIFFERENCE is the class's own rate.
+# Measured: qwen4 counted the ~280-byte JSON probe as 160 tokens (1.74 B/token, so a 1.57 floor) while its 29 real requests of one run
+# ran at 3.85-4.31 B/token - the chat template's own tokens dominated the single small probe, and the floor refused a 102 KB Planner
+# prompt Ollama then counted as 24,338 tokens. The difference cancels the template; the floor stays the minimum over every class.
+TOKENIZER_PROBE_REPEAT = 4
+TOKENIZER_MEASUREMENT_VERSION = 2  # measured_limits["tokenizer_measurement_version"]: dispatch trusts tokenizer limits from >= this only
+
+
+def _repeated_probe(text: str) -> str:
+    return "\n\n".join([text] * TOKENIZER_PROBE_REPEAT)
+
+
 @_case("tokenizer_measurement")
 async def case_tokenizer_measurement(llm, model, ctx):
-    """Real prompt-token usage per content class. ASCII bytes per token comes
-    from the ASCII probes; non-ASCII bytes per token from the Unicode probe
-    after its ASCII part is charged at the ASCII rate. Both are floors (the
-    template's own tokens are included, which only makes them smaller),
-    lowered by ``model_qualification.measurement.bytes_per_token_margin``.
-    The 1-token budget is not policy: only prompt usage is measured."""
+    """Real prompt-token usage per content class, net of the request's fixed
+    cost: every class is sent once and repeated ``TOKENIZER_PROBE_REPEAT``
+    times, and its rate is the extra bytes over the extra tokens, so the chat
+    template's own tokens (which made single small probes read far denser
+    than real prompts) cancel out. ASCII bytes per token comes from the ASCII
+    classes; non-ASCII from the Unicode class after its ASCII part is charged
+    at the ASCII floor. Both floors are the minimum over the classes, lowered
+    by ``model_qualification.measurement.bytes_per_token_margin``. The
+    1-token budget is not policy: only prompt usage is measured."""
     margin = _policy(ctx).measurement.bytes_per_token_margin
     _note_policy(ctx, "tokenizer_measurement", bytes_per_token_margin=margin,
                  source="model_qualification.measurement.bytes_per_token_margin")
     reported: Dict[str, Any] = {}
-    ascii_ratios: Dict[str, float] = {}
+    deltas: Dict[str, Tuple[str, int]] = {}  # name -> (the added text, the added tokens)
     for name, text in TOKENIZER_CORPORA.items():
-        r = await llm.complete_result("", text, model_override=model, max_tokens_override=1, reasoning_override=False)
-        tokens = r.prompt_tokens if not r.tokens_estimated else None
-        reported[name] = tokens
-        if tokens and name != "unicode":
-            ascii_ratios[name] = len(text.encode("utf-8")) / tokens
-    if any(value is None for value in reported.values()):
+        counts = []
+        for probe in (text, _repeated_probe(text)):
+            r = await llm.complete_result("", probe, model_override=model, max_tokens_override=1, reasoning_override=False)
+            counts.append(r.prompt_tokens if not r.tokens_estimated else None)
+        reported[name] = {"single": counts[0], "repeated": counts[1]}
+        if None not in counts and counts[1] > counts[0]:
+            added = _repeated_probe(text)[len(text):]
+            deltas[name] = (added, counts[1] - counts[0])
+    if any(None in (v["single"], v["repeated"]) for v in reported.values()):
         return CaseResult("", UNAVAILABLE, {"reason": "the endpoint did not report prompt token usage",
                                             "reported_prompt_tokens": reported})
+    if set(deltas) != set(TOKENIZER_CORPORA):
+        return CaseResult("", UNAVAILABLE, {"reason": "a repeated probe did not report more prompt tokens than the single one, so "
+                                                      "the per-class rate cannot be separated from the request's fixed cost",
+                                            "reported_prompt_tokens": reported})
+    ascii_ratios = {name: len(added.encode("utf-8")) / tokens for name, (added, tokens) in deltas.items() if name != "unicode"}
     ascii_floor = min(ascii_ratios.values())
     # The prompt-consumption ceiling (whitespace runs counted once, as the
     # dispatch-side check counts them): the most compressible class, widened
     # by the margin; never tighter than the calibrated default.
-    consumption_ratios = {name: consumption_bytes(TOKENIZER_CORPORA[name]) / reported[name]
-                          for name in ascii_ratios}
+    consumption_ratios = {name: consumption_bytes(deltas[name][0]) / deltas[name][1] for name in ascii_ratios}
     ceiling = max(DEFAULT_BYTES_PER_TOKEN_CEILING, max(consumption_ratios.values()) / margin)
-    unicode_text = TOKENIZER_CORPORA["unicode"]
-    ascii_part = sum(1 for ch in unicode_text if ord(ch) < 128)
-    non_ascii_bytes = len(unicode_text.encode("utf-8")) - ascii_part
-    non_ascii_tokens = max(1.0, reported["unicode"] - ascii_part / ascii_floor)
+    unicode_added, unicode_tokens = deltas["unicode"]
+    ascii_part = sum(1 for ch in unicode_added if ord(ch) < 128)
+    non_ascii_bytes = len(unicode_added.encode("utf-8")) - ascii_part
+    non_ascii_tokens = max(1.0, unicode_tokens - ascii_part / ascii_floor)
     non_ascii_ratio = non_ascii_bytes / non_ascii_tokens
+    overhead = {name: v["single"] - round(len(TOKENIZER_CORPORA[name].encode("utf-8")) / ascii_ratios[name])
+                for name, v in reported.items() if name in ascii_ratios}
     return CaseResult("", PASS, {
+        "method": f"differential: each class once and x{TOKENIZER_PROBE_REPEAT}; rate = added bytes / added tokens",
         "ascii_bytes_per_token": {k: round(v, 4) for k, v in ascii_ratios.items()},
         "non_ascii_bytes_per_token": round(non_ascii_ratio, 4),
         "consumption_bytes_per_token": {k: round(v, 4) for k, v in consumption_ratios.items()},
+        "request_overhead_tokens": overhead,
         "reported_prompt_tokens": reported,
     }, {
         "bytes_per_token_floor": round(ascii_floor * margin, 4),
         "non_ascii_bytes_per_token_floor": round(non_ascii_ratio * margin, 4),
         "bytes_per_token_ceiling": round(ceiling, 4),
+        "tokenizer_measurement_version": TOKENIZER_MEASUREMENT_VERSION,
     })
 
 

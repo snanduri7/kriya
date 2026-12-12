@@ -484,7 +484,7 @@ def test_tokenizer_floors_are_runtime_scoped_so_allocation_and_dispatch_agree():
     retry = _settings(temperature=0.3)
     record = _record(fp, developer)
     record["measured_limits"] = {"bytes_per_token_floor": 3.2, "non_ascii_bytes_per_token_floor": 1.4,
-                                 "reasoning_tokens_max": 900}
+                                 "reasoning_tokens_max": 900, "tokenizer_measurement_version": mq.TOKENIZER_MEASUREMENT_VERSION}
     mq.save_record(record)
     at_allocation = mq.measured_limits_for(fp, settings=developer)
     at_retry = mq.measured_limits_for(fp, settings=retry)
@@ -494,7 +494,7 @@ def test_tokenizer_floors_are_runtime_scoped_so_allocation_and_dispatch_agree():
     assert at_allocation["reasoning_tokens_max"] == 900 and "reasoning_tokens_max" not in at_retry
     # Two identities' floors: the most conservative one applies to both.
     other = _record(fp, retry)
-    other["measured_limits"] = {"bytes_per_token_floor": 2.9}
+    other["measured_limits"] = {"bytes_per_token_floor": 2.9, "tokenizer_measurement_version": mq.TOKENIZER_MEASUREMENT_VERSION}
     mq.save_record(other)
     assert mq.measured_limits_for(fp, settings=developer)["bytes_per_token_floor"] == 2.9
 

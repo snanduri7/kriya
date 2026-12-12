@@ -451,7 +451,12 @@ const FAILURE_WORDS: Record<string, string> = {
   static_analysis_unknown: 'A static analysis check gave no usable answer.',
   plan_scope_revision_required: 'The change needed something the approved plan did not allow.',
   unauthorized_generation_target: 'The change tried to touch a file it was not allowed to touch.',
+  // TOKENIZER-OVERHEAD-001: refused before anything was sent to the model; the fix is a setting, so the page offers Settings.
+  context_budget_unsatisfiable: "Kriya did not send a request to the model because, by its estimate, the request would not fit the model's context window. Nothing was sent and nothing was changed.",
+  output_budget_unsatisfiable: "Kriya did not send a request to the model because the answer it needs would not fit the model's output budget. Nothing was sent and nothing was changed.",
 };
+/** Failure categories whose fix is a model setting (context window, output tokens, or another model): the failure card offers Settings. */
+export const SETTINGS_FIXABLE_FAILURES: ReadonlySet<string> = new Set(['context_budget_unsatisfiable', 'output_budget_unsatisfiable']);
 export const failureWordsFor = (category: string | null | undefined): string | null => (category ? FAILURE_WORDS[category] ?? null : null);
 
 export function exhaustedSummary(category: string | null | undefined, commitResult: string | null | undefined, retry: { attempts: number; dominant: string | null } | null): string | null {

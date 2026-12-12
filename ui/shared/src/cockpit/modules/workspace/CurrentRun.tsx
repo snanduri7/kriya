@@ -1,6 +1,6 @@
 import { OpenInEditorButton, RevealButton } from './WorkspaceFacts';
 import { folderFact } from './Readiness';
-import { GoalClarificationCard, ApplicationResult, conciseWhy, renderMarkdown, reviewBody, ApprovalReview, RuntimeCommandReviewCard, VerifierRepairReviewCard, VerifierSemanticReviewCard, PlanReviewCard, Badge, CopyText, FileDiff, exhaustedSummary, failedDuring, failureSummary, retrySummary, runtimeStopWords, membershipStopOf, membershipStopWords, runRecipeOf, HowToRun, ObservedOutput, RequirementTruthBlock, requirementTruthOf, requirementTruthWords, runtimeObservationOf, useRunRecords, OPEN_TARGETS, RUN_DOCUMENTS_PAGE, RunStepper, activityText, changeSummary, localClock, progressCounts, runPhase, useRunActivity, useWorkspaceUi, useApplicationOutcome, useChangeReview, useDispatch, useElapsed, useExecution, useNavigate, useRunRowFacts, useWorkspacePath, VerificationLines, FormalRequirementDisclosure, TechnicalVerification, formalRequirementStatus, primaryVerification, verificationGroups, type ChangedFile, type RunPhase } from '../../core';
+import { GoalClarificationCard, ApplicationResult, conciseWhy, renderMarkdown, reviewBody, ApprovalReview, RuntimeCommandReviewCard, VerifierRepairReviewCard, VerifierSemanticReviewCard, PlanReviewCard, Badge, CopyText, FileDiff, exhaustedSummary, failedDuring, failureSummary, retrySummary, runtimeStopWords, membershipStopOf, membershipStopWords, runRecipeOf, HowToRun, ObservedOutput, RequirementTruthBlock, requirementTruthOf, requirementTruthWords, runtimeObservationOf, useRunRecords, OPEN_TARGETS, RUN_DOCUMENTS_PAGE, RunStepper, SETTINGS_FIXABLE_FAILURES, SETTINGS_PAGE, activityText, changeSummary, localClock, progressCounts, runPhase, useRunActivity, useWorkspaceUi, useApplicationOutcome, useChangeReview, useDispatch, useElapsed, useExecution, useNavigate, useRunRowFacts, useWorkspacePath, VerificationLines, FormalRequirementDisclosure, TechnicalVerification, formalRequirementStatus, primaryVerification, verificationGroups, type ChangedFile, type RunPhase } from '../../core';
 
 const TONE = { info: 'info', warn: 'warn', ok: 'ok', bad: 'bad' } as const;
 const ACTIVITY_MARK = { info: '•', ok: '✓', bad: '✕', wait: '⚠' } as const;
@@ -93,6 +93,7 @@ function Completed({ phase }: { phase: RunPhase }) {
 /** A run that did not complete: what happened, how far it got, and what the person can do; reason codes and raw detail stay under Details. */
 function Stopped({ phase }: { phase: RunPhase }) {
   const ex = useExecution();
+  const go = useNavigate();
   const run = ex.run!;
   const outcome = run.outcome!;
   // Why runtime verification could not start, when Kriya recorded one of its closed reasons (read from the run's recorded ApplicationOutcome; never inferred from text here).
@@ -117,6 +118,10 @@ function Stopped({ phase }: { phase: RunPhase }) {
         ) : blocked ? (
           <span data-testid="runtime-stop"><strong>{blocked.title}</strong><br />{blocked.body}<br /><span className="muted">{blocked.note}</span></span>
         ) : <span data-testid="failure-summary">{outcome.kind === 'failure' ? (exhaustedSummary(run.status?.launch.ended?.failure_category, outcome.commitResult, retry) ?? failureSummary(run.status?.launch.ended?.failure_category, outcome.commitResult)) : outcome.detail}</span>}
+        {outcome.kind === 'failure' && SETTINGS_FIXABLE_FAILURES.has(run.status?.launch.ended?.failure_category ?? '') ? (
+          <span data-testid="settings-fix"><br />{outcome.recordedError ? <span className="muted small">{conciseBudgetWhy(outcome.recordedError)}</span> : null}<br />
+            Raise the model&apos;s context window (and its context ceiling) or choose a model with a larger window, then start a new run. <button type="button" className="ck-link" onClick={() => go(SETTINGS_PAGE)}>Open Settings</button></span>
+        ) : null}
         {stoppedByYou(run) ? <span data-testid="stopped-by-you"><br />You made this decision. A new attempt is a new run - there is nothing to resume.</span> : null}
       </p>
       {outcome.approval ? (
@@ -135,6 +140,13 @@ function Stopped({ phase }: { phase: RunPhase }) {
       </details>
     </div>
   );
+}
+
+/** The numbers of Kriya's budget refusal (prompt estimate, window), read from its recorded message; the full message stays under Technical reason. */
+export function conciseBudgetWhy(error: string): string | null {
+  const need = /needs about (\d+) prompt tokens/.exec(error);
+  const window = /(?:served context window|largest allowed context window) is (\d+)/.exec(error);
+  return need && window ? `Estimated prompt: about ${Number(need[1]).toLocaleString('en-US')} tokens; the model's window: ${Number(window[1]).toLocaleString('en-US')} tokens.` : null;
 }
 
 /** Kriya's own record that the person rejected the review (the launch's approval history): the run then ends as the person's own decision, not as a failure. */
