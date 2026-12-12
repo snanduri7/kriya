@@ -14,10 +14,10 @@
   },
   "kriya_wheel": {
     "file": "kriya-0.1.0-py3-none-any.whl",
-    "sha256": "b8e5b173ba12e036ef8817a92e15e4217bb2f1ab18c33aef0ca41b782296041a",
-    "commit": "6ca0a9a",
-    "tree": "5eaf2ac2453f",
-    "accepted": "CANDIDATE (owner GO 0.0.34 2026-12-12 TOKENIZER-OVERHEAD-001: tokenizer rates measured net of the chat template, old-method floors ignored, a pre-dispatch budget refusal is a typed explained stop, 6ca0a9a; on top of 3214834 0.0.33); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: 3214834 tree dbfe7b2db145 sha256 feedaa8b... (0.0.33)"
+    "sha256": "312c13558bb20de557d09df189f1bba8259a3f43c01f03d72f1200057d8feaa9",
+    "commit": "13a2589",
+    "tree": "12fbfa4a5fae",
+    "accepted": "CANDIDATE (owner GO 0.0.35 2026-12-12 STATIC-RULE-COMMENT-FALSE-POSITIVE-001: Ignite static rules read code, not comments; live run dc44553a rehearsed to the end, 13a2589; on top of 6ca0a9a 0.0.34); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: 6ca0a9a tree 5eaf2ac2453f sha256 b8e5b173... (0.0.34)"
   },
   "requirements": {
     "file": "tests/certification/requirements.release.hashes.txt",
