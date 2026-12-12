@@ -14,10 +14,10 @@
   },
   "kriya_wheel": {
     "file": "kriya-0.1.0-py3-none-any.whl",
-    "sha256": "fb5836268732d67c7fb6b6be3ff203e9b8ac8443d08f295ab4f1ea6bfd048fef",
-    "commit": "be6fe42",
-    "tree": "4cdb7249a3cf",
-    "accepted": "CANDIDATE (owner GO 0.0.32 2026-12-12 DESKTOP-SETTINGS-DEAD-ENDS-001: successful saves reported as saved, same model for two roles caught before Save, run bounds editable in Settings, be6fe42; on top of afb3f6e 0.0.31); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: afb3f6e tree 9114d7271f74 sha256 c1f0557a... (0.0.31)"
+    "sha256": "feedaa8b5160316898a5d6a29949ad0ec51457434541bf2e93bdb9fdc599635b",
+    "commit": "3214834",
+    "tree": "dbfe7b2db145",
+    "accepted": "CANDIDATE (owner 0.0.33 2026-12-12 RUNTIME-MISSING-CLASS-OWNER-001: a class the running application cannot load is its own failure, grounded to the resource that names it, 3214834; on top of be6fe42 0.0.32); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: be6fe42 tree 4cdb7249a3cf sha256 fb583626... (0.0.32)"
   },
   "requirements": {
     "file": "tests/certification/requirements.release.hashes.txt",
