@@ -568,7 +568,13 @@ _RESOURCE_REFERENCE_PATTERN = re.compile(
     r"\bclass path resource \[(?P<classpath>[^\]\s]+)\]"
     r"|\bfile \[(?P<file>[^\]]+)\]"
     r"|\bclasspath\*?:(?P<location>[\w./-]+)"
+    # RUNTIME-MISSING-CLASS-OWNER-001 (live 20261212T111718-28348215): Spring's UrlResource description `URL [file:/...]` and Ignite's
+    # `springUrl=file:/...` name the loaded file by its URL; a file under the build's class output is the classpath resource it was copied from.
+    r"|\bURL \[file:(?P<url>[^\]\s]+)\]"
+    r"|\bspringUrl=file:(?P<springurl>[^\]\s,]+)"
 )
+# Build output a resource is copied into (Maven, Gradle): the remainder is the classpath-relative resource.
+_CLASS_OUTPUT_DIRS = ("/target/classes/", "/target/test-classes/", "/build/resources/main/", "/build/resources/test/")
 _CAUSED_BY = re.compile(r"^\s*Caused by: ", re.MULTILINE)
 # Maven/Gradle resource roots: a classpath reference is relative to one of them.
 _RESOURCE_ROOTS = ("src/main/resources/", "src/test/resources/")
@@ -611,6 +617,15 @@ def extract_runtime_resource_references(error_text: str) -> List[FailureResource
     references = []
     for depth, segment in enumerate(_exception_segments(error_text)):
         for match in _RESOURCE_REFERENCE_PATTERN.finditer(segment):
+            url = match.group("url") or match.group("springurl")
+            if url:
+                output_dir = next((d for d in _CLASS_OUTPUT_DIRS if d in url), None)
+                raw, kind = url, "file"
+                normalized = url.split(output_dir, 1)[1] if output_dir else url
+                if output_dir:
+                    kind = "classpath"
+                references.append(FailureResourceReference(raw, normalized, kind, depth))
+                continue
             raw = match.group("classpath") or match.group("location") or match.group("file")
             kind = "file" if match.group("file") else "classpath"
             normalized = raw.lstrip("/") if kind == "classpath" else raw
@@ -723,18 +738,49 @@ def grounded_evidence_excerpt(raw_output: str, grounded_files: Iterable[str], li
         return raw_output
     names = [os.path.basename(f) for f in grounded_files if f]
     pattern = re.compile("|".join(rf"(?<![\w.-]){re.escape(n)}(?![\w-])" for n in names)) if names else None
-    if pattern is None or pattern.search(raw_output, 0, limit):
-        return raw_output[:limit]
-    match = pattern.search(raw_output)
-    if match is None:
-        return raw_output[:limit]
-    start = raw_output.rfind("\n", 0, match.start()) + 1
-    line_end = raw_output.find("\n", start)
-    if _STACK_FRAME_LINE.match(raw_output[start:line_end if line_end >= 0 else len(raw_output)]):
-        header = _exception_block_start(raw_output, start)
-        if header is not None:
-            start = header
-    return raw_output[start:start + limit]
+    start = 0
+    match = pattern.search(raw_output) if pattern is not None and not pattern.search(raw_output, 0, limit) else None
+    if match is not None:
+        start = raw_output.rfind("\n", 0, match.start()) + 1
+        line_end = raw_output.find("\n", start)
+        if _STACK_FRAME_LINE.match(raw_output[start:line_end if line_end >= 0 else len(raw_output)]):
+            header = _exception_block_start(raw_output, start)
+            if header is not None:
+                start = header
+    return _with_root_causes(raw_output, start, limit)
+
+
+# RUNTIME-MISSING-CLASS-OWNER-001 (live 20261212T111718-28348215): the window from the first mention of the file was 2000 characters of stack
+# frames that ended before the decisive `Caused by: ... Cannot find class [...]`, so the reopened owner would have repaired blind.
+_ROOT_CAUSE_BUDGET = 900
+
+
+def _with_root_causes(raw_output: str, start: int, limit: int) -> str:
+    """``raw_output[start:start + limit]``, unless exception headers (the message lines of the chain, innermost last) lie AFTER that window:
+    then the window is shortened and the deepest of those headers are appended, frames omitted, so the excerpt stays within ``limit`` and
+    always carries the root cause."""
+    window = raw_output[start:start + limit]
+    end = start + len(window)
+    outside = []
+    offset = 0
+    for line in raw_output.splitlines(keepends=True):
+        line_start, offset = offset, offset + len(line)
+        if line_start >= end and _EXCEPTION_HEADER_LINE.match(line):  # deeper in the chain; an earlier exception is unrelated (D5b)
+            text = line.strip()
+            if text not in outside:
+                outside.append(text)
+    if not outside:
+        return window
+    chain = ""
+    for text in reversed(outside):  # innermost (the root cause) first into the budget
+        candidate = text[:400] + ("\n" + chain if chain else "")
+        if len(candidate) > _ROOT_CAUSE_BUDGET:
+            break
+        chain = candidate
+    if not chain:
+        chain = outside[-1][:_ROOT_CAUSE_BUDGET]
+    tail = "\n[...]\nException chain beyond this excerpt (stack frames omitted):\n" + chain
+    return window[:max(0, limit - len(tail))] + tail
 
 
 def _files_by_basename(known_files: Iterable[str]) -> Dict[str, List[str]]:

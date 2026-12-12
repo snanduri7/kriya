@@ -345,3 +345,64 @@ async def test_enforce_reopens_the_pom_owner_only_for_pom_and_reverifies(tmp_pat
     event = result.legacy_result["plan_recovery_events"][0]
     assert (event["failed_subtask"], event["reopened_owner"], event["required_repair_files"]) == ("s3", "s1",
                                                                                                   ["pom.xml"])
+
+
+# ---------------------------------------------------------------- RUNTIME-MISSING-CLASS-OWNER-001 (live 20261212T111718-28348215, s8)
+# The sealed runtime output, verbatim in its decisive lines (Maven's stack frames elided): the application's main class RAN (its own
+# [RESULT] FAIL), then Ignite could not load a class the candidate's ignite-config.xml named. That is the application's failure to repair,
+# never "the runtime command could not load its entrypoint".
+LIVE_S8_OUTPUT = """=== Runtime prerequisite: mvn clean compile (current source): PASSED ===
+
+=== Step 1/1: mvn -e -q compile exec:exec ===
+[Broker] BRK-1004 : Qpid Broker Ready
+[ERROR] Command execution failed.
+org.apache.commons.exec.ExecuteException: Process exited with an error: 1 (Exit value: 1)
+[ERROR] Failed to execute goal org.codehaus.mojo:exec-maven-plugin:3.1.0:exec (default-cli) on project kriya-app: Command execution failed. Process exited with an error: 1 (Exit value: 1) -> [Help 1]
+[RESULT] FAIL: Failed to instantiate Spring XML application context (make sure all classes used in Spring configuration are present at CLASSPATH) [springUrl=file:/kriya/workspace/target/classes/ignite-config.xml]
+Caused by: org.springframework.beans.factory.CannotLoadBeanClassException: Cannot find class [org.apache.ignite.configuration.FileSystemConfiguration] for bean with name 'org.apache.ignite.configuration.FileSystemConfiguration#213e3629' defined in URL [file:/kriya/workspace/target/classes/ignite-config.xml]; nested exception is java.lang.ClassNotFoundException: org.apache.ignite.configuration.FileSystemConfiguration
+Caused by: java.lang.ClassNotFoundException: org.apache.ignite.configuration.FileSystemConfiguration
+	... 24 more
+"""
+
+
+def _live_s8(effective="com.example.MainApplication", output=LIVE_S8_OUTPUT):
+    diagnosis = {"effective_entrypoint": effective, "effective_entrypoint_provenance": "CANDIDATE_BUILD_CONFIG",
+                 "source_declares_entrypoint": True, "compiled_artifact_exists": True}
+    return {"success": False, "timed_out": False, "returncode": 1, "runtime_prerequisite": "PASSED", "output": output,
+            "steps": [{"command": ["mvn"], "exit_code": 1, "timed_out": False}], "entrypoint_diagnosis": diagnosis}
+
+
+def test_a_class_the_running_application_cannot_load_is_not_an_entrypoint_failure():
+    """Decision: who repairs. The live output is the application's own failure (no infrastructure reason, no entrypoint owner); the same
+    output naming the diagnosed entrypoint, the JVM launcher's own message, and a launch with no diagnosis stay entrypoint failures."""
+    from kriya.workflow.acceptance import runtime_entrypoint_not_loaded, runtime_verification_infrastructure_reason
+    live = _live_s8()
+    assert runtime_entrypoint_not_loaded(live) is False
+    assert runtime_verification_infrastructure_reason(live) is None
+    assert classify_runtime_entrypoint(live["entrypoint_diagnosis"], live["output"]) is None
+    # negative controls: what IS a launch failure keeps its classification
+    entry = _live_s8(output="java.lang.ClassNotFoundException: com.example.MainApplication\n")
+    assert runtime_verification_infrastructure_reason(entry) == "runtime command could not load its configured application entrypoint"
+    launcher = _live_s8(output="Error: Could not find or load main class com.example.Other\nCaused by: java.lang.ClassNotFoundException: com.example.Other\n")
+    assert runtime_entrypoint_not_loaded(launcher) is True
+    undiagnosed = {**_live_s8(), "entrypoint_diagnosis": None}
+    assert runtime_entrypoint_not_loaded(undiagnosed) is True  # no deterministic diagnosis: the earlier rule stands
+    python = {"output": "ModuleNotFoundError: No module named 'app'", "entrypoint_diagnosis": None}
+    assert runtime_entrypoint_not_loaded(python) is True
+
+
+@pytest.mark.asyncio
+async def test_the_live_s8_failure_reaches_behavioral_grading_not_an_infrastructure_stop(tmp_path):
+    """Through run_attempt: the live-shaped result is graded as the application's behavior (the path that hands it to the Developer), where
+    it used to stop as VERIFICATION_INFRASTRUCTURE_FAILURE before any grading."""
+    _project(tmp_path)
+    developer = developer_double()
+    developer.run_generation = AsyncMock(side_effect=AssertionError("verification-only: no Developer here"))
+    judge = _judge()
+    judge.grade = AsyncMock(side_effect=RuntimeError("GRADED: the application's own runtime failure"))
+    ctx = _verification_only_ctx(tmp_path, developer, judge)
+    with patch("kriya.tools.validate.PolymorphicValidator.run_app_sequence", return_value=_live_s8("demo.ExistingB")):
+        with pytest.raises(BaseException) as raised:
+            await run_attempt(GenerationState(), ctx)
+    assert judge.grade.called, f"never graded: {raised.value!r}"
+    assert "VERIFICATION_INFRASTRUCTURE_FAILURE" not in str(raised.value)

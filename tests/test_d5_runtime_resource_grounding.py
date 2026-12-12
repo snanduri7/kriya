@@ -369,3 +369,61 @@ async def test_a_real_spring_failure_through_the_validator_grounds_the_xml(tmp_p
     known = ["pom.xml", APP, "src/main/resources/bad-config.xml"]
     assert (await _attribute(result["output"], known, workspace_root=str(tmp_path))).files == [
         "src/main/resources/bad-config.xml"]
+
+
+# ---------------------------------------------------------------- RUNTIME-MISSING-CLASS-OWNER-001 (live 20261212T111718-28348215, s8)
+# The sealed runtime output verbatim (gate.result blob of s8): Spring names the file as `URL [file:/kriya/workspace/target/classes/...]` and
+# Ignite as `springUrl=file:...` - the build's class output, i.e. the classpath resource it was copied from.
+LIVE_S8_FILES = ["pom.xml", "src/main/java/com/example/Protocol.java", "src/main/java/com/example/ProtocolParser.java",
+                 "src/test/java/com/example/ProtocolParserTest.java", "src/main/resources/applicationContext.xml",
+                 "src/main/resources/ignite-config.xml", "src/main/resources/qpid-initial-config.json",
+                 "src/main/resources/system.properties", "src/main/java/com/example/MainApplication.java"]
+
+
+@pytest.mark.asyncio
+async def test_the_live_url_form_grounds_the_resource_owner_not_the_loader():
+    result = await _attribute(_fixture("live_20261212_s8_ignite_url.txt"), LIVE_S8_FILES, workspace_root="/nonexistent-host-root")
+    assert (result.tier, result.files) == ("locator", ["src/main/resources/ignite-config.xml"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("reference", "expected"), [
+    ("URL [file:/kriya/workspace/target/classes/config.xml]", [CONFIG]),            # Maven class output -> its resource
+    ("URL [file:/work/build/resources/main/config.xml]", [CONFIG]),                  # Gradle
+    ("URL [file:/somewhere/else/config.xml]", [APP]),                                # not class output: an absolute path is never guessed
+    ("URL [file:/kriya/workspace/target/classes/missing.xml]", [APP]),               # not a candidate resource
+])
+async def test_url_references_resolve_only_through_the_class_output(reference, expected):
+    assert (await _attribute(_trace(reference), [APP, CONFIG])).files == expected
+
+
+@pytest.mark.asyncio
+async def test_the_live_s8_failure_is_graded_and_reopens_the_xml_owner_with_no_model(tmp_path):
+    """The whole repair decision on the sealed s8 output (with the validator's entrypoint diagnosis of the class that DID run): not a
+    verifier-infrastructure stop (RUNTIME-MISSING-CLASS-OWNER-001), a runtime failure of the application, grounded deterministically to
+    ignite-config.xml (the URL form), and handed to its owner through the existing scope conflict - no model attribution."""
+    developer = developer_double()
+    developer.run_generation = AsyncMock(side_effect=AssertionError("verification-only: no Developer"))
+    run_verifier = AsyncMock()
+    run_verifier.judge = AsyncMock(return_value={
+        "should_run": True, "run_commands": [["mvn", "-e", "-q", "compile", "exec:exec"]], "command_source": "inferred",
+        "success_criteria": "prints [RESULT] PASS"})
+    run_verifier.grade = AsyncMock(return_value={"passed": False, "reasoning": "[RESULT] FAIL", "likely_files": []})
+    ctx = _runtime_verifier_ctx(tmp_path, developer=developer, run_verifier=run_verifier, established_files=LIVE_S8_FILES,
+                                runtime_verification_required=True)
+    live = {"success": False, "timed_out": False, "returncode": 1, "runtime_prerequisite": "PASSED",
+            "output": _fixture("live_20261212_s8_ignite_url.txt"), "steps": [{"command": ["mvn"], "exit_code": 1, "timed_out": False}],
+            "entrypoint_diagnosis": {"effective_entrypoint": "com.example.MainApplication", "effective_entrypoint_provenance": "CANDIDATE_BUILD_CONFIG",
+                                     "source_declares_entrypoint": True, "compiled_artifact_exists": True}}
+    state = GenerationState()
+    with patch("kriya.tools.validate.PolymorphicValidator.run_app_sequence", return_value=live):
+        with pytest.raises(QualityGateFailure) as raised:
+            await run_attempt(state, ctx)
+    assert raised.value.failure.type == "run_verification"  # exit 1 is a deterministic runtime failure (no model grading needed)
+    assert "VERIFICATION_INFRASTRUCTURE_FAILURE" not in raised.value.failure.message
+    with patch("kriya.workflow.attribution._tier_triage", new=AsyncMock(side_effect=AssertionError("no model"))):
+        assert await handle_attempt_failure(state, ctx, raised.value) is True
+    conflict = state.plan_scope_conflict
+    assert (conflict["reason_code"], conflict["required_files"], conflict["attribution_tier"]) == (
+        "PLAN_SCOPE_REVISION_REQUIRED", ["src/main/resources/ignite-config.xml"], "locator")
+    assert "FileSystemConfiguration" in conflict["raw_evidence"]

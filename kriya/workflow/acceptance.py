@@ -420,6 +420,33 @@ def classify_runtime_entrypoint(diagnosis: Optional[Dict[str, Any]], output: str
         return RUNTIME_ENTRYPOINT_NOT_BUILT
     return (CANDIDATE_RUNTIME_ENTRYPOINT_INVALID if provenance == "CANDIDATE_BUILD_CONFIG"
             else RUNTIME_COMMAND_ENTRYPOINT_INVALID)
+_JVM_LAUNCHER_MAIN_NOT_LOADED = re.compile(r"could not find or load main class", re.IGNORECASE)
+
+
+def runtime_entrypoint_not_loaded(result: Dict[str, Any]) -> bool:
+    """Whether the runtime command failed to LAUNCH the application (an entrypoint failure), as opposed to the application starting and then
+    failing on a class it uses itself.
+
+    RUNTIME-MISSING-CLASS-OWNER-001 (live 20261212T111718-28348215, s8): the application's main class ran (it printed its own
+    ``[RESULT] FAIL``), then Ignite could not load ``org.apache.ignite.configuration.FileSystemConfiguration``, a class the candidate's
+    ignite-config.xml named; a bare ``ClassNotFoundException`` anywhere in the output was read as "the entrypoint could not be loaded" and the
+    unit stopped as verifier infrastructure, with no Developer repair. A JVM missing-class failure is a launch failure only when the JVM
+    launcher itself says the main class could not be loaded, or when the class reported missing IS the validator's diagnosed effective
+    entrypoint (the output confirms the diagnosis, never replaces it). Without a deterministic diagnosis, and for non-JVM launches, the
+    earlier rule stands."""
+    output = result.get("output") or ""
+    if not run_command_targets_missing_entrypoint(output):
+        return False
+    if _JVM_LAUNCHER_MAIN_NOT_LOADED.search(output):
+        return True
+    diagnosis = result.get("entrypoint_diagnosis")
+    effective = diagnosis.get("effective_entrypoint") if isinstance(diagnosis, dict) else None
+    reported = {name.replace("/", ".") for name in _CLASS_NOT_FOUND.findall(output)}
+    if not effective or not reported:
+        return True
+    return effective in reported
+
+
 _MAVEN_PLUGIN_PREFIX_UNRESOLVED = re.compile(r"No plugin found for prefix '[^']+'")
 
 
@@ -431,7 +458,7 @@ def runtime_verification_infrastructure_reason(result: Dict[str, Any]) -> Option
     source file or sent to the Developer repair loop.
     """
     output = result.get("output") or ""
-    if run_command_targets_missing_entrypoint(output):
+    if runtime_entrypoint_not_loaded(result):
         return "runtime command could not load its configured application entrypoint"
     # D2: a Maven artifact/plugin Kriya's own runtime command needs is a
     # verification prerequisite, never an application defect to repair.
