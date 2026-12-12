@@ -14,10 +14,10 @@
   },
   "kriya_wheel": {
     "file": "kriya-0.1.0-py3-none-any.whl",
-    "sha256": "c1f0557a8bf56b93b8d9f27db1e4d02a9d5f3839362476ae247e706c3e6de49a",
-    "commit": "afb3f6e",
-    "tree": "9114d7271f74",
-    "accepted": "CANDIDATE (owner GO 0.0.31 2026-12-12 KNOWLEDGE-GUARD-NOVELTY-001: a goal-named dependency is not new to a unit; knowledge limitations decided at the plan review, afb3f6e; on top of f11a399 0.0.30); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: f11a399 tree 08c713fb8d12 sha256 905e1165... (0.0.30)"
+    "sha256": "fb5836268732d67c7fb6b6be3ff203e9b8ac8443d08f295ab4f1ea6bfd048fef",
+    "commit": "be6fe42",
+    "tree": "4cdb7249a3cf",
+    "accepted": "CANDIDATE (owner GO 0.0.32 2026-12-12 DESKTOP-SETTINGS-DEAD-ENDS-001: successful saves reported as saved, same model for two roles caught before Save, run bounds editable in Settings, be6fe42; on top of afb3f6e 0.0.31); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: afb3f6e tree 9114d7271f74 sha256 c1f0557a... (0.0.31)"
   },
   "requirements": {
     "file": "tests/certification/requirements.release.hashes.txt",
