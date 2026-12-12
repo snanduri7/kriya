@@ -14,10 +14,10 @@
   },
   "kriya_wheel": {
     "file": "kriya-0.1.0-py3-none-any.whl",
-    "sha256": "feedaa8b5160316898a5d6a29949ad0ec51457434541bf2e93bdb9fdc599635b",
-    "commit": "3214834",
-    "tree": "dbfe7b2db145",
-    "accepted": "CANDIDATE (owner 0.0.33 2026-12-12 RUNTIME-MISSING-CLASS-OWNER-001: a class the running application cannot load is its own failure, grounded to the resource that names it, 3214834; on top of be6fe42 0.0.32); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: be6fe42 tree 4cdb7249a3cf sha256 fb583626... (0.0.32)"
+    "sha256": "b8e5b173ba12e036ef8817a92e15e4217bb2f1ab18c33aef0ca41b782296041a",
+    "commit": "6ca0a9a",
+    "tree": "5eaf2ac2453f",
+    "accepted": "CANDIDATE (owner GO 0.0.34 2026-12-12 TOKENIZER-OVERHEAD-001: tokenizer rates measured net of the chat template, old-method floors ignored, a pre-dispatch budget refusal is a typed explained stop, 6ca0a9a; on top of 3214834 0.0.33); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: 3214834 tree dbfe7b2db145 sha256 feedaa8b... (0.0.33)"
   },
   "requirements": {
     "file": "tests/certification/requirements.release.hashes.txt",
