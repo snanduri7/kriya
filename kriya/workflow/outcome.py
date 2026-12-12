@@ -400,6 +400,11 @@ def completed_result(
         # object (the enforce loop removes this key from the result before anything can serialize it).
         **({"refused_candidate": state.refused_candidate}
            if state.refused_candidate is not None and not quality_passed else {}),
+        # CONVERGENCE-LOOP-001: the run-verification judgment this invocation decided and the basis it was decided under, in memory only (the
+        # enforce loop removes this key before anything can serialize it): the convergence loop's replays reuse it, so the runtime command
+        # is decided once and every repair is judged by the same command while the invocation basis (the build file) is unchanged.
+        **({"run_verification_judgment": (state.cached_run_verification_judgment, state.cached_run_verification_basis_hash)}
+           if state.cached_run_verification_judgment is not None and not quality_passed else {}),
         "retry_progress": state.retry_progress_summary(),
         # PRD-029: the ContractRegistry transition committed with this
         # run's source (None when no contract changed).

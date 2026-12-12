@@ -459,3 +459,74 @@ One owner: `kriya/workflow/goal_clarification.py`. Enforce mode only (legacy/sha
 - **Continuation.** A NEW run: `kriya generate --continue-clarification RUN_ID` (desktop: `--launch-id <new> --continue-clarification=<run>`, nothing on stdin). `bind_continuation` re-proves goal identity, questions digest and answers digest; `requirement_set_for(goal, contract, clarifications)` derives REQ-C (the effective goal identity changes; a closed requirement contract refuses answers: `REQUIREMENT_CONTRACT_CLARIFIED`). The Planner request carries `authoritative_decisions_block`; every unit's grounding goal is `grounded_goal(goal, bound)`; a plan with an unserved REQ-C is `PLAN_CLARIFICATION_UNSERVED` (bounded planner repair). `mark_continued` (informational, never a lock) is written once the continuation's launch is open.
 - **KUP.** `clarification.status` / `clarification.pending` (restart restore) / `clarification.answer` (`answers_json`), no configuration needed; refusals map to the closed vocabulary (`REVIEW_NOT_FOUND`, `INVALID_REQUEST`, `APPROVAL_UNAVAILABLE`) with the clarification code as `reason`. CLI: `kriya clarify show|answer`.
 - **Tests.** `tests/test_goal_clarification_001.py`; desktop `ui/shared/src/cockpit/shell/goal_clarification.test.tsx`, host `ui/standalone/test/execution_host.test.ts` + `kriya_service.test.ts`.
+
+## Convergence loop: one repair for a unit that did not pass (CONVERGENCE-LOOP-001, owner GO 2026-12-12)
+
+Why. Measured over the live runs of 2026-12-12 (dc44553a, 16eb026d): every stop came from the per-unit recovery machinery refusing a
+candidate or an answer that the model had right. A heuristic rule refused a correct file 9 times. An owner recovery reopened the wrong
+owner (s5) and refused its correct NO CHANGE 8 times, so the file's real owner (s6) was never reached.
+
+The switch is `autonomy.repair_mode`:
+- `recovery` (default) keeps the per-unit owner and attribution recovery;
+- `convergence` is set in `kriya/config/qualified_local_profile.yaml`, so new desktop folders get it.
+
+The field is `_REPOSITORY_SAFE_FIELDS`. The loop writes only planned files, through the same writer, so it grants no new authority.
+
+**Data flow** (`kriya/workflow/convergence.py`, hooked in `enforce_loop` after a unit's planned invocation)
+1. A unit result whose `failure_category` is in `CONVERGIBLE_FAILURE_CATEGORIES` goes to `_converge_failed_unit`.
+   - Those categories are the candidate failures: `quality_gates_exhausted`, `plan_scope_revision_required`,
+     `unauthorized_generation_target`, `no_progress`, `regression_unattributed`.
+   - Environment, containment, budget, ledger, provider, tree-mutation and final-review stops are never repaired.
+2. Each iteration makes ONE Developer request (`developer.llm.complete`, `require_complete=True`). It carries:
+   - the goal;
+   - the unit's own failure, verbatim and bounded (`last_failure`, `error`, `terminal_diagnostics`);
+   - the feedback on the previous answer;
+   - every editable file in full, files named in the failure first.
+3. The editable set is the failed unit's planned files plus the planned files of every unit before it in topological order (all of
+   which passed).
+4. The answer is parsed by the real structured-protocol parser (`parse_structured` with siblings). Then:
+   - A block for a path outside the editable set refuses the whole answer.
+   - The failed unit's own files stay in memory. They start as its refused candidate, or as the plan-worktree bytes when none was
+     captured.
+   - Earlier units' files are written to the plan worktree by `AuthorizedFileWriter`, with the run's immutable tests and frozen
+     files as protected paths, the project authority paths, and the enforced sensitive patterns. A denied write is reported back to
+     the model, never worked around.
+5. The judge is the failed unit's OWN gates. They are replayed through `_invoke_bounded_subtask(...,
+   execution_role="convergence_replay", carried_candidate=ReplayHandle(...))`:
+   - no Developer call;
+   - stops after attempt 1 (`_stop_after_a_failed_verifier_replay`);
+   - one work-ledger invocation each (planned 1 + at most 5 of the 7).
+6. The runtime command is decided once. The first invocation's run-verification judgment is exported in memory
+   (`run_verification_judgment`, popped by `_keep_replay_handle`), carried on `ReplayHandle.run_judgment`, and seeded by
+   `runtime_verification.seed_frozen_run_judgment` at both runtime-gate paths. `state.run_verification_judgment_frozen` skips the
+   basis invalidation for that replay only.
+7. A converged replay's result is the unit's ordinary passing result: final gates, review, approval and commit are unchanged.
+
+**Stops**
+- `CONVERGENCE_EXHAUSTED`: 5 iterations.
+- `CONVERGENCE_NO_PROGRESS`: either of:
+  - two consecutive answers that changed nothing (NO_CHANGE, malformed or refused);
+  - a tree digest already judged (cycles, not only consecutive repeats).
+- `CONVERGENCE_MODEL_FAILED`: the repair request raised. `InferenceDeadlineError` and `ContextBudgetUnsatisfiableError` pass through
+  to the controller's own typed stops.
+- Each stop is the unit's typed stop: `failure_category` = the code lowercased, the reason in `environment_failure`, and
+  `plan_scope_conflict` removed. The run's `terminal_cause` and the desktop name it (`presentation.ts` FAILURE_WORDS).
+
+**Old machinery off in convergence mode** (the run-level flag `convergence_mode`, read once):
+- the grounded plan-scope revision loop;
+- the owner-recovery cycle;
+- the verification-owner no-change reopen;
+- the final-authority / final-regression repair. A final-check refusal after every unit passed is logged
+  `CONVERGENCE_FINAL_GATES_REFUSED` and the run stops on the gate report.
+
+Inside a unit:
+- one attempt (`development_loop`: `max_retries=1`, targeted 0; the in-attempt compile self-correction loop is unchanged);
+- heuristic skill rules (`run_static_checks`) are logged `STATIC_CHECK_ADVISORY`, not a gate. Stack drift / stack-contract checks still
+  block.
+
+**Not done**
+- In-place runs (`plan_workspace_path == workspace_path`) are not repaired (`CONVERGENCE_NOT_STARTED`): the loop would otherwise write
+  the person's folder before the final review.
+- Units that pass are not re-verified after a repair changes an earlier unit's file. The final gates run as before.
+
+**Tests:** `tests/test_convergence_loop_001.py`.

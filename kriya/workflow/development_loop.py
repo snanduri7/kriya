@@ -165,6 +165,12 @@ async def prepare_development(ctx: StageContext, deps: StageDeps) -> Union[Dict[
     # rationale behind each of these counters/flags/caches - state itself
     # was already constructed at the top of this method.
     TARGETED_MAX_RETRIES = 3
+    from kriya.workflow.convergence import convergence_enabled
+
+    if convergence_enabled(deps.config):
+        # CONVERGENCE-LOOP-001: a unit makes ONE attempt; a failure goes to the run's convergence loop, which sees every planned file and
+        # judges with the unit's own gates (MEASURED dc44553a: 9 in-unit attempts refused by one heuristic before any other repair could run).
+        max_retries, TARGETED_MAX_RETRIES = 1, 0     # the budget is checked before an attempt: 1 = the planned attempt only
 
     # Rendered once (design does not change across retries) and appended to the
     # full-set task description on every attempt, so the Developer sees an

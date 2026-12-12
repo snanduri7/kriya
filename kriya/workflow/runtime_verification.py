@@ -813,6 +813,20 @@ def _apply_runtime_verification_contract(
     )
 
 
+def seed_frozen_run_judgment(ctx: AttemptCtx, state: RunState) -> None:
+    """CONVERGENCE-LOOP-001: a convergence replay (its carried candidate holds the unit's first decided judgment) is judged by that same
+    judgment - the runtime command is decided once per failure, never re-decided because a repair changed the files. Every other
+    invocation is untouched. Called by both runtime-gate paths (generation and verification-only) before their cache check."""
+    from kriya.workflow.verifier_replay import ReplayHandle
+
+    handle = getattr(ctx, "carried_candidate", None)
+    frozen = handle.run_judgment if isinstance(handle, ReplayHandle) else None     # only a real handle (never a test double's attribute)
+    if frozen is None or state.cached_run_verification_judgment is not None:
+        return
+    state.cached_run_verification_judgment, state.cached_run_verification_basis_hash = dict(frozen[0]), frozen[1]
+    state.run_verification_judgment_frozen = True
+
+
 def _run_verification_basis_hash(ctx: AttemptCtx, state: RunState) -> str:
     """Fingerprint the real invocation-affecting basis for cached judgment."""
     digest = hashlib.sha256()
@@ -1652,9 +1666,11 @@ async def _execute_runtime_verification_directly(
     validator.java_home_override = state.java_home_override
 
     known_files = sorted(set(state.all_files_written) | set(ctx.established_files))
+    seed_frozen_run_judgment(ctx, state)
     current_judgment_basis = deps._run_verification_basis_hash(ctx, state)
     if (
         state.cached_run_verification_judgment is not None
+        and not getattr(state, "run_verification_judgment_frozen", False)
         and state.cached_run_verification_basis_hash != current_judgment_basis
     ):
         deps.logger.info(

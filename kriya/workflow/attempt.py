@@ -295,6 +295,12 @@ from kriya.workflow.verifier_evidence import (
 logger = logging.getLogger(__name__)
 
 
+def _convergence_mode(ctx: Any) -> bool:
+    """CONVERGENCE-LOOP-001: whether this run repairs failed units with the convergence loop (autonomy.repair_mode)."""
+    from kriya.workflow.convergence import convergence_enabled
+
+    return convergence_enabled(getattr(getattr(ctx, "kernel", None), "config", None))
+
 
 def _apply_candidate_pom_corrections(
     state: GenerationState, ctx: "AttemptContext", compile_known_files: List[str],
@@ -4449,6 +4455,11 @@ async def run_attempt(state: GenerationState, ctx: AttemptContext) -> None:
         # can span an established file plus one this attempt just wrote.
         static_check_known_files = sorted(set(state.all_files_written) | set(ctx.established_files))
         static_violation = run_static_checks(ctx.worktree_path, static_check_known_files)
+        if static_violation and _convergence_mode(ctx):
+            # CONVERGENCE-LOOP-001 (owner GO 2026-12-12; MEASURED dc44553a: a heuristic rule refused a correct file 9 times): in convergence
+            # mode a skill-rule heuristic is advice, never a judge - compile, tests and the runtime decide. Stack drift (below) still blocks.
+            logger.warning("STATIC_CHECK_ADVISORY (convergence mode; not a gate): %s", static_violation)
+            static_violation = None
         if not static_violation:
             # MA7.5 - MA6 spec section 72's "Django doesn't drift to Spring,
             # Python doesn't invent Maven layout" permanent regression

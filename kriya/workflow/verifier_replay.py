@@ -189,6 +189,9 @@ class ReplayHandle:
     goal_digest: str
     verification_contract_digest: Optional[str]
     candidate: RefusedCandidate
+    # CONVERGENCE-LOOP-001: (judgment, basis hash) the unit's first invocation decided; a replay seeds its judgment cache with it (the
+    # existing basis check still re-judges when the invocation basis changed). None for every other replay.
+    run_judgment: Optional[Tuple[Dict[str, Any], Optional[str]]] = None
 
     def refusal(
         self, *, run_id: str, plan_hash: str, unit_id: str, goal_digest: str, verification_contract_digest: Optional[str],

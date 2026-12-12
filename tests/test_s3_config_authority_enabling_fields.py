@@ -224,6 +224,7 @@ AUDITED_REPOSITORY_SAFE = {
     # S8 (C-08, X-14): autonomy.generation_time_budget_seconds is no longer repository-safe at any value: it is value-bounded (1..3600), pinned by
     # tests/test_s8_work_ledger.py.
     "autonomy.max_consecutive_no_progress_attempts": "stop rule",
+    "autonomy.repair_mode": "which repair path a failed unit takes; the loop writes only planned files through AuthorizedFileWriter (CONVERGENCE-LOOP-001)",
     "autonomy.run_verification_enabled": "default True: a repository can only restrict",
     "autonomy.self_correction_loop_max_turns": "bound; matters only once enabling the loop is authorized",
     "autonomy.spec_compliance_enabled": "a model review; edits/executes nothing",

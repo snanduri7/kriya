@@ -1223,7 +1223,7 @@
    "commit_transaction_id": null,
    "commits": [],
    "created_at": "<clock>",
-   "effective_config_fingerprint": "3ec2c48ce1d59c460d259df8951330fb4e281363c19a4a2342fa062b7c5845e1",
+   "effective_config_fingerprint": "2940c3489c169ec1ea0e44f718ae6632bf61c0294e9e4ad05b9a6c5309b01a55",
    "execution_plan": {
     "commit_strategy": "incremental_work_unit",
     "fingerprint": "4e1f0d6216887b277a2ea6a9dd288f5ed4cbfdf950ea32d497f1042c2b806596",

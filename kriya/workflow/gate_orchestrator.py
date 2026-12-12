@@ -1313,9 +1313,13 @@ async def _run_executing_candidate_gates(
             raise QualityGateFailure(failure)
         deps._raise_if_required_runtime_verification_declined(state, ctx)
         if autonomy_cfg_rv.run_verification_enabled and not state.run_verification_declined:
+            from kriya.workflow.runtime_verification import seed_frozen_run_judgment
+
+            seed_frozen_run_judgment(ctx, state)
             current_judgment_basis = deps._run_verification_basis_hash(ctx, state)
             if (
                 state.cached_run_verification_judgment is not None
+                and not getattr(state, "run_verification_judgment_frozen", False)
                 and state.cached_run_verification_basis_hash != current_judgment_basis
             ):
                 deps.logger.info(

@@ -114,6 +114,9 @@ _REPOSITORY_SAFE_FIELDS: frozenset = frozenset({
     # NOT here - see _VALUE_GATED_FIELDS. The turn bound stays: it only
     # matters once enabling the loop has been authorized.
     ("autonomy", "self_correction_loop_max_turns"),
+    # CONVERGENCE-LOOP-001: which repair path a failed unit takes; the repair loop writes only files the approved plan already plans,
+    # through the same AuthorizedFileWriter (protected + sensitive paths enforced), so it grants no new authority.
+    ("autonomy", "repair_mode"),
     # DEV-INV-001 (2026-09-19): strictly read-only (unlike the self-correction
     # loop, which edits and compiles - S3 corrected the old "same risk shape"
     # claim): controls only whether/how many bounded, already-governed read-only

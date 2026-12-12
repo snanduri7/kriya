@@ -755,6 +755,18 @@ class AutonomyConfig(BaseModel):
     # rewrites payload, and there is no fallback between them. Qualification
     # binds the protocol identity. SECURITY_AUTHORITY under SEC-009.
     developer_response_protocol: str = Field(default="structured")
+    # CONVERGENCE-LOOP-001 (owner GO 2026-12-12): how a unit that did not pass its gates is repaired. "recovery" (default) is the
+    # per-unit owner/attribution recovery machinery; "convergence" gives the failure to ONE repair loop that may edit any file the
+    # approved plan plans (protected and sensitive paths still refused at AuthorizedFileWriter) and judges each repair by replaying the
+    # failed unit's own gates. Repository-safe: it adds no file, path, command or network authority the approved plan did not grant.
+    repair_mode: str = Field(default="recovery")
+
+    @field_validator("repair_mode")
+    @classmethod
+    def _repair_mode_must_be_known(cls, v: str) -> str:
+        if v not in ("recovery", "convergence"):
+            raise ValueError(f"autonomy.repair_mode must be 'recovery' or 'convergence', got {v!r}")
+        return v
 
     @field_validator("developer_response_protocol")
     @classmethod

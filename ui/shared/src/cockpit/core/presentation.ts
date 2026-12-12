@@ -454,6 +454,10 @@ const FAILURE_WORDS: Record<string, string> = {
   // TOKENIZER-OVERHEAD-001: refused before anything was sent to the model; the fix is a setting, so the page offers Settings.
   context_budget_unsatisfiable: "Kriya did not send a request to the model because, by its estimate, the request would not fit the model's context window. Nothing was sent and nothing was changed.",
   output_budget_unsatisfiable: "Kriya did not send a request to the model because the answer it needs would not fit the model's output budget. Nothing was sent and nothing was changed.",
+  // CONVERGENCE-LOOP-001: the repair loop's two stops (kriya/workflow/convergence.py).
+  convergence_exhausted: "Kriya repaired the change several times, re-running the build, tests and application after each repair, and the checks still failed. Nothing was applied to your folder.",
+  convergence_no_progress: "Kriya stopped repairing because a repair changed nothing or brought the project back to a state it had already checked. Nothing was applied to your folder.",
+  convergence_model_failed: "Kriya was repairing the change when the model stopped answering, so the repair could not finish. Nothing was applied to your folder.",
 };
 /** Failure categories whose fix is a model setting (context window, output tokens, or another model): the failure card offers Settings. */
 export const SETTINGS_FIXABLE_FAILURES: ReadonlySet<string> = new Set(['context_budget_unsatisfiable', 'output_budget_unsatisfiable']);

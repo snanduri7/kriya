@@ -708,6 +708,9 @@ class GenerationState:
     # latency, not a different answer.
     cached_run_verification_judgment: Optional[Dict[str, Any]] = None
     cached_run_verification_basis_hash: Optional[str] = None
+    # CONVERGENCE-LOOP-001: a convergence replay's judgment is the one the unit's first invocation decided; it is not re-decided when a
+    # repair changes the files (every repair of one failure is judged by the same command).
+    run_verification_judgment_frozen: bool = False
     last_failed_workspace_hash: Optional[str] = None
     last_progress_failure_signature: Optional[Tuple[str, Any]] = None
     last_progress_stage: Optional[str] = None

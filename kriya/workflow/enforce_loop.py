@@ -58,11 +58,15 @@ from kriya.policy.approval import (
     verifier_repair_matches,
     verifier_repair_reviewable,
 )
+from kriya.policy.filesystem import AuthorizedFileWriter
+from kriya.policy.filesystem import project_authority_relpaths as filesystem_project_authority_relpaths
 from kriya.repository.atomic_write import DurableWriteError
 from kriya.repository.bound_tree import BoundTreeError, admit_workspace_for_mutation
 from kriya.repository.git import RepositoryContentFilterRefused
 from kriya.repository.project_view import EstablishedSource
+from kriya.repository.snapshot import raw_digest
 from kriya.tools.tool import ToolEffectBoundary
+from kriya.workflow import convergence as repair_convergence
 from kriya.workflow import final_authority_repair as far
 from kriya.workflow import final_regression as freg
 from kriya.workflow import mr_prepare
@@ -661,6 +665,10 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
         _requirement_policy_blocks, compile_run_contract, seal_run_contract = deps.load_run_contract()
 
         kernel_config = getattr(kernel, "config", None)
+        # CONVERGENCE-LOOP-001 (owner GO 2026-12-12): one flag, read once per run. In convergence mode a unit that did not pass goes to the
+        # repair loop (_converge_failed_unit) and NONE of the per-unit recovery machinery runs: no grounded plan-scope revision, no owner
+        # recovery cycle, no verification-owner reopen, no final-authority / final-regression repair. Those four entries check this flag.
+        convergence_mode = repair_convergence.convergence_enabled(kernel_config)
         autonomy = getattr(kernel_config, "autonomy", None)
         admit_workspace_for_mutation(workspace_path)       # W3-3 U4: a non-empty workspace with no Git repository is refused here, before the contract (the controller maps BoundTreeError)
         verification_contract = compile_run_contract(
@@ -2457,8 +2465,12 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
         # candidate, bound to the identities it was refused under. In memory only. Replaced by the unit's next refusal, dropped when
         # the unit's invocation leaves none (it passed, or nothing exact could be captured) and when its recovery episode ends.
         replay_handles: Dict[str, ReplayHandle] = {}
+        run_judgments: Dict[str, Tuple[Dict[str, Any], Optional[str]]] = {}
 
         def _keep_replay_handle(target: Subtask, unit_result: Any) -> None:
+            judgment = unit_result.pop("run_verification_judgment", None) if isinstance(unit_result, dict) else None
+            if judgment is not None:
+                run_judgments.setdefault(target.id, judgment)       # the FIRST decided judgment of the unit (CONVERGENCE-LOOP-001)
             refused = unit_result.pop("refused_candidate", None) if isinstance(unit_result, dict) else None
             if refused is None:
                 replay_handles.pop(target.id, None)
@@ -2485,6 +2497,61 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
 
         def _dependent_failure_identity(unit_result: Mapping[str, Any]) -> Optional[str]:
             return dependent_failure_identity(unit_result)
+
+        async def _converge_failed_unit(target: Subtask, target_position: int, first_result: Dict[str, Any]) -> Dict[str, Any]:
+            """CONVERGENCE-LOOP-001 (owner GO 2026-12-12): the one repair of a unit that did not pass (kriya/workflow/convergence.py). It may
+            change the unit's own files (its refused candidate, carried into each judge) and the files of the units that already passed (in
+            the plan worktree, through AuthorizedFileWriter with the run's protected paths); the judge is the unit's OWN gates, replayed with
+            no Developer call. A converged result is the unit's ordinary passing result; a stop is the unit's typed failure, never an owner
+            recovery."""
+            if plan_workspace_path == workspace_path:
+                # The loop writes earlier units' files where they stand; in place, that is the person's folder before the final review.
+                deps.logger.error("CONVERGENCE_NOT_STARTED subtask=%s: the run is in place (no plan sandbox); nothing is repaired", target.id)
+                return first_result
+            own_paths = [pf.path for pf in target.planned_files]
+            handle = replay_handles.get(target.id)
+            # The unit's refused candidate when one was captured exactly; otherwise its files as the plan worktree has them (a file it never
+            # wrote is shown as missing and the repair writes it whole).
+            own = {f.path: f.content for f in handle.candidate.files} if handle is not None else {}
+            for path in own_paths:
+                if path not in own and os.path.isfile(os.path.join(plan_workspace_path, path)):
+                    own[path] = _read_plan_text(path)
+            earlier = [pf.path for sid in order[:order.index(target.id)] if (st := plan.subtask_by_id(sid)) is not None
+                       for pf in st.planned_files]
+            planned = list(dict.fromkeys([*own_paths, *earlier]))
+            writer = AuthorizedFileWriter(
+                plan_workspace_path, protected_relpaths=tuple(sorted({*(immutable_tests or ()), *frozen_files})),
+                project_authority_relpaths=filesystem_project_authority_relpaths(
+                    workspace_path, getattr(getattr(kernel_config, "paths", None), "skills", None)),
+            )
+
+            def write_shared(path: str, text: str) -> None:
+                full = os.path.join(plan_workspace_path, path)
+                writer.commit_file(full, text, deps.read_file_revision(full))
+
+            async def judge(files: Dict[str, str]) -> Dict[str, Any]:
+                candidate = RefusedCandidate(
+                    files=tuple(CarriedFile(path, text, raw_digest(text.encode("utf-8"))) for path, text in sorted(files.items())),
+                    binding_digest=None, failure_type=None, failure_digest=None)
+                return await _invoke_bounded_subtask(
+                    target, target_position, execution_role=repair_convergence.CONVERGENCE_REPLAY_ROLE,
+                    carried_candidate=ReplayHandle(
+                        run_id=run_id, plan_hash=current_plan_hash, unit_id=target.id, goal_digest=replay_goal_digest(goal),
+                        verification_contract_digest=verification_contract.digest, candidate=candidate,
+                        run_judgment=run_judgments.get(target.id)))
+
+            deps.logger.info("CONVERGENCE_STARTED subtask=%s editable=%s", target.id, planned)
+            outcome = await repair_convergence.converge(
+                unit_id=target.id, goal=goal, planned=planned, own_files=own, own_paths=own_paths, initial_result=first_result,
+                read_shared=lambda path: _read_plan_text(path) if os.path.isfile(os.path.join(plan_workspace_path, path)) else None,
+                write_shared=write_shared, complete=deps.workflow_engine.developer.llm.complete, judge=judge,
+            )
+            deps.logger.info("CONVERGENCE_FINISHED subtask=%s stop=%s iterations=%d", target.id, outcome.stop_code, outcome.iterations)
+            return outcome.result
+
+        def _read_plan_text(path: str) -> str:
+            with open(os.path.join(plan_workspace_path, path), encoding="utf-8") as handle_:
+                return handle_.read()
 
         def _drop_pre_repair_owner(consumer_id: str) -> None:
             """The consumer's recovery episode is over (settled, refused or exhausted): its O0 goes with it."""
@@ -3465,6 +3532,8 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                         )
                 if call_result is None:
                     call_result = await _invoke_bounded_subtask(subtask, position)
+                    if convergence_mode and repair_convergence.convergible(call_result):
+                        call_result = await _converge_failed_unit(subtask, position, call_result)
             reverification_result = call_result if is_reentry else None
             scope_conflict = call_result.get("plan_scope_conflict") or {}
             if scope_conflict.get("reason_code") == "PLANNED_PREREQUISITE_OWNER_REQUIRED":
@@ -3822,7 +3891,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
             # PRV-03: a chain of grounded owners (each repair surfacing the
             # NEXT file outside scope) needs repeated revise-and-revalidate
             # passes, not just one - see _MAX_PLAN_SCOPE_REVISION_ATTEMPTS.
-            for _scope_revision_attempt in range(deps._MAX_PLAN_SCOPE_REVISION_ATTEMPTS):
+            for _scope_revision_attempt in range(0 if convergence_mode else deps._MAX_PLAN_SCOPE_REVISION_ATTEMPTS):
                 if not (
                     scope_conflict.get("classification") == "PLAN_SCOPE_DEFECT"
                     and grounded_scope_files
@@ -3973,7 +4042,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
             # verification unit, was followed by a consumer rerun that failed DIFFERENTLY. This unit's local state only: never
             # persisted, never a stage state, and consumed by the verification-owner episode that follows.
             changed_failure_owners: set = set()
-            for _owner_recovery_cycle in range(deps._MAX_PLAN_SCOPE_REVISION_ATTEMPTS):
+            for _owner_recovery_cycle in range(0 if convergence_mode else deps._MAX_PLAN_SCOPE_REVISION_ATTEMPTS):
                 # General Obligation-Centric Recovery Execution (2026-08-30):
                 # generalizes MA8.1's owner-recovery loop from exactly-one-
                 # owner to N independently, unambiguously resolved owners -
@@ -4980,7 +5049,8 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
             # tree. An unchanged or failed owner candidate leaves the original failure standing (GR-R0: no retry
             # without new information; nothing here ever turns a failure into success).
             if (
-                call_result.get("no_progress_reason") == deps.VERIFICATION_RETRY_NO_CHANGE_POSSIBLE
+                not convergence_mode
+                and call_result.get("no_progress_reason") == deps.VERIFICATION_RETRY_NO_CHANGE_POSSIBLE
                 and not subtask.planned_files
                 and subtask.id not in verification_owner_reopened
             ):
@@ -5596,7 +5666,11 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                     return await _run_final_gates()
 
                 gate_report = await _run_final_checks()
-                if final_repair_allowed(mr_mode, mr_prepared, resumed=bool(legacy_kwargs.get("resume") or legacy_kwargs.get("resume_id"))):
+                if convergence_mode and not gate_report.commit_eligible:
+                    deps.logger.error("CONVERGENCE_FINAL_GATES_REFUSED: every unit passed its own gates, but the final checks refused the "
+                                      "candidate; convergence mode does not reopen owners (no final-authority / final-regression repair).")
+                if not convergence_mode and final_repair_allowed(
+                        mr_mode, mr_prepared, resumed=bool(legacy_kwargs.get("resume") or legacy_kwargs.get("resume_id"))):
                     # FINAL-AUTHORITY-REPAIR-001 / SO-A: only a GENERATING run repairs (an MR prepare, or a plain run that is not a resume -
                     # PLAIN-GENERATE-FINAL-REPAIR-001); a preflight or apply never generates. The two transitions share the one reopen budget
                     # (each owner at most once), so this alternation terminates.

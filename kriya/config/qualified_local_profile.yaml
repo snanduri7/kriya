@@ -18,6 +18,9 @@ autonomy:
   run_verification_enabled: true
   spec_compliance_enabled: false
   self_correction_loop_enabled: true
+  # CONVERGENCE-LOOP-001 (owner GO 2026-12-12): a unit that does not pass is repaired by one convergence loop (any planned file,
+  # judged by the unit's own gates), not by owner reopens and attribution retries.
+  repair_mode: "convergence"
   # DEVELOPER-SELF-CORRECTION-TURNS-001 (owner GO 0.0.29): the compile self-correction loop starts from the diagnostic alone (no
   # source) and its own rules require grounding (read_file / inspect_class) before apply_patch, and recompile after it - at least
   # 4 turns for a one-file fix. Measured, live 20261211T212328-5bef7c06: 4 grounded reads (MainApplication, ProtocolParser,
