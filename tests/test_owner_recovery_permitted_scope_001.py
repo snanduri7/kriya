@@ -17,6 +17,7 @@ two files as they stood at the recovery boundary, s7's runtime output, and the f
 """
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Any, Dict, List
 from unittest.mock import patch
@@ -475,3 +476,96 @@ def test_the_real_pom_request_carries_the_plans_files_and_owners_read_only_and_n
     assert [paths for unit, paths, _ in run.approvals if unit == "s1"] == []                 # APPROVAL-CONSOLIDATION-001: no per-unit review
     assert (run.workspace / POM).read_text(encoding="utf-8") == "<project/>\n"               # s1 wrote pom.xml only - no write authority from the fact
     assert (run.workspace / MAIN).read_text(encoding="utf-8") == RECORDED_MAIN
+
+
+# ============================================================================================ live 20261212T165714-dc44553a, end-to-end rehearsal
+# STATIC-RULE-COMMENT-FALSE-POSITIVE-001 (owner GO 2026-12-12 "fix the latest run failure, rehearse the rest of the run"). The approved plan's
+# path to the end: s8 owns src/main/resources/ignite-config.xml (compile only), s9 owns MainApplication.java and carries the plan's only
+# application_runtime verification (s2-s7 passed live on their first attempt and are off this path). RECORDED: s8's XML and s9's last
+# MainApplication (tests/fixtures/static_rule_comment_20261212), the runtime output of the same app failing on FileSystemConfiguration
+# (tests/fixtures/d5_runtime_resource/live_20261212_s8_ignite_url.txt, run 20261212T111718-28348215). SCRIPTED (never reached live): the
+# reopened s8's corrected XML and the application's success after it.
+LIVE5 = Path(__file__).parent / "fixtures" / "static_rule_comment_20261212"
+L5_XML, L5_MAIN = "src/main/resources/ignite-config.xml", "src/main/java/com/example/MainApplication.java"
+L5_RECORDED_XML = (LIVE5 / "ignite-config.xml").read_text(encoding="utf-8")
+L5_RECORDED_MAIN = (LIVE5 / "MainApplication.java").read_text(encoding="utf-8")
+L5_RECORDED_POM = (LIVE5 / "pom.xml").read_text(encoding="utf-8")       # s1's recorded pom: exec:exec launches com.example.MainApplication
+L5_RUNTIME = (Path(__file__).parent / "fixtures" / "d5_runtime_resource" / "live_20261212_s8_ignite_url.txt").read_text(encoding="utf-8")
+L5_FIXED_XML = re.sub(r'\s*<property name="gridFileSystemConfiguration">.*?</property>', "", L5_RECORDED_XML, flags=re.S)
+L5_APP_OK = "[RESULT] PASS\n"
+L5_JUDGE = {"should_run": True, "execution_mode": "finite_command", "run_commands": [["mvn", "-q", "compile", "exec:exec"]],  # the live judge's command
+            "managed_service": None, "command_source": "goal_explicit", "input_channel": "none",
+            "success_criteria": "The output contains [RESULT] PASS", "reasoning": "the goal asks to run it"}
+
+
+def live5_plan() -> EngineeringPlan:
+    compile_ = {"type": "tool", "tool_name": "compile", "verifier_kind": "compile", "description": "compile"}
+    return EngineeringPlan.model_validate({
+        "plan_id": "live5", "kind": "task", "global_invariants": [{"id": "gi1", "statement": "Java 17"}],
+        # the approved plan's own decision, verbatim: direct start, plain IgniteConfiguration, no IgniteSpringBean
+        "integration_relationships": [{
+            "id": "ignite-java17:spring-xml-startup-mechanism", "kind": "implements", "producer_subtask_ids": ["s8"], "consumer_subtask_ids": ["s9"],
+            "relationship_statement": "Selected direct-ignition-start: ignite-config.xml (s8) defines only a plain IgniteConfiguration bean with no "
+                                      "IgniteSpringBean, and MainApplication (s9) starts the node once with Ignition.start(ignite-config.xml), uses that "
+                                      "single instance for both put and get, and closes it once at the end",
+            "alternatives": ["direct-ignition-start", "spring-managed-ignite-bean"], "selected_alternative": "direct-ignition-start"}],
+        "acceptance_criteria": [{"id": "ac1", "description": "The application prints [RESULT] PASS when run.", "method": "judgment"}],
+        "subtasks": [
+            {"id": "s1", "description": "Create the Maven project", "execution_method": "model", "planned_files": [{"path": POM, "action": "create"}],
+             "provides": ["maven-project-setup"], "acceptance_criteria_ids": ["ac1"], "relevant_global_invariant_ids": ["gi1"], "verification": [compile_]},
+            {"id": "s8", "description": "Create the Ignite Spring XML configuration", "execution_method": "model",
+             "planned_files": [{"path": L5_XML, "action": "create"}], "depends_on": ["s1"], "requires": ["maven-project-setup"],
+             "provides": ["ignite-config"], "acceptance_criteria_ids": ["ac1"], "relevant_global_invariant_ids": ["gi1"], "verification": [compile_]},
+            {"id": "s9", "description": "Implement the main application", "execution_method": "model",
+             "planned_files": [{"path": L5_MAIN, "action": "create"}], "depends_on": ["s1", "s8"], "requires": ["maven-project-setup", "ignite-config"],
+             "acceptance_criteria_ids": ["ac1"], "relevant_global_invariant_ids": ["gi1"],
+             "verification": [{"type": "judgment", "description": "Application runs and prints [RESULT] PASS",
+                               "verifier_kind": "application_runtime", "requires_runtime_execution": True}]},
+        ]})
+
+
+def test_live5_the_recorded_s9_candidate_passes_its_gates_and_the_run_completes_after_the_xml_owner_is_reopened(tmp_path):
+    requests: List[Dict[str, Any]] = []
+
+    def xml_source(text: str) -> Any:
+        # the first request is s8's planned one; any later one is the reopened owner (the runtime-failure reopen does not carry the
+        # cross-owner marker), which must SHOW the model the class that could not be loaded - the only evidence it can fix the XML from
+        recovery = any(r["path"] == L5_XML for r in requests)
+        requests.append({"path": L5_XML, "recovery": recovery, "shows_class": "FileSystemConfiguration" in text and "ClassNotFoundException" in text})
+        return L5_FIXED_XML if recovery else L5_RECORDED_XML
+
+    def main_source(text: str) -> Any:
+        requests.append({"path": L5_MAIN, "recovery": RECOVERY_MARKER in text})
+        return L5_RECORDED_MAIN
+
+    def application(validator, commands):
+        """Only Maven is simulated: `mvn compile` leaves target/classes (the main class and the copied resource), then the REAL
+        diagnosis reads the POM and that tree, exactly as PolymorphicValidator.run_app_sequence attaches it to a failed run."""
+        root = Path(validator.workspace_path)
+        classes = root / "target" / "classes"
+        (classes / "com" / "example").mkdir(parents=True, exist_ok=True)
+        (classes / "com" / "example" / "MainApplication.class").write_bytes(b"\xca\xfe\xba\xbe")
+        (classes / "ignite-config.xml").write_text((root / L5_XML).read_text(encoding="utf-8"), encoding="utf-8")
+        if "FileSystemConfiguration" not in (root / L5_XML).read_text(encoding="utf-8"):
+            return None
+        return {"success": False, "returncode": 1, "output": L5_RUNTIME, "timed_out": False,
+                "entrypoint_diagnosis": validator.diagnose_runtime_entrypoint(list(commands[-1])),
+                "steps": [{"command": list(c), "exit_code": 1, "stdout": L5_RUNTIME, "stderr": "", "timed_out": False} for c in commands]}
+
+    def live_window(cfg):
+        cfg.llm.context_window = 65536
+
+    with patch("kriya.tools.lsp.find_jdtls", return_value=None):
+        run = harness.run_enforce(
+            tmp_path, plan=live5_plan(), goal=GOAL, run_verification=True, judge_reply=L5_JUDGE, app_output=L5_APP_OK, on_run=application,
+            units={"s1": (POM, L5_RECORDED_POM), "s8": (L5_XML, xml_source), "s9": (L5_MAIN, main_source)},
+            base_files={".gitignore": "target/\n"}, execute_kwargs={"knowledge_risk_confirmed": True}, configure=live_window)
+    legacy = run.result.legacy_result
+    why = (f"status={legacy.get('status')!r} error={str(legacy.get('error'))[:400]!r} codes={legacy.get('reason_codes')} executed={len(run.executed)} "
+           f"requests={[(r['path'].rsplit('/', 1)[-1], r['recovery']) for r in requests]} gates={[o.get('type') for o in run.gate_outcomes]}")
+    assert "static_rule_violation" not in [o.get("type") for o in run.gate_outcomes], why      # the comment no longer fails s9
+    assert len(run.executed) >= 2, why                                                           # failed once on the class, ran again
+    assert [r["shows_class"] for r in requests if r["path"] == L5_XML and r["recovery"]] == [True], why  # reopened once, shown the cause
+    assert legacy["status"] == "success", why
+    assert (Path(run.workspace) / L5_XML).read_text(encoding="utf-8") == L5_FIXED_XML, why
+    assert (Path(run.workspace) / L5_MAIN).read_text(encoding="utf-8") == L5_RECORDED_MAIN, why

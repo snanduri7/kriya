@@ -79,8 +79,14 @@ class IgniteMethodMixingCheck(StaticCheck):
     name = "ignite_method_mixing"
 
     def check(self, files: Dict[str, str]) -> Optional[str]:
-        direct_start_files = [f for f, c in files.items() if f.endswith(".java") and "Ignition.start(" in c]
-        spring_bean_files = [f for f, c in files.items() if f.endswith(".xml") and "IgniteSpringBean" in c]
+        # STATIC-RULE-COMMENT-FALSE-POSITIVE-001 (live 20261212T165714-dc44553a, s9: 9 attempts, MEASURED): the only "IgniteSpringBean" in the
+        # candidate's ignite-config.xml was inside the comment "no IgniteSpringBean (direct-ignition-start mechanism)", so a correct app was
+        # rejected nine times while the model said so each time. Evidence is code, never prose: a Java call outside comments and string
+        # literals, and an XML element whose class IS IgniteSpringBean (the parse IgniteDuplicateSpringContextCheck already uses).
+        direct_start_files = [f for f, c in files.items()
+                              if f.endswith(".java") and "Ignition.start(" in _strip_java_comments_and_strings(c)]
+        spring_bean_files = [f for f, c in files.items()
+                             if f.endswith(".xml") and IgniteDuplicateSpringContextCheck._defines_ignite_spring_bean(c)]
 
         if direct_start_files and spring_bean_files:
             return (
@@ -242,11 +248,14 @@ class IgniteUnclosedResourceCheck(StaticCheck):
         for filepath, content in sorted(files.items()):
             if not filepath.endswith(".java"):
                 continue
-            if "Ignition.start(" not in content:
+            # STATIC-RULE-COMMENT-FALSE-POSITIVE-001: code only - a commented-out start is not a node, a close() in a comment closes nothing.
+            # Positions are kept (blanked, not deleted), so the reported line below is the real one.
+            code = _strip_java_comments_and_strings(content)
+            if "Ignition.start(" not in code:
                 continue
-            if ".close(" in content:
+            if ".close(" in code:
                 continue
-            if self._TRY_WITH_RESOURCES_RE.search(content):
+            if self._TRY_WITH_RESOURCES_RE.search(code):
                 continue
             # REPAIR-DELIVERY-FEEDBACK-001 scope C (owner GO 2026-12-05, live-7 s6): the finding now names the real call site and gives
             # guidance that compiles. Detection above is unchanged. Before, it named no line and suggested closing the instance "in the
@@ -254,7 +263,7 @@ class IgniteUnclosedResourceCheck(StaticCheck):
             # the model took the other suggestion and opened a try-with-resources block it never closed. The locator uses the
             # stack-frame shape "(File.java:N)" that failure grounding already reads, so the line is also shown as source context;
             # the finding's identity (rule + path, failure_grounding._STATIC_RULE_IDENTITY_PATTERN) is unchanged.
-            offset = content.index("Ignition.start(")
+            offset = code.index("Ignition.start(")
             line_number = content.count("\n", 0, offset) + 1
             call_line = content.splitlines()[line_number - 1].strip()
             return (

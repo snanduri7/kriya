@@ -4,6 +4,8 @@ live 2026-08-12 (ignite_qpid_protocol), plus the language-generic
 bare-verification-marker bug found live 2026-08-13 (python_greeter), that
 motivated this module and its checks.
 """
+from pathlib import Path
+
 from kriya.workflow.failure_grounding import extract_implicated_files
 from kriya.workflow.static_checks import (
     BareVerificationMarkerCheck,
@@ -525,3 +527,45 @@ def test_a_backtick_on_the_line_python_rejects_is_still_a_leak_at_that_line():
     source = _DOCSTRING_BACKTICKS + "".join(f"value_{i} = {i}\n" for i in range(40)) + "callee = `name`\n"
     result = check.check({"engine.py": source})
     assert result is not None and "line 42" in result and "`name`" in result
+
+
+# STATIC-RULE-COMMENT-FALSE-POSITIVE-001 (live 20261212T165714-dc44553a, s9): the sealed candidate - ignite-config.xml says "no
+# IgniteSpringBean" only in a comment; MainApplication calls Ignition.start and closes it. Nine attempts were rejected on that comment.
+_LIVE_S9 = Path(__file__).parent / "fixtures" / "static_rule_comment_20261212"
+
+
+def _live_s9_files():
+    return {"src/main/resources/ignite-config.xml": (_LIVE_S9 / "ignite-config.xml").read_text(),
+            "src/main/java/com/example/MainApplication.java": (_LIVE_S9 / "MainApplication.java").read_text()}
+
+
+def test_the_live_s9_candidate_is_not_method_mixing_because_of_a_comment(tmp_path):
+    files = _live_s9_files()
+    assert "IgniteSpringBean" in files["src/main/resources/ignite-config.xml"]  # the word is there - in a comment
+    assert IgniteMethodMixingCheck().check(files) is None
+    for rel, content in files.items():  # every registered check, as the gate runs them, reading the worktree
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(content)
+    assert run_static_checks(str(tmp_path), list(files)) is None
+
+
+def test_a_real_spring_bean_beside_the_live_direct_start_is_still_method_mixing():
+    files = _live_s9_files()
+    files["src/main/resources/ignite-config.xml"] = files["src/main/resources/ignite-config.xml"].replace(
+        "</beans>", '    <bean id="node" class="org.apache.ignite.IgniteSpringBean"/>\n</beans>')
+    violation = IgniteMethodMixingCheck().check(files)
+    assert violation is not None and "MainApplication.java" in violation and "ignite-config.xml" in violation
+
+
+def test_a_direct_start_only_in_a_java_comment_or_string_is_not_method_mixing():
+    java = ('class App {\n    // never call Ignition.start(cfg) here\n    String doc = "Ignition.start( is Method A";\n'
+            '    void run() { context.getBean("ignite"); }\n}\n')
+    assert IgniteMethodMixingCheck().check({"App.java": java, "ignite-config.xml": _SPRING_BEAN_XML}) is None
+
+
+def test_unclosed_resource_reads_code_not_comments():
+    commented_start = "class A {\n    // Ignite ignite = Ignition.start();\n}\n"
+    assert IgniteUnclosedResourceCheck().check({"A.java": commented_start}) is None
+    close_only_in_comment = "class A {\n    void run() {\n        Ignite ignite = Ignition.start();\n        // ignite.close();\n    }\n}\n"
+    violation = IgniteUnclosedResourceCheck().check({"A.java": close_only_in_comment})
+    assert violation is not None and "line 3" in violation
