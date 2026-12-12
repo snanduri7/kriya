@@ -14,10 +14,10 @@
   },
   "kriya_wheel": {
     "file": "kriya-0.1.0-py3-none-any.whl",
-    "sha256": "312c13558bb20de557d09df189f1bba8259a3f43c01f03d72f1200057d8feaa9",
-    "commit": "13a2589",
-    "tree": "12fbfa4a5fae",
-    "accepted": "CANDIDATE (owner GO 0.0.35 2026-12-12 STATIC-RULE-COMMENT-FALSE-POSITIVE-001: Ignite static rules read code, not comments; live run dc44553a rehearsed to the end, 13a2589; on top of 6ca0a9a 0.0.34); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: 6ca0a9a tree 5eaf2ac2453f sha256 b8e5b173... (0.0.34)"
+    "sha256": "9981a91b68de56ccfa2764bff996e3dbd580be2c563f0a7d639e9cc7f3144436",
+    "commit": "c755179",
+    "tree": "1b9aac4aa64c",
+    "accepted": "CANDIDATE (owner GO 0.0.36 2026-12-12 CONVERGENCE-LOOP-001: one convergence loop replaces per-unit owner recovery under autonomy.repair_mode convergence, the desktop profile default; c755179; on top of 13a2589 0.0.35); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: 13a2589 tree 12fbfa4a5fae sha256 312c1355... (0.0.35)"
   },
   "requirements": {
     "file": "tests/certification/requirements.release.hashes.txt",
