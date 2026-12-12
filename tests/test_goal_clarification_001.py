@@ -14,6 +14,7 @@ The live path is exercised through the REAL WorkflowController (enforce mode) wi
 import dataclasses
 import inspect
 import json
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -824,3 +825,108 @@ async def test_a_refused_first_plan_is_repaired_with_the_persons_own_words_and_t
         assert f"REQ-C1: Q: {gc.PLAN_REVIEW_QUESTION}  A: {REQUIREMENT}" in request and f"PC1: {PLAN_FIX}" in request
         assert "REQ-C2" not in request and f"Q: {gc.PLAN_REVIEW_PLAN_QUESTION}" not in request
     assert [c["current_subtask_id"] for c in calls2] == ["s1"] and result.legacy_result["continues_from"] == legacy["run_id"]
+
+
+# ---------------------------------------------------------------- KNOWLEDGE-GUARD-NOVELTY-001 (owner GO 0.0.31, 2026-12-12)
+# Live 20261212T080035-2702f87e: the goal names "Spring Framework 5.3.29"; the Planner's s1 restated it as "Spring 5.3.29" and the unit's Stage 0 stopped the
+# run (knowledge_gap 'spring') after the plan review, with no desktop answer. The fixture is the run's sealed goal (sha256 eeee6889...= the RunRecord's
+# goal_hash) and its admitted plan (content hash 13e8ff7bcf1d = the unit's plan_fingerprint). Through the REAL controller, KnowledgeGuard, SkillEngine,
+# repository skills (byte-identical to the packaged ones) and enforce terminal; only the Planner and the unit are scripted.
+
+_NOVELTY = os.path.join(os.path.dirname(__file__), "fixtures", "knowledge_novelty_20261212")
+_REPO_SKILLS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "skills")
+
+
+def _sealed_goal_and_plan(**s1_changes):
+    from kriya.workflow.plan_schema import EngineeringPlan
+    with open(os.path.join(_NOVELTY, "goal.md"), encoding="utf-8") as handle:
+        goal = handle.read()
+    with open(os.path.join(_NOVELTY, "plan.json"), encoding="utf-8") as handle:
+        plan = EngineeringPlan.model_validate(json.load(handle))
+    if s1_changes:
+        plan.subtasks[0] = plan.subtasks[0].model_copy(update=s1_changes)
+    return goal, plan
+
+
+async def _sealed_run(tmp_path, answer_for, plan, goal, *, reviewed=True):
+    from test_e12_enforce_characterization import _enforce, _enforce_engine
+
+    from kriya.control.run_coordinator import begin_mutating_run
+    we = _enforce_engine(tmp_path)
+    we.kernel.config.paths.skills = _REPO_SKILLS
+    we.kernel.config.knowledge.offline_mode = True   # as the live production profile (runtime_profile_preset_fields: knowledge.offline_mode)
+    we.goal_clarifications = None
+    callback, seen = _reviewer(answer_for) if reviewed else (lambda files, reason: True, [])
+    with begin_mutating_run(str(tmp_path)):
+        result, calls = await _enforce(we, tmp_path, plan, goal=goal, approval_callback=callback)
+    return we, result.legacy_result, calls, seen
+
+
+def _unit_stage0_gaps(we, call, workspace):
+    """Exactly what the unit's Stage 0 decides (check_knowledge_guard): its guard on its own text, less what the run resolved."""
+    from kriya.skills.skill import SkillEngine
+    from kriya.tools.knowledge import KnowledgeGuard
+    from kriya.workflow.stage_knowledge_guard import unit_knowledge_guard
+    from kriya.workflow.workflow import unresolved_knowledge_report
+    guard = unit_knowledge_guard(we.kernel.config, call["skill_engine_override"], KnowledgeGuard, SkillEngine, run_engine=True)
+    return [g["library"] + "@" + g["version"]
+            for g in unresolved_knowledge_report(guard.check_goal(call["goal"], workspace), call["resolved_knowledge_coordinates"]).gaps]
+
+
+@pytest.mark.usefixtures("bound_workspace")
+@pytest.mark.asyncio
+async def test_the_sealed_run_shows_the_goals_spring_as_the_users_own_limitation_and_an_approve_lets_s1_start(tmp_path):
+    from kriya.policy.approval import PlanReviewDecision
+    goal, plan = _sealed_goal_and_plan()
+    we, legacy, calls, seen = await _sealed_run(tmp_path, lambda s: PlanReviewDecision("approve", s.fingerprint), plan, goal)
+    limitations = seen[0].summary["knowledge_limitations"]
+    # the goal's own dependency, at the goal's version, named by the user - never "introduced by the unit"
+    assert [(x["library"], x["version"], x["source"]) for x in limitations] == [("org.springframework:spring-context", "5.3.29", "goal")]
+    assert "s1" in limitations[0]["units"] and "No verified skill" in limitations[0]["reason"]
+    assert seen[0].knowledge_limitations_digest and "training knowledge" in seen[0].summary["knowledge_limitation_note"]
+    # Approve: the same run reaches the Developer for s1 (live: stopped there), and no unit's Stage 0 has a gap left
+    assert calls and calls[0]["current_subtask_id"] == "s1"
+    assert all(_unit_stage0_gaps(we, call, str(tmp_path)) == [] for call in calls)
+    # the acknowledgement is recorded as what it is, and makes nothing known: Spring is still not covered by any Skill
+    acknowledged = [json.loads(line) for line in open(os.path.join(str(tmp_path), ".kriya", "control", "decisions.jsonl"), encoding="utf-8")
+                    if '"knowledge_limitation.acknowledged"' in line]
+    assert acknowledged[0]["coordinates"] == ["org.springframework:spring-context@5.3.29"] and acknowledged[0]["sources"] == {
+        "org.springframework:spring-context@5.3.29": "goal"}
+    assert calls[0]["skill_engine_override"].covers_library(["org.springframework:spring-context", "spring-context"], (_REPO_SKILLS,)) is not True
+    assert sorted(os.listdir(_REPO_SKILLS)) == ["activemq-artemis", "binary-wire-protocol", "ignite-java17", "qpid"]
+
+
+@pytest.mark.usefixtures("bound_workspace")
+@pytest.mark.asyncio
+async def test_a_changed_version_and_an_unlisted_dependency_are_the_plans_own_limitations_and_cancel_starts_nothing(tmp_path):
+    from kriya.policy.approval import PlanReviewDecision
+    goal, plan = _sealed_goal_and_plan(description="Create pom.xml with Spring 6.2.0 and org.example:new-lib:9.0.0")
+    _we, legacy, calls, seen = await _sealed_run(tmp_path, lambda s: PlanReviewDecision("cancel", s.fingerprint), plan, goal)
+    shown = {(x["library"], x["version"]): (x["source"], x["units"]) for x in seen[0].summary["knowledge_limitations"]}
+    assert shown[("org.springframework:spring-context", "5.3.29")][0] == "goal"
+    assert shown[("org.springframework:spring-context", "6.2.0")] == ("planning", ["s1"])      # another version: not the user's, a gap of its own
+    assert shown[("org.example:new-lib", "9.0.0")] == ("planning", ["s1"])                     # a dependency only the Planner names
+    # after the goal's 5.3.29 is acknowledged, 6.2.0 is still not resolved (exact coordinate, never the library at every version)
+    from kriya.tools.knowledge import gap_resolved
+    assert not gap_resolved({"library": "org.springframework:spring-context", "version": "6.2.0"}, ["org.springframework:spring-context@5.3.29"])
+    assert gap_resolved({"library": "org.springframework:spring-context", "version": "5.3.29"}, ["org.springframework:spring-context@5.3.29"])
+    # Cancel (a refused acknowledgement): no Developer, nothing written to the project
+    assert calls == [] and legacy["failure_type"] == gc.PLAN_REVIEW_CANCELLED and not os.path.exists(os.path.join(str(tmp_path), "pom.xml"))
+
+
+@pytest.mark.usefixtures("bound_workspace")
+@pytest.mark.asyncio
+async def test_a_knowledge_limitation_nobody_acknowledged_never_reaches_a_unit_and_without_a_review_the_strict_stop_is_unchanged(tmp_path):
+    from kriya.policy.approval import PlanReviewDecision
+    goal, plan = _sealed_goal_and_plan()
+    # "never asked" or an expired review: the limitations are not acknowledged - the run stops before any Developer call
+    for answer in (lambda s: None, lambda s: PlanReviewDecision.none("APPROVAL_REVIEW_EXPIRED")):
+        _we, legacy, calls, seen = await _sealed_run(tmp_path, answer, plan, goal)
+        assert len(seen) == 1 and calls == [] and legacy["failure_type"] == gc.PLAN_REVIEW_UNANSWERED
+    # an Approve of another subject (limitations not as shown) is never an acknowledgement
+    _we, legacy, calls, _seen = await _sealed_run(tmp_path, lambda s: PlanReviewDecision("approve", "sha256:" + "0" * 64), plan, goal)
+    assert calls == [] and legacy["failure_type"] == gc.PLAN_REVIEW_UNANSWERED
+    # no plan-review channel (CLI, CI): the goal's gap stops the run before planning, exactly as before
+    we, legacy, calls, _seen = await _sealed_run(tmp_path, None, plan, goal, reviewed=False)
+    assert legacy["status"] == "knowledge_gap" and we.planner.run.await_count == 0 and calls == []
+    assert [g["library"] for g in legacy["gap_report"]["gaps"]] == ["org.springframework:spring-context"]

@@ -1068,6 +1068,9 @@ class PlanReviewSubject:
     # PLAN-CORRECTION-AUTHORITY-001: the digest of the person's plan corrections AS SHOWN (text and reconciled status) - they are not part of the goal
     # identity, so they are bound here. None (no plan correction) leaves the fingerprint exactly as before.
     corrections_digest: Optional[str] = None
+    # KNOWLEDGE-GUARD-NOVELTY-001: the digest of the knowledge limitations AS SHOWN - an Approve acknowledges exactly those. None leaves the fingerprint
+    # exactly as before.
+    knowledge_limitations_digest: Optional[str] = None
 
     @property
     def fingerprint(self) -> str:
@@ -1075,6 +1078,8 @@ class PlanReviewSubject:
                  "config_fingerprint": self.config_fingerprint, "changes_allowed": self.changes_allowed}
         if self.corrections_digest is not None:
             bound["plan_corrections_sha256"] = self.corrections_digest
+        if self.knowledge_limitations_digest is not None:
+            bound["knowledge_limitations_sha256"] = self.knowledge_limitations_digest
         return _sha(json.dumps(bound, separators=(",", ":"), sort_keys=True))
 
 

@@ -309,10 +309,13 @@ class LaunchSession:
             # the launch ends with a review nobody decided (interrupted before the wait began, a crash): the record must not keep claiming it is waiting
             self._record["pending_approval"] = {**pending, "status": STATUS_EXPIRED, "decision": {"decision": None, "decided_at": _now(), "source": "launch-ended"}}
         if result.get("status") == "knowledge_gap":
-            # strict KnowledgeGuard stop: acknowledging the gap is a human decision the desktop cannot make (kriya generate --ack-knowledge-gap is a CLI option)
+            # strict KnowledgeGuard stop in a run with no plan review (KNOWLEDGE-GUARD-NOVELTY-001: with one, the limitation is decided there - Continue
+            # with Limitation or Cancel - and never ends the run here). The way forward is the review, so the reason names it.
             gaps = [g for g in (result.get("gap_report") or {}).get("gaps", []) if isinstance(g, dict)]
-            self.note_approval_required("knowledge_gap_acknowledgement", "KnowledgeGuard found libraries Kriya has no verified information for; acknowledging the gap is a human decision",
-                                        {"libraries": [str(g.get("library")) for g in gaps][:20]})
+            self.note_approval_required("knowledge_gap_acknowledgement", "Kriya has no verified knowledge for these libraries, and this run had no plan review in which you "
+                                        "could decide. Turn on 'Confirm plan before implementation' in Settings and start a new run (not a resume): the plan review lists "
+                                        "each limitation and lets you Continue with Limitation or Cancel.",
+                                        {"libraries": [f"{g.get('library')} {g.get('version')}".strip() for g in gaps][:20]})
         trace_id = self._trace_run_id
         message = error or _text(result.get("error"))
         self._transition(PHASE_ENDED, ended={

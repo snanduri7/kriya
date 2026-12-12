@@ -16,6 +16,29 @@ from kriya.workflow.run_lifecycle import persist_early_exit_trace, stage_run_tra
 from kriya.workflow.stage_context import StageContext, StageDeps
 
 
+def unit_knowledge_guard(config: Any, gate_engine: Any, guard_class: Any, skill_engine_class: Any, *, run_engine: bool) -> Any:
+    """The guard a unit's Stage 0 builds (KNOWLEDGE-GUARD-NOVELTY-001: also the plan review's, so the review shows exactly what the units would raise).
+    GIT-MIDRUN-COMMITS-S3-001: while the run's engine shadows the skills root, the guard reads (and scaffolds into) the engine's effective root, never
+    the canonical directory inside the bound candidate repository. C-06: coverage is the Skills owner's answer about the skills LOADED for this project
+    (the run's shared engine, or this unit's own load), never a listing of the skills root."""
+    knowledge_config = config.knowledge
+    cutoff = config.llm.knowledge_cutoff
+    if knowledge_config.training_cutoff != "2023-12-01":
+        cutoff = knowledge_config.training_cutoff
+    skills_root = config.paths.skills
+    if run_engine:   # the run's shared engine (``skill_engine_override``); a unit's own load reads the configured root
+        skills_root = gate_engine.effective_skills_dir(skills_root)
+    return guard_class(
+        skills_dir=skills_root,
+        cutoff_date_str=cutoff,
+        offline=knowledge_config.offline_mode,
+        memory_dir=global_store_directory(config.paths.state),  # C-05: the release cache is a declared global store
+        cache_ttl_days=knowledge_config.release_cache_ttl_days,
+        library_dirs=skill_engine_class.gate_library_roots(config),
+        coverage=gate_engine.covers_library,
+    )
+
+
 async def check_knowledge_guard(ctx: StageContext, deps: StageDeps) -> Optional[Dict[str, Any]]:
     """Stage 0: the KnowledgeGuard check; the ``knowledge_gap`` result when an unconfirmed gap stops the unit, else None."""
     # The stage's run-local names (StageContext) and injected collaborators (StageDeps), bound under the names
@@ -28,30 +51,11 @@ async def check_knowledge_guard(ctx: StageContext, deps: StageDeps) -> Optional[
 
     # 0. KnowledgeGuard Stage 0 Check
     knowledge_config = deps.config.knowledge
-    cutoff = deps.config.llm.knowledge_cutoff
-    if knowledge_config.training_cutoff != "2023-12-01":
-        cutoff = knowledge_config.training_cutoff
-
-    # GIT-MIDRUN-COMMITS-S3-001: while the run's engine shadows the skills root, the guard reads (and scaffolds into) the
-    # engine's effective root, never the canonical directory inside the bound candidate repository.
-    skills_root = deps.config.paths.skills
-    # C-06: coverage is the Skills owner's answer about the skills LOADED for this project (the run's shared engine, or this unit's own load),
-    # never a listing of the skills root.
     gate_engine = ctx.skill_engine_override
-    if gate_engine is not None:
-        skills_root = gate_engine.effective_skills_dir(skills_root)
-    else:
+    if gate_engine is None:
         gate_engine = deps.SkillEngine.from_config(deps.config, workspace_path=workspace_path)
         gate_engine.discover_and_load()
-    guard = KnowledgeGuard(
-        skills_dir=skills_root,
-        cutoff_date_str=cutoff,
-        offline=knowledge_config.offline_mode,
-        memory_dir=global_store_directory(deps.config.paths.state),  # C-05: the release cache is a declared global store
-        cache_ttl_days=knowledge_config.release_cache_ttl_days,
-        library_dirs=deps.SkillEngine.gate_library_roots(deps.config),
-        coverage=gate_engine.covers_library,
-    )
+    guard = unit_knowledge_guard(deps.config, gate_engine, KnowledgeGuard, deps.SkillEngine, run_engine=ctx.skill_engine_override is not None)
 
     all_gap_report = guard.check_goal(goal, workspace_path)
     gap_report = unresolved_knowledge_report(

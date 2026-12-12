@@ -5,7 +5,7 @@ import re
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import httpx
 
@@ -23,6 +23,17 @@ COMMON_ALIASES = {
     "spring-boot": ("org.springframework.boot", "spring-boot-starter"),
     "spring-context": ("org.springframework", "spring-context")
 }
+
+# KNOWLEDGE-GUARD-NOVELTY-001 (live 20261212T080035-2702f87e): a product NAME written with a version ("Apache Ignite 2.18", "Spring Framework 5.3.29",
+# "Spring 5.3.29") is one canonical coordinate, whatever the wording, so the goal and a unit that restates it are judged as the SAME dependency. Only the
+# versioned name pattern reads this table; the bare-mention pass keeps COMMON_ALIASES (a bare "Spring" names no artifact and is never a coordinate).
+_PRODUCT_NAME_CANONICAL = {
+    "apache-ignite": "org.apache.ignite:ignite-core",
+    "activemq-artemis": "org.apache.activemq:artemis-server",
+    "spring": "org.springframework:spring-context",
+    "spring-framework": "org.springframework:spring-context",
+}
+
 
 def parse_iso_datetime(date_str: str) -> Optional[datetime]:
     """Helper to safely parse ISO-8601 datetime strings."""
@@ -387,7 +398,7 @@ def extract_library_versions(goal: str) -> List[Tuple[str, str]]:
         results.append((lib, ver))
 
     # Pattern for "name version" or "name v.version" or "name vversion"
-    name_space_version = re.findall(r"\b(Apache Ignite|Quarkus|ActiveMQ Artemis|Spring Boot|spring-boot|Spring|ignite|artemis|qpid-jms|qpid-jms-client)\s+(?:v)?([0-9\.]+)\b", goal, re.IGNORECASE)
+    name_space_version = re.findall(r"\b(Apache Ignite|Quarkus|ActiveMQ Artemis|Spring Boot|spring-boot|Spring Framework|Spring|ignite|artemis|qpid-jms|qpid-jms-client)\s+(?:v)?([0-9\.]+)\b", goal, re.IGNORECASE)
     for lib, ver in name_space_version:
         results.append((lib.lower().replace(" ", "-"), ver))
 
@@ -400,10 +411,8 @@ def extract_library_versions(goal: str) -> List[Tuple[str, str]]:
         if name_lower in COMMON_ALIASES:
             g, a = COMMON_ALIASES[name_lower]
             canonical = f"{g}:{a}"
-        elif name_lower == "apache-ignite":
-            canonical = "org.apache.ignite:ignite-core"
-        elif name_lower == "activemq-artemis":
-            canonical = "org.apache.activemq:artemis-server"
+        elif name_lower in _PRODUCT_NAME_CANONICAL:
+            canonical = _PRODUCT_NAME_CANONICAL[name_lower]
         else:
             canonical = name_lower
 
@@ -438,6 +447,20 @@ def extract_library_versions(goal: str) -> List[Tuple[str, str]]:
             seen_canonical.add(canonical)
 
     return deduped
+
+def knowledge_coordinate(library: str, version: str) -> str:
+    """KNOWLEDGE-GUARD-NOVELTY-001: the exact identity a run-level knowledge decision is about - one canonical library AT one version
+    (``extract_library_versions``'s pair; "unspecified" when no version was written)."""
+    return f"{library}@{version}"
+
+
+def gap_resolved(gap: Dict[str, Any], resolved: Iterable[str]) -> bool:
+    """Whether the run already decided this gap: its exact coordinate (library AT version) is resolved. A bare library name (the older
+    coordinate-scoped form, still accepted from callers that name one) resolves that library at every version; the controller names only exact
+    coordinates, so a different version of a goal's library stays a gap of its own."""
+    resolved = set(resolved)
+    return knowledge_coordinate(gap["library"], gap["version"]) in resolved or gap["library"] in resolved
+
 
 class GapReport:
     """Consolidated representation of knowledge gap check results."""

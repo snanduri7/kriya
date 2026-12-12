@@ -21,6 +21,8 @@ public class PlanReview {
     private List<Choice> choices;
     private String goal;
     private List<PlanReviewInvariant> invariants;
+    private String knowledgeLimitationNote;
+    private List<KnowledgeLimitation> knowledgeLimitations;
     private String note;
     private List<PlanCorrection> planCorrections;
     private List<String> priorCorrections;
@@ -51,6 +53,26 @@ public class PlanReview {
     public List<PlanReviewInvariant> getInvariants() { return invariants; }
     @JsonProperty("invariants")
     public void setInvariants(List<PlanReviewInvariant> value) { this.invariants = value; }
+
+    /**
+     * What continuing without verified knowledge means (Kriya's own text).
+     */
+    @JsonProperty("knowledge_limitation_note")
+    public String getKnowledgeLimitationNote() { return knowledgeLimitationNote; }
+    @JsonProperty("knowledge_limitation_note")
+    public void setKnowledgeLimitationNote(String value) { this.knowledgeLimitationNote = value; }
+
+    /**
+     * KNOWLEDGE-GUARD-NOVELTY-001: libraries at versions Kriya has no verified knowledge (no
+     * Skill) for, bound into the review fingerprint. source goal = named by the user's goal;
+     * planning = named only by the plan (a new dependency, or another version). Approve is the
+     * person's acknowledgement of exactly these (Continue with Limitation): it makes nothing
+     * known, creates no Skill and is no evidence.
+     */
+    @JsonProperty("knowledge_limitations")
+    public List<KnowledgeLimitation> getKnowledgeLimitations() { return knowledgeLimitations; }
+    @JsonProperty("knowledge_limitations")
+    public void setKnowledgeLimitations(List<KnowledgeLimitation> value) { this.knowledgeLimitations = value; }
 
     @JsonProperty("note")
     public String getNote() { return note; }

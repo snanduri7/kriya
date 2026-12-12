@@ -48,6 +48,28 @@ describe('plan review', () => {
     expect(sent).toEqual([['approve', REVIEW_ID, FP], ['cancel', REVIEW_ID, FP], ['request_changes', REVIEW_ID, FP, 'Use an LRU of 100 entries.', '']]);
   });
 
+  it('KNOWLEDGE-GUARD-NOVELTY-001: each knowledge limitation is shown with its version, what is missing, where it came from and what continuing means; Continue with Limitation sends approve, Cancel cancels', () => {
+    const plan = pending().plan_review as unknown as Record<string, unknown>;
+    const { sent, card } = mount(pending({ plan_review: { ...plan,
+      knowledge_limitations: [
+        { library: 'org.springframework:spring-context', version: '5.3.29', reason: "No verified skill file found in the skills directory for 'org.springframework:spring-context'.", risk_level: 'MEDIUM', release_date: null, source: 'goal', units: ['s1', 's5'] },
+        { library: 'org.example:new-lib', version: '9.0.0', reason: 'No verified skill file found.', risk_level: 'MEDIUM', release_date: null, source: 'planning', units: ['s1'] },
+      ],
+      knowledge_limitation_note: 'Kriya has no verified knowledge (no Skill) for these libraries at these versions. Continuing means the model writes that code from its own training knowledge.' } }));
+    const shown = within(card).getByTestId('plan-knowledge-limitations');
+    expect(shown).toHaveTextContent('org.springframework:spring-context version 5.3.29');
+    expect(shown).toHaveTextContent('Named in your goal');
+    expect(shown).toHaveTextContent('org.example:new-lib version 9.0.0');
+    expect(shown).toHaveTextContent('Added by the plan');
+    expect(shown).toHaveTextContent('Missing: No verified skill file found in the skills directory');
+    expect(shown).toHaveTextContent('Used by s1, s5.');
+    expect(shown).toHaveTextContent('from its own training knowledge');
+    expect(within(card).getAllByRole('button').map((b) => b.textContent)).toEqual(['Cancel Run', 'Request Changes…', 'Continue with Limitation']);
+    fireEvent.click(within(card).getByText('Continue with Limitation'));
+    fireEvent.click(within(card).getByText('Cancel Run'));
+    expect(sent).toEqual([['approve', REVIEW_ID, FP], ['cancel', REVIEW_ID, FP]]);
+  });
+
   it('PLAN-CORRECTION-AUTHORITY-001: two boxes - the plan box alone can be sent, and each earlier plan correction is shown with its status, never as done', () => {
     const plan_corrections = [
       { id: 'PC1', text: 'Make s9 depend on s4.', status: 'change_detected', units: ['s9'], detail: 's9 changed. Check that the change is what you asked for.', planner_reason: '' },

@@ -671,6 +671,7 @@ def _enforce_deps(controller: WorkflowController) -> Any:
         load_contract_planning_constraints=_load_contract_planning_constraints, load_goal_facts=_load_goal_facts,
         load_run_shadow_refused=_load_run_shadow_refused,
         load_run_contract=_load_run_contract, load_run_contract_baseline=_load_run_contract_baseline,
+        plan_knowledge_limitations=plan_knowledge_limitations,
     )
 
 
@@ -707,6 +708,40 @@ def _load_run_contract_baseline() -> Any:
     # reaches it (a contract with authorities), exactly as before
     from kriya.workflow.workflow import run_contract_baseline
     return run_contract_baseline
+
+
+# KNOWLEDGE-GUARD-NOVELTY-001: where a knowledge limitation the person is asked about came from.
+LIMITATION_FROM_GOAL = "goal"          # the user's goal names this library at this version
+LIMITATION_FROM_PLANNING = "planning"  # only the Planner's text names it (a new dependency, or another version of one the goal names)
+
+
+def plan_knowledge_limitations(config: Any, skill_engine: Any, unit_texts: Sequence[Tuple[str, str]], workspace_path: str,
+                               resolved: Sequence[str], goal_limitations: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]:
+    """KNOWLEDGE-GUARD-NOVELTY-001 (an EnforceDeps collaborator): the knowledge limitations the plan review shows before any Developer generation.
+    First the goal's own gaps the controller deferred to the review (``goal_limitations``), then every gap the EXACT text a unit's Stage 0 will check
+    (``unit_texts``: unit id, text) raises, judged by the unit's own guard (``stage_knowledge_guard.unit_knowledge_guard`` on the run's shared engine),
+    that the run has not already decided (``resolved``: exact coordinates) - those are new to the plan. Each carries its ``coordinate`` and the units
+    that raise it. A limitation is what Kriya does not know; acknowledging it never makes it known (no Skill, no verdict, no evidence comes from it)."""
+    from kriya.skills.skill import SkillEngine
+    from kriya.tools.knowledge import KnowledgeGuard, gap_resolved, knowledge_coordinate
+    from kriya.workflow.stage_knowledge_guard import unit_knowledge_guard
+
+    shown: Dict[str, Dict[str, Any]] = {}
+    for gap in goal_limitations:
+        coordinate = knowledge_coordinate(gap["library"], gap["version"])
+        shown.setdefault(coordinate, {**gap, "coordinate": coordinate, "source": LIMITATION_FROM_GOAL, "units": []})
+    if skill_engine is None or config is None:   # a run the controller did not gate: only the deferred goal limitations; each unit's Stage 0 still stops
+        return list(shown.values())
+    guard = unit_knowledge_guard(config, skill_engine, KnowledgeGuard, SkillEngine, run_engine=True)
+    for unit_id, text in unit_texts:
+        for gap in guard.check_goal(text, workspace_path).gaps:
+            if gap_resolved(gap, resolved):
+                continue
+            coordinate = knowledge_coordinate(gap["library"], gap["version"])
+            entry = shown.setdefault(coordinate, {**gap, "coordinate": coordinate, "source": LIMITATION_FROM_PLANNING, "units": []})
+            if unit_id not in entry["units"]:
+                entry["units"].append(unit_id)
+    return list(shown.values())
 
 
 def build_subtask_goal_text(
@@ -1376,6 +1411,7 @@ class WorkflowController:
                     legacy_result=commit_assessment.to_payload(run_id=run_id),
                 )
             kernel = getattr(self.workflow_engine, "kernel", None)
+            knowledge_limitations: List[Dict[str, Any]] = []   # KNOWLEDGE-GUARD-NOVELTY-001: the goal's gaps deferred to the plan review
             if kernel is not None:
                 _log_phase_banner("KNOWLEDGE GUARD")
                 from kriya.config.resolution import global_store_directory
@@ -1403,8 +1439,21 @@ class WorkflowController:
                     coverage=shared_skill_engine.covers_library,
                 )
                 goal_gap_report = guard.check_goal(goal, workspace_path)
-                resolved_coordinates = [gap["library"] for gap in goal_gap_report.gaps]
-                if goal_gap_report.has_gaps and not legacy_kwargs.get("knowledge_risk_confirmed", False):
+                # KNOWLEDGE-GUARD-NOVELTY-001: the run decides every coordinate (library AT version) the user's goal names, gap or not, so a unit that
+                # restates one is not judged as a new dependency; another version, or a library only the Planner names, is not decided here.
+                from kriya.tools.knowledge import extract_library_versions, knowledge_coordinate
+
+                goal_coordinates = list(dict.fromkeys(knowledge_coordinate(lib, ver) for lib, ver in extract_library_versions(goal)))
+                gap_coordinates = [knowledge_coordinate(gap["library"], gap["version"]) for gap in goal_gap_report.gaps]
+                resolved_coordinates = list(dict.fromkeys([*goal_coordinates, *gap_coordinates]))
+                if (goal_gap_report.has_gaps and not legacy_kwargs.get("knowledge_risk_confirmed", False)
+                        and _enforce_loop().plan_review_offered(legacy_kwargs, kernel.config, self.workflow_engine)):
+                    # The person is asked at the plan review (before any Developer generation), with what is not known; until they acknowledge it there,
+                    # these coordinates are NOT resolved, so no unit can pass them.
+                    knowledge_limitations = [dict(gap) for gap in goal_gap_report.gaps]
+                    resolved_coordinates = [c for c in resolved_coordinates if c not in set(gap_coordinates)]
+                    logger.info("Knowledge resolution: %s deferred to the plan review for the person's decision", gap_coordinates)
+                elif goal_gap_report.has_gaps and not legacy_kwargs.get("knowledge_risk_confirmed", False):
                     logger.warning(
                         "KnowledgeGuard requires resolution before structured planning: %s",
                         resolved_coordinates,
@@ -1419,10 +1468,11 @@ class WorkflowController:
                             "run_id": run_id,
                         },
                     )
-                logger.info(
-                    "Knowledge resolution: %s",
-                    "cleared" if not resolved_coordinates else f"acknowledged {resolved_coordinates}",
-                )
+                if not knowledge_limitations:
+                    logger.info(
+                        "Knowledge resolution: %s",
+                        "cleared" if not gap_coordinates else f"acknowledged {gap_coordinates}",
+                    )
                 legacy_kwargs["resolved_knowledge_coordinates"] = resolved_coordinates
 
                 legacy_kwargs["skill_engine_override"] = shared_skill_engine
@@ -1471,6 +1521,7 @@ class WorkflowController:
                     legacy_result, plan, subtask_results, decisions, verification_report, control_state = (
                         await self._run_structured_enforce(
                             goal, workspace_path, route, run_id, control_context, control_state, legacy_kwargs,
+                            **({"knowledge_limitations": knowledge_limitations} if knowledge_limitations else {}),
                         )
                     )
                 if refused_model_calls is not None and isinstance(legacy_result.get("mr_apply"), dict):
@@ -1946,6 +1997,8 @@ class WorkflowController:
         self, goal: str, workspace_path: str, route: Any, run_id: str,
         control_context: WorkflowControlContext, control_state: ControlState,
         legacy_kwargs: Dict[str, Any],
+        *,
+        knowledge_limitations: Sequence[Mapping[str, Any]] = (),
     ) -> Tuple[
         Dict[str, Any], Optional[EngineeringPlan], Tuple[SubtaskResult, ...],
         Tuple[Decision, ...], Optional[VerificationReport], ControlState,
@@ -1954,6 +2007,7 @@ class WorkflowController:
         entry (_enforce_deps)."""
         return await _enforce_loop().EnforceLoop.run(
             _enforce_deps(self), goal, workspace_path, route, run_id, control_context, control_state, legacy_kwargs,
+            knowledge_limitations=knowledge_limitations,
         )
 
     async def _build_context(

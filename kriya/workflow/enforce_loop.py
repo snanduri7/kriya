@@ -422,6 +422,7 @@ class EnforceDeps:
     load_run_shadow_refused: Callable[[], Any]
     load_run_contract: Callable[[], Any]
     load_run_contract_baseline: Callable[[], Any]
+    plan_knowledge_limitations: Callable[..., Any]   # KNOWLEDGE-GUARD-NOVELTY-001 (workflow_controller.plan_knowledge_limitations)
 
 
 class EnforceLoop:
@@ -432,6 +433,8 @@ class EnforceLoop:
         deps: EnforceDeps, goal: str, workspace_path: str, route: Any, run_id: str,
         control_context: WorkflowControlContext, control_state: Any,
         legacy_kwargs: Dict[str, Any],
+        *,
+        knowledge_limitations: Sequence[Mapping[str, Any]] = (),
     ) -> Tuple[
         Dict[str, Any], Optional[EngineeringPlan], Tuple[SubtaskResult, ...],
         Tuple[Any, ...], Optional[VerificationReport], Any,
@@ -1682,14 +1685,24 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
         # requirement contract, verification authority, dispositions) or an MR part (asking_suppressed), a run without a plan-review channel (CLI, CI,
         # qualification), or when the person switched it off. Approve continues THIS run with no model call; anything else ends it (PlanReviewStopped).
         review_callback = legacy_kwargs.get("approval_callback")
-        if (isinstance(review_callback, TypedApprovalCallback) and review_callback.plan_review is not None
-                and not (legacy_kwargs.get("resume") or legacy_kwargs.get("resume_id"))
-                and kernel_config is not None and getattr(kernel_config.autonomy, "confirm_plan_before_implementation", True) is True
-                and asking_suppressed(deps.workflow_engine, mr_mode) is None):
+        if plan_review_offered(legacy_kwargs, kernel_config, deps.workflow_engine):
+            # KNOWLEDGE-GUARD-NOVELTY-001: the knowledge limitations of THIS plan - the goal's own gaps the controller deferred here, and every gap a
+            # unit's exact Stage 0 text raises that the run has not decided - are shown in the review and bound into its fingerprint. Approve is the
+            # person's informed acknowledgement of exactly those; only then are their coordinates resolved for the units. Nothing becomes known.
+            limitations = _plan_knowledge_limitations(deps, plan, goal, run_clarifications, workspace_path, kernel_config, legacy_kwargs,
+                                                      knowledge_limitations)
             await plan_review_gate(review_callback, plan=plan, plan_hash=admitted_effective_plan_hash, goal=goal, requirement_set=requirement_set,
                                    dispositions=correction_dispositions_of(plan_text) if run_clarifications is not None else (),
                                    bound=run_clarifications, engine=deps.workflow_engine, kernel_config=kernel_config,
-                                   workspace_path=workspace_path, run_id=run_id, ledger=ledger, logger=deps.logger)
+                                   workspace_path=workspace_path, run_id=run_id, ledger=ledger, logger=deps.logger,
+                                   knowledge_limitations=limitations)
+            if limitations:
+                acknowledged = [item["coordinate"] for item in limitations]
+                legacy_kwargs["resolved_knowledge_coordinates"] = [*(legacy_kwargs.get("resolved_knowledge_coordinates") or []), *acknowledged]
+                ledger.record_and_persist(workspace_path, "knowledge_limitation.acknowledged", run_id=run_id, coordinates=acknowledged,
+                                          sources={c: item["source"] for c, item in zip(acknowledged, limitations, strict=True)},
+                                          note="the person continued without verified knowledge; no Skill, verdict or evidence was created")
+                deps.logger.info("KNOWLEDGE: continuing with acknowledged limitation(s) %s (not verified knowledge)", acknowledged)
 
         execution_context = await deps._build_context(
             goal, plan, workspace_path, route, control_context, control_state,
@@ -6022,8 +6035,39 @@ DEPENDENT_VERIFICATION_PENDING_ROLES = frozenset({"owner_recovery", "may_change_
 _NO_CHANGE_COMPLETION_KINDS = ("VERIFIED_NO_CHANGE", "NO_CHANGE_DEFERRED_TO_RUNTIME_VERIFIER", "NO_CHANGE_ESTABLISHED_UPSTREAM")
 
 
+KNOWLEDGE_LIMITATION_NOT_ACKNOWLEDGED = "KNOWLEDGE_LIMITATION_NOT_ACKNOWLEDGED"
+KNOWLEDGE_LIMITATION_NOTE = (
+    "Kriya has no verified knowledge (no Skill) for these libraries at these versions. Continuing means the model writes that code from its own "
+    "training knowledge, which may be wrong or out of date for this version. Nothing here is marked verified: the build, the tests and the "
+    "application run must still pass, and every requirement is still judged by them.")
+
+
+def plan_review_offered(legacy_kwargs: Mapping[str, Any], kernel_config: Any, workflow_engine: Any) -> bool:
+    """PLAN-REVIEW-001: whether this run shows the person its validated plan. Never for a resumed run, a run whose goal identity is bound (sealed
+    acceptance, requirement contract, verification authority, dispositions) or an MR part (asking_suppressed), a run without a plan-review channel (CLI,
+    CI, qualification), or when the person switched it off. KNOWLEDGE-GUARD-NOVELTY-001: the controller asks the same question before it defers the
+    goal's knowledge gaps to this review."""
+    callback = legacy_kwargs.get("approval_callback")
+    return bool(isinstance(callback, TypedApprovalCallback) and callback.plan_review is not None
+                and not (legacy_kwargs.get("resume") or legacy_kwargs.get("resume_id"))
+                and kernel_config is not None and getattr(kernel_config.autonomy, "confirm_plan_before_implementation", True) is True
+                and asking_suppressed(workflow_engine, mr_prepare.mr_mode_of(legacy_kwargs)) is None)
+
+
+def _plan_knowledge_limitations(deps: Any, plan: EngineeringPlan, goal: str, run_clarifications: Any, workspace_path: str, kernel_config: Any,
+                                legacy_kwargs: Mapping[str, Any], goal_limitations: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]:
+    """KNOWLEDGE-GUARD-NOVELTY-001: the plan's knowledge limitations, judged on each unit's own Stage 0 text (``build_subtask_goal_text``, as the
+    unit is invoked; its position only numbers the header) by ``deps.plan_knowledge_limitations`` (the controller's collaborator)."""
+    total = len(plan.subtasks)
+    texts = [(st.id, deps.build_subtask_goal_text(st, position, total, plan=plan, grounding_goal=grounded_goal(goal, run_clarifications)))
+             for position, st in enumerate(plan.subtasks, start=1)]
+    return deps.plan_knowledge_limitations(kernel_config, legacy_kwargs.get("skill_engine_override"), texts, workspace_path,
+                                           legacy_kwargs.get("resolved_knowledge_coordinates") or [], goal_limitations)
+
+
 async def plan_review_gate(callback: Any, *, plan: EngineeringPlan, plan_hash: str, goal: str, requirement_set: Any, bound: Any, engine: Any,
-                           kernel_config: Any, workspace_path: str, run_id: str, ledger: Any, logger: Any, dispositions: Sequence[Any] = ()) -> None:
+                           kernel_config: Any, workspace_path: str, run_id: str, ledger: Any, logger: Any, dispositions: Sequence[Any] = (),
+                           knowledge_limitations: Sequence[Mapping[str, Any]] = ()) -> None:
     """PLAN-REVIEW-001: the review of the validated plan. Returns only on an Approve bound to exactly this subject; raises PlanReviewStopped otherwise.
 
     The review record (summary, fingerprint, corrections question) is written to the human-decision store BEFORE the person is asked, so an application
@@ -6039,12 +6083,19 @@ async def plan_review_gate(callback: Any, *, plan: EngineeringPlan, plan_hash: s
                                   disclosure=getattr(engine, "goal_clarification_disclosure", None), dispositions=dispositions)
     changes_allowed = plan_review_corrections_used(bound) < MAX_PLAN_REVIEW_CORRECTIONS
     shown_corrections = summary.get("plan_corrections") or []
+    shown_limitations = [{key: item.get(key) for key in ("library", "version", "reason", "risk_level", "release_date", "source", "units")}
+                         for item in knowledge_limitations]
+    if shown_limitations:   # KNOWLEDGE-GUARD-NOVELTY-001: shown, and bound into the fingerprint (absent: the fingerprint is exactly as before)
+        summary["knowledge_limitations"] = shown_limitations
+        summary["knowledge_limitation_note"] = KNOWLEDGE_LIMITATION_NOTE
     subject = PlanReviewSubject(run_id=run_id, plan_hash=plan_hash,
                                 effective_goal_sha256=bound.effective_goal_sha256 if bound is not None else goal_identity(goal),
                                 config_fingerprint=compute_config_fingerprint(kernel_config.model_dump()), changes_allowed=changes_allowed,
                                 summary=summary,
                                 corrections_digest=hashlib.sha256(json.dumps(shown_corrections, sort_keys=True, separators=(",", ":")).encode("utf-8")
-                                                                  ).hexdigest() if shown_corrections else None)
+                                                                  ).hexdigest() if shown_corrections else None,
+                                knowledge_limitations_digest=hashlib.sha256(json.dumps(shown_limitations, sort_keys=True, separators=(",", ":"))
+                                                                            .encode("utf-8")).hexdigest() if shown_limitations else None)
     try:
         record = save_plan_review_record(workspace_path, run_id, goal, bound, summary=summary, fingerprint=subject.fingerprint,
                                          changes_allowed=changes_allowed, unit_digests=plan_unit_digests(plan))
@@ -6056,6 +6107,10 @@ async def plan_review_gate(callback: Any, *, plan: EngineeringPlan, plan_hash: s
                               changes_allowed=changes_allowed)
     logger.info("PLAN REVIEW: waiting for the person to confirm the validated plan (%d units)", len(plan.subtasks))
     decision = await ask_plan_review(callback, subject)
+    if decision is None and shown_limitations:   # KNOWLEDGE-GUARD-NOVELTY-001: nobody acknowledged the limitations - never continue past them
+        ledger.record_and_persist(workspace_path, "plan_review.decided", run_id=run_id, decision=None,
+                                  no_decision_reason=KNOWLEDGE_LIMITATION_NOT_ACKNOWLEDGED, fingerprint=subject.fingerprint)
+        raise PlanReviewStopped(PLAN_REVIEW_UNANSWERED, record=record, record_error=None, no_decision_reason=KNOWLEDGE_LIMITATION_NOT_ACKNOWLEDGED)
     if decision is None:   # the port answered "never asked" (no person can be asked here): the run continues as before, and nothing is left pending
         try:
             mark_continued(workspace_path, run_id, run_id)

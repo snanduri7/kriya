@@ -975,10 +975,10 @@ def unresolved_knowledge_report(report: Any, resolved_coordinates: Optional[List
     """
     if resolved_coordinates is None:
         return report
-    from kriya.tools.knowledge import GapReport
-    resolved = set(resolved_coordinates)
+    from kriya.tools.knowledge import GapReport, gap_resolved
     unresolved = GapReport()
-    unresolved.gaps = [gap for gap in report.gaps if gap["library"] not in resolved]
+    # KNOWLEDGE-GUARD-NOVELTY-001: matched by exact coordinate (library AT version), so another version of a goal's library is still a gap.
+    unresolved.gaps = [gap for gap in report.gaps if not gap_resolved(gap, resolved_coordinates)]
     return unresolved
 
 

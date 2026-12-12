@@ -1320,6 +1320,23 @@ export interface PlanReviewSummary {
     [k: string]: unknown;
   }[];
   note?: string;
+  /**
+   * KNOWLEDGE-GUARD-NOVELTY-001: libraries at versions Kriya has no verified knowledge (no Skill) for, bound into the review fingerprint. source goal = named by the user's goal; planning = named only by the plan (a new dependency, or another version). Approve is the person's acknowledgement of exactly these (Continue with Limitation): it makes nothing known, creates no Skill and is no evidence.
+   */
+  knowledge_limitations?: {
+    library?: string;
+    version?: string;
+    reason?: string;
+    risk_level?: string;
+    release_date?: string | null;
+    source?: 'goal' | 'planning';
+    units?: string[];
+    [k: string]: unknown;
+  }[];
+  /**
+   * What continuing without verified knowledge means (Kriya's own text).
+   */
+  knowledge_limitation_note?: string;
   [k: string]: unknown;
 }
 

@@ -14,7 +14,7 @@ PACKAGE = ROOT / "kriya"
 
 # (file, enclosing function) -> why it may read the configured root directly; "routes" = the function must also use the effective root
 ALLOWED = {
-    ("kriya/workflow/stage_knowledge_guard.py", "check_knowledge_guard"): ("routes", "effective_skills_dir"),
+    ("kriya/workflow/stage_knowledge_guard.py", "unit_knowledge_guard"): ("routes", "effective_skills_dir"),   # Stage 0's guard (and the plan review's)
     ("kriya/workflow/stage_analysis.py", "analyze_work_unit"): ("routes", "effective_skills_dir"),
     ("kriya/workflow/stage_apply.py", "extract_lessons"): ("routes", "skills_dir"),                 # ctx.skills_dir, the analysis stage's effective root
     ("kriya/workflow/workflow_controller.py", "WorkflowController.execute"): (

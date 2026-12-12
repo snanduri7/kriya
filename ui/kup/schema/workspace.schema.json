@@ -1432,7 +1432,16 @@
             "status": { "type": "string", "enum": ["change_detected", "unresolved", "contradicted", "earlier"] },
             "units": { "type": "array", "items": { "type": "string" } }, "detail": { "type": "string" }, "planner_reason": { "type": "string" } }, "additionalProperties": true }
         },
-        "note": { "type": "string" }
+        "note": { "type": "string" },
+        "knowledge_limitations": {
+          "description": "KNOWLEDGE-GUARD-NOVELTY-001: libraries at versions Kriya has no verified knowledge (no Skill) for, bound into the review fingerprint. source goal = named by the user's goal; planning = named only by the plan (a new dependency, or another version). Approve is the person's acknowledgement of exactly these (Continue with Limitation): it makes nothing known, creates no Skill and is no evidence.",
+          "type": "array",
+          "items": { "type": "object", "properties": {
+            "library": { "type": "string" }, "version": { "type": "string" }, "reason": { "type": "string" }, "risk_level": { "type": "string" },
+            "release_date": { "type": ["string", "null"] }, "source": { "type": "string", "enum": ["goal", "planning"] },
+            "units": { "type": "array", "items": { "type": "string" } } }, "additionalProperties": true }
+        },
+        "knowledge_limitation_note": { "type": "string", "description": "What continuing without verified knowledge means (Kriya's own text)." }
       },
       "additionalProperties": true
     },

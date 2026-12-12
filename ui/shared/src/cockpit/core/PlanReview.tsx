@@ -45,11 +45,26 @@ export function PlanReviewCard({ review, launchId }: { review: PendingPlanReview
     else void ex.decidePlanReview(word, review.review_id, review.candidate_digest);
   };
   const units = plan.units ?? [];
+  // KNOWLEDGE-GUARD-NOVELTY-001: what Kriya has no verified knowledge for. Approving this review is the acknowledgement of exactly these.
+  const limitations = plan.knowledge_limitations ?? [];
   return (
     <section className="ck-review ck-action" aria-label="Plan review" data-review-id={review.review_id} data-subject="plan_review" tabIndex={-1}>
       <div className="ck-action-head"><span className="ck-action-flag">ACTION REQUIRED</span><strong>Review Kriya's plan before it writes any code</strong></div>
       <div className="muted small">{sanitizeText(plan.note ?? 'This is the validated plan. Nothing has been implemented yet.')}</div>
 
+      {limitations.length > 0 ? (
+        <div className="ck-why" role="note" data-testid="plan-knowledge-limitations">
+          <h4 className="ck-action-sub">Knowledge Kriya does not have: your decision</h4>
+          <ul>{limitations.map((k) => (
+            <li key={`${k.library ?? ''}@${k.version ?? ''}`} data-source={k.source}>
+              <strong className="mono">{sanitizeText(k.library ?? '')}</strong> {k.version && k.version !== 'unspecified' ? <>version <span className="mono">{sanitizeText(k.version)}</span></> : <span className="muted">(no version given)</span>}
+              {' '}<Badge tone={k.source === 'goal' ? 'info' : 'warn'}>{k.source === 'goal' ? 'Named in your goal' : 'Added by the plan'}</Badge>
+              <div className="muted small">Missing: {sanitizeText(k.reason ?? 'no verified knowledge')}{(k.units ?? []).length > 0 ? ` Used by ${(k.units ?? []).map(sanitizeText).join(', ')}.` : ''}</div>
+            </li>
+          ))}</ul>
+          <div className="small">{sanitizeText(plan.knowledge_limitation_note ?? 'Continuing means the model writes that code from its own training knowledge; nothing is marked verified, and the build, tests and application run must still pass.')}</div>
+        </div>
+      ) : null}
       {plan.goal ? (<><h4 className="ck-action-sub">Goal</h4><pre className="ck-commands mono" data-testid="plan-goal">{sanitizeText(plan.goal)}</pre></>) : null}
       {(plan.requirements ?? []).length > 0 ? (
         <>
@@ -122,7 +137,7 @@ export function PlanReviewCard({ review, launchId }: { review: PendingPlanReview
           <>
             <button type="button" data-decision="cancel" onClick={() => send('cancel')}>Cancel Run</button>
             {review.changes_allowed ? <button type="button" data-decision="request_changes" onClick={() => setChangesOpen(true)}>Request Changes…</button> : null}
-            <button type="button" className="ck-primary" data-decision="approve" onClick={() => send('approve')}>Approve &amp; Continue</button>
+            <button type="button" className="ck-primary" data-decision="approve" onClick={() => send('approve')}>{limitations.length > 0 ? 'Continue with Limitation' : <>Approve &amp; Continue</>}</button>
           </>
         ) : null}
       </div>
@@ -142,7 +157,7 @@ export function PlanReviewCard({ review, launchId }: { review: PendingPlanReview
         </div>
       ) : null}
       {!ex.canDecidePlanReview ? <div role="note" className="muted small">This window cannot record that decision. Use the application that started the run.</div> : null}
-      {decision.state === 'accepted' ? <div className="muted small" role="status">{AFTER[decision.decision]}</div> : null}
+      {decision.state === 'accepted' ? <div className="muted small" role="status">{AFTER[decision.decision]}{decision.decision === 'approve' && limitations.length > 0 ? ' You continued without verified knowledge for the libraries listed above.' : ''}</div> : null}
       {decision.state === 'refused' ? <div role="alert"><strong>Kriya did not accept the decision</strong> ({decision.code}): {decision.message}{REFUSAL_HELP[decision.code] ? ` ${REFUSAL_HELP[decision.code]}` : ''}</div> : null}
     </section>
   );
