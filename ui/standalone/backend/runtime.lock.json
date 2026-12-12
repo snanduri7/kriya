@@ -14,10 +14,10 @@
   },
   "kriya_wheel": {
     "file": "kriya-0.1.0-py3-none-any.whl",
-    "sha256": "895ff16e8095c3e5fd65da52c24571d2f0954ca9c479a24db9e385791b49672b",
-    "commit": "f4c6958",
-    "tree": "2a476286c454",
-    "accepted": "CANDIDATE (owner GO 0.0.29 2026-12-11: qualified profile run budget 3600 s and compile self-correction loop 8 turns, f4c6958; on top of d3d8244 0.0.28); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: d3d8244 tree af26b9375ca0 sha256 7a2a6a56... (0.0.28)"
+    "sha256": "905e1165a64e87927634d2f9633a19a7f2adfc112e8df9531af831678f724fdd",
+    "commit": "f11a399",
+    "tree": "08c713fb8d12",
+    "accepted": "CANDIDATE (owner GO 2026-12-12 MODEL-QUALIFICATION-ADVISORY-001: qualification advisory for ordinary development, only a known incompatibility refuses, f11a399; on top of f4c6958 0.0.29); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: f4c6958 tree 2a476286c454 sha256 895ff16e... (0.0.29)"
   },
   "requirements": {
     "file": "tests/certification/requirements.release.hashes.txt",
