@@ -199,7 +199,7 @@ export class FixtureHost implements HostAdapter {
           }
           doc.digest = `sha256:${String(this.configUpdates.length).padStart(64, 'b')}`;
           return { ok: true, code: null, message: null, reason: null, data: { workspace: request.workspace, file: `${request.workspace}/kriya.yaml`, outcome: 'saved', previous_digest: previous, digest: doc.digest, changed_protected_fields: [], approval_required: false, approval_fields: [], history_file: null,
-            qualification: { enforced: true, all_qualified: false, error: null, bindings: [{ role: 'developer', model: doc.model, status: 'MISSING', reasons: ['no qualification record for this exact runtime and inference settings'] }] } } };
+            qualification: { enforced: true, mode: 'required', all_qualified: false, error: null, bindings: [{ role: 'developer', model: doc.model, status: 'MISSING', reasons: ['no qualification record for this exact runtime and inference settings'] }] } } };
         },
         startQualification: async (request: { workspace: string; models: string[] }) => { this.qualificationRequests.push(request); return { started: false, outcome: 'declined', code: null, message: null }; },
         qualificationState: async () => ({ phase: 'idle', workspace: null, model: null, models: [], results: [], started_at: null, ended_at: null, exit_code: null, signal: null, cancelled: false, lines: [], diagnostic: null }),
@@ -610,7 +610,7 @@ export class FixtureHost implements HostAdapter {
         if (!this.configDoc) return this.err('models.list', 'INVALID_REQUEST', "unknown operation 'models.list'");
         return this.env('models.list', { workspace: request.workspace, endpoint: 'http://localhost:11434/v1', problem: null, note: 'fixture',
           installed: ['qwen3-coder:30b', 'qwen3.6:35b', 'qwen4:latest'].map((name) => ({ name, digest: '8669a5d169d3', size_bytes: 1, family: null, parameter_size: null, quantization: null, modified_at: null, configured_as: null })),
-          qualification: { enforced: true, all_qualified: false, error: null, bindings: this.configPrimaryFailed
+          qualification: { enforced: true, mode: 'required', all_qualified: false, error: null, bindings: this.configPrimaryFailed
             // The owner's measured 0.0.16 state: the primary ran qualification and failed one server check (Kriya's reason text verbatim); the fallback passed.
             ? [{ role: 'developer', model: this.configDoc.model, status: 'NOT_QUALIFIED', reasons: ['over_context_refusal: FAIL'] },
               { role: 'planner', model: this.configDoc.model, status: 'NOT_QUALIFIED', reasons: ['over_context_refusal: FAIL'] },

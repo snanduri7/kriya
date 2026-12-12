@@ -252,6 +252,9 @@ _SECURITY_AUTHORITY_FIELDS: frozenset = frozenset({
     ("model_policy", "independent_roles"),
     # PRD-019: which runtime each role is routed to, and the evidence tables.
     ("model_policy", "routing"),
+    # MODEL-QUALIFICATION-ADVISORY-001: relaxing qualified admission (advisory) only by an approved configuration;
+    # "required" is REPOSITORY_SAFE through value_gated_field_classification().
+    ("model_policy", "qualification_admission"),
     (None, "llm_chain"),  # each entry carries its own base_url
     ("workflow_controller", "enabled"), ("workflow_controller", "mode"),
     ("engineering_triage", "shadow_mode"),
@@ -375,6 +378,8 @@ _VALUE_GATED_FIELDS: Dict[FieldPath, Any] = {
     ("autonomy", "self_correction_loop_enabled"): False,
     ("autonomy", "web_lookup_auto_approve"): False,
     ("autonomy", "confirm_plan_before_implementation"): True,
+    # MODEL-QUALIFICATION-ADVISORY-001: a repository may require qualified bindings, never relax an operator's requirement.
+    ("model_policy", "qualification_admission"): "required",
 }
 
 
@@ -425,7 +430,7 @@ def value_gated_field_classification(top_key: Optional[str], leaf_key: str, valu
     if key not in _VALUE_GATED_FIELDS:
         return None
     restricting = _VALUE_GATED_FIELDS[key]
-    if value is restricting:
+    if value is restricting or (isinstance(restricting, str) and type(value) is str and value == restricting):
         return FieldClassification.REPOSITORY_SAFE
     return FieldClassification.SECURITY_AUTHORITY
 

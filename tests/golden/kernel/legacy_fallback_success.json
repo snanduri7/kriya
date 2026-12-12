@@ -166,7 +166,7 @@
     {
      "attempt": null,
      "content": {
-      "event": "sha256:57732eb3324e3ab3"
+      "event": "sha256:2faa11671d3ad915"
      },
      "event": "model.admission",
      "kind": "mirror.event",
@@ -4947,7 +4947,7 @@
     {
      "attempt": 0,
      "authority": "auxiliary",
-     "details": "sha256:ea30d8c2d9184ec3",
+     "details": "sha256:4aa3bde5ffb187f6",
      "kind": "model.admission",
      "source": "workflow.run_generation_workflow"
     },
@@ -5698,7 +5698,7 @@
     }
    ],
    "created_at": "<clock>",
-   "effective_config_fingerprint": "0d17d550611253a39b12d99223cd1cff229881b994bad52744c8c760695b4e11",
+   "effective_config_fingerprint": "3ec2c48ce1d59c460d259df8951330fb4e281363c19a4a2342fa062b7c5845e1",
    "execution_plan": {
     "commit_strategy": "incremental_work_unit",
     "fingerprint": "4e1f0d6216887b277a2ea6a9dd288f5ed4cbfdf950ea32d497f1042c2b806596",
@@ -5728,7 +5728,7 @@
    "milestone_reuse": null,
    "model_admission": {
     "all_qualified": false,
-    "decision_digest": "0249f04273a9e3e13a9f12511c88ad072564ba227b95fc633a5c60fa1e3b7f1c",
+    "decision_digest": "b6d8263a726853371dc267c94caac573bcbe5367f577d00557f8eb6a0659c462",
     "enforced": false,
     "policy_digest": null
    },

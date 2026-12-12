@@ -369,17 +369,21 @@ def document(workspace: str) -> Dict[str, Any]:
 def _assessment(cfg, workspace: str) -> Dict[str, Any]:
     """Every configured binding's qualification status under ``cfg`` (the one assessment production admission uses), or the reason it could not
     be assessed. Reads records and probes only the configured models' identity; never runs inference."""
-    from kriya.core.model_qualification import admission_enforced
+    from kriya.core.model_qualification import admission_enforced, admission_mode
     from kriya.qualification.service import assess_role_bindings
 
     try:
         roles, statuses = assess_role_bindings(cfg, workspace_root=workspace, fresh=True)
     except Exception as error:  # noqa: BLE001 - an assessment that cannot run establishes nothing (reported, never "qualified")
-        return {"enforced": bool(admission_enforced(cfg)), "all_qualified": False, "bindings": [], "error": f"{type(error).__name__}: {redact_text(str(error))[:300]}"}
+        return {"enforced": bool(admission_enforced(cfg)), "mode": admission_mode(cfg), "all_qualified": False, "bindings": [], "error": f"{type(error).__name__}: {redact_text(str(error))[:300]}"}
+    # MODEL-QUALIFICATION-ADVISORY-001: each row also says what admission does with it (admitted, caution, blocked) and why it blocks.
     rows = [{"role": role, "model": entry.get("model"), "status": entry.get("status"), "identity": entry.get("identity"),
-             "reasons": [redact_text(str(reason))[:300] for reason in (entry.get("reasons") or ())][:5]}
+             "reasons": [redact_text(str(reason))[:300] for reason in (entry.get("reasons") or ())][:5],
+             "admission": entry.get("admission"),
+             "admission_reasons": [redact_text(str(reason))[:300] for reason in (entry.get("admission_reasons") or ())][:5]}
             for role, entries in roles.items() for entry in entries]
-    return {"enforced": bool(admission_enforced(cfg)), "all_qualified": statuses == {"QUALIFIED"}, "bindings": rows, "error": None}
+    return {"enforced": bool(admission_enforced(cfg)), "mode": admission_mode(cfg), "all_qualified": statuses == {"QUALIFIED"},
+            "bindings": rows, "error": None}
 
 
 def update(workspace: str, base_digest: Any, *, changes: Optional[List[Dict[str, Any]]] = None, text: Optional[str] = None,

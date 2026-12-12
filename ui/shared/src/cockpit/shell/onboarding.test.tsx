@@ -85,7 +85,7 @@ describe('Configure Project from the recommendation', () => {
 
   it('unqualified models: Create is disabled with the reason and a way to check again; nothing is asked of the host', async () => {
     const { host, card } = await unconfiguredProject({ recommendation: 'unqualified' });
-    expect(await within(card).findByTestId('setup-blocked')).toHaveTextContent('not qualified on this computer');
+    expect(await within(card).findByTestId('setup-blocked')).toHaveTextContent('cannot run on this computer');
     expect(within(card).getByTestId('setup-qualification')).toHaveTextContent('STALE');
     const create = within(card).getByRole('button', { name: 'Create Project Configuration' });
     expect(create).toBeDisabled();
@@ -113,14 +113,24 @@ describe('Configure Project from the recommendation', () => {
     await within(card).findByTestId('setup-qualification');
     expect(within(card).getByRole('button', { name: 'Create Project Configuration' })).toBeEnabled();
     // DESKTOP-SETUP-CARD-WORDING-001: the card no longer says a run simply uses the built-in defaults - it says they run only when qualified here
-    expect(card).toHaveTextContent("Until then, a run here uses Kriya's built-in defaults, and only when those models are qualified on this computer; otherwise Kriya refuses to start it.");
+    expect(card).toHaveTextContent("Until then, a run here uses Kriya's built-in defaults.");
     expect(card).not.toHaveTextContent('built-in defaults, not this configuration');
+  });
+
+  it('MODEL-QUALIFICATION-ADVISORY-001: a model caution is shown beside Start Run and does not stop the start', async () => {
+    const caution = 'Model caution: qwen4:latest did not pass every qualification case (over_context_refusal: FAIL (not refused: the server reported evaluating the whole 81928-token prompt beyond the configured 65536-token window - served, not truncated, by its own count (not recall-verified))).';
+    await unconfiguredProject({ recommendation: 'qualified', execution: { outcome: 'success', configuration: { fields: [], unconfigured: { fieldsAfterSetup: AFTER } }, facts: { cautions: [caution] } } });
+    const note = (await screen.findByText(/qwen4:latest did not pass every qualification case/)).closest('[role="note"]');
+    expect(note).toHaveTextContent('A run can start, but');
+    expect(screen.getByText('✓ Ready, with a warning')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Engineering goal'), { target: { value: 'Add a clamp function.' } });
+    expect(screen.getByRole('button', { name: 'Start Run' })).toBeEnabled();
   });
 
   it("a refusal because the models stopped being qualified after the preview is explained in words", async () => {
     const { card } = await unconfiguredProject({ recommendation: 'qualified', execution: { outcome: 'success', configuration: { fields: [], unconfigured: { fieldsAfterSetup: AFTER, fault: { code: 'INVALID_REQUEST', message: 'not qualified', reason: 'model_not_qualified' } } } } });
     await within(card).findByTestId('setup-qualification'); expect(card).toHaveTextContent('fixture-coder:30b-kriya-0001');
     fireEvent.click(within(card).getByRole('button', { name: 'Create Project Configuration' }));
-    expect(await screen.findByText(/The recommended models are not qualified on this computer right now, so nothing was written/)).toBeInTheDocument();
+    expect(await screen.findByText(/The recommended models cannot run on this computer right now, so nothing was written/)).toBeInTheDocument();
   });
 });

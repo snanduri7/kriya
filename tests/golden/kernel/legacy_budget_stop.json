@@ -166,7 +166,7 @@
     {
      "attempt": null,
      "content": {
-      "event": "sha256:57732eb3324e3ab3"
+      "event": "sha256:2faa11671d3ad915"
      },
      "event": "model.admission",
      "kind": "mirror.event",
@@ -1184,7 +1184,7 @@
     {
      "attempt": 0,
      "authority": "auxiliary",
-     "details": "sha256:ea30d8c2d9184ec3",
+     "details": "sha256:4aa3bde5ffb187f6",
      "kind": "model.admission",
      "source": "workflow.run_generation_workflow"
     },
@@ -1337,7 +1337,7 @@
    "commit_transaction_id": null,
    "commits": [],
    "created_at": "<clock>",
-   "effective_config_fingerprint": "fc340a173d56a45d7ca65fdfbac1418a9ddfd122290e851ea81a15657049de14",
+   "effective_config_fingerprint": "114555563a5beeb8d487eefe415a23a115ecb3dafeeac0320b5ced40ad95dafe",
    "execution_plan": {
     "commit_strategy": "incremental_work_unit",
     "fingerprint": "4e1f0d6216887b277a2ea6a9dd288f5ed4cbfdf950ea32d497f1042c2b806596",
@@ -1367,7 +1367,7 @@
    "milestone_reuse": null,
    "model_admission": {
     "all_qualified": false,
-    "decision_digest": "0249f04273a9e3e13a9f12511c88ad072564ba227b95fc633a5c60fa1e3b7f1c",
+    "decision_digest": "b6d8263a726853371dc267c94caac573bcbe5367f577d00557f8eb6a0659c462",
     "enforced": false,
     "policy_digest": null
    },

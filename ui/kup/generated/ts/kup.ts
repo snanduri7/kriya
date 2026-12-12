@@ -595,6 +595,10 @@ export interface ExecutionPreflight {
     message: string;
     [k: string]: unknown;
   }[];
+  /**
+   * MODEL-QUALIFICATION-ADVISORY-001: what a person should know before starting that does not stop a start (e.g. a model admitted without full qualification). Shown beside Start Run; starting is the acknowledgement.
+   */
+  cautions?: string[];
   workspace: {
     path: string;
     identity: string;
@@ -1581,12 +1585,18 @@ export interface ModelQualificationSummary {
   enforced: boolean;
   all_qualified: boolean;
   error: string | null;
+  /**
+   * MODEL-QUALIFICATION-ADVISORY-001: model_policy.qualification_admission (advisory: only a known incompatibility refuses; required: every binding must be QUALIFIED).
+   */
+  mode?: 'advisory' | 'required';
   bindings: {
     role: string;
     model: string | null;
     status: string | null;
     identity?: string | null;
     reasons: string[];
+    admission?: 'admitted' | 'caution' | 'blocked' | null;
+    admission_reasons?: string[];
     [k: string]: unknown;
   }[];
   [k: string]: unknown;
@@ -1738,6 +1748,14 @@ export interface ProjectRecommendation {
   document: string;
   can_initialize: boolean;
   note: string;
+  /**
+   * MODEL-QUALIFICATION-ADVISORY-001: whether a run would admit every binding (none refused as incompatible or unreachable).
+   */
+  admissible?: boolean;
+  /**
+   * MODEL-QUALIFICATION-ADVISORY-001: what is not known about a binding admitted without full qualification.
+   */
+  caution?: string | null;
   [k: string]: unknown;
 }
 

@@ -80,6 +80,11 @@
             "additionalProperties": true
           }
         },
+        "cautions": {
+          "description": "MODEL-QUALIFICATION-ADVISORY-001: what a person should know before starting that does not stop a start (e.g. a model admitted without full qualification). Shown beside Start Run; starting is the acknowledgement.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
         "workspace": {
           "type": "object",
           "required": ["path", "identity", "name"],
@@ -580,7 +585,8 @@
       "required": ["enforced", "all_qualified", "bindings", "error"],
       "properties": {
         "enforced": { "type": "boolean" }, "all_qualified": { "type": "boolean" }, "error": { "type": ["string", "null"] },
-        "bindings": { "type": "array", "items": { "type": "object", "required": ["role", "model", "status", "reasons"], "properties": { "role": { "type": "string" }, "model": { "type": ["string", "null"] }, "status": { "type": ["string", "null"] }, "identity": { "type": ["string", "null"] }, "reasons": { "type": "array", "items": { "type": "string" } } }, "additionalProperties": true } }
+        "mode": { "description": "MODEL-QUALIFICATION-ADVISORY-001: model_policy.qualification_admission (advisory: only a known incompatibility refuses; required: every binding must be QUALIFIED).", "type": "string", "enum": ["advisory", "required"] },
+        "bindings": { "type": "array", "items": { "type": "object", "required": ["role", "model", "status", "reasons"], "properties": { "role": { "type": "string" }, "model": { "type": ["string", "null"] }, "status": { "type": ["string", "null"] }, "identity": { "type": ["string", "null"] }, "reasons": { "type": "array", "items": { "type": "string" } }, "admission": { "type": ["string", "null"], "enum": ["admitted", "caution", "blocked", null] }, "admission_reasons": { "type": "array", "items": { "type": "string" } } }, "additionalProperties": true } }
       },
       "additionalProperties": true
     },
@@ -644,7 +650,9 @@
         "qualified": { "type": "boolean" }, "problems": { "type": "array", "items": { "type": "string" } },
         "bindings": { "type": "array", "items": { "type": "object", "required": ["role", "model", "status"], "properties": { "role": { "type": "string" }, "model": { "type": ["string", "null"] }, "identity": { "type": ["string", "null"] }, "status": { "type": ["string", "null"] }, "reasons": { "type": "array", "items": { "type": "string" } } }, "additionalProperties": true } },
         "model_server": { "type": "object", "required": ["base_url", "answered", "probes"], "properties": { "base_url": { "type": ["string", "null"] }, "answered": { "type": "boolean" }, "probes": { "type": "array", "items": { "type": "object", "required": ["model", "answered"], "properties": { "model": { "type": "string" }, "answered": { "type": "boolean" }, "problem": { "type": ["string", "null"] } }, "additionalProperties": true } } }, "additionalProperties": true },
-        "document": { "type": "string" }, "can_initialize": { "type": "boolean" }, "note": { "type": "string" }
+        "document": { "type": "string" }, "can_initialize": { "type": "boolean" }, "note": { "type": "string" },
+        "admissible": { "description": "MODEL-QUALIFICATION-ADVISORY-001: whether a run would admit every binding (none refused as incompatible or unreachable).", "type": "boolean" },
+        "caution": { "description": "MODEL-QUALIFICATION-ADVISORY-001: what is not known about a binding admitted without full qualification.", "type": ["string", "null"] }
       },
       "additionalProperties": true
     },

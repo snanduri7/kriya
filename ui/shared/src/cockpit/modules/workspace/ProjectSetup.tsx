@@ -4,7 +4,7 @@ import { Badge, ModelServerLine, QualificationTable, UnavailableConfiguration, h
 const REASON_WORDS: Record<string, string> = {
   already_configured: 'This folder already has a Kriya configuration, so nothing was changed. Kriya never overwrites one.',
   unwritable: 'Kriya could not write to this folder. Check that you can create files in it, then try again.',
-  model_not_qualified: 'The recommended models are not qualified on this computer right now, so nothing was written. Start the model server (Ollama), or qualify the models, then try again.',
+  model_not_qualified: 'The recommended models cannot run on this computer right now, so nothing was written. Start the model server (Ollama), or install the models, then try again.',
 };
 
 /** Skills a run in this folder would see once it is configured. The recommended profile has no `skills` section (pinned by tests/test_kup_project_init.py), so the
@@ -57,7 +57,7 @@ export function ProjectSetupCard({ workspace, onCreated }: { workspace: string; 
   return (
     <section className="ck-state ck-setup-card" aria-label="Project setup" data-testid="project-setup">
       <div className="ck-action-head"><strong>Configure this project</strong><Badge tone="info">Recommended</Badge></div>
-      <p style={{ margin: '4px 0' }}>This folder has no Kriya configuration yet. Configure it with the settings Kriya recommends for local models: qualified models, the governed workflow, contained execution and changes held for your approval. Until then, a run here uses Kriya&apos;s built-in defaults, and only when those models are qualified on this computer; otherwise Kriya refuses to start it.</p>
+      <p style={{ margin: '4px 0' }}>This folder has no Kriya configuration yet. Configure it with the settings Kriya recommends for local models: the governed workflow, contained execution and changes held for your approval. Until then, a run here uses Kriya&apos;s built-in defaults.</p>
       {!supported ? (
         <p className="muted small" role="note" data-testid="setup-unsupported">This Kriya backend cannot show the recommended configuration before it is created (it predates that check). Create Project Configuration still checks that the models are qualified on this computer before it writes anything.</p>
       ) : data === null ? (
@@ -67,7 +67,7 @@ export function ProjectSetupCard({ workspace, onCreated }: { workspace: string; 
           <dl className="ck-setup-facts" aria-label="What setup applies">
             <div><dt className="muted small">Model</dt><dd className="mono">{String(data.summary.model ?? '')}</dd></div>
             <div><dt className="muted small">Fallback</dt><dd className="mono">{Array.isArray(data.summary.fallback_models) && data.summary.fallback_models.length ? data.summary.fallback_models.join(', ') : 'none'}</dd></div>
-            <div><dt className="muted small">On this computer</dt><dd data-testid="setup-qualification">{data.qualified ? <Badge tone="ok">qualified</Badge> : <><Badge tone="warn">not qualified</Badge> <span className="small">{data.problems.join('; ')}</span></>}</dd></div>
+            <div><dt className="muted small">On this computer</dt><dd data-testid="setup-qualification">{data.qualified ? <Badge tone="ok">qualified</Badge> : <><Badge tone="warn">not qualified</Badge> <span className="small">{data.problems.join('; ')}</span></>}{data.caution ? <div className="muted small" data-testid="setup-caution">{data.caution}</div> : null}</dd></div>
             <div><dt className="muted small">Model server</dt><dd><ModelServerLine rec={data} /></dd></div>
             <div><dt className="muted small">Execution</dt><dd>Contained ({String(data.summary.contained_execution ?? 'container')}); time budget {String(data.summary.time_budget_seconds ?? '?')} s</dd></div>
             <div><dt className="muted small">Network</dt><dd>Local only; live web lookup off</dd></div>
@@ -86,7 +86,7 @@ export function ProjectSetupCard({ workspace, onCreated }: { workspace: string; 
       {failure ? <div className="ck-state" role="alert"><strong>The project was not set up</strong> {failure.reason && REASON_WORDS[failure.reason] ? REASON_WORDS[failure.reason] : failure.message} <span className="muted small">({failure.code}{failure.reason ? `: ${failure.reason}` : ''})</span></div> : null}
       <div className="ck-runbar-head">
         <button type="button" className="ck-primary" disabled={busy || blocked} onClick={() => { void create(); }}>{busy ? 'Creating…' : 'Create Project Configuration'}</button>
-        {blocked ? <span className="muted small" data-testid="setup-blocked"> {data.existing_configuration ? `This folder already has ${data.existing_configuration}.` : 'The recommended models are not qualified on this computer; start the model server or qualify the models.'} <button type="button" className="ck-quiet" onClick={() => setNonce((n) => n + 1)}>Check again</button></span> : null}
+        {blocked ? <span className="muted small" data-testid="setup-blocked"> {data.existing_configuration ? `This folder already has ${data.existing_configuration}.` : 'The recommended models cannot run on this computer; start the model server, or install the models.'} <button type="button" className="ck-quiet" onClick={() => setNonce((n) => n + 1)}>Check again</button></span> : null}
       </div>
     </section>
   );

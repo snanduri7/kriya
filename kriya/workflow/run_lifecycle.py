@@ -154,7 +154,10 @@ async def open_run_state(
             authority=EventAuthority.AUXILIARY,
             message=("model admission: " + ("every dispatchable binding is QUALIFIED" if admission["all_qualified"]
                                             else f"{len(admission['unqualified'])} binding identity(ies) not QUALIFIED")
-                     + ("" if admission["enforced"] else " (recorded; enforced only under runtime_profile: production)")),
+                     + ("" if admission["enforced"] else " (recorded; enforced only under runtime_profile: production)")
+                     # MODEL-QUALIFICATION-ADVISORY-001: admitted with a caution (advisory qualification)
+                     + (f" - admitted with a caution ({admission.get('mode')} qualification)"
+                        if admission["enforced"] and admission.get("cautions") else "")),
             details=admission,
         ))
         record_model_admission(admission)   # S6: the same decision, referenced on the RunRecord (digest, status, policy)

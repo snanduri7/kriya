@@ -166,7 +166,7 @@
     {
      "attempt": null,
      "content": {
-      "event": "sha256:6e67d31977762499"
+      "event": "sha256:415fa5e595cb3a90"
      },
      "event": "model.admission",
      "kind": "mirror.event",
@@ -5949,7 +5949,7 @@
     {
      "attempt": null,
      "content": {
-      "event": "sha256:6e67d31977762499"
+      "event": "sha256:415fa5e595cb3a90"
      },
      "event": "model.admission",
      "kind": "mirror.event",
@@ -7245,7 +7245,7 @@
     {
      "attempt": 0,
      "authority": "auxiliary",
-     "details": "sha256:760c5658fd804b2a",
+     "details": "sha256:fff9da799541490e",
      "kind": "model.admission",
      "source": "workflow.run_generation_workflow"
     },
@@ -8168,7 +8168,7 @@
     {
      "attempt": 0,
      "authority": "auxiliary",
-     "details": "sha256:760c5658fd804b2a",
+     "details": "sha256:fff9da799541490e",
      "kind": "model.admission",
      "source": "workflow.run_generation_workflow"
     },
@@ -8350,7 +8350,7 @@
    "commit_transaction_id": null,
    "commits": [],
    "created_at": "<clock>",
-   "effective_config_fingerprint": "6d4293cd6de4b372fa39e03acd3ed1f24009ac2bcf15e641cdc88c0ebd183d42",
+   "effective_config_fingerprint": "7575e53400949cbfe641deb49c18486cc2466acb4e8971d572a9e73a2cab63d9",
    "execution_plan": {
     "commit_strategy": "incremental_work_unit",
     "fingerprint": "4e1f0d6216887b277a2ea6a9dd288f5ed4cbfdf950ea32d497f1042c2b806596",
@@ -8380,7 +8380,7 @@
    "milestone_reuse": null,
    "model_admission": {
     "all_qualified": false,
-    "decision_digest": "c0d90fa38511bf7742d71bb5f780850ea8be339d95974c3b8371bc24ea14524a",
+    "decision_digest": "9f9a9ca782055c13b63e7ee04e6cb6b4adcb15c2d811604c4ba10b6bfbd3843e",
     "enforced": false,
     "policy_digest": null
    },
@@ -8466,7 +8466,7 @@
     }
    ],
    "created_at": "<clock>",
-   "effective_config_fingerprint": "6d4293cd6de4b372fa39e03acd3ed1f24009ac2bcf15e641cdc88c0ebd183d42",
+   "effective_config_fingerprint": "7575e53400949cbfe641deb49c18486cc2466acb4e8971d572a9e73a2cab63d9",
    "execution_plan": {
     "commit_strategy": "incremental_work_unit",
     "fingerprint": "4e1f0d6216887b277a2ea6a9dd288f5ed4cbfdf950ea32d497f1042c2b806596",
@@ -8496,7 +8496,7 @@
    "milestone_reuse": null,
    "model_admission": {
     "all_qualified": false,
-    "decision_digest": "c0d90fa38511bf7742d71bb5f780850ea8be339d95974c3b8371bc24ea14524a",
+    "decision_digest": "9f9a9ca782055c13b63e7ee04e6cb6b4adcb15c2d811604c4ba10b6bfbd3843e",
     "enforced": false,
     "policy_digest": null
    },

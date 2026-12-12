@@ -19,6 +19,7 @@ public class ExecutionPreflight {
     public void setAdditionalProperty(String name, Object value) { additionalProperties.put(name, value); }
 
     private List<ExecutionPreflightBlocker> blockers;
+    private List<String> cautions;
     private ExecutionPreflightConfiguration configuration;
     private List<HealthRow> health;
     private Interaction interaction;
@@ -35,6 +36,16 @@ public class ExecutionPreflight {
     public List<ExecutionPreflightBlocker> getBlockers() { return blockers; }
     @JsonProperty("blockers")
     public void setBlockers(List<ExecutionPreflightBlocker> value) { this.blockers = value; }
+
+    /**
+     * MODEL-QUALIFICATION-ADVISORY-001: what a person should know before starting that does not
+     * stop a start (e.g. a model admitted without full qualification). Shown beside Start Run;
+     * starting is the acknowledgement.
+     */
+    @JsonProperty("cautions")
+    public List<String> getCautions() { return cautions; }
+    @JsonProperty("cautions")
+    public void setCautions(List<String> value) { this.cautions = value; }
 
     @JsonProperty("configuration")
     public ExecutionPreflightConfiguration getConfiguration() { return configuration; }

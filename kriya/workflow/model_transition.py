@@ -185,23 +185,27 @@ def fallback_incompatibilities(config: Any, profile: ModelRequestProfile, *,
                                patch_required_files: Iterable[str] = ()) -> List[str]:
     """Why the fallback ``profile`` cannot serve this attempt ([] when it
     can). Only evidence counts; see the module docstring."""
-    from kriya.core.model_qualification import QUALIFIED
+    from kriya.core.model_admission import qualification_required
+    from kriya.core.model_qualification import DEFENSIVE_CAPABILITIES, QUALIFIED
 
     reasons: List[str] = []
-    if profile.failed_cases:
+    required = qualification_required(config)
+    # MODEL-QUALIFICATION-ADVISORY-001: under advisory admission a failed DEFENSIVE case (e.g. over_context_refusal)
+    # does not disqualify a fallback any more than it does the primary; a failed operation case always does.
+    failed = profile.failed_cases if required else tuple(c for c in profile.failed_cases if c not in DEFENSIVE_CAPABILITIES)
+    if failed:
         reasons.append(
             f"qualification of runtime {profile.runtime_digest[:12]} failed Developer case(s): "
-            + ", ".join(profile.failed_cases)
+            + ", ".join(failed)
         )
-    if getattr(config, "runtime_profile", None) == "production" and profile.qualification != QUALIFIED:
+    if required and profile.qualification != QUALIFIED:
         reasons.append(
-            f"the production runtime profile requires a QUALIFIED Developer runtime; {profile.model} is "
+            f"this configuration requires a QUALIFIED Developer runtime; {profile.model} is "
             f"{profile.qualification}"
         )
-    if (getattr(config, "runtime_profile", None) == "production" and profile.retry_qualification is not None
-            and profile.retry_qualification != QUALIFIED):
+    if required and profile.retry_qualification is not None and profile.retry_qualification != QUALIFIED:
         reasons.append(
-            f"the production runtime profile requires the Developer retry identity (retry_temperature "
+            f"this configuration requires the Developer retry identity (retry_temperature "
             f"{config.llm.retry_temperature}) to be QUALIFIED; {profile.model} is {profile.retry_qualification}"
         )
     patch_files = sorted(set(patch_required_files))

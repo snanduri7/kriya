@@ -48,6 +48,7 @@ def _production_cfg(tmp_path):
     cfg = AppConfig()
     cfg.llm.model = "qwen3-coder:30b"
     cfg.runtime_profile = "production"
+    cfg.model_policy.qualification_admission = "required"   # MODEL-QUALIFICATION-ADVISORY-001: the C-09 required contract
     for (top, leaf), value in runtime_profile_preset_fields("production").items():
         setattr(getattr(cfg, top), leaf, value)
     cfg.plugins.directory = str(tmp_path / "plugins")
@@ -545,6 +546,21 @@ def test_the_doctor_and_the_run_admission_agree_on_one_fixture(tmp_path):
         assert decision["qualification_policy_digest"] == check.evidence["qualification_policy_digest"]
         assert decision["admitted"] is qualified and decision["enforced"] is True
         assert (check.status is CheckStatus.PASS) is qualified
+
+
+def test_under_advisory_admission_the_doctor_warns_where_the_run_admits_with_a_caution(tmp_path):
+    """MODEL-QUALIFICATION-ADVISORY-001: the doctor and the run still agree - an unqualified (MISSING) binding the run admits with a
+    caution is a WARN, not a FAIL; under required admission the same fixture is a FAIL (the run refuses it)."""
+    from kriya.core import model_qualification as model_admission
+
+    cfg = _production_cfg(tmp_path)
+    cfg.model_policy.qualification_admission = "advisory"
+    check = _checks(_run(tmp_path, cfg=cfg))["model.qualification"]
+    with _healthy_boundaries():
+        decision = model_admission.run_admission(cfg, workspace_root=str(tmp_path))
+    assert decision["admitted"] is True and decision["cautions"] and check.status is CheckStatus.WARN
+    cfg.model_policy.qualification_admission = "required"
+    assert _checks(_run(tmp_path, cfg=cfg))["model.qualification"].status is CheckStatus.FAIL
 
 
 def test_a_fully_qualified_healthy_deployment_is_production_ready(tmp_path):

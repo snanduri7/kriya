@@ -25,7 +25,7 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from kriya.application.evidence import store_summary
 from kriya.application.services import EVIDENCE_STORE_UNREADABLE, LAUNCH_NOT_FOUND, ApplicationRefusal
@@ -100,50 +100,69 @@ CONFIGURE_HINT = ("Create the project configuration Kriya recommends (Configure 
                   "`kriya model qualify --model <model>`, then check again.")
 
 
-def _unconfigured_model_blocker(cfg, workspace: str) -> Optional[Dict[str, str]]:
-    """DESKTOP-ONBOARDING-001 (owner ruling 2026-12-03): a folder with NO configuration file runs on the built-in defaults, so a run there is
-    admitted only when THOSE models - every role's every binding, each inference identity, the enumeration production admission and the
-    doctor use - are QUALIFIED on this host now (assessed fresh: the kup-stdio service is long-lived and the model server can stop). Setup
-    stays optional: qualified defaults are Ready without a file. A configured folder keeps its own admission contract (not assessed here).
-    An assessment that cannot run, or a model server that does not answer, establishes nothing: blocked, with what was measured."""
-    from kriya.qualification.service import QUALIFIED, assess_with_probe
+def _unconfigured_model_blocker(cfg, workspace: str) -> Tuple[Optional[Dict[str, str]], Optional[str]]:
+    """DESKTOP-ONBOARDING-001 (owner ruling 2026-12-03): a folder with NO configuration file runs on the built-in defaults, assessed with
+    the enumeration production admission and the doctor use (every role's every binding, each inference identity), fresh (the kup-stdio
+    service is long-lived and the model server can stop). MODEL-QUALIFICATION-ADVISORY-001 (owner GO 2026-12-12): (blocker, caution) -
+    only a binding admission would refuse (``model_qualification.admission_outcome``: runtime not identifiable, a failed operation case,
+    a required operation the server does not advertise) blocks; an untested, stale or partially qualified one is a caution. An
+    assessment that cannot run, or a model server that does not answer, establishes nothing: blocked, with what was measured."""
+    from kriya.qualification.service import (
+        ADMISSION_BLOCKED,
+        QUALIFIED,
+        admission_caution_message,
+        assess_with_probe,
+        entry_admission,
+    )
 
     try:
         roles, statuses, probes = assess_with_probe(cfg, workspace_root=workspace)
-    except Exception as error:  # fail closed: an unassessable binding is not qualified
-        return _blocker(MODELS_NOT_QUALIFIED, f"this folder has no Kriya configuration, and whether the default models are qualified on this "
-                                              f"computer could not be determined ({type(error).__name__}: {error}). {CONFIGURE_HINT}")
+    except Exception as error:  # fail closed: an unassessable binding is not admitted
+        return _blocker(MODELS_NOT_QUALIFIED, f"this folder has no Kriya configuration, and whether the default models can run on this "
+                                              f"computer could not be determined ({type(error).__name__}: {error}). {CONFIGURE_HINT}"), None
     if statuses == {QUALIFIED}:
-        return None
-    silent = [probe for probe in probes if not probe.get("answered")]
-    if probes and len(silent) == len(probes):
-        why = f"the model server did not answer ({silent[0].get('problem') or 'no version reported'})"
-    else:
-        found = sorted({f"{entry.get('model')} is {entry.get('status')}" for entries in roles.values() for entry in entries
-                        if entry.get("status") != QUALIFIED})
-        why = "; ".join(found[:4]) or "no model binding could be assessed"
-    return _blocker(MODELS_NOT_QUALIFIED, f"this folder has no Kriya configuration, and the default models a run here would use are not "
-                                          f"qualified on this computer: {why}. {CONFIGURE_HINT}")
+        return None, None
+    entries = [{"role": role, **entry} for role, items in roles.items() for entry in items]
+    blocked = [entry for entry in entries if entry_admission(entry) == ADMISSION_BLOCKED]
+    if blocked:
+        silent = [probe for probe in probes if not probe.get("answered")]
+        if probes and len(silent) == len(probes):
+            why = f"the model server did not answer ({silent[0].get('problem') or 'no version reported'})"
+        else:
+            found = sorted({f"{entry.get('model')} is {entry.get('status')}: {'; '.join(entry.get('admission_reasons') or entry.get('reasons') or ())}"
+                            for entry in blocked})
+            why = "; ".join(found[:4]) or "no model binding could be assessed"
+        return _blocker(MODELS_NOT_QUALIFIED, f"this folder has no Kriya configuration, and the default models a run here would use cannot "
+                                              f"run on this computer: {why}. {CONFIGURE_HINT}"), None
+    cautions = [entry for entry in entries if entry.get("status") != QUALIFIED]
+    return None, admission_caution_message({"cautions": cautions})
 
 
-def _configured_model_blocker(cfg, workspace: str) -> Optional[Dict[str, str]]:
+def _configured_model_blocker(cfg, workspace: str) -> Tuple[Optional[Dict[str, str]], Optional[str]]:
     """DESKTOP-CONFIG-001: a CONFIGURED folder whose configuration enforces model admission (the production runtime profile) is not Ready while
-    a binding it can dispatch is not QUALIFIED - the run would be refused before any model call (``model_qualification.admit_run``), so the
-    desktop says so now, in admission's own words, instead of after Start Run. The decision is ``run_admission``'s, unchanged; nothing is
-    assessed when admission is not enforced. An assessment that cannot run is reported, never treated as admitted."""
-    from kriya.core.model_qualification import admission_enforced, admission_refusal_message, run_admission
+    admission would refuse a binding it can dispatch (``model_qualification.admit_run``), so the desktop says so now, in admission's own
+    words, instead of after Start Run. MODEL-QUALIFICATION-ADVISORY-001: (blocker, caution) - ``run_admission``'s decision, unchanged: its
+    refusal is the blocker, its cautions (bindings admitted without full qualification) one concise caution. Nothing is assessed when
+    admission is not enforced. An assessment that cannot run is reported, never treated as admitted."""
+    from kriya.core.model_qualification import (
+        admission_caution_message,
+        admission_enforced,
+        admission_refusal_message,
+        run_admission,
+    )
 
     try:
         if not admission_enforced(cfg):
-            return None
+            return None, None
         decision = run_admission(cfg, workspace_root=workspace)
     except Exception as error:  # fail closed: an unassessable binding is not admitted
-        return _blocker(MODELS_NOT_QUALIFIED, f"whether this folder's models are qualified could not be determined ({type(error).__name__}: "
-                                              f"{redact_text(str(error))[:300]}); a run here would be refused before any model call")
+        return _blocker(MODELS_NOT_QUALIFIED, f"whether this folder's models can run could not be determined ({type(error).__name__}: "
+                                              f"{redact_text(str(error))[:300]}); a run here would be refused before any model call"), None
     if decision["admitted"]:
-        return None
+        caution = admission_caution_message(decision)
+        return None, redact_text(caution)[:1500] if caution else None
     return _blocker(MODELS_NOT_QUALIFIED, redact_text(admission_refusal_message(decision))[:1500]
-                    + " Open Settings to qualify a model (Qualify), or choose a qualified one.")
+                    + " Open Settings to choose another model, or qualify one (Qualify)."), None
 
 
 def build_preflight(workspace: str, cockpit_state_directory: Optional[str], *, resolved: ResolvedConfiguration,
@@ -152,6 +171,8 @@ def build_preflight(workspace: str, cockpit_state_directory: Optional[str], *, r
     is the launched process itself, which cannot know). ``resolved`` is the folder's configuration (``ConfigService.resolve``) and
     ``tool_visibility`` reports the toolchains (a process probe of the caller)."""
     blockers: List[Dict[str, str]] = []
+    # MODEL-QUALIFICATION-ADVISORY-001: what a person should know before starting, which does not stop a start (shown beside Start Run).
+    cautions: List[str] = []
     state, cfg, authority, failure = resolved.as_load_in()
     if failure is not None:
         blockers.append(failure)
@@ -182,11 +203,13 @@ def build_preflight(workspace: str, cockpit_state_directory: Optional[str], *, r
         configuration["fingerprint"] = compute_config_fingerprint(cfg.model_dump())
         model = _model_identity(cfg)
         if configuration["file"] is None:  # the folder's own answer to "unconfigured" - the same test the desktop's setup card uses
-            unqualified = _unconfigured_model_blocker(cfg, workspace)
+            unqualified, model_caution = _unconfigured_model_blocker(cfg, workspace)
         else:
-            unqualified = _configured_model_blocker(cfg, workspace)
+            unqualified, model_caution = _configured_model_blocker(cfg, workspace)
         if unqualified is not None:
             blockers.append(unqualified)
+        if model_caution:
+            cautions.append(model_caution)
         try:
             directory, source = resolve_state_directory(cfg)
         except StateDirectoryError as error:
@@ -202,6 +225,8 @@ def build_preflight(workspace: str, cockpit_state_directory: Optional[str], *, r
                         f"a run here would record into {directory}, but this cockpit reads {cockpit_state_directory}; its progress and result would not appear"))
     return {
         "ready": not blockers, "blockers": blockers,
+        # MODEL-QUALIFICATION-ADVISORY-001: present only when there is one (an unchanged preflight stays byte-identical).
+        **({"cautions": cautions} if cautions else {}),
         "workspace": {"path": workspace, "identity": workspace_identity(workspace), "name": os.path.basename(workspace.rstrip(os.sep)) or workspace},
         "configuration": configuration, "state": runtime_state, "model": model,
         "recovery": {"status": assessment.status, "run_active": assessment.status == STATUS_RUN_ACTIVE},

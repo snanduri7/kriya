@@ -197,6 +197,7 @@ export function summarizeReadiness(ex: ReturnType<typeof useExecution>, probe: A
   if (ex.preflight.state === 'error') return { ...none, state: 'error', blockers: [{ code: ex.preflight.error.code, message: ex.preflight.error.message }] };
   if (!pre) return { ...none, state: 'checking' };
   if (!pre.ready) return { ...none, state: 'blocked', blockers: pre.blockers };
-  const warnings = checklist(pre, probe).filter((r) => r.tone === 'bad').map((r) => `${r.label}: ${r.status}`);
+  // MODEL-QUALIFICATION-ADVISORY-001: Kriya's own cautions (e.g. a model admitted without full qualification) are shown with the warnings beside Start Run; starting is the acknowledgement.
+  const warnings = [...(pre.cautions ?? []), ...checklist(pre, probe).filter((r) => r.tone === 'bad').map((r) => `${r.label}: ${r.status}`)];
   return { ...none, state: warnings.length ? 'ready_with_warning' : 'ready', warnings };
 }

@@ -129,6 +129,7 @@ def case_compatible_is_never_reordered(tmp_path):
 def case_every_fallback_incompatible_is_terminal(tmp_path):
     cfg = _two_fallback_cfg()
     cfg.runtime_profile = "production"
+    cfg.model_policy.qualification_admission = "required"   # MODEL-QUALIFICATION-ADVISORY-001: the C-09 required contract
     _qualify(cfg, FALLBACK, anchored_edit_protocol=mq.FAIL)
     ctx, state, seen = _ctx(str(tmp_path), cfg, _developer(cfg)), GenerationState(), _Observed(tmp_path)
     state.attempt_number = 2

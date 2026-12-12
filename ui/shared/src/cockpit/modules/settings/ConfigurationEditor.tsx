@@ -62,7 +62,10 @@ export function ConfigurationEditor() {
   const dirty = Object.keys(edits).length > 0;
   const installed = models.state === 'ready' ? models.data.installed.map((m) => m.name) : [];
   const enforced = models.state === 'ready' && models.data.qualification.enforced;
+  // MODEL-QUALIFICATION-ADVISORY-001: only a configuration that REQUIRES qualified models stops a run for an unqualified one; under advisory admission qualifying is optional (it adds measured limits).
+  const required = enforced && models.state === 'ready' && models.data.qualification.mode === 'required';
   const needing = enforced ? modelsNeedingQualification(rows) : [];
+  const blockedWhy = (model: string) => (models.state === 'ready' ? models.data.qualification.bindings.find((row) => row.model === model && row.admission === 'blocked')?.admission_reasons ?? null : null);
   const canQualify = q.available && !dirty && !q.running && !ex.locked;
   const qualifyBlockedWhy = dirty ? 'Save your changes first' : q.running ? 'A qualification is running' : ex.locked ? 'Wait for the run to finish' : null;
 
@@ -97,6 +100,7 @@ export function ConfigurationEditor() {
             <button type="button" disabled={!canQualify || changed} title={changed ? 'Save your changes first' : qualifyBlockedWhy ?? undefined} onClick={() => { void q.start([model]); }}>{status?.status === 'NOT_QUALIFIED' ? `Qualify ${model} again…` : `Qualify ${model}…`}</button>
           ) : null}
         </div>
+        {!changed && blockedWhy(model) ? <div className="ck-state" role="alert"><strong>A run cannot use this model:</strong> {blockedWhy(model)!.join('; ')}</div> : null}
         {status && !qualified ? <QualificationWhy status={status.status} reasons={status.reasons} onChooseOther={d.editable ? () => {
           const select = document.getElementById(selectId);
           select?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
@@ -124,7 +128,7 @@ export function ConfigurationEditor() {
   const disabled = (value('skills.disabled', skills?.disabled ?? []) as string[]);
   const toggleSkill = (id: string, enabled: boolean) => set('skills.disabled', enabled ? disabled.filter((x) => x !== id) : [...new Set([...disabled, id])]);
   const changeCount = Object.keys(edits).length;
-  const qualificationPending = Boolean(saved?.qualification?.enforced && !saved.qualification.all_qualified);
+  const qualificationPending = Boolean(saved?.qualification?.enforced && saved.qualification.mode === 'required' && !saved.qualification.all_qualified);
 
   return (
     <section aria-label="Edit configuration" data-testid="configuration-editor" className="ck-config">
@@ -152,7 +156,7 @@ export function ConfigurationEditor() {
           {needing.length && port?.startQualification ? (
             <div className="ck-qualify-call" role="region" aria-label="Models to qualify">
               <div>
-                <strong>{needing.length === 1 ? '1 model needs qualifying' : `${needing.length} models need qualifying`} before a run can start</strong>
+                <strong>{required ? (needing.length === 1 ? '1 model needs qualifying before a run can start' : `${needing.length} models need qualifying before a run can start`) : (needing.length === 1 ? '1 model is not fully qualified (a run can still start, with a caution)' : `${needing.length} models are not fully qualified (a run can still start, with a caution)`)}</strong>
                 <div className="muted small">{needing.join(' · ')}</div>
               </div>
               <span className="grow" />
@@ -162,7 +166,8 @@ export function ConfigurationEditor() {
           ) : null}
           <QualificationProgress q={q} />
           <div className="ck-model-grid">{d.bindings.map(bindingCard)}</div>
-          {enforced ? <p className="muted small" style={{ margin: 0 }}>This project uses the production profile: a run starts only when every model is qualified for its exact settings. Changing a model or its settings means qualifying it again.</p> : null}
+          {required ? <p className="muted small" style={{ margin: 0 }}>This project requires qualified models: a run starts only when every model is qualified for its exact settings. Changing a model or its settings means qualifying it again.</p>
+            : enforced ? <p className="muted small" style={{ margin: 0 }}>A model that is not fully qualified can still run, with a caution before Start Run; Kriya refuses a model only when it is known not to work (not served, or a failed operation it needs). Qualifying a model records its measured limits for these exact settings.</p> : null}
         </Panel>
       ) : null}
       {skills && advanced === null ? (

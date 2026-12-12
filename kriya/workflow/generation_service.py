@@ -392,12 +392,16 @@ def _require_qualified_retry_identity(deps: GenerationDeps, state: RunState, ctx
     with the typed terminal RETRY_INFERENCE_IDENTITY_NOT_QUALIFIED before any
     request - it never runs under the normal identity's qualification.
     Outside production it is recorded (the profile), never refused."""
+    from kriya.core.model_admission import qualification_required  # leaf module: imports nothing of Kriya
+
     QUALIFIED, RETRY_INFERENCE_IDENTITY_NOT_QUALIFIED = deps.load_retry_identity()
 
     profile = state.last_developer_request_profile
     config = ctx.kernel.config
     if (kwargs.get("retry_temperature") is None or profile is None or profile.retry_qualification is None
-            or profile.retry_qualification == QUALIFIED or getattr(config, "runtime_profile", None) != "production"):
+            or profile.retry_qualification == QUALIFIED or not qualification_required(config)):
+        # MODEL-QUALIFICATION-ADVISORY-001: only a configuration that requires qualified bindings refuses here; under
+        # advisory admission the retry identity is admitted (or refused as incompatible) at dispatch (admit_dispatch).
         return
     message = (f"{RETRY_INFERENCE_IDENTITY_NOT_QUALIFIED}: the production runtime profile requires the Developer "
                f"retry identity of {profile.model} (retry_temperature {config.llm.retry_temperature}, inference "

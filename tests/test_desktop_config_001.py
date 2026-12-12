@@ -199,16 +199,31 @@ def test_preflight_names_unqualified_models_of_a_configured_production_folder(fo
         cfg = AppConfig(**resolve_config_state().config_dict)
     finally:
         os.chdir(with_cwd)
-    refused = {"admitted": False, "unqualified": [{"role": "developer", "model": "qwen4:latest", "identity": "normal", "status": "MISSING",
-                                                    "reasons": ["no qualification record for this exact runtime and inference settings"]}]}
+    missing = {"role": "developer", "model": "qwen4:latest", "identity": "normal", "status": "MISSING",
+               "reasons": ["no qualification record for this exact runtime and inference settings"], "admission": "caution"}
+    refused = {"admitted": False, "reason_code": "MODEL_BINDING_NOT_QUALIFIED", "unqualified": [missing], "refused": [missing], "cautions": []}
     monkeypatch.setattr(mq, "run_admission", lambda config, workspace_root=None: refused)
-    blocker = run_module._configured_model_blocker(cfg, folder)  # noqa: SLF001
+    blocker, caution = run_module._configured_model_blocker(cfg, folder)  # noqa: SLF001
     assert blocker["code"] == "MODELS_NOT_QUALIFIED" and "qwen4:latest" in blocker["message"] and "MISSING" in blocker["message"]
-    monkeypatch.setattr(mq, "run_admission", lambda config, workspace_root=None: {"admitted": True, "unqualified": []})
-    assert run_module._configured_model_blocker(cfg, folder) is None  # noqa: SLF001
+    assert caution is None
+    # MODEL-QUALIFICATION-ADVISORY-001: under advisory admission the same binding is Ready with one caution that says what is not known.
+    failed_defensive = {**missing, "status": "NOT_QUALIFIED", "reasons": [
+        "over_context_refusal: FAIL (not refused: the server reported evaluating the whole 81928-token prompt beyond the configured "
+        "65536-token window - served, not truncated, by its own count (not recall-verified))"]}
+    advisory = {"admitted": True, "reason_code": None, "unqualified": [failed_defensive], "refused": [], "cautions": [failed_defensive]}
+    monkeypatch.setattr(mq, "run_admission", lambda config, workspace_root=None: advisory)
+    blocker, caution = run_module._configured_model_blocker(cfg, folder)  # noqa: SLF001
+    assert blocker is None and "qwen4:latest did not pass every qualification case" in caution and "served, not truncated" in caution
+    incompatible = {**missing, "status": "NOT_QUALIFIED", "admission": "blocked", "admission_reasons": ["structured_json: FAIL (an operation every run uses)"]}
+    monkeypatch.setattr(mq, "run_admission", lambda config, workspace_root=None: {
+        "admitted": False, "reason_code": "MODEL_BINDING_INCOMPATIBLE", "unqualified": [incompatible], "refused": [incompatible], "cautions": []})
+    blocker, caution = run_module._configured_model_blocker(cfg, folder)  # noqa: SLF001
+    assert blocker["code"] == "MODELS_NOT_QUALIFIED" and "MODEL_BINDING_INCOMPATIBLE" in blocker["message"] and "structured_json" in blocker["message"]
+    monkeypatch.setattr(mq, "run_admission", lambda config, workspace_root=None: {"admitted": True, "unqualified": [], "cautions": []})
+    assert run_module._configured_model_blocker(cfg, folder) == (None, None)  # noqa: SLF001
     monkeypatch.setattr(mq, "admission_enforced", lambda config: False)
     monkeypatch.setattr(mq, "run_admission", lambda config, workspace_root=None: pytest.fail("not assessed when admission is not enforced"))
-    assert run_module._configured_model_blocker(cfg, folder) is None  # noqa: SLF001
+    assert run_module._configured_model_blocker(cfg, folder) == (None, None)  # noqa: SLF001
 
 
 def test_kup_update_is_dispatched_and_refuses_ambiguous_requests(folder):

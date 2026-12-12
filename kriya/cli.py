@@ -1177,22 +1177,34 @@ def _admit_model_bindings(cfg: AppConfig, workspace: Optional[str]) -> AppConfig
     for its exact runtime - before the engine is built or any model is called.
     The decision travels with the configuration for the run's model.admission
     event. Outside production nothing is assessed here (the run records it)."""
-    from kriya.core.model_qualification import ModelAdmissionError, admission_enforced, admit_run
+    from kriya.core.model_qualification import (
+        MODEL_BINDING_INCOMPATIBLE,
+        ModelAdmissionError,
+        admission_caution_message,
+        admission_enforced,
+        admit_run,
+    )
 
     if not admission_enforced(cfg):
         return cfg
     try:
         decision = admit_run(cfg, workspace_root=workspace)
     except ModelAdmissionError as refusal:
+        incompatible = refusal.reason_code == MODEL_BINDING_INCOMPATIBLE
         click.secho(f"[{refusal.reason_code}] model admission refused this run:", fg="red", err=True)
-        for item in refusal.details["unqualified"]:
+        for item in refusal.details["refused"]:
             identity = f" ({item['identity']} identity)" if item.get("identity") else ""
-            reasons = f": {'; '.join(item['reasons'])}" if item.get("reasons") else ""
+            why = item.get("admission_reasons") if incompatible else item.get("reasons")
+            reasons = f": {'; '.join(why)}" if why else ""
             click.secho(f"  - {item['role']}: {item['model']}{identity} is {item['status']}{reasons}", fg="red",
                         err=True)
-        click.secho("Qualify each exact runtime with `kriya model qualify --model <model>`; nothing was sent to a "
-                    "model.", fg="red", err=True)
+        click.secho(("Choose another model, or start its server" if incompatible
+                     else "Qualify each exact runtime with `kriya model qualify --model <model>`")
+                    + "; nothing was sent to a model.", fg="red", err=True)
         sys.exit(1)
+    caution = admission_caution_message(decision)
+    if caution:   # MODEL-QUALIFICATION-ADVISORY-001: admitted, and the person is told what is not known about the model
+        click.secho(caution, fg="yellow", err=True)
     admitted = cfg.model_copy(deep=True) if getattr(cfg, "_routing_plan", None) is None else cfg
     admitted._model_admission = decision
     return admitted

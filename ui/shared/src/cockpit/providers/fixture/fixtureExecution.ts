@@ -28,6 +28,8 @@ export interface FixtureExecutionOptions {
   /** Scripted readiness facts for every folder (DEV/TEST ONLY): what Kriya's preflight reports about configuration, state, tools and approvals. */
   facts?: {
     blockers?: ReadonlyArray<{ code: string; message: string }>;
+    /** MODEL-QUALIFICATION-ADVISORY-001: what Kriya says before a start that does not stop it. */
+    cautions?: ReadonlyArray<string>;
     gitAvailable?: boolean;
     authority?: 'no_findings' | 'approved' | 'refused' | 'failed';
     configFailed?: boolean;
@@ -349,6 +351,7 @@ export class FixtureExecution {
       configuration: { status: facts.configFailed ? 'failed' : authority === 'refused' ? 'refused' : 'loaded', source: facts.configFailed ? 'unreadable' : this.hasConfigFile() ? 'auto_discovered_cwd' : 'packaged_default', file: this.hasConfigFile() ? `${workspace}/kriya.yaml` : null, directory: workspace, discovery: 'Configuration is discovered from the process working directory, which is this folder.', fingerprint: facts.configFailed ? null : 'cd'.repeat(32), authority: { status: facts.configFailed ? 'failed' : authority, fields: [] } },
       state: { directory: facts.stateDirectory === undefined ? stateDirectory : facts.stateDirectory, source: 'env', cockpit_directory: stateDirectory, observable_by_cockpit: facts.observable ?? true },
       model: facts.configFailed ? null : { provider: 'openai', model: 'fixture-model:7b', endpoint: 'http://localhost:11434/v1', context_window: 32768, fallback_chain: ['fixture-fallback:3b'], role_overrides: {} },
+      ...(facts.cautions ? { cautions: [...facts.cautions] } : {}),
       recovery: { status: 'CLEAN', run_active: false },
       interaction: facts.approvals === 'configured_mode' ? { approvals: 'configured_mode', autonomy_mode: 'autonomous', knowledge_policy: 'strict', note: 'This folder\'s configuration sets the autonomy mode to \'autonomous\': a routine change is not held for review by this configuration.' } : { approvals: 'change_review', autonomy_mode: 'human-in-the-loop', knowledge_policy: 'strict', note: 'A change Kriya proposes is held for your review in this window and applied only if you approve it. Any other step that needs a human decision (a knowledge-gap acknowledgement, a skill choice, a command approval) stops the run instead of being approved for you.' },
       toolchains: { tools: [{ tool: 'python3', available: true, path: '/usr/bin/python3' }, git, { tool: 'java', available: false, path: null }, { tool: 'mvn', available: false, path: null }], note: 'Visibility under this process\'s own environment (a fixed PATH; no login shell). Which tools a goal needs is only known while the workflow runs.' },

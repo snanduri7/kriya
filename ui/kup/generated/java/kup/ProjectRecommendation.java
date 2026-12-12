@@ -20,8 +20,10 @@ public class ProjectRecommendation {
     @JsonAnySetter
     public void setAdditionalProperty(String name, Object value) { additionalProperties.put(name, value); }
 
+    private Boolean admissible;
     private List<ProjectRecommendationBinding> bindings;
     private boolean canInitialize;
+    private String caution;
     private String document;
     private String existingConfiguration;
     private String file;
@@ -33,6 +35,15 @@ public class ProjectRecommendation {
     private Map<String, Object> summary;
     private String workspace;
 
+    /**
+     * MODEL-QUALIFICATION-ADVISORY-001: whether a run would admit every binding (none refused
+     * as incompatible or unreachable).
+     */
+    @JsonProperty("admissible")
+    public Boolean getAdmissible() { return admissible; }
+    @JsonProperty("admissible")
+    public void setAdmissible(Boolean value) { this.admissible = value; }
+
     @JsonProperty("bindings")
     public List<ProjectRecommendationBinding> getBindings() { return bindings; }
     @JsonProperty("bindings")
@@ -42,6 +53,15 @@ public class ProjectRecommendation {
     public boolean getCanInitialize() { return canInitialize; }
     @JsonProperty("can_initialize")
     public void setCanInitialize(boolean value) { this.canInitialize = value; }
+
+    /**
+     * MODEL-QUALIFICATION-ADVISORY-001: what is not known about a binding admitted without full
+     * qualification.
+     */
+    @JsonProperty("caution")
+    public String getCaution() { return caution; }
+    @JsonProperty("caution")
+    public void setCaution(String value) { this.caution = value; }
 
     @JsonProperty("document")
     public String getDocument() { return document; }

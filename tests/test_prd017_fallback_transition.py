@@ -384,8 +384,9 @@ def test_the_production_profile_requires_a_qualified_fallback(monkeypatch):
     _exact_ollama(monkeypatch)
     cfg = _cfg()
     cfg.runtime_profile = "production"
+    cfg.model_policy.qualification_admission = "required"   # MODEL-QUALIFICATION-ADVISORY-001: the C-09 required contract
     profile = resolve_request_profile(cfg, cfg.llm_chain[0])
-    assert any("production runtime profile" in r for r in fallback_incompatibilities(cfg, profile))
+    assert any("requires a QUALIFIED Developer runtime" in r for r in fallback_incompatibilities(cfg, profile))
     _qualify(cfg, FALLBACK)
     assert fallback_incompatibilities(cfg, resolve_request_profile(cfg, cfg.llm_chain[0])) == []
 
@@ -485,6 +486,7 @@ def test_every_fallback_incompatible_is_a_typed_failure_with_every_reason(tmp_pa
     _exact_ollama(monkeypatch)
     cfg = _two_fallback_cfg()
     cfg.runtime_profile = "production"
+    cfg.model_policy.qualification_admission = "required"   # MODEL-QUALIFICATION-ADVISORY-001: the C-09 required contract
     _qualify(cfg, FALLBACK, anchored_edit_protocol=mq.FAIL)
     ctx = _ctx(str(tmp_path), cfg, DeveloperAgent("developer", LLMClient(cfg)))
     state = GenerationState()
@@ -497,7 +499,7 @@ def test_every_fallback_incompatible_is_a_typed_failure_with_every_reason(tmp_pa
     rejected = {item["model"]: item["reasons"] for item in failure.diagnostics["rejected"]}
     assert set(rejected) == {FALLBACK, SECOND}
     assert any("anchored_edit_protocol" in reason for reason in rejected[FALLBACK])
-    assert any("production runtime profile" in reason for reason in rejected[SECOND])
+    assert any("requires a QUALIFIED Developer runtime" in reason for reason in rejected[SECOND])
     assert FALLBACK in failure.message and SECOND in failure.message
 
 
@@ -748,6 +750,7 @@ def test_an_initial_escalation_position_no_fallback_can_serve_stays_on_the_prima
     _exact_ollama(monkeypatch)
     cfg = _two_fallback_cfg()
     cfg.runtime_profile = "production"
+    cfg.model_policy.qualification_admission = "required"   # MODEL-QUALIFICATION-ADVISORY-001: the C-09 required contract
     _qualify(cfg, FALLBACK, anchored_edit_protocol=mq.FAIL)
     ctx, state = _preferring(tmp_path, cfg), GenerationState()
     state.attempt_number = 1

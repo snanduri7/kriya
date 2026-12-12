@@ -33,6 +33,7 @@ def _cfg(*, retry=0.1, production=True):
     cfg.llm.retry_temperature = retry
     if production:
         cfg.runtime_profile = "production"
+        cfg.model_policy.qualification_admission = "required"   # MODEL-QUALIFICATION-ADVISORY-001: the C-09 required contract
     return cfg
 
 

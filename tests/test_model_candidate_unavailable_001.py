@@ -63,6 +63,7 @@ def _admission_refusal(monkeypatch, cfg, model=FALLBACK):
     _exact_ollama(monkeypatch)
     production = cfg.model_copy(deep=True)
     production.runtime_profile = "production"
+    production.model_policy.qualification_admission = "required"   # MODEL-QUALIFICATION-ADVISORY-001: the C-09 required contract
     with pytest.raises(admission.ModelAdmissionError) as refused:
         mq.admit_dispatch(production, role="developer", model=model,
                           fingerprint=model_runtime.resolve_configured_model_runtime(production, model),

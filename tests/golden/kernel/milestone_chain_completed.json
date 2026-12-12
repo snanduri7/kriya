@@ -160,7 +160,7 @@
     }
    ],
    "created_at": "<clock>",
-   "effective_config_fingerprint": "0acd8e75ed06902cf2b63a83c09b79f4fa88c77246c87764be77faf296d0e283",
+   "effective_config_fingerprint": "8f3cba5bf9d8ca482fc1d7fc967a6242ad47efb4b548e16e1d831b8d3e8bc143",
    "execution_plan": {
     "commit_strategy": "incremental_work_unit",
     "fingerprint": "e9f4bf17f8148e3f111379c3c07e4cf1410a7d10babc8d04e50da4da55a87f51",

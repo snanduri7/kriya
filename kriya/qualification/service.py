@@ -5,8 +5,12 @@ Project Setup writes its profile only when every binding is QUALIFIED here). The
 the model server's state truthfully instead of guessing it from a status)."""
 from __future__ import annotations
 
+from kriya.core.model_qualification import ADMISSION_BLOCKED as ADMISSION_BLOCKED
 from kriya.core.model_qualification import QUALIFIED as QUALIFIED
+from kriya.core.model_qualification import admission_caution_message as admission_caution_message
 from kriya.core.model_qualification import assess_role_bindings as assess_role_bindings
 from kriya.core.model_qualification import assess_with_probe as assess_with_probe
+from kriya.core.model_qualification import entry_admission as entry_admission
 
-__all__ = ["QUALIFIED", "assess_role_bindings", "assess_with_probe"]
+# MODEL-QUALIFICATION-ADVISORY-001: what admission does with each assessed binding (entry_admission), and the one caution text.
+__all__ = ["ADMISSION_BLOCKED", "QUALIFIED", "admission_caution_message", "assess_role_bindings", "assess_with_probe", "entry_admission"]

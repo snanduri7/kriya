@@ -25,6 +25,21 @@ export function ModelQualificationCard({ message }: { message: string }) {
   // A model that ran qualification and failed it: the card says why, and changing the model is the way forward (re-qualifying stays possible).
   const failed = needing.filter((m) => statusOf.get(m)?.status === 'NOT_QUALIFIED');
   const onlyFailed = needing.length > 0 && failed.length === needing.length;
+  // MODEL-QUALIFICATION-ADVISORY-001: under advisory admission this card appears only for a model Kriya refuses as not working here (not served,
+  // or a failed operation it needs) - say that, with Kriya's reasons, and point to choosing another model; qualifying cannot fix it.
+  const required = models.state === 'ready' && models.data.qualification.mode === 'required';
+  const incompatible = models.state === 'ready' && !required
+    ? [...new Map(rows.filter((r) => r.admission === 'blocked' && r.model).map((r) => [r.model as string, r.admission_reasons ?? []])).entries()] : [];
+  if (incompatible.length) {
+    return (
+      <section className="ck-state ck-action ck-models-card" aria-label="Model cannot run">
+        <div className="ck-action-head"><span className="ck-action-flag">ACTION REQUIRED</span><strong>{incompatible.length > 1 ? `${incompatible.length} models cannot run here` : `${incompatible[0]?.[0] ?? 'The model'} cannot run here`}</strong></div>
+        <ul>{incompatible.map(([m, why]) => <li key={m}><span className="mono">{m}</span> <span className="small">{why.join('; ')}</span></li>)}</ul>
+        <div className="ck-runbar-head"><button type="button" className="ck-primary ck-cta" onClick={() => go(SETTINGS_PAGE)}>Choose another model in Settings</button></div>
+        <details><summary className="muted small">Details</summary><div className="muted small" style={{ marginTop: 4 }}>{message} <span>({MODELS_BLOCKER})</span></div></details>
+      </section>
+    );
+  }
   const title = onlyFailed
     ? (failed.length > 1 ? `${failed.length} models did not pass qualification` : `${failed[0]} did not pass qualification`)
     : needing.length > 1 ? `Qualify ${needing.length} models before the first run` : 'Qualify the model before the first run';

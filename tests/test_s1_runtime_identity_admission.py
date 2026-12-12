@@ -143,6 +143,7 @@ async def test_a_call_that_names_only_the_model_executes_that_bindings_own_endpo
 
 def _production(cfg):
     cfg.runtime_profile = "production"
+    cfg.model_policy.qualification_admission = "required"   # MODEL-QUALIFICATION-ADVISORY-001: the C-09 required contract
     return cfg
 
 
@@ -282,7 +283,7 @@ async def test_only_a_qualification_or_preflight_client_is_exempt_and_only_two_m
 
 
 def test_the_admission_reason_table_is_closed():
-    assert admission.ADMISSION_REASON_CODES == frozenset({"MODEL_BINDING_NOT_QUALIFIED"})
+    assert admission.ADMISSION_REASON_CODES == frozenset({"MODEL_BINDING_NOT_QUALIFIED", "MODEL_BINDING_INCOMPATIBLE"})
     assert admission.ModelAdmissionError.reason_code in admission.ADMISSION_REASON_CODES
     assert admission.CLIENT_PURPOSES == frozenset({"run", "qualification", "preflight"})
     assert UnknownModelBindingError.reason_code == "MODEL_BINDING_UNKNOWN"
@@ -419,3 +420,143 @@ async def test_production_never_offers_an_operator_declared_context_tier():
         tiers._qualify_tier(cfg, 65536)
         qualified = mq.offered_context_tiers(cfg, tiers.MODEL, fingerprint, cfg.llm.context_policy, **offer)
         assert [(t.tokens, t.source) for t in qualified.tiers] == [(65536, tb.TIER_SOURCE_QUALIFICATION_RECORD)]
+
+
+# --- MODEL-QUALIFICATION-ADVISORY-001 (owner GO 2026-12-12): advisory admission ----------------------------------------
+# The saved Ollama qwen4 over-context evidence (~/.kriya/qualifications/eb5d57c3....json, policy /10), verbatim.
+QWEN4_OVER_CONTEXT = {"answered_from_reported_prompt_tokens": 81928, "context_window": 65536, "finish_reason": "length",
+                      "refused": False, "target_prompt_tokens": 81920}
+
+
+def _advisory(cfg):
+    cfg.runtime_profile = "production"   # model_policy.qualification_admission left at its default: advisory
+    return cfg
+
+
+def _record(cfg, model, settings, statuses=None, evidence=None):
+    runtime = model_runtime.resolve_configured_model_runtime(cfg, model)
+    results = [mq.CaseResult(c, (statuses or {}).get(c, mq.PASS), dict((evidence or {}).get(c, {}))) for c in mq.CAPABILITIES]
+    mq.save_record(mq.build_record(runtime, results, settings=settings))
+
+
+def _record_every_identity(cfg, model, statuses=None, evidence=None):
+    for role, models in mq.role_models(cfg).items():
+        if model in models:
+            for _label, settings in role_inference_identities(cfg, role, model):
+                _record(cfg, model, settings, statuses, evidence)
+
+
+def _home_bytes():
+    home = Path(mq.qualification_home())
+    return {path.name: path.read_bytes() for path in sorted(home.rglob("*.json"))}
+
+
+@pytest.mark.asyncio
+async def test_advisory_admits_an_untested_and_a_partially_qualified_binding_with_one_caution_and_rewrites_nothing(monkeypatch):
+    """Proof 1 and 5: the primary failed ONLY over_context_refusal (the saved qwen4 evidence) and the fallback has no record at all.
+    Required admission refuses both; advisory admission runs the request, says what is not known (described as served beyond the
+    window, never as truncation), and leaves every qualification record byte-for-byte as it was (the FAIL stays a FAIL)."""
+    _exact_ollama(monkeypatch)
+    cfg = _advisory(_cfg())
+    _record_every_identity(cfg, PRIMARY, {"over_context_refusal": mq.FAIL}, {"over_context_refusal": QWEN4_OVER_CONTEXT})
+    before = _home_bytes()
+
+    decision = mq.admit_run(cfg)
+    assert (decision["admitted"], decision["reason_code"], decision["mode"]) == (True, None, "advisory")
+    assert {item["model"] for item in decision["cautions"]} == {PRIMARY, FALLBACK} and decision["refused"] == []
+    caution = mq.admission_caution_message(decision)
+    assert f"{PRIMARY} did not pass every qualification case" in caution and f"{FALLBACK} has not been qualified" in caution
+    assert "served, not truncated, by its own count (not recall-verified)" in caution and "- truncated" not in caution
+
+    result, create = await _call(LLMClient(cfg))
+    create.assert_awaited_once()                       # the request was sent: an ordinary run can use this model
+    assert result.content == "ok"
+    assert _home_bytes() == before                     # historical evidence is never rewritten
+    primary = next(e for e in mq.assess_role_bindings(cfg)[0]["developer"] if e["model"] == PRIMARY)
+    assert (primary["status"], primary["failed"], primary["admission"]) == (mq.NOT_QUALIFIED, ("over_context_refusal",), "caution")
+
+    required = cfg.model_copy(deep=True)
+    required.model_policy.qualification_admission = "required"   # proof 4: a configuration that requires qualification keeps C-09
+    with pytest.raises(admission.ModelAdmissionError) as refused:
+        mq.admit_run(required)
+    assert refused.value.reason_code == admission.MODEL_BINDING_NOT_QUALIFIED
+    assert {item["model"] for item in refused.value.details["refused"]} == {PRIMARY, FALLBACK}
+
+
+@pytest.mark.asyncio
+async def test_advisory_still_refuses_a_failed_operation_case_before_any_request(monkeypatch):
+    """Proof 2: a case Kriya relies on on every call FAILED under this exact identity - refused (typed, nothing sent), at run admission
+    and at the dispatch choke point; the same record with only a defensive failure is admitted (negative control)."""
+    _exact_ollama(monkeypatch)
+    cfg = _advisory(_cfg())
+    _record_every_identity(cfg, PRIMARY, {"structured_json": mq.FAIL})
+    with pytest.raises(admission.ModelAdmissionError) as refused:
+        mq.admit_run(cfg)
+    assert refused.value.reason_code == admission.MODEL_BINDING_INCOMPATIBLE
+    assert "structured_json: FAIL (an operation every run uses)" in str(refused.value)
+    assert {item["model"] for item in refused.value.details["refused"]} == {PRIMARY}   # the untested fallback is only a caution
+    create = AsyncMock(return_value=_response("never"))
+    with patch.object(AsyncCompletions, "create", new=create):
+        with pytest.raises(admission.ModelAdmissionError) as dispatched:
+            await LLMClient(cfg).complete_result("s", "u")
+    create.assert_not_awaited()
+    assert dispatched.value.reason_code == admission.MODEL_BINDING_INCOMPATIBLE
+    assert dispatched.value.details["admission_reasons"] == ["structured_json: FAIL (an operation every run uses)"]
+    _record_every_identity(cfg, PRIMARY, {"endpoint_restart_semantics": mq.FAIL})
+    assert mq.admit_run(cfg)["admitted"] is True
+
+
+@pytest.mark.parametrize("status, failed, required, served, expected", [
+    (mq.QUALIFIED, (), ("native_tool_calls",), ("completion",), "admitted"),
+    (mq.MISSING, (), ("plain_completion", "native_tool_calls"), ("completion", "tools"), "caution"),
+    (mq.STALE, (), ("plain_completion",), (), "caution"),                                  # a server that reports nothing
+    (mq.NOT_QUALIFIED, ("over_context_refusal", "timeout_semantics"), ("plain_completion",), ("completion",), "caution"),
+    (mq.MISSING, (), ("plain_completion", "native_tool_calls"), ("completion",), "blocked"),   # tools required, not advertised
+    (mq.MISSING, (), ("plain_completion",), ("embedding",), "blocked"),                        # not a completion model
+    (mq.NOT_QUALIFIED, ("anchored_edit_protocol",), (), (), "blocked"),
+    (mq.NOT_QUALIFIED, ("some_future_case",), (), (), "blocked"),                            # fail closed: not listed as defensive
+    (mq.NOT_EXACT, (), (), (), "blocked"),                                                   # not served / server unreachable
+])
+def test_the_advisory_outcome_of_each_assessment(status, failed, required, served, expected):
+    outcome, reasons = mq.admission_outcome(status, failed, required, served)
+    assert outcome == expected and bool(reasons) == (expected == "blocked")
+
+
+def test_a_settings_change_is_assessed_again_and_never_inherits_an_earlier_admission(monkeypatch):
+    """Proof 6: the dispatch memo is keyed by runtime digest + settings digest + role. Identity A is admitted (a caution); a changed
+    temperature is identity B, whose own record has a failed operation case - refused, although A was admitted in the same run."""
+    _exact_ollama(monkeypatch)
+    cfg = _advisory(_cfg())
+    fingerprint = model_runtime.resolve_configured_model_runtime(cfg, PRIMARY)
+    first = role_inference_settings(cfg, "developer", PRIMARY)
+    admitted = set()
+    mq.admit_dispatch(cfg, role="developer", model=PRIMARY, fingerprint=fingerprint, settings=first, admitted=admitted)
+    assert admitted == {(fingerprint.digest, first.digest, "developer")}
+    changed = cfg.model_copy(deep=True)
+    changed.llm.temperature = 0.1
+    second = role_inference_settings(changed, "developer", PRIMARY)
+    assert second.digest != first.digest
+    _record(changed, PRIMARY, second, {"native_tool_calls": mq.FAIL})
+    with pytest.raises(admission.ModelAdmissionError) as refused:
+        mq.admit_dispatch(changed, role="developer", model=PRIMARY, fingerprint=fingerprint, settings=second, admitted=admitted)
+    assert refused.value.reason_code == admission.MODEL_BINDING_INCOMPATIBLE and len(admitted) == 1
+
+
+def test_a_repository_may_require_qualified_admission_but_never_relax_it():
+    from kriya.config.authority import FieldClassification, value_gated_field_classification
+
+    assert value_gated_field_classification("model_policy", "qualification_admission", "required") == FieldClassification.REPOSITORY_SAFE
+    assert value_gated_field_classification("model_policy", "qualification_admission", "advisory") == FieldClassification.SECURITY_AUTHORITY
+    assert admission.mode(strict_config()) == "advisory" and not admission.qualification_required(strict_config())
+
+
+@pytest.mark.parametrize("evidence, outcome", [
+    (QWEN4_OVER_CONTEXT, mq.OVER_CONTEXT_SERVED_BEYOND_WINDOW),
+    ({**QWEN4_OVER_CONTEXT, "answered_from_reported_prompt_tokens": 65400}, mq.OVER_CONTEXT_TRUNCATED),
+    ({**QWEN4_OVER_CONTEXT, "answered_from_reported_prompt_tokens": 70000}, mq.OVER_CONTEXT_INDETERMINATE),
+    ({**QWEN4_OVER_CONTEXT, "answered_from_reported_prompt_tokens": 200000}, mq.OVER_CONTEXT_INDETERMINATE),  # not the prompt sent
+    ({**QWEN4_OVER_CONTEXT, "answered_from_reported_prompt_tokens": None}, mq.OVER_CONTEXT_INDETERMINATE),
+    ({"refused": True, "reason_code": "PROVIDER_PROMPT_TRUNCATED"}, mq.OVER_CONTEXT_REFUSED),
+])
+def test_the_over_context_outcome_is_read_from_the_providers_own_count(evidence, outcome):
+    assert mq.over_context_outcome(evidence) == outcome

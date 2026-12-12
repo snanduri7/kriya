@@ -75,9 +75,11 @@ from kriya.core.execution_environment import (
 from kriya.core.file_stamp import FileStamp, file_stamp, unchanged_since
 from kriya.core.inference_runtime import ChatRequest, runtime_adapter, runtime_for_binding
 from kriya.core.inference_settings import InferenceSettings, qualification_identity
-from kriya.core.model_admission import ADMISSION_SCHEMA, MODEL_BINDING_NOT_QUALIFIED
+from kriya.core.model_admission import ADMISSION_SCHEMA, MODEL_BINDING_INCOMPATIBLE, MODEL_BINDING_NOT_QUALIFIED
 from kriya.core.model_admission import ModelAdmissionError as ModelAdmissionError  # re-export: the callers of admit_run
 from kriya.core.model_admission import enforced as admission_enforced
+from kriya.core.model_admission import mode as admission_mode
+from kriya.core.model_admission import qualification_required as qualification_required
 from kriya.core.model_runtime import MODEL_PROTOCOL_ADAPTER_VERSION, ModelRuntimeFingerprint
 from kriya.core.provider_contract import (
     DEFAULT_BYTES_PER_TOKEN_CEILING,
@@ -667,6 +669,7 @@ def assess(fingerprint: ModelRuntimeFingerprint, required: Iterable[str], *, set
         return QualificationAssessment(STALE, fingerprint.digest, required, (), tuple(reasons))
     statuses = {case.get("capability"): case.get("status") for case in record.get("cases", [])
                 if case.get("capability") not in ENVIRONMENT_DEPENDENT_CAPABILITIES}
+    evidence_of = {case.get("capability"): case.get("evidence") or {} for case in record.get("cases", [])}
     environment = environment if environment is not None else environment_for_fingerprint(fingerprint)
     statuses.update(environment_case_statuses(record, environment))
     failed = tuple(cap for cap in required if statuses.get(cap) == FAIL)
@@ -684,9 +687,102 @@ def assess(fingerprint: ModelRuntimeFingerprint, required: Iterable[str], *, set
     if failed or missing:
         return QualificationAssessment(
             NOT_QUALIFIED, fingerprint.digest, missing, failed,
-            tuple([f"{cap}: FAIL" for cap in failed] + [missing_reason(cap) for cap in missing]),
+            tuple([f"{cap}: FAIL" + (f" ({over_context_explanation(evidence_of.get(cap) or {})})"
+                                    if cap == "over_context_refusal" else "")
+                   for cap in failed] + [missing_reason(cap) for cap in missing]),
         )
     return QualificationAssessment(QUALIFIED, fingerprint.digest)
+
+
+# --------------------------------------------------------------------------
+# MODEL-QUALIFICATION-ADVISORY-001 (owner GO 2026-12-12): what admission does
+# with an assessment. Qualification is a capability and reliability report for
+# ordinary development; a binding is refused only on what makes the run
+# technically impossible or unsafe. Every refusal-worthy fact is evidence about
+# this exact identity, never a model name.
+# --------------------------------------------------------------------------
+ADMISSION_ADMITTED, ADMISSION_CAUTION, ADMISSION_BLOCKED = "admitted", "caution", "blocked"
+# Cases that test how the provider behaves at the edges Kriya guards itself at the operation boundary: an over-window
+# prompt (Kriya's own budget never sends one, and check_prompt_consumption refuses a truncated one per request), endpoint
+# errors, restarts, timeouts and cancellation (typed transport refusals), and recovery of malformed output (the parser
+# still rejects what it cannot recover). Their FAIL is a caution. Every other failed case (completion, finish reasons,
+# output truncation, JSON, tool calls, streaming, the edit protocols, reasoning hygiene) is an operation the run performs
+# on every call, so its FAIL under this exact identity refuses: fail closed for any case not listed here.
+DEFENSIVE_CAPABILITIES = frozenset({
+    "over_context_refusal", "endpoint_error_semantics", "endpoint_restart_semantics", "timeout_semantics",
+    "cancellation_semantics", "malformed_output_recovery", "structured_redirect",
+})
+# The model server's own capability list (Ollama /api/show "capabilities", ModelRuntimeFingerprint.served_capabilities)
+# names: an operation the binding requires that a reporting server does not advertise cannot work.
+_SERVED_OPERATION = {"plain_completion": "completion", "native_tool_calls": "tools"}
+
+
+def admission_outcome(status: str, failed: Iterable[str], required: Iterable[str],
+                      served_capabilities: Iterable[str] = ()) -> Tuple[str, Tuple[str, ...]]:
+    """(outcome, the reasons that decide it) for one binding identity under ADVISORY admission. QUALIFIED is admitted;
+    a runtime that cannot be identified (not served, server unreachable) is blocked; a FAIL outside
+    DEFENSIVE_CAPABILITIES, or a required operation the reporting server does not advertise, is blocked; anything else
+    (no record, a stale record, cases not run, a defensive case failed) is admitted with a caution."""
+    if status == QUALIFIED:
+        return ADMISSION_ADMITTED, ()
+    if status == NOT_EXACT:
+        return ADMISSION_BLOCKED, ("the model runtime could not be identified (is the model served and the server running?)",)
+    served = {str(item) for item in served_capabilities}
+    blocking = [f"{cap}: FAIL (an operation every run uses)" for cap in failed if cap not in DEFENSIVE_CAPABILITIES]
+    if served:
+        blocking += [f"{cap}: the model server does not advertise '{name}'" for cap, name in _SERVED_OPERATION.items()
+                     if cap in tuple(required) and name not in served]
+    if blocking:
+        return ADMISSION_BLOCKED, tuple(blocking)
+    return ADMISSION_CAUTION, ()
+
+
+def entry_admission(entry: Dict[str, Any]) -> str:
+    """An assessed entry's admission outcome (``assess_role_bindings`` always records one); an entry without one is never admitted
+    unless it is QUALIFIED (fail closed)."""
+    outcome = entry.get("admission")
+    if outcome in (ADMISSION_ADMITTED, ADMISSION_CAUTION, ADMISSION_BLOCKED):
+        return outcome
+    return ADMISSION_ADMITTED if entry.get("status") == QUALIFIED else ADMISSION_BLOCKED
+
+
+# PROVIDER-CONTRACT-001A over_context_refusal: what the provider did with a prompt larger than its window, read from the
+# case's own evidence (the same reported usage the case calibrated its prompt with). The verdict stays the case's: it
+# passes only on a typed refusal; this names what the answer was instead, so a FAIL is never described as truncation
+# when the provider's own count says the whole prompt was evaluated.
+OVER_CONTEXT_REFUSED = "refused"
+OVER_CONTEXT_SERVED_BEYOND_WINDOW = "served_beyond_window"
+OVER_CONTEXT_TRUNCATED = "truncated"
+OVER_CONTEXT_INDETERMINATE = "indeterminate"
+# A reported count above the target by more than this is not the prompt that was sent (not evidence either way).
+_OVER_CONTEXT_REPORT_TOLERANCE = 1.10
+
+
+def over_context_outcome(evidence: Dict[str, Any]) -> str:
+    if evidence.get("refused"):
+        return OVER_CONTEXT_REFUSED
+    reported = evidence.get("answered_from_reported_prompt_tokens")
+    window, target = evidence.get("context_window"), evidence.get("target_prompt_tokens")
+    if type(reported) is not int or type(window) is not int or type(target) is not int or reported <= 0:
+        return OVER_CONTEXT_INDETERMINATE
+    if target <= reported <= target * _OVER_CONTEXT_REPORT_TOLERANCE:
+        return OVER_CONTEXT_SERVED_BEYOND_WINDOW
+    if reported <= window:
+        return OVER_CONTEXT_TRUNCATED
+    return OVER_CONTEXT_INDETERMINATE
+
+
+def over_context_explanation(evidence: Dict[str, Any]) -> str:
+    outcome = over_context_outcome(evidence)
+    reported, window = evidence.get("answered_from_reported_prompt_tokens"), evidence.get("context_window")
+    if outcome == OVER_CONTEXT_SERVED_BEYOND_WINDOW:
+        return (f"not refused: the server reported evaluating the whole {reported}-token prompt beyond the configured "
+                f"{window}-token window - served, not truncated, by its own count (not recall-verified)")
+    if outcome == OVER_CONTEXT_TRUNCATED:
+        return f"not refused: the server evaluated {reported} tokens of a larger prompt - truncated"
+    if outcome == OVER_CONTEXT_REFUSED:
+        return f"refused ({evidence.get('reason_code')})"
+    return "not refused; the reported prompt usage does not establish whether the prompt was truncated"
 
 
 # --------------------------------------------------------------------------
@@ -731,22 +827,28 @@ def assess_role_bindings(config: Any, *, workspace_root: Optional[str] = None,
                     runtimes[key] = model_runtime.resolve_configured_model_runtime(config, model, fresh=fresh)
                 except Exception as error:  # an unreachable runtime is undeterminable, not qualified
                     runtimes[key] = None
-                    entries.append({"model": model, "status": NOT_EXACT, "reasons": [str(error)]})
+                    entries.append({"model": model, "status": NOT_EXACT, "reasons": [str(error)],
+                                    "admission": ADMISSION_BLOCKED, "admission_reasons": [str(error)]})
                     statuses.add(NOT_EXACT)
                     continue
             runtime = runtimes[key]
             if runtime is None:
-                entries.append({"model": model, "status": NOT_EXACT, "reasons": ["runtime could not be probed"]})
+                entries.append({"model": model, "status": NOT_EXACT, "reasons": ["runtime could not be probed"],
+                                "admission": ADMISSION_BLOCKED, "admission_reasons": ["runtime could not be probed"]})
                 statuses.add(NOT_EXACT)
                 continue
             # Every identity the role executes the model with (a Developer's
             # differing retry temperature is its own; MODEL-EVIDENCE-HARDENING-001).
             for label, settings in role_inference_identities(config, role, model):
-                assessment = assess(runtime, required_capabilities(config, role, model), settings=settings,
+                required = required_capabilities(config, role, model)
+                assessment = assess(runtime, required, settings=settings,
                                     workspace_root=workspace_root, policy_digest=policy_digest)
                 statuses.add(assessment.status)
+                outcome, decisive = admission_outcome(assessment.status, assessment.failed, required,
+                                                      getattr(runtime, "served_capabilities", ()) or ())
                 entries.append({"model": model, "identity": label, "inference_settings_digest": settings.digest,
-                                "campaign_named": is_campaign_named_model(model), **assessment.to_dict()})
+                                "campaign_named": is_campaign_named_model(model), **assessment.to_dict(),
+                                "admission": outcome, "admission_reasons": list(decisive)})
         roles[role] = entries
     return roles, statuses
 
@@ -789,27 +891,65 @@ def run_admission(config: Any, *, workspace_root: Optional[str] = None) -> Dict[
     unqualified = [
         {"role": role, "model": entry["model"], "identity": entry.get("identity"), "status": entry["status"],
          "inference_settings_digest": entry.get("inference_settings_digest"),
-         "fingerprint_digest": entry.get("fingerprint_digest"), "reasons": list(entry.get("reasons") or ())}
+         "fingerprint_digest": entry.get("fingerprint_digest"), "reasons": list(entry.get("reasons") or ()),
+         "admission": entry.get("admission"), "admission_reasons": list(entry.get("admission_reasons") or ())}
         for role, entries in roles.items() for entry in entries if entry["status"] != QUALIFIED
     ]
     is_enforced = admission_enforced(config)
+    mode = admission_mode(config)
+    # MODEL-QUALIFICATION-ADVISORY-001: under advisory admission only a blocked binding refuses; the rest are cautions.
+    required = is_enforced and qualification_required(config)
+    blocked = [item for item in unqualified if item["admission"] == ADMISSION_BLOCKED]
+    refusing = unqualified if required else (blocked if is_enforced else [])
+    reason_code = None
+    if refusing:
+        reason_code = MODEL_BINDING_NOT_QUALIFIED if required else MODEL_BINDING_INCOMPATIBLE
     return {
-        "schema": ADMISSION_SCHEMA, "enforced": is_enforced, "all_qualified": not unqualified,
-        "admitted": not (is_enforced and unqualified),
-        "reason_code": MODEL_BINDING_NOT_QUALIFIED if is_enforced and unqualified else None,
+        "schema": ADMISSION_SCHEMA, "enforced": is_enforced, "mode": mode, "all_qualified": not unqualified,
+        "admitted": not refusing, "reason_code": reason_code,
         "qualification_policy_digest": policy_digest_for(config), "roles": roles, "unqualified": unqualified,
+        "refused": refusing,
+        "cautions": [] if refusing or not is_enforced else [item for item in unqualified if item not in blocked],
     }
 
 
+def _binding_line(item: Dict[str, Any], reasons: List[str]) -> str:
+    return (f"{item['role']}: {item['model']}" + (f" ({item['identity']} identity)" if item.get("identity") else "")
+            + f" is {item['status']}" + (f" - {'; '.join(reasons)}" if reasons else ""))
+
+
 def admission_refusal_message(decision: Dict[str, Any]) -> str:
-    lines = [f"{item['role']}: {item['model']}"
-             + (f" ({item['identity']} identity)" if item.get("identity") else "")
-             + f" is {item['status']}" + (f" - {'; '.join(item['reasons'])}" if item.get("reasons") else "")
-             for item in decision["unqualified"]]
-    return (f"{MODEL_BINDING_NOT_QUALIFIED}: the production runtime profile admits a run only when every model "
-            "binding it can dispatch is QUALIFIED for its exact runtime and inference settings; "
+    if decision.get("reason_code") == MODEL_BINDING_INCOMPATIBLE:
+        lines = [_binding_line(item, list(item.get("admission_reasons") or item.get("reasons") or ()))
+                 for item in decision["refused"]]
+        return (f"{MODEL_BINDING_INCOMPATIBLE}: a model binding this run can dispatch cannot do what the run needs; "
+                + "; ".join(lines)
+                + ". Choose another model (Settings -> Models), or start its server; nothing was sent to a model.")
+    lines = [_binding_line(item, list(item.get("reasons") or ())) for item in decision["unqualified"]]
+    return (f"{MODEL_BINDING_NOT_QUALIFIED}: this configuration requires every model binding it can dispatch to be "
+            "QUALIFIED for its exact runtime and inference settings (model_policy.qualification_admission: required); "
             + "; ".join(lines)
             + ". Qualify each with `kriya model qualify --model <model>`; nothing was sent to a model.")
+
+
+def admission_caution_message(decision: Dict[str, Any]) -> Optional[str]:
+    """One concise caution for the bindings admitted without full qualification (None when there are none), one line per
+    distinct model and status: what is known, so the person decides with it."""
+    seen: Dict[Tuple[str, str], List[str]] = {}
+    for item in decision.get("cautions") or ():
+        reasons = seen.setdefault((item["model"], item["status"]), [])
+        for reason in item.get("reasons") or ():
+            if reason not in reasons:
+                reasons.append(reason)
+    if not seen:
+        return None
+    lines = []
+    for (model, status), reasons in seen.items():
+        what = {MISSING: "has not been qualified on this computer", STALE: "was qualified under different settings or "
+                "another runtime version", NOT_QUALIFIED: "did not pass every qualification case"}.get(status, status)
+        lines.append(f"{model} {what}" + (f" ({'; '.join(reasons[:3])})" if reasons else ""))
+    return ("Model caution: " + "; ".join(lines) + ". Kriya still checks every response, the context budget and every "
+            "gate; a model with no qualification record has its prompt size estimated by the default bound.")
 
 
 def admit_run(config: Any, *, workspace_root: Optional[str] = None) -> Dict[str, Any]:
@@ -840,21 +980,36 @@ def admit_dispatch(config: Any, *, role: str, model: str, fingerprint: ModelRunt
     if fingerprint.exact and key in admitted:
         return
     policy_digest = policy_digest_for(config)
-    assessment = assess(fingerprint, required_capabilities(config, role, model), settings=settings,
-                        policy_digest=policy_digest)
+    required = required_capabilities(config, role, model)
+    assessment = assess(fingerprint, required, settings=settings, policy_digest=policy_digest)
     if assessment.status == QUALIFIED:
         admitted.add(key)
         return
+    outcome, decisive = admission_outcome(assessment.status, assessment.failed, required,
+                                          getattr(fingerprint, "served_capabilities", ()) or ())
+    if not qualification_required(config) and outcome != ADMISSION_BLOCKED:
+        # MODEL-QUALIFICATION-ADVISORY-001: admitted with the run's caution (model.admission); memoized like a
+        # qualified identity so an unchanged identity is assessed once (a non-exact runtime is always blocked).
+        admitted.add(key)
+        return
+    advisory_block = not qualification_required(config)
     details = {
-        "reason_code": MODEL_BINDING_NOT_QUALIFIED, "role": role, "model": model, "status": assessment.status,
+        "reason_code": MODEL_BINDING_INCOMPATIBLE if advisory_block else MODEL_BINDING_NOT_QUALIFIED,
+        "role": role, "model": model, "status": assessment.status, "admission_reasons": list(decisive),
         "runtime_fingerprint": fingerprint.digest if fingerprint.exact else None,
         "inference_settings_digest": settings.digest, "qualification_policy_digest": policy_digest,
         "reasons": list(assessment.reasons),
         "inference_settings": settings.identity_fields(), "inference_runtime": runtime_name,
         "requested_context_window": fingerprint.configured_context_window,
     }
+    if advisory_block:
+        raise ModelAdmissionError(
+            f"{MODEL_BINDING_INCOMPATIBLE}: {model} as called by {role} (inference settings {settings.digest[:19]}) "
+            f"cannot do what the run needs - {'; '.join(decisive)}. Choose another model; nothing was sent to the model.",
+            details)
     raise ModelAdmissionError(
-        f"{MODEL_BINDING_NOT_QUALIFIED}: the production runtime profile dispatches only a QUALIFIED identity; "
+        f"{MODEL_BINDING_NOT_QUALIFIED}: this configuration dispatches only a QUALIFIED identity "
+        f"(model_policy.qualification_admission: required); "
         f"{model} as called by {role} (inference settings {settings.digest[:19]}) is {assessment.status}"
         + (f" - {'; '.join(assessment.reasons)}" if assessment.reasons else "")
         + f". Qualify it with `kriya model qualify --model {model}`; nothing was sent to the model.",
@@ -1830,9 +1985,12 @@ async def _over_context_refusal(llm, model, ctx, opened: List[Any]):
                          "provider_context_window": refusal.details.get("provider_context_window")})
         ok = refusal.reason_code == PROVIDER_PROMPT_TRUNCATED and (exact is None or exact > int(window))
         return CaseResult("", PASS if ok else FAIL, evidence)
-    # Answered: the provider evaluated something smaller than the prompt sent.
+    # Answered instead of refused: FAIL (the case passes only on a typed refusal). What the answer was - the whole prompt
+    # served beyond the window, a truncated prompt, or not determinable - is read from the provider's own reported usage
+    # (over_context_outcome; MODEL-QUALIFICATION-ADVISORY-001), never assumed from the fact of an answer.
     evidence.update({"refused": False, "answered_from_reported_prompt_tokens": response.prompt_tokens or None,
                      "finish_reason": response.finish_reason})
+    evidence["outcome"] = over_context_outcome(evidence)
     return CaseResult("", FAIL, evidence)
 
 
@@ -2154,4 +2312,6 @@ __all__ = [
     "record_is_current", "record_path", "recorded_context_sizes", "required_capabilities", "role_models",
     "runtime_has_records", "environment_case_statuses",
     "run_qualification", "save_record",
+    "ADMISSION_ADMITTED", "ADMISSION_BLOCKED", "ADMISSION_CAUTION", "DEFENSIVE_CAPABILITIES", "admission_caution_message",
+    "admission_outcome", "entry_admission", "over_context_explanation", "over_context_outcome",
 ]

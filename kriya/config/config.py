@@ -1209,6 +1209,11 @@ class ModelPolicyConfig(BaseModel):
 
     independent_roles: List[str] = Field(default_factory=list)
     routing: ModelRoutingConfig = Field(default_factory=ModelRoutingConfig)
+    # MODEL-QUALIFICATION-ADVISORY-001 (owner GO 2026-12-12): how production admission uses qualification
+    # (kriya/core/model_admission.py). advisory: a stale, untested or partially qualified binding runs with a caution, and
+    # only a known incompatibility refuses; required: every dispatchable binding must be QUALIFIED (sealed workflows).
+    # Value-gated (kriya/config/authority.py): a repository may set required, never relax an operator's required.
+    qualification_admission: Literal["advisory", "required"] = Field(default="advisory")
 
     @field_validator("independent_roles")
     @classmethod

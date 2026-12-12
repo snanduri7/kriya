@@ -174,14 +174,20 @@ def test_a_profile_the_schema_rejects_is_never_written(folder, monkeypatch):
     assert os.listdir(folder) == []
 
 
+_PRIMARY_MODEL, _FALLBACK_MODEL = "qwen3-coder:30b-kriya-60a16193a400", "qwen3.6:35b-a3b-q4_K_M-kriya-4c0c096ae6eb"
+
+
 @pytest.mark.parametrize("statuses,roles", [
-    ({"NOT_EXACT"}, {"developer": [{"model": "qwen3-coder:30b-kriya-60a16193a400", "status": "NOT_EXACT"}]}),   # model missing / server down
-    ({"QUALIFIED", "MISSING"}, {"developer": [{"model": "qwen3-coder:30b-kriya-60a16193a400", "status": "QUALIFIED"},
-                                              {"model": "qwen3.6:35b-a3b-q4_K_M-kriya-4c0c096ae6eb", "status": "MISSING"}]}),  # one unqualified
-    ({"STALE"}, {"planner": [{"model": "qwen3-coder:30b-kriya-60a16193a400", "status": "STALE"}]}),
+    ({"NOT_EXACT"}, {"developer": [{"model": _PRIMARY_MODEL, "status": "NOT_EXACT", "admission": "blocked",
+                                    "admission_reasons": ["the model runtime could not be identified"]}]}),   # model missing / server down
+    ({"QUALIFIED", "NOT_QUALIFIED"}, {"developer": [{"model": _PRIMARY_MODEL, "status": "QUALIFIED", "admission": "admitted"},
+                                                    {"model": _FALLBACK_MODEL, "status": "NOT_QUALIFIED", "admission": "blocked",
+                                                     "admission_reasons": ["structured_json: FAIL (an operation every run uses)"]}]}),
+    ({"STALE"}, {"planner": [{"model": _PRIMARY_MODEL, "status": "STALE"}]}),   # no admission outcome recorded: fail closed
 ])
-def test_a_profile_whose_models_are_not_all_qualified_here_is_refused_and_nothing_is_written(folder, monkeypatch, statuses, roles):
-    """DESKTOP-PROJECT-SETUP-UNQUALIFIED-PROFILE-001: fail closed - a missing, unreachable, stale or unqualified binding is never written."""
+def test_a_profile_admission_would_refuse_here_is_refused_and_nothing_is_written(folder, monkeypatch, statuses, roles):
+    """DESKTOP-PROJECT-SETUP-UNQUALIFIED-PROFILE-001 + MODEL-QUALIFICATION-ADVISORY-001: fail closed - a binding admission would refuse
+    (not served, unreachable, a failed operation case, or an entry with no admission outcome) is never written; the refusal names it."""
     monkeypatch.setattr(project_init_ops, "_assess_qualification", lambda profile, workspace: (statuses, roles, []))
     env = _init(folder)
     assert env["data"] is None and env["error"]["code"] == policy.INVALID_REQUEST
@@ -189,6 +195,24 @@ def test_a_profile_whose_models_are_not_all_qualified_here_is_refused_and_nothin
     bad = sorted({e["model"] + "=" + e["status"] for entries in roles.values() for e in entries if e["status"] != "QUALIFIED"})
     assert all(item in env["error"]["message"] for item in bad) and "nothing was written" in env["error"]["message"]
     assert os.listdir(folder) == []
+
+
+@pytest.mark.parametrize("status,reason", [("MISSING", "no qualification record for this exact runtime and inference settings"),
+                                           ("STALE", "the runtime fingerprint changed since qualification"),
+                                           ("NOT_QUALIFIED", "over_context_refusal: FAIL")])
+def test_a_profile_admitted_with_a_caution_is_written_and_says_what_is_not_known(folder, monkeypatch, status, reason):
+    """MODEL-QUALIFICATION-ADVISORY-001 (owner GO 2026-12-12): qualification is advisory for ordinary development - a binding that is
+    untested, stale or failed only a defensive case is written, and the preview and the creation both carry the caution."""
+    roles = {"developer": [{"model": _PRIMARY_MODEL, "status": "QUALIFIED", "admission": "admitted"},
+                           {"model": _FALLBACK_MODEL, "status": status, "reasons": [reason], "admission": "caution", "admission_reasons": []}]}
+    monkeypatch.setattr(project_init_ops, "_assess_qualification", lambda profile, workspace: ({"QUALIFIED", status}, roles, []))
+    data = _recommend(folder)["data"]
+    assert data["qualified"] is False and data["admissible"] is True and data["can_initialize"] is True
+    assert _FALLBACK_MODEL in data["caution"] and reason in data["caution"]
+    env = _init(folder)
+    assert env["error"] is None and env["data"]["outcome"] == "created"
+    assert env["data"]["summary"]["qualification"] == "NOT_QUALIFIED" and _FALLBACK_MODEL in env["data"]["caution"]
+    assert os.listdir(folder) == ["kriya.yaml"]
 
 
 def test_an_assessment_that_cannot_run_is_a_refusal_not_a_qualification(folder, monkeypatch):
@@ -286,13 +310,13 @@ def test_without_a_folder_it_is_the_host_level_answer():
 def test_qualification_that_changes_after_the_preview_is_rechecked_at_creation(folder, monkeypatch):
     assert _recommend(folder)["data"]["can_initialize"] is True
     monkeypatch.setattr(project_init_ops, "_assess_qualification", lambda profile, workspace: (
-        {"STALE"}, {"developer": [{"model": profile["llm"]["model"], "status": "STALE"}]}, []))
+        {"NOT_EXACT"}, {"developer": [{"model": profile["llm"]["model"], "status": "NOT_EXACT", "admission": "blocked"}]}, []))
     env = _init(folder)
-    assert env["error"]["reason"] == project_init_ops.MODEL_NOT_QUALIFIED and "STALE" in env["error"]["message"]
+    assert env["error"]["reason"] == project_init_ops.MODEL_NOT_QUALIFIED and "NOT_EXACT" in env["error"]["message"]
     assert os.listdir(folder) == []
 
 
-@pytest.mark.parametrize("statuses", [{"STALE"}, {"MISSING"}, {"QUALIFIED", "NOT_EXACT"}])
+@pytest.mark.parametrize("statuses", [{"NOT_EXACT"}, {"QUALIFIED", "NOT_EXACT"}])
 def test_an_unqualified_preview_says_so_and_setup_refuses_on_the_same_answer(folder, monkeypatch, statuses):
     roles = {"developer": [{"model": f"m-{status}", "status": status} for status in sorted(statuses)]}
     monkeypatch.setattr(project_init_ops, "_assess_qualification", lambda profile, workspace: (statuses, roles, []))

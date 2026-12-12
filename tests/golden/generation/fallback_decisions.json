@@ -31,14 +31,14 @@
       "profile_digest": "5757c1f21d1121b5f0fdf61115dc965c09e294da655c9885cb4aedd69c8680d1",
       "reasons": [
        "qualification of runtime 51df42578bd4 failed Developer case(s): anchored_edit_protocol",
-       "the production runtime profile requires a QUALIFIED Developer runtime; fallback-small:8b is NOT_QUALIFIED"
+       "this configuration requires a QUALIFIED Developer runtime; fallback-small:8b is NOT_QUALIFIED"
       ]
      },
      {
       "model": "fallback-second:14b",
       "profile_digest": "92c70dd5c32a27ef3ea0eeb27c8a9b9c89b59a46581d37bbbd56453bbc207d90",
       "reasons": [
-       "the production runtime profile requires a QUALIFIED Developer runtime; fallback-second:14b is MISSING"
+       "this configuration requires a QUALIFIED Developer runtime; fallback-second:14b is MISSING"
       ]
      }
     ],
@@ -64,14 +64,14 @@
        "profile_digest": "5757c1f21d1121b5f0fdf61115dc965c09e294da655c9885cb4aedd69c8680d1",
        "reasons": [
         "qualification of runtime 51df42578bd4 failed Developer case(s): anchored_edit_protocol",
-        "the production runtime profile requires a QUALIFIED Developer runtime; fallback-small:8b is NOT_QUALIFIED"
+        "this configuration requires a QUALIFIED Developer runtime; fallback-small:8b is NOT_QUALIFIED"
        ]
       },
       {
        "model": "fallback-second:14b",
        "profile_digest": "92c70dd5c32a27ef3ea0eeb27c8a9b9c89b59a46581d37bbbd56453bbc207d90",
        "reasons": [
-        "the production runtime profile requires a QUALIFIED Developer runtime; fallback-second:14b is MISSING"
+        "this configuration requires a QUALIFIED Developer runtime; fallback-second:14b is MISSING"
        ]
       }
      ],
@@ -90,8 +90,8 @@
      "reason_code": "FALLBACK_MODEL_INCOMPATIBLE",
      "reasons": [
       "qualification of runtime 51df42578bd4 failed Developer case(s): anchored_edit_protocol",
-      "the production runtime profile requires a QUALIFIED Developer runtime; fallback-small:8b is NOT_QUALIFIED",
-      "the production runtime profile requires a QUALIFIED Developer runtime; fallback-second:14b is MISSING"
+      "this configuration requires a QUALIFIED Developer runtime; fallback-small:8b is NOT_QUALIFIED",
+      "this configuration requires a QUALIFIED Developer runtime; fallback-second:14b is MISSING"
      ],
      "rejected": [
       {
@@ -99,20 +99,20 @@
        "profile_digest": "5757c1f21d1121b5f0fdf61115dc965c09e294da655c9885cb4aedd69c8680d1",
        "reasons": [
         "qualification of runtime 51df42578bd4 failed Developer case(s): anchored_edit_protocol",
-        "the production runtime profile requires a QUALIFIED Developer runtime; fallback-small:8b is NOT_QUALIFIED"
+        "this configuration requires a QUALIFIED Developer runtime; fallback-small:8b is NOT_QUALIFIED"
        ]
       },
       {
        "model": "fallback-second:14b",
        "profile_digest": "92c70dd5c32a27ef3ea0eeb27c8a9b9c89b59a46581d37bbbd56453bbc207d90",
        "reasons": [
-        "the production runtime profile requires a QUALIFIED Developer runtime; fallback-second:14b is MISSING"
+        "this configuration requires a QUALIFIED Developer runtime; fallback-second:14b is MISSING"
        ]
       }
      ]
     },
     "kind": "model.fallback_incompatible",
-    "message": "FALLBACK_MODEL_INCOMPATIBLE: no remaining configured fallback from fallback-small:8b can serve this attempt - fallback-small:8b: qualification of runtime 51df42578bd4 failed Developer case(s): anchored_edit_protocol; the production runtime profile requires a QUALIFIED Developer runtime; fallback-small:8b is NOT_QUALIFIED; fallback-second:14b: the production runtime profile requires a QUALIFIED Developer runtime; fallback-second:14b is MISSING",
+    "message": "FALLBACK_MODEL_INCOMPATIBLE: no remaining configured fallback from fallback-small:8b can serve this attempt - fallback-small:8b: qualification of runtime 51df42578bd4 failed Developer case(s): anchored_edit_protocol; this configuration requires a QUALIFIED Developer runtime; fallback-small:8b is NOT_QUALIFIED; fallback-second:14b: this configuration requires a QUALIFIED Developer runtime; fallback-second:14b is MISSING",
     "source": "attempt.fallback_selection"
    }
   ],
@@ -123,8 +123,8 @@
     "reason_code": "FALLBACK_MODEL_INCOMPATIBLE",
     "reasons": [
      "qualification of runtime 51df42578bd4 failed Developer case(s): anchored_edit_protocol",
-     "the production runtime profile requires a QUALIFIED Developer runtime; fallback-small:8b is NOT_QUALIFIED",
-     "the production runtime profile requires a QUALIFIED Developer runtime; fallback-second:14b is MISSING"
+     "this configuration requires a QUALIFIED Developer runtime; fallback-small:8b is NOT_QUALIFIED",
+     "this configuration requires a QUALIFIED Developer runtime; fallback-second:14b is MISSING"
     ],
     "rejected": [
      {
@@ -132,29 +132,29 @@
       "profile_digest": "5757c1f21d1121b5f0fdf61115dc965c09e294da655c9885cb4aedd69c8680d1",
       "reasons": [
        "qualification of runtime 51df42578bd4 failed Developer case(s): anchored_edit_protocol",
-       "the production runtime profile requires a QUALIFIED Developer runtime; fallback-small:8b is NOT_QUALIFIED"
+       "this configuration requires a QUALIFIED Developer runtime; fallback-small:8b is NOT_QUALIFIED"
       ]
      },
      {
       "model": "fallback-second:14b",
       "profile_digest": "92c70dd5c32a27ef3ea0eeb27c8a9b9c89b59a46581d37bbbd56453bbc207d90",
       "reasons": [
-       "the production runtime profile requires a QUALIFIED Developer runtime; fallback-second:14b is MISSING"
+       "this configuration requires a QUALIFIED Developer runtime; fallback-second:14b is MISSING"
       ]
      }
     ]
    },
-   "message": "FALLBACK_MODEL_INCOMPATIBLE: no remaining configured fallback from fallback-small:8b can serve this attempt - fallback-small:8b: qualification of runtime 51df42578bd4 failed Developer case(s): anchored_edit_protocol; the production runtime profile requires a QUALIFIED Developer runtime; fallback-small:8b is NOT_QUALIFIED; fallback-second:14b: the production runtime profile requires a QUALIFIED Developer runtime; fallback-second:14b is MISSING",
+   "message": "FALLBACK_MODEL_INCOMPATIBLE: no remaining configured fallback from fallback-small:8b can serve this attempt - fallback-small:8b: qualification of runtime 51df42578bd4 failed Developer case(s): anchored_edit_protocol; this configuration requires a QUALIFIED Developer runtime; fallback-small:8b is NOT_QUALIFIED; fallback-second:14b: this configuration requires a QUALIFIED Developer runtime; fallback-second:14b is MISSING",
    "source": "orchestrator",
    "type": "fallback_incompatible"
   },
   "incompatible_fallbacks": {
    "fallback-second:14b": [
-    "the production runtime profile requires a QUALIFIED Developer runtime; fallback-second:14b is MISSING"
+    "this configuration requires a QUALIFIED Developer runtime; fallback-second:14b is MISSING"
    ],
    "fallback-small:8b": [
     "qualification of runtime 51df42578bd4 failed Developer case(s): anchored_edit_protocol",
-    "the production runtime profile requires a QUALIFIED Developer runtime; fallback-small:8b is NOT_QUALIFIED"
+    "this configuration requires a QUALIFIED Developer runtime; fallback-small:8b is NOT_QUALIFIED"
    ]
   },
   "model_hops": [],

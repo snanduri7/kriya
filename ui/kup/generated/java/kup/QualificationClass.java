@@ -17,6 +17,7 @@ public class QualificationClass {
     private List<QualificationBinding> bindings;
     private boolean enforced;
     private String error;
+    private Mode mode;
 
     @JsonProperty("all_qualified")
     public boolean getAllQualified() { return allQualified; }
@@ -37,4 +38,13 @@ public class QualificationClass {
     public String getError() { return error; }
     @JsonProperty("error")
     public void setError(String value) { this.error = value; }
+
+    /**
+     * MODEL-QUALIFICATION-ADVISORY-001: model_policy.qualification_admission (advisory: only a
+     * known incompatibility refuses; required: every binding must be QUALIFIED).
+     */
+    @JsonProperty("mode")
+    public Mode getMode() { return mode; }
+    @JsonProperty("mode")
+    public void setMode(Mode value) { this.mode = value; }
 }

@@ -1120,13 +1120,16 @@ def _check_qualification(ctx: _Context) -> DoctorCheck:
     is never a qualification. FAIL when a determinable runtime lacks it;
     UNAVAILABLE when a runtime cannot be identified exactly."""
     from kriya.core.model_qualification import (
+        ADMISSION_BLOCKED,
         MISSING,
         NOT_QUALIFIED,
         QUALIFIED,
         STALE,
         assess_role_bindings,
+        entry_admission,
         policy_digest_for,
         qualification_policy_of,
+        qualification_required,
     )
 
     policy_digest = policy_digest_for(ctx.cfg)
@@ -1137,10 +1140,14 @@ def _check_qualification(ctx: _Context) -> DoctorCheck:
     # C-09 (S1): the enumeration and assessment the run's own admission uses
     # (model_qualification.admit_run), so the doctor and a run cannot disagree.
     roles, statuses = assess_role_bindings(ctx.cfg, workspace_root=ctx.workspace, runtimes=runtimes, fresh=True)
+    # MODEL-QUALIFICATION-ADVISORY-001: the run admits a binding that is only a caution under advisory admission, so the doctor
+    # says WARN for it (FAIL stays for what the run refuses, and for every non-QUALIFIED binding under required admission).
+    advisory_only = not qualification_required(ctx.cfg) and all(
+        entry_admission(entry) != ADMISSION_BLOCKED for entries in roles.values() for entry in entries)
     if statuses == {QUALIFIED}:
         status, reason = CheckStatus.PASS, None
     elif statuses & {NOT_QUALIFIED, STALE, MISSING}:
-        status = CheckStatus.FAIL
+        status = CheckStatus.WARN if advisory_only else CheckStatus.FAIL
         reason = (MODEL_NOT_QUALIFIED if MISSING in statuses or NOT_QUALIFIED in statuses
                   else QUALIFICATION_STALE)
     else:

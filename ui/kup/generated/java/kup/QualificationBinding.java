@@ -13,11 +13,23 @@ public class QualificationBinding {
     @JsonAnySetter
     public void setAdditionalProperty(String name, Object value) { additionalProperties.put(name, value); }
 
+    private Admission admission;
+    private List<String> admissionReasons;
     private String identity;
     private String model;
     private List<String> reasons;
     private String role;
     private String status;
+
+    @JsonProperty("admission")
+    public Admission getAdmission() { return admission; }
+    @JsonProperty("admission")
+    public void setAdmission(Admission value) { this.admission = value; }
+
+    @JsonProperty("admission_reasons")
+    public List<String> getAdmissionReasons() { return admissionReasons; }
+    @JsonProperty("admission_reasons")
+    public void setAdmissionReasons(List<String> value) { this.admissionReasons = value; }
 
     @JsonProperty("identity")
     public String getIdentity() { return identity; }

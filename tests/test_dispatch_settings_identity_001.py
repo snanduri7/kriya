@@ -42,6 +42,7 @@ BINDING_SHAPES = {
 
 def _production(cfg):
     cfg.runtime_profile = "production"
+    cfg.model_policy.qualification_admission = "required"   # MODEL-QUALIFICATION-ADVISORY-001: the C-09 required contract
     return cfg
 
 
