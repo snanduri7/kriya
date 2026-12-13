@@ -14,10 +14,10 @@
   },
   "kriya_wheel": {
     "file": "kriya-0.1.0-py3-none-any.whl",
-    "sha256": "9981a91b68de56ccfa2764bff996e3dbd580be2c563f0a7d639e9cc7f3144436",
-    "commit": "c755179",
-    "tree": "1b9aac4aa64c",
-    "accepted": "CANDIDATE (owner GO 0.0.36 2026-12-12 CONVERGENCE-LOOP-001: one convergence loop replaces per-unit owner recovery under autonomy.repair_mode convergence, the desktop profile default; c755179; on top of 13a2589 0.0.35); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: 13a2589 tree 12fbfa4a5fae sha256 312c1355... (0.0.35)"
+    "sha256": "56ebad853d4f86cf1817c20d682785914b47acbb3fa0b263cbea5e6c537e9c70",
+    "commit": "a433be6",
+    "tree": "27b75cbac86e",
+    "accepted": "CANDIDATE (owner GO 0.0.37 2026-12-13 TERMINAL-REQUIREMENT-ACCEPTANCE-001: requirements no machine evidence can close are put to the person at the final approval and recorded HUMAN_ACCEPTED; a433be6; on top of c755179 0.0.36 CONVERGENCE-LOOP-001); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: c755179 tree 1b9aac4aa64c sha256 9981a91b... (0.0.36)"
   },
   "requirements": {
     "file": "tests/certification/requirements.release.hashes.txt",
