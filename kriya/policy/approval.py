@@ -901,6 +901,29 @@ MUTATION_APPROVAL_REFUSAL_CODES = (APPROVAL_SUBJECT_MISSING, APPROVAL_SUBJECT_ST
 SCOPE_APPLY = "apply"                # the person authorized this exact mutation to be applied (the change gate)
 SCOPE_REVIEW_ONLY = "review_only"    # a review that authorizes no application; never produced by the change gate, never honoured by the commit
 TRIGGER_HUMAN_IN_THE_LOOP, TRIGGER_SENSITIVE_PATH, TRIGGER_DIFF_SIZE, TRIGGER_PROCESS_PROFILE = "human_in_the_loop", "sensitive_path", "diff_size", "process_profile"
+# TERMINAL-REQUIREMENT-ACCEPTANCE-001: the final change carries requirements no machine evidence could close; only a person's decision
+# may accept them, so this trigger always asks (never satisfied by an earlier unit's covering approval or by policy needing none).
+TRIGGER_REQUIREMENT_ACCEPTANCE = "requirement_acceptance"
+# The delimiter of the requirement list inside the final approval's reason (one owner: commit_service writes it, the review view reads it).
+REQUIREMENT_ACCEPTANCE_HEADER = "=== Requirements Kriya could not verify by machine ==="
+
+
+def requirement_acceptance_section(requirements: Any) -> str:
+    """The reason section listing the requirements the person accepts by approving (``{"id", "text"}`` each, in order)."""
+    lines = [f"- {item['id']}: {item['text']}" for item in requirements]
+    return (f"\n\n{REQUIREMENT_ACCEPTANCE_HEADER}\n"
+            "Every build, test and application check passed, but nothing a machine can check proves these requirements. "
+            "Approving accepts each of them as met by this exact change, on your judgment: they are reported as accepted by you, "
+            "never as verified.\n" + "\n".join(lines))
+
+
+def split_requirement_acceptance(reason: str) -> tuple:
+    """(reason without the section, [requirement lines]) - the lines are the "- ID: text" entries of ``requirement_acceptance_section``."""
+    marker = f"\n\n{REQUIREMENT_ACCEPTANCE_HEADER}\n"
+    if marker not in reason:
+        return reason, []
+    head, section = reason.split(marker, 1)
+    return head, [line[2:] for line in section.splitlines() if line.startswith("- ")]
 
 
 def sensitive_path_reason(paths: Any, patterns: Any) -> str:

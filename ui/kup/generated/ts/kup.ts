@@ -1454,6 +1454,10 @@ export interface ChangeApprovalReview {
    * The automated reviewer's report: the text after the reviewer-section delimiter, unaltered; null when the reason has no such section.
    */
   review_summary: string | null;
+  /**
+   * TERMINAL-REQUIREMENT-ACCEPTANCE-001: present only on the final change when requirements could not be verified by machine - one "ID: text" entry each. Approving accepts them on the person's judgment (reported as accepted, never verified).
+   */
+  requirements_to_accept?: string[];
   reason_truncated: boolean;
   truncated: boolean;
   files: {

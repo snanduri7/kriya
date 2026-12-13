@@ -678,6 +678,7 @@
         "reason": { "type": "string", "description": "The gate's reason text, verbatim (as Kriya recorded it)." },
         "policy_note": { "type": "string", "description": "The part of the reason before the automated reviewer's section (why the change was held for a human)." },
         "review_summary": { "type": ["string", "null"], "description": "The automated reviewer's report: the text after the reviewer-section delimiter, unaltered; null when the reason has no such section." },
+        "requirements_to_accept": { "type": "array", "items": { "type": "string" }, "description": "TERMINAL-REQUIREMENT-ACCEPTANCE-001: present only on the final change when requirements could not be verified by machine - one \"ID: text\" entry each. Approving accepts them on the person's judgment (reported as accepted, never verified)." },
         "reason_truncated": { "type": "boolean" },
         "truncated": { "type": "boolean" },
         "files": {

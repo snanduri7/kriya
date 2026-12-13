@@ -1,0 +1,658 @@
+{
+ "acceptance_criteria": [
+  {
+   "description": "pom.xml exists with all required dependencies and exec-maven-plugin configured correctly",
+   "id": "ac1",
+   "method": "judgment",
+   "tool_name": null
+  },
+  {
+   "description": "Protocol.java compiles with all required fields, constructor, getters, equals, hashCode, toString, and Serializable",
+   "id": "ac2",
+   "method": "judgment",
+   "tool_name": null
+  },
+  {
+   "description": "ProtocolParser.java compiles with encode and decode methods implementing the 9-byte wire protocol",
+   "id": "ac3",
+   "method": "judgment",
+   "tool_name": null
+  },
+  {
+   "description": "ProtocolParserTest.java passes all tests including round-trip and rejection cases",
+   "id": "ac4",
+   "method": "judgment",
+   "tool_name": null
+  },
+  {
+   "description": "applicationContext.xml exists with JMS connection factory and queue name beans",
+   "id": "ac5",
+   "method": "judgment",
+   "tool_name": null
+  },
+  {
+   "description": "ignite-config.xml exists with plain IgniteConfiguration bean (no IgniteSpringBean)",
+   "id": "ac6",
+   "method": "judgment",
+   "tool_name": null
+  },
+  {
+   "description": "qpid-initial-config.json and system.properties exist with correct broker configuration",
+   "id": "ac7",
+   "method": "judgment",
+   "tool_name": null
+  },
+  {
+   "description": "MainApplication.java compiles with full orchestration logic",
+   "id": "ac8",
+   "method": "judgment",
+   "tool_name": null
+  },
+  {
+   "description": "Application runs successfully with exit code 0 and prints [RESULT] PASS",
+   "id": "ac9",
+   "method": "judgment",
+   "tool_name": null
+  },
+  {
+   "description": "All tests pass and application runs end-to-end successfully",
+   "id": "ac10",
+   "method": "judgment",
+   "tool_name": null
+  }
+ ],
+ "extension_points": [],
+ "global_invariants": [
+  {
+   "id": "gi1",
+   "statement": "Java 17 is the language level; all source and target compatibility must be 17."
+  },
+  {
+   "id": "gi2",
+   "statement": "All mandated dependency versions are fixed: Spring 5.3.29, Qpid Broker-J 9.2.1, qpid-jms-client 1.16.0, Ignite 2.18.0, JUnit 5."
+  },
+  {
+   "id": "gi3",
+   "statement": "The binary wire protocol uses a 9-byte header with manual byte-by-byte packing for narrower-than-native fields; buffer sizing derives from declared wire widths, never native primitive widths."
+  },
+  {
+   "id": "gi4",
+   "statement": "The application must start the embedded Qpid broker before creating any JMS connection, and must pass both initialConfigurationLocation and initialSystemPropertiesLocation as real java.net.URL strings from the class loader."
+  },
+  {
+   "id": "gi5",
+   "statement": "The exec-maven-plugin must use exec:exec (never exec:java) with all required JVM flags (--add-opens for Ignite, -Djava.security.manager=allow for Qpid) as individual arguments, and the final argument must be ${exec.mainClass}."
+  },
+  {
+   "id": "gi6",
+   "statement": "Ignite is started exactly once via Ignition.start(\"ignite-config.xml\") with a plain IgniteConfiguration bean (no IgniteSpringBean), the same instance is used for put and get, and it is closed exactly once."
+  },
+  {
+   "id": "gi7",
+   "statement": "All resources (JMS connection, session, Ignite, broker, Spring context) must be closed on both success and failure paths, preserving the original exception on failure."
+  },
+  {
+   "id": "gi8",
+   "statement": "Observable output markers must use System.out.println, not SLF4J or logger calls."
+  }
+ ],
+ "integration_relationships": [
+  {
+   "acceptance_condition": "",
+   "alternatives": [
+    "direct-ignition-start",
+    "spring-managed-ignite-bean"
+   ],
+   "consumer_subtask_ids": [
+    "s8",
+    "s5"
+   ],
+   "id": "ignite-java17:spring-xml-startup-mechanism",
+   "kind": "implements",
+   "participating_artifacts": [],
+   "producer_subtask_ids": [
+    "s6",
+    "s8"
+   ],
+   "relationship_statement": "Ignite is started via direct-ignition-start: ignite-config.xml defines only a plain IgniteConfiguration bean with no IgniteSpringBean, and MainApplication starts the node once with Ignition.start(\"ignite-config.xml\")",
+   "selected_alternative": "direct-ignition-start"
+  }
+ ],
+ "kind": "milestone",
+ "plan_id": "20261213T070109-a692488f",
+ "refactor_baseline": null,
+ "subtasks": [
+  {
+   "acceptance_criteria_ids": [
+    "ac1"
+   ],
+   "depends_on": [],
+   "description": "Create pom.xml with all dependencies (Spring 5.3.29, Qpid Broker-J 9.2.1, qpid-jms-client 1.16.0, Ignite 2.18.0, JUnit 5), Java 17 compiler settings, and exec-maven-plugin 3.1.0 configured for exec:exec with all required JVM flags (--add-opens for Ignite, -Djava.security.manager=allow for Qpid), executable java, classpath placeholder, and ${exec.mainClass} as final argument with default com.example.MainApplication.",
+   "execution_method": "model",
+   "execution_role": "implementation",
+   "id": "s1",
+   "ownership_justification": {},
+   "planned_files": [
+    {
+     "action": "create",
+     "environment_requirements": [
+      "maven",
+      "java"
+     ],
+     "path": "pom.xml",
+     "preserved_references": [],
+     "reason": "",
+     "requires_capabilities": []
+    }
+   ],
+   "provides": [
+    "maven-build-config"
+   ],
+   "relevant_global_invariant_ids": [
+    "gi1",
+    "gi2",
+    "gi5"
+   ],
+   "requirement_ids": [
+    "REQ-1",
+    "REQ-2",
+    "REQ-6",
+    "REQ-7",
+    "REQ-8",
+    "REQ-10"
+   ],
+   "requires": [],
+   "tool_arguments": {},
+   "tool_name": null,
+   "verification": [
+    {
+     "description": "Maven compile succeeds with the POM",
+     "requires_runtime_execution": false,
+     "tool_name": "compile",
+     "type": "tool",
+     "verifier_kind": "compile"
+    }
+   ]
+  },
+  {
+   "acceptance_criteria_ids": [
+    "ac2"
+   ],
+   "depends_on": [
+    "s1"
+   ],
+   "description": "Create src/main/java/com/example/Protocol.java with fields (int protocolVersion, int softwareVersion, int dataLength, long time, byte[] body), public five-argument constructor, getters, equals (body compared by Arrays.equals), consistent hashCode, toString, and implements java.io.Serializable.",
+   "execution_method": "model",
+   "execution_role": "implementation",
+   "id": "s2",
+   "ownership_justification": {},
+   "planned_files": [
+    {
+     "action": "create",
+     "environment_requirements": [
+      "java"
+     ],
+     "path": "src/main/java/com/example/Protocol.java",
+     "preserved_references": [],
+     "reason": "",
+     "requires_capabilities": [
+      "maven-build-config"
+     ]
+    }
+   ],
+   "provides": [
+    "protocol-class"
+   ],
+   "relevant_global_invariant_ids": [
+    "gi1"
+   ],
+   "requirement_ids": [
+    "REQ-9",
+    "REQ-11"
+   ],
+   "requires": [
+    "maven-build-config"
+   ],
+   "tool_arguments": {},
+   "tool_name": null,
+   "verification": [
+    {
+     "description": "Compilation succeeds",
+     "requires_runtime_execution": false,
+     "tool_name": "compile",
+     "type": "tool",
+     "verifier_kind": "compile"
+    }
+   ]
+  },
+  {
+   "acceptance_criteria_ids": [
+    "ac3"
+   ],
+   "depends_on": [
+    "s1",
+    "s2"
+   ],
+   "description": "Create src/main/java/com/example/ProtocolParser.java with byte[] encode(Protocol p) and Protocol decode(byte[] frame) implementing the 9-byte binary wire protocol: 1-byte protocolVersion, 1-byte softwareVersion, 3-byte big-endian dataLength, 4-byte big-endian time (seconds), followed by body bytes. Use manual byte-by-byte packing for the 3-byte field. Reject truncated, inconsistent, out-of-range, and overflowing input with exceptions. Never truncate silently.",
+   "execution_method": "model",
+   "execution_role": "implementation",
+   "id": "s3",
+   "ownership_justification": {},
+   "planned_files": [
+    {
+     "action": "create",
+     "environment_requirements": [
+      "java"
+     ],
+     "path": "src/main/java/com/example/ProtocolParser.java",
+     "preserved_references": [],
+     "reason": "",
+     "requires_capabilities": [
+      "maven-build-config",
+      "protocol-class"
+     ]
+    }
+   ],
+   "provides": [
+    "protocol-parser"
+   ],
+   "relevant_global_invariant_ids": [
+    "gi1",
+    "gi3"
+   ],
+   "requirement_ids": [
+    "REQ-9",
+    "REQ-12"
+   ],
+   "requires": [
+    "maven-build-config",
+    "protocol-class"
+   ],
+   "tool_arguments": {},
+   "tool_name": null,
+   "verification": [
+    {
+     "description": "Compilation succeeds",
+     "requires_runtime_execution": false,
+     "tool_name": "compile",
+     "type": "tool",
+     "verifier_kind": "compile"
+    }
+   ]
+  },
+  {
+   "acceptance_criteria_ids": [
+    "ac4"
+   ],
+   "depends_on": [
+    "s1",
+    "s2",
+    "s3"
+   ],
+   "description": "Create src/test/java/com/example/ProtocolParserTest.java with JUnit 5 tests: round-trip of every field and payload byte, empty body handling, and at least three rejection cases (truncated frame, length mismatch, out-of-range value).",
+   "execution_method": "model",
+   "execution_role": "implementation",
+   "id": "s4",
+   "ownership_justification": {},
+   "planned_files": [
+    {
+     "action": "create",
+     "environment_requirements": [
+      "java",
+      "maven"
+     ],
+     "path": "src/test/java/com/example/ProtocolParserTest.java",
+     "preserved_references": [],
+     "reason": "",
+     "requires_capabilities": [
+      "maven-build-config",
+      "protocol-class",
+      "protocol-parser"
+     ]
+    }
+   ],
+   "provides": [
+    "protocol-tests"
+   ],
+   "relevant_global_invariant_ids": [
+    "gi1",
+    "gi3"
+   ],
+   "requirement_ids": [
+    "REQ-9",
+    "REQ-13"
+   ],
+   "requires": [
+    "maven-build-config",
+    "protocol-class",
+    "protocol-parser"
+   ],
+   "tool_arguments": {},
+   "tool_name": null,
+   "verification": [
+    {
+     "description": "All tests pass",
+     "requires_runtime_execution": false,
+     "tool_name": "test",
+     "type": "tool",
+     "verifier_kind": "test"
+    }
+   ]
+  },
+  {
+   "acceptance_criteria_ids": [
+    "ac5"
+   ],
+   "depends_on": [
+    "s1"
+   ],
+   "description": "Create src/main/resources/applicationContext.xml with Spring beans: a JMS connection factory (org.apache.qpid.jms.JmsConnectionFactory with remoteURI property set to amqp://localhost:5672) and a queue name bean. No Ignite bean in this file.",
+   "execution_method": "model",
+   "execution_role": "implementation",
+   "id": "s5",
+   "ownership_justification": {},
+   "planned_files": [
+    {
+     "action": "create",
+     "environment_requirements": [],
+     "path": "src/main/resources/applicationContext.xml",
+     "preserved_references": [],
+     "reason": "",
+     "requires_capabilities": [
+      "maven-build-config"
+     ]
+    }
+   ],
+   "provides": [
+    "spring-context-xml"
+   ],
+   "relevant_global_invariant_ids": [
+    "gi2"
+   ],
+   "requirement_ids": [
+    "REQ-9",
+    "REQ-14"
+   ],
+   "requires": [
+    "maven-build-config"
+   ],
+   "tool_arguments": {},
+   "tool_name": null,
+   "verification": [
+    {
+     "description": "Compilation succeeds",
+     "requires_runtime_execution": false,
+     "tool_name": "compile",
+     "type": "tool",
+     "verifier_kind": "compile"
+    }
+   ]
+  },
+  {
+   "acceptance_criteria_ids": [
+    "ac6"
+   ],
+   "depends_on": [
+    "s1"
+   ],
+   "description": "Create src/main/resources/ignite-config.xml with only a plain org.apache.ignite.configuration.IgniteConfiguration bean (no IgniteSpringBean), configured for single node with application-owned work directory and a cache configuration for the protocol cache.",
+   "execution_method": "model",
+   "execution_role": "implementation",
+   "id": "s6",
+   "ownership_justification": {},
+   "planned_files": [
+    {
+     "action": "create",
+     "environment_requirements": [],
+     "path": "src/main/resources/ignite-config.xml",
+     "preserved_references": [],
+     "reason": "",
+     "requires_capabilities": [
+      "maven-build-config"
+     ]
+    }
+   ],
+   "provides": [
+    "ignite-config-xml"
+   ],
+   "relevant_global_invariant_ids": [
+    "gi2",
+    "gi6"
+   ],
+   "requirement_ids": [
+    "REQ-9",
+    "REQ-15"
+   ],
+   "requires": [
+    "maven-build-config"
+   ],
+   "tool_arguments": {},
+   "tool_name": null,
+   "verification": [
+    {
+     "description": "Compilation succeeds",
+     "requires_runtime_execution": false,
+     "tool_name": "compile",
+     "type": "tool",
+     "verifier_kind": "compile"
+    }
+   ]
+  },
+  {
+   "acceptance_criteria_ids": [
+    "ac7"
+   ],
+   "depends_on": [
+    "s1"
+   ],
+   "description": "Create src/main/resources/qpid-initial-config.json with broker name, modelVersion 8.0, authenticationproviders (Anonymous), AMQP port 5672 with authenticationProvider reference, virtualhostaliases (nameAlias, defaultAlias, hostnameAlias), and virtualhostnodes with Memory type, defaultVirtualHostNode true, and nodeAutoCreationPolicies for queue auto-creation. Also create src/main/resources/system.properties as an empty file.",
+   "execution_method": "model",
+   "execution_role": "implementation",
+   "id": "s7",
+   "ownership_justification": {},
+   "planned_files": [
+    {
+     "action": "create",
+     "environment_requirements": [],
+     "path": "src/main/resources/qpid-initial-config.json",
+     "preserved_references": [],
+     "reason": "",
+     "requires_capabilities": [
+      "maven-build-config"
+     ]
+    },
+    {
+     "action": "create",
+     "environment_requirements": [],
+     "path": "src/main/resources/system.properties",
+     "preserved_references": [],
+     "reason": "",
+     "requires_capabilities": [
+      "maven-build-config"
+     ]
+    }
+   ],
+   "provides": [
+    "qpid-config-resources"
+   ],
+   "relevant_global_invariant_ids": [
+    "gi2",
+    "gi4"
+   ],
+   "requirement_ids": [
+    "REQ-9",
+    "REQ-16"
+   ],
+   "requires": [
+    "maven-build-config"
+   ],
+   "tool_arguments": {},
+   "tool_name": null,
+   "verification": [
+    {
+     "description": "Compilation succeeds",
+     "requires_runtime_execution": false,
+     "tool_name": "compile",
+     "type": "tool",
+     "verifier_kind": "compile"
+    }
+   ]
+  },
+  {
+   "acceptance_criteria_ids": [
+    "ac8",
+    "ac9"
+   ],
+   "depends_on": [
+    "s1",
+    "s2",
+    "s3",
+    "s5",
+    "s6",
+    "s7"
+   ],
+   "description": "Create src/main/java/com/example/MainApplication.java that orchestrates the full flow: load applicationContext.xml via ClassPathXmlApplicationContext, start embedded Qpid broker via SystemLauncher (with initialConfigurationLocation and initialSystemPropertiesLocation from class loader URLs), start Ignite via Ignition.start(\"ignite-config.xml\"), build Protocol with non-empty body and in-range timestamp (seconds, not milliseconds), encode, send as JMS BytesMessage with NON_PERSISTENT delivery mode, receive with bounded timeout, decode, compare field by field and byte by byte, put decoded Protocol in Ignite cache under fixed key, get it back and compare again, close all resources in reverse order (JMS, Ignite, broker, Spring context) on both success and failure preserving original exception, print [RESULT] PASS via System.out.println only after all comparisons succeed, exit 0. On failure print cause and exit non-zero.",
+   "execution_method": "model",
+   "execution_role": "implementation",
+   "id": "s8",
+   "ownership_justification": {},
+   "planned_files": [
+    {
+     "action": "create",
+     "environment_requirements": [
+      "java"
+     ],
+     "path": "src/main/java/com/example/MainApplication.java",
+     "preserved_references": [],
+     "reason": "",
+     "requires_capabilities": [
+      "maven-build-config",
+      "protocol-class",
+      "protocol-parser",
+      "spring-context-xml",
+      "ignite-config-xml",
+      "qpid-config-resources"
+     ]
+    }
+   ],
+   "provides": [
+    "main-application"
+   ],
+   "relevant_global_invariant_ids": [
+    "gi1",
+    "gi3",
+    "gi4",
+    "gi5",
+    "gi6",
+    "gi7",
+    "gi8"
+   ],
+   "requirement_ids": [
+    "REQ-1",
+    "REQ-2",
+    "REQ-3",
+    "REQ-4",
+    "REQ-5",
+    "REQ-9",
+    "REQ-17",
+    "REQ-18",
+    "REQ-19",
+    "REQ-20",
+    "REQ-21",
+    "REQ-22",
+    "REQ-23",
+    "REQ-24",
+    "REQ-25",
+    "REQ-26",
+    "REQ-27",
+    "REQ-28",
+    "REQ-29",
+    "REQ-30",
+    "REQ-31"
+   ],
+   "requires": [
+    "maven-build-config",
+    "protocol-class",
+    "protocol-parser",
+    "spring-context-xml",
+    "ignite-config-xml",
+    "qpid-config-resources"
+   ],
+   "tool_arguments": {},
+   "tool_name": null,
+   "verification": [
+    {
+     "description": "Compilation succeeds",
+     "requires_runtime_execution": false,
+     "tool_name": "compile",
+     "type": "tool",
+     "verifier_kind": "compile"
+    },
+    {
+     "description": "Application runs successfully with exit code 0 and prints [RESULT] PASS after real broker delivery and real Ignite put/get",
+     "requires_runtime_execution": true,
+     "tool_name": null,
+     "type": "judgment",
+     "verifier_kind": "application_runtime"
+    }
+   ]
+  },
+  {
+   "acceptance_criteria_ids": [
+    "ac9",
+    "ac10"
+   ],
+   "depends_on": [
+    "s8"
+   ],
+   "description": "Run the full test suite and application to verify all components work together correctly.",
+   "execution_method": "model",
+   "execution_role": "verification",
+   "id": "s9",
+   "ownership_justification": {},
+   "planned_files": [],
+   "provides": [],
+   "relevant_global_invariant_ids": [
+    "gi1",
+    "gi2",
+    "gi3",
+    "gi4",
+    "gi5",
+    "gi6",
+    "gi7",
+    "gi8"
+   ],
+   "requirement_ids": [
+    "REQ-24",
+    "REQ-25",
+    "REQ-26",
+    "REQ-27",
+    "REQ-28",
+    "REQ-29",
+    "REQ-30",
+    "REQ-31"
+   ],
+   "requires": [
+    "main-application"
+   ],
+   "tool_arguments": {},
+   "tool_name": null,
+   "verification": [
+    {
+     "description": "All tests pass via mvn -q test",
+     "requires_runtime_execution": false,
+     "tool_name": "test",
+     "type": "tool",
+     "verifier_kind": "test"
+    },
+    {
+     "description": "Application exits 0 with [RESULT] PASS printed after real broker delivery and real Ignite put/get via mvn -q compile exec:exec",
+     "requires_runtime_execution": true,
+     "tool_name": null,
+     "type": "judgment",
+     "verifier_kind": "application_runtime"
+    }
+   ]
+  }
+ ]
+}

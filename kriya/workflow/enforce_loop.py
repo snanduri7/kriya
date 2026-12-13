@@ -5666,7 +5666,8 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                     return await _run_final_gates()
 
                 gate_report = await _run_final_checks()
-                if convergence_mode and not gate_report.commit_eligible:
+                if convergence_mode and not gate_report.commit_eligible and not terminal_requirement_acceptance_offer(
+                        gate_report, legacy_kwargs, mr_mode=mr_mode, isolated=plan_workspace_path != workspace_path):
                     deps.logger.error("CONVERGENCE_FINAL_GATES_REFUSED: every unit passed its own gates, but the final checks refused the "
                                       "candidate; convergence mode does not reopen owners (no final-authority / final-regression repair).")
                 if not convergence_mode and final_repair_allowed(
@@ -5683,6 +5684,15 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                         if gate_report is before:
                             break
                 all_completed = gate_report.commit_eligible
+                # TERMINAL-REQUIREMENT-ACCEPTANCE-001: a final candidate refused ONLY for requirements no machine evidence could close goes to
+                # the one final approval with those requirements listed; nothing is eligible until the person approves and the re-check passes.
+                requirements_to_accept = terminal_requirement_acceptance_offer(
+                    gate_report, legacy_kwargs, mr_mode=mr_mode, isolated=plan_workspace_path != workspace_path)
+                if requirements_to_accept:
+                    deps.logger.warning("TERMINAL_REQUIREMENT_ACCEPTANCE_OFFERED: %d requirement(s) could not be verified by machine; "
+                                        "they are put to you at the final approval: %s", len(requirements_to_accept),
+                                        ", ".join(item["id"] for item in requirements_to_accept))
+                    all_completed = True
 
                 terminal_approval = None
                 if mr_mode is not None and all_completed:
@@ -5736,10 +5746,18 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                             and getattr(getattr(engine_config, "process_profiles", None), "enforce_approval", False) is True
                             and getattr(getattr(control_context, "process_profile", None), "human_review_required", False) is True),
                         ledger=mutation_approvals, callback=legacy_kwargs.get("approval_callback"),
+                        requirements_to_accept=requirements_to_accept,
                     )
                     if terminal_approval_stop is not None:
                         all_completed = False
                         await _emit_terminal_event("terminal_approval_not_granted", **terminal_approval_stop)
+                    elif requirements_to_accept:
+                        gate_report, all_completed = _accept_requirements_at_final_approval(
+                            deps, gate_report, terminal_approval, requirements_to_accept, obligation_ledger=obligation_ledger,
+                            requirement_set=requirement_set, autonomy=getattr(engine_config, "autonomy", None),
+                            verification_contract=verification_contract)
+                elif requirements_to_accept:
+                    all_completed = False
 
                 if all_completed:
                     await _emit_terminal_event("commit_eligible")
@@ -6114,6 +6132,48 @@ KNOWLEDGE_LIMITATION_NOTE = (
     "Kriya has no verified knowledge (no Skill) for these libraries at these versions. Continuing means the model writes that code from its own "
     "training knowledge, which may be wrong or out of date for this version. Nothing here is marked verified: the build, the tests and the "
     "application run must still pass, and every requirement is still judged by them.")
+
+
+def terminal_requirement_acceptance_offer(gate_report: Any, legacy_kwargs: Mapping[str, Any], *, mr_mode: Any,
+                                          isolated: bool) -> Tuple[Dict[str, str], ...]:
+    """TERMINAL-REQUIREMENT-ACCEPTANCE-001 (owner GO 2026-12-13): the requirements to put to the person at the final approval - only when the
+    final checks ran, the ONLY gap is the original-requirements gap and every requirement in it is acceptable (``acceptable_requirements``),
+    the candidate is isolated, the run is not a multi-repository part, and a desktop launch has a person to ask (the same test as the plan
+    review: a typed callback with a plan-review port, which only an open launch gives; ``--yes`` can never answer it). Else ()."""
+    callback = legacy_kwargs.get("approval_callback")
+    if not (isolated and mr_mode is None and getattr(gate_report, "ran", False) and getattr(gate_report, "acceptable_requirements", ())
+            and isinstance(callback, TypedApprovalCallback) and callback.plan_review is not None):
+        return ()
+    if gate_report.artifact_error or any(gap for key, gap in gate_report.global_gaps() if key != "global_requirement_gap"):
+        return ()
+    return tuple(gate_report.acceptable_requirements)
+
+
+def _accept_requirements_at_final_approval(deps: Any, gate_report: Any, approval: Any, requirements_to_accept: Sequence[Mapping[str, str]], *,
+                                           obligation_ledger: Any, requirement_set: Any, autonomy: Any,
+                                           verification_contract: Any) -> Tuple[Any, bool]:
+    """After the final approval: record the person's acceptance (only for an approval a person actually granted for this exact subject), then
+    re-run the one requirement policy. -> (gate report, commit may proceed). Anything else leaves the report as it was and stops the commit."""
+    from kriya.workflow.requirements import record_terminal_acceptance
+
+    outcome = getattr(approval, "outcome", None)
+    if approval is None or not approval.required or outcome is None or not outcome.approved:
+        deps.logger.error("TERMINAL_REQUIREMENT_ACCEPTANCE_NOT_GRANTED: the final approval did not carry a person's approval; nothing is accepted.")
+        return gate_report, False
+    record_terminal_acceptance(obligation_ledger, requirement_set, [item["id"] for item in requirements_to_accept],
+                               approval_id=approval.approval_id or "", subject_digest=approval.subject_digest, revision="terminal")
+    blocking = deps.blocking_requirements(
+        obligation_ledger, requirement_set,
+        unknown_policy=getattr(autonomy, "requirement_unknown_policy", "record"),
+        unverified_policy=getattr(autonomy, "requirement_unverified_policy", "record"),
+        contract=verification_contract)
+    if blocking:
+        deps.logger.error("TERMINAL_REQUIREMENT_ACCEPTANCE_INCOMPLETE: still unresolved after your acceptance: %s",
+                          ", ".join(req.id for req, _outcome in blocking))
+        return gate_report, False
+    deps.logger.info("TERMINAL_REQUIREMENT_ACCEPTANCE_RECORDED: %d requirement(s) accepted by you (never reported as verified): %s",
+                     len(requirements_to_accept), ", ".join(item["id"] for item in requirements_to_accept))
+    return dataclasses.replace(gate_report, requirement_gap=None, acceptable_requirements=()), True
 
 
 def plan_review_offered(legacy_kwargs: Mapping[str, Any], kernel_config: Any, workflow_engine: Any) -> bool:

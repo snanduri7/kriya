@@ -73,6 +73,8 @@ export function ApprovalReview({ review, launchId }: { review: PendingReview; la
   const removed = (data?.files ?? review.files.map((f) => ({ deletions: f.lines_removed }))).reduce((n, f) => n + ('deletions' in f ? f.deletions : 0), 0);
   const why = conciseWhy(data?.review_summary ?? data?.policy_note ?? null);
   const fullReview = reviewBody(data?.reason ?? null);
+  // TERMINAL-REQUIREMENT-ACCEPTANCE-001: requirements no machine check could prove; approving accepts them (shown openly, never folded).
+  const toAccept = data?.requirements_to_accept ?? [];
   // Open in Editor: the first file that already exists in the project (a new file has nothing to open yet).
   const existing = data?.files.find((f) => f.change_type !== 'added') ?? null;
   const openEditor = () => { if (workspace && existing) void provider.openInEditor(`${workspace}/${existing.path}`); };
@@ -92,6 +94,14 @@ export function ApprovalReview({ review, launchId }: { review: PendingReview; la
           <strong>Unable to display the proposed change</strong>
           <div>{unableReason(shown, truncated)} Kriya cannot give you enough to make an informed decision, so approval is not offered.</div>
           <div className="muted small">You can open the project in your editor, or reject this change. <button type="button" className="ck-link" onClick={() => setNonce((n) => n + 1)}>Try again</button></div>
+        </div>
+      ) : null}
+
+      {toAccept.length > 0 ? (
+        <div className="ck-state" role="note" data-testid="requirements-to-accept">
+          <h4 className="ck-action-sub">Requirements you are accepting ({toAccept.length})</h4>
+          <div className="muted small">The build, the tests and the application run all passed, but no machine check can prove these requirements. Approving accepts each of them as met by this exact change, on your judgment. They are reported as accepted by you, never as verified.</div>
+          <ul>{toAccept.map((line) => <li key={line}>{sanitizeText(line)}</li>)}</ul>
         </div>
       ) : null}
 

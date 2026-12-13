@@ -1141,6 +1141,75 @@ def requirement_counter_evidence(
     return None
 
 
+# TERMINAL-REQUIREMENT-ACCEPTANCE-001 (owner GO 2026-12-13, live run 20261213T070109-a692488f: the app built and ran, every unit
+# passed, and the production policy refused it because no machine evidence can close a plain goal's requirements). A requirement
+# that is only UNVERIFIED / UNKNOWN / PENDING on the final candidate - no counter-evidence, no model "missing" - may be put to the
+# person at the run's one final approval (commit_service.approve_terminal_mutation). Their approval is recorded here, bound to
+# the requirement's exact words and the verdict's evidence id (the final candidate's fingerprint); it derives HUMAN_ACCEPTED.
+TERMINAL_ACCEPTANCE_METHOD = "human_terminal_acceptance"
+TERMINAL_ACCEPTANCE_SOURCE = "enforce.terminal_requirement_acceptance"
+TERMINAL_ACCEPTABLE_OUTCOMES = frozenset({RequirementOutcome.UNVERIFIED, RequirementOutcome.UNKNOWN, RequirementOutcome.PENDING})
+
+
+def requirement_terminal_acceptance_id(requirement_id: str) -> str:
+    """The obligation id the person's terminal acceptance is recorded under (never the verdict's or the closure's own id)."""
+    return f"{REQUIREMENT_OBLIGATION_PREFIX}{requirement_id}.terminal_acceptance"
+
+
+def _text_sha256(text: Optional[str]) -> str:
+    return hashlib.sha256((text or "").encode("utf-8")).hexdigest()
+
+
+def _verdict_evidence_id(ledger: ObligationLedger, requirement_id: str) -> Optional[str]:
+    record = ledger.current(requirement_obligation_id(requirement_id))
+    return (record.evidence or {}).get("evidence_id") if record is not None else None
+
+
+def terminal_acceptance_offer(ledger: ObligationLedger, blocking: Sequence[Tuple[Requirement, RequirementOutcome]]) -> Tuple[Requirement, ...]:
+    """The requirements the person may accept at the final approval: ALL of ``blocking`` (``blocking_requirements``), or none.
+    Empty when anything blocking is VIOLATED, the model verifier reported it missing, or it has no verdict anchored to a candidate."""
+    offered: List[Requirement] = []
+    for requirement, outcome in blocking:
+        if (outcome not in TERMINAL_ACCEPTABLE_OUTCOMES or _model_reported_missing(ledger, requirement.id)
+                or not _verdict_evidence_id(ledger, requirement.id)):
+            return ()
+        offered.append(requirement)
+    return tuple(offered)
+
+
+def record_terminal_acceptance(ledger: ObligationLedger, requirements: RequirementSet, requirement_ids: Sequence[str], *,
+                               approval_id: str, subject_digest: str, revision: Any) -> None:
+    """Record the person's acceptance of each requirement, bound to its words, the current verdict's evidence id (the final candidate)
+    and the approved mutation subject. Only the enforce controller calls this, after the final approval was granted by a person."""
+    for requirement_id in requirement_ids:
+        requirement = requirements.get(requirement_id)
+        evidence_id = _verdict_evidence_id(ledger, requirement_id)
+        if requirement is None or not evidence_id:
+            raise ValueError(f"requirement {requirement_id!r} has no verdict on the final candidate to accept")
+        ledger.record(ObligationRecord(
+            id=requirement_terminal_acceptance_id(requirement_id), kind=ObligationKind.ORIGINAL_REQUIREMENT,
+            status=ObligationStatus.SATISFIED, authority=ObligationAuthority.DETERMINISTIC,
+            description=requirement.text, source=TERMINAL_ACCEPTANCE_SOURCE, revision=revision,
+            evidence={"requirement_set_digest": requirements.digest, "evidence_id": evidence_id, "method": TERMINAL_ACCEPTANCE_METHOD,
+                      "requirement_id": requirement_id, "requirement_text_sha256": _text_sha256(requirement.text),
+                      "approval_id": approval_id, "subject_digest": subject_digest},
+            terminal_required=False,
+        ))
+
+
+def terminal_acceptance_record(ledger: ObligationLedger, requirement: Requirement, evidence_id: Optional[str]) -> Optional[Dict[str, Any]]:
+    """The person's terminal acceptance of ``requirement`` for exactly the candidate ``evidence_id`` and exactly its words, if recorded."""
+    if not evidence_id:
+        return None
+    for record in reversed(ledger.history(requirement_terminal_acceptance_id(requirement.id))):
+        evidence = record.evidence or {}
+        if (record.status is ObligationStatus.SATISFIED and evidence.get("method") == TERMINAL_ACCEPTANCE_METHOD
+                and evidence.get("evidence_id") == evidence_id and evidence.get("requirement_id") == requirement.id
+                and evidence.get("requirement_text_sha256") == _text_sha256(requirement.text)):
+            return evidence
+    return None
+
+
 def requirement_outcomes(ledger: ObligationLedger, requirements: RequirementSet, *,
                          contract: Any = None) -> Dict[str, RequirementOutcome]:
     """Each requirement's authoritative outcome (PENDING until a verdict).
@@ -1211,6 +1280,12 @@ def requirement_outcomes(ledger: ObligationLedger, requirements: RequirementSet,
             # S5: nothing sealed says what would prove this requirement (or which reading of it is meant), so no
             # record written during the run closes it - a generated test is evidence, never the requirement.
             outcome = RequirementOutcome.UNVERIFIED
+        if (outcome in TERMINAL_ACCEPTABLE_OUTCOMES and not _model_reported_missing(ledger, requirement.id)
+                and terminal_acceptance_record(ledger, requirement, evidence_id) is not None):
+            # TERMINAL-REQUIREMENT-ACCEPTANCE-001: the person accepted this exact statement on this exact final candidate at the
+            # final approval. Operator sufficiency (HUMAN_ACCEPTED), never "verified"; it is not a record the run produced, so the
+            # S5 hold above (which stops run-produced evidence) does not apply to it.
+            outcome = RequirementOutcome.HUMAN_ACCEPTED
         outcomes[requirement.id] = outcome
     return outcomes
 

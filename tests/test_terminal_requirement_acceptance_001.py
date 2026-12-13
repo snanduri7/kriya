@@ -1,0 +1,326 @@
+"""TERMINAL-REQUIREMENT-ACCEPTANCE-001 (owner GO 2026-12-13): requirements no machine evidence can close go to the person at the final approval.
+
+MEASURED, live run 20261213T070109-a692488f (Kriya 0.0.36, c755179, desktop, runtime_profile: production): every unit passed, the convergence
+loop repaired s8 in one round (ignite-config.xml), the application ran and printed [VERIFICATION] PASS - and the run FAILED at the terminal
+requirement gate: REQUIREMENTS_UNRESOLVED, 24 of 24 requirements "unverified". TRACED: the production preset seals
+requirement_unverified_policy=run_unverified (kriya/config/resolution.py); a plain goal has no sealed authority and the candidate's own tests never
+close a requirement, so no plain goal could ever end success. The earlier rehearsal (tests/test_convergence_loop_001.py) used the default
+"record" policy and the ``requirements_closed`` fixture, so it never met this gate.
+
+The contract now: when the ONLY final gap is requirements that are UNVERIFIED / UNKNOWN / PENDING (no counter-evidence, no model "missing"), a
+desktop launch puts them to the person in the one final approval (commit_service.approve_terminal_mutation, always asked); an approval records
+HUMAN_ACCEPTED for each, bound to its words and to the final candidate (requirements.record_terminal_acceptance); the policy is re-run and the
+change is committed. Reported "accepted by you", never "verified". Declining applies nothing.
+
+The rehearsal: the REAL controller (tests/_enforce_unit_harness.py: only the model transport, the toolchain gates and the application executor
+are scripted) under the desktop's resolved configuration (production preset + the packaged qualified profile's autonomy section), with the
+run's own goal, approved plan, every recorded model answer byte for byte (tests/fixtures/terminal_acceptance_a692488f: the Developer answers of
+s1-s8, the judge of s8 and s9, the convergence repair) and the recorded application output (failing before the repair, passing after).
+"""
+import json
+from pathlib import Path
+from typing import Any, Dict, List
+
+import _enforce_unit_harness as harness
+import pytest
+import yaml
+from _enforce_unit_harness import Raw
+
+from kriya.config.resolution import runtime_profile_preset_fields
+from kriya.policy.approval import (
+    REQUIREMENT_ACCEPTANCE_HEADER,
+    PlanReviewDecision,
+    RuntimeCommandDecision,
+    TypedApprovalCallback,
+    requirement_acceptance_section,
+    split_requirement_acceptance,
+)
+from kriya.workflow.obligations import ObligationLedger
+from kriya.workflow.plan_schema import EngineeringPlan
+from kriya.workflow.requirements import (
+    RequirementOutcome,
+    derive_requirements,
+    record_requirement_closure,
+    record_requirement_verdicts,
+    record_terminal_acceptance,
+    requirement_outcomes,
+    seed_requirement_obligations,
+    terminal_acceptance_offer,
+)
+
+FIX = Path(__file__).parent / "fixtures" / "terminal_acceptance_a692488f"
+GOAL = (FIX / "goal.md").read_text(encoding="utf-8")
+PLAN = json.loads((FIX / "plan.json").read_text(encoding="utf-8"))
+ANSWERS: Dict[str, str] = json.loads((FIX / "responses.json").read_text(encoding="utf-8"))
+RUNTIME_FAIL = (FIX / "runtime_fail.txt").read_text(encoding="utf-8")
+RUNTIME_PASS = (FIX / "runtime_pass.txt").read_text(encoding="utf-8")
+XML = "src/main/resources/ignite-config.xml"
+REPAIR_MARKER = "does not pass its checks yet"
+QUALIFIED_PROFILE = Path(__file__).parent.parent / "kriya" / "config" / "qualified_local_profile.yaml"
+SKILLS = Path(__file__).parent.parent / "skills"
+# The production preset fields the harness cannot honour: it has no container runtime (its application executor and toolchain gates are the
+# scripted seam itself), so a contained-execution requirement would refuse the scripted gates. Every other preset field is applied as resolved.
+NOT_REHEARSED = {("autonomy", "containment_backend"), ("autonomy", "contained_execution_required"), ("autonomy", "mcp_contained_execution_required")}
+
+
+def desktop_configuration(cfg) -> None:
+    """The configuration a desktop launch resolves: the packaged qualified profile's autonomy section, then the production preset."""
+    autonomy = yaml.safe_load(QUALIFIED_PROFILE.read_text(encoding="utf-8"))["autonomy"]
+    for key, value in autonomy.items():
+        if (("autonomy", key) not in NOT_REHEARSED) and hasattr(cfg.autonomy, key):
+            setattr(cfg.autonomy, key, value)
+    for (section, key), value in runtime_profile_preset_fields("production").items():
+        if (section, key) not in NOT_REHEARSED:
+            setattr(getattr(cfg, section), key, value)
+    cfg.llm.context_window = 65536
+    cfg.paths.skills = str(SKILLS)                 # the packaged skills the live run loaded (binary-wire-protocol, qpid, ignite-java17)
+    cfg.autonomy.spec_compliance_enabled = False   # the live folder's kriya.yaml (and the profile) have the model verifier off
+
+
+def application(validator, commands):
+    """The recorded application: it fails with the live output while ignite-config.xml still configures FileSystemConfiguration (the class
+    the live repair removed) and prints the live passing output afterwards."""
+    root = Path(validator.workspace_path)
+    if "FileSystemConfiguration" not in (root / XML).read_text(encoding="utf-8"):
+        return {"success": True, "returncode": 0, "output": RUNTIME_PASS, "timed_out": False,
+                "steps": [{"command": list(c), "exit_code": 0, "stdout": RUNTIME_PASS, "stderr": "", "timed_out": False} for c in commands]}
+    return {"success": False, "returncode": 1, "output": RUNTIME_FAIL, "timed_out": False,
+            "steps": [{"command": list(c), "exit_code": 1, "stdout": RUNTIME_FAIL, "stderr": "", "timed_out": False} for c in commands]}
+
+
+def rehearse(tmp_path, *, desktop: bool, final_answer: bool = True):
+    """The live path of a692488f. ``desktop``: the launch's typed callback (plan review + runtime-command review ports, as kriya/cli.py builds
+    it inside an open launch); otherwise a plain callback (CLI). ``final_answer``: the person's answer to the complete change."""
+    repairs: List[str] = []
+    finals: List[str] = []
+
+    def source(uid):
+        def answer(text: str) -> Any:
+            if REPAIR_MARKER in text:
+                repairs.append(uid)
+                return Raw(ANSWERS["repair_s8"])
+            return Raw(ANSWERS[uid])
+        return answer
+
+    def change(files, reason):
+        del files
+        if "This is the complete change this run will apply" not in reason:
+            return True                       # an earlier review of a unit's own change: the person approves it
+        finals.append(reason)
+        return final_answer
+
+    callback = (TypedApprovalCallback(change, lambda subject: RuntimeCommandDecision(subject.fingerprint), None, None,
+                                      lambda subject: PlanReviewDecision("approve", subject.fingerprint)) if desktop else change)
+    units: Dict[str, Any] = {}
+    for st in PLAN["subtasks"]:
+        paths = [f["path"] for f in st["planned_files"]]
+        if not paths:
+            units[st["id"]] = (XML, source(st["id"]))
+        elif len(paths) == 1:
+            units[st["id"]] = (paths[0], source(st["id"]))
+        else:
+            units[st["id"]] = {p: source(st["id"]) for p in paths}
+    judges = {"s8": ANSWERS["judge_s8"], "s9": ANSWERS["judge_s9"]}
+    run = harness.run_enforce(
+        tmp_path, plan=EngineeringPlan.model_validate(PLAN), goal=GOAL, run_verification=True, judge_reply=lambda uid: judges.get(uid),
+        on_run=application, units=units, base_files={"kriya.yaml": "# the live folder held only its kriya.yaml\n"}, callback=callback,
+        execute_kwargs={"knowledge_risk_confirmed": True}, configure=desktop_configuration)
+    run.repairs, run.finals = repairs, finals
+    return run
+
+
+def why(run) -> str:
+    legacy = run.result.legacy_result
+    return (f"status={legacy.get('status')!r} error={str(legacy.get('error'))[:300]!r} gap={str(legacy.get('global_requirement_gap'))[:200]!r} "
+            f"codes={legacy.get('reason_codes')} category={legacy.get('failure_category')!r} "
+            f"truth={legacy.get('requirement_truth')} repairs={run.repairs} finals={len(run.finals)} executed={len(run.executed)}")
+
+
+def delivered(run) -> Dict[str, str]:
+    return {p: (run.workspace / p).read_text(encoding="utf-8") for st in PLAN["subtasks"] for p in (f["path"] for f in st["planned_files"])
+            if (run.workspace / p).exists()}
+
+
+# ------------------------------------------------------------------------------------------------ the live a692488f path, end to end
+
+def test_cli_run_keeps_the_live_stop_requirements_unresolved_and_nothing_is_applied(tmp_path):
+    """The pre-fix symptom, reproduced under the desktop's configuration: units pass, s8 converges in one repair, the application passes, and
+    the final requirement gate refuses (REQUIREMENTS_UNRESOLVED, nothing verified). A run with no desktop person (CLI) is offered nothing."""
+    run = rehearse(tmp_path, desktop=False)
+    legacy = run.result.legacy_result
+    assert legacy.get("status") != "success", why(run)
+    assert str(legacy.get("global_requirement_gap") or "").startswith("REQUIREMENTS_UNRESOLVED"), why(run)
+    assert run.repairs == ["s8"], why(run)
+    assert not any(REQUIREMENT_ACCEPTANCE_HEADER in reason for reason in run.finals), why(run)
+    assert delivered(run) == {}, "nothing may be applied to the folder"
+
+
+def test_desktop_run_puts_the_requirements_to_the_person_and_commits_the_app_on_approval(tmp_path):
+    run = rehearse(tmp_path, desktop=True)
+    legacy = run.result.legacy_result
+    assert legacy.get("status") == "success", why(run)
+    assert run.repairs == ["s8"], why(run)
+    accepting = [reason for reason in run.finals if REQUIREMENT_ACCEPTANCE_HEADER in reason]
+    assert len(accepting) == 1, why(run)
+    _head, listed = split_requirement_acceptance(accepting[0])
+    truth = legacy.get("requirement_truth") or {}
+    assert truth.get("status") == "RESOLVED_WITH_OPERATOR_ACCEPTANCE", why(run)
+    assert truth.get("verified") == 0 and truth.get("accepted") == truth.get("total") == len(listed) > 0, why(run)
+    files = delivered(run)
+    assert set(files) == {f["path"] for st in PLAN["subtasks"] for f in st["planned_files"]}, sorted(files)
+    assert "FileSystemConfiguration" not in files[XML], "the repaired configuration is what was committed"
+
+
+def test_desktop_decline_applies_nothing(tmp_path):
+    run = rehearse(tmp_path, desktop=True, final_answer=False)
+    legacy = run.result.legacy_result
+    assert legacy.get("status") != "success", why(run)
+    assert any(REQUIREMENT_ACCEPTANCE_HEADER in reason for reason in run.finals), why(run)
+    assert delivered(run) == {}
+
+
+# ------------------------------------------------------------------------------------------------ the decision rules (ledger level)
+
+def _ledger(goal="Build the app. It must print OK."):
+    requirements = derive_requirements(goal)
+    ledger = ObligationLedger()
+    seed_requirement_obligations(ledger, requirements)
+    record_requirement_verdicts(ledger, requirements, {r.id: (RequirementOutcome.UNVERIFIED, "no verifier", "MODEL_VERIFIER_DISABLED")
+                                                       for r in requirements.requirements},
+                                revision=1, evidence_fingerprint="cand-1", source="test")
+    return requirements, ledger
+
+
+def _blocking(ledger, requirements):
+    outcomes = requirement_outcomes(ledger, requirements)
+    return [(r, outcomes[r.id]) for r in requirements.requirements if outcomes[r.id] is not RequirementOutcome.HUMAN_ACCEPTED]
+
+
+def test_acceptance_binds_to_the_candidate_and_the_words():
+    requirements, ledger = _ledger()
+    offer = terminal_acceptance_offer(ledger, _blocking(ledger, requirements))
+    assert offer and len(offer) == len(requirements.requirements)
+    record_terminal_acceptance(ledger, requirements, [r.id for r in offer], approval_id="a1", subject_digest="d1", revision="terminal")
+    assert set(requirement_outcomes(ledger, requirements).values()) == {RequirementOutcome.HUMAN_ACCEPTED}
+    # A later candidate (a new verdict anchored to another evidence id): the acceptance was for the earlier bytes and binds nothing.
+    record_requirement_verdicts(ledger, requirements, {r.id: (RequirementOutcome.UNVERIFIED, "no verifier", "MODEL_VERIFIER_DISABLED")
+                                                       for r in requirements.requirements},
+                                revision=2, evidence_fingerprint="cand-2", source="test")
+    assert set(requirement_outcomes(ledger, requirements).values()) == {RequirementOutcome.UNVERIFIED}
+    # Other words for the same id: the acceptance was for the words the person read.
+    requirements_b, ledger_b = _ledger()
+    record_terminal_acceptance(ledger_b, requirements_b, [requirements_b.requirements[-1].id], approval_id="a1", subject_digest="d1",
+                               revision="terminal")
+    changed = derive_requirements("Build the app. It must print NOT OK.")
+    assert requirement_outcomes(ledger_b, changed)[changed.requirements[-1].id] is not RequirementOutcome.HUMAN_ACCEPTED
+
+
+def test_counter_evidence_is_never_offered_and_never_accepted():
+    requirements, ledger = _ledger()
+    first = requirements.requirements[0]
+    record_requirement_closure(ledger, requirements, first.id, evidence_id="cand-1", method="mutation_scope", detail={},
+                               source="test", revision=1, violated=True)
+    assert terminal_acceptance_offer(ledger, _blocking(ledger, requirements)) == ()   # all-or-nothing: one violated, nothing offered
+    record_terminal_acceptance(ledger, requirements, [first.id], approval_id="a1", subject_digest="d1", revision="terminal")
+    assert requirement_outcomes(ledger, requirements)[first.id] is RequirementOutcome.VIOLATED
+
+
+def test_a_model_reported_missing_is_never_offered():
+    requirements, ledger = _ledger()
+    first = requirements.requirements[0]
+    record_requirement_verdicts(ledger, requirements, {first.id: (RequirementOutcome.VIOLATED, "the verifier says missing", "MODEL_MISSING")},
+                                revision=1, evidence_fingerprint="cand-1", source="test")
+    assert terminal_acceptance_offer(ledger, _blocking(ledger, requirements)) == ()
+
+
+def test_the_review_shows_the_requirement_list_apart_from_why():
+    reason = "Human-in-the-loop review policy\nThis is the complete change." + requirement_acceptance_section(
+        [{"id": "REQ-2", "text": "Build and RUN it."}, {"id": "REQ-3", "text": "Exit 0."}])
+    head, listed = split_requirement_acceptance(reason)
+    assert listed == ["REQ-2: Build and RUN it.", "REQ-3: Exit 0."]
+    assert REQUIREMENT_ACCEPTANCE_HEADER not in head and head.startswith("Human-in-the-loop")
+
+
+@pytest.mark.asyncio
+async def test_the_final_approval_always_asks_and_never_reuses_a_covering_approval(tmp_path, monkeypatch):
+    """With requirements to accept, a person is asked even when policy would need no approval (guardrails mode) and even when an earlier
+    approval covers the exact bytes; without them the earlier behaviour holds (no ask)."""
+    from kriya.workflow import commit_service
+
+    class Covering:
+        def covering(self, digest, root):
+            raise AssertionError("a covering approval must not be consulted when requirements are put to the person")
+
+    monkeypatch.setattr(commit_service, "plan_terminal_writes", lambda *a, **k: ["w"])
+    monkeypatch.setattr(commit_service, "bind_candidate", lambda writes, root: type("B", (), {"digest": "d1"})())
+    monkeypatch.setattr(commit_service, "batch_diffs", lambda writes, root: [{"filepath": "App.java", "content": "+x\n"}])
+    asked: List[str] = []
+
+    def person(files, reason):
+        asked.append(reason)
+        return True
+
+    autonomy = type("A", (), {"mode": "guardrails", "sensitive_paths": [], "risk_threshold_lines": 10_000})()
+    common = dict(plan=None, candidate_root=str(tmp_path), workspace_path=str(tmp_path), original_plan_revisions={}, run_id="r",
+                  autonomy=autonomy, process_profile_requires_review=False, callback=person)
+    approval, stop = await commit_service.approve_terminal_mutation(**common, ledger=Covering(),
+                                                                    requirements_to_accept=[{"id": "REQ-2", "text": "Run it."}])
+    assert stop is None and approval.required and approval.outcome.approved
+    assert len(asked) == 1 and "REQ-2: Run it." in asked[0]
+    approval, stop = await commit_service.approve_terminal_mutation(**common, ledger=None)
+    assert stop is None and not approval.required and len(asked) == 1
+
+
+# ------------------------------------------------------------------------------------------------ the controller's own guards
+
+def _report(**gaps):
+    from kriya.workflow.terminal_gate_service import TerminalGateReport
+
+    return TerminalGateReport(ran=True, requirement_gap="REQUIREMENTS_UNRESOLVED: REQ-2 (unverified): Run it.",
+                              acceptable_requirements=({"id": "REQ-2", "text": "Run it."},), **gaps)
+
+
+def _desktop():
+    return {"approval_callback": TypedApprovalCallback(lambda f, r: True, lambda s: None, None, None, lambda s: None)}
+
+
+def test_the_offer_needs_a_desktop_person_an_isolated_candidate_and_no_other_gap():
+    from kriya.workflow.enforce_loop import terminal_requirement_acceptance_offer as offer
+
+    assert offer(_report(), _desktop(), mr_mode=None, isolated=True) == ({"id": "REQ-2", "text": "Run it."},)
+    assert offer(_report(), {"approval_callback": lambda f, r: True}, mr_mode=None, isolated=True) == ()   # CLI / --yes: no person
+    assert offer(_report(), _desktop(), mr_mode=None, isolated=False) == ()
+    assert offer(_report(), _desktop(), mr_mode="apply", isolated=True) == ()
+    assert offer(_report(static_analysis_gap="a finding"), _desktop(), mr_mode=None, isolated=True) == ()
+    assert offer(_report(artifact_error="registry"), _desktop(), mr_mode=None, isolated=True) == ()
+
+
+def test_nothing_is_recorded_without_a_persons_approval_and_the_policy_decides_again():
+    from types import SimpleNamespace
+
+    from kriya.policy.approval import ApprovalOutcome, MutationApproval
+    from kriya.workflow.enforce_loop import _accept_requirements_at_final_approval as accept
+
+    requirements, ledger = _ledger()
+    items = [{"id": r.id, "text": r.text} for r in requirements.requirements]
+    logs = SimpleNamespace(info=lambda *a, **k: None, error=lambda *a, **k: None)
+    still_blocking = SimpleNamespace(logger=logs, blocking_requirements=lambda *a, **k: [(requirements.requirements[0], RequirementOutcome.UNVERIFIED)])
+    clear = SimpleNamespace(logger=logs, blocking_requirements=lambda *a, **k: [])
+    not_asked = MutationApproval(subject_digest="d1", root="/w", run_id="r", required=False)
+    asked = MutationApproval(subject_digest="d1", root="/w", run_id="r", required=True, outcome=ApprovalOutcome.approve(), approval_id="a1")
+    kwargs = dict(obligation_ledger=ledger, requirement_set=requirements, autonomy=None, verification_contract=None)
+    report = _report()
+    assert accept(clear, report, not_asked, items, **kwargs) == (report, False)
+    assert set(requirement_outcomes(ledger, requirements).values()) == {RequirementOutcome.UNVERIFIED}   # nothing recorded
+    assert accept(still_blocking, report, asked, items, **kwargs) == (report, False)
+    accepted, proceed = accept(clear, report, asked, items, **kwargs)
+    assert proceed and accepted.requirement_gap is None and accepted.commit_eligible
+
+
+def test_a_verifier_finding_means_nothing_is_offered():
+    from kriya.workflow.terminal_gate_service import acceptable_requirements_for
+
+    requirements, ledger = _ledger()
+    blocking = _blocking(ledger, requirements)
+    assert [item["id"] for item in acceptable_requirements_for(ledger, blocking, [])] == [r.id for r in requirements.requirements]
+    assert acceptable_requirements_for(ledger, blocking, ["REQ-2: the verifier found it missing"]) == []

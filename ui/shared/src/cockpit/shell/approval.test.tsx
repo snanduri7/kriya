@@ -77,6 +77,25 @@ describe('the review of a change: the EXACT change first, then why, verification
     expect(within(review).getByText('Verification of this change')).toBeInTheDocument();
   });
 
+  it('a final change with requirements no machine check could prove lists them openly before the decision, and says approving accepts them (never "verified")', async () => {
+    const { bar } = await reachReview({ execution: { outcome: 'review', review: { requirementsToAccept: ['REQ-2: Build and RUN the application.', 'REQ-3: It exits 0.'] } } });
+    const review = within(bar).getByRole('region', { name: 'Change review' });
+    const list = await within(review).findByTestId('requirements-to-accept');
+    expect(list.closest('details')).toBeNull(); // shown openly, never folded away
+    expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['REQ-2: Build and RUN the application.', 'REQ-3: It exits 0.']);
+    expect(list).toHaveTextContent('Requirements you are accepting (2)');
+    expect(list).toHaveTextContent('never as verified');
+    const decision = within(review).getByRole('button', { name: 'Approve & Continue' });
+    expect(list.compareDocumentPosition(decision) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('a change with nothing to accept shows no requirement list', async () => {
+    const { bar } = await reachReview();
+    const review = within(bar).getByRole('region', { name: 'Change review' });
+    await within(review).findByTestId('proposed-change');
+    expect(within(review).queryByTestId('requirements-to-accept')).toBeNull();
+  });
+
   it('says what each decision does BEFORE it is pressed', async () => {
     const { bar } = await reachReview();
     const help = within(within(bar).getByRole('region', { name: 'Change review' })).getByTestId('decision-help');

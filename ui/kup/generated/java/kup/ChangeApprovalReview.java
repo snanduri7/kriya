@@ -26,6 +26,7 @@ public class ChangeApprovalReview {
     private String policyNote;
     private String reason;
     private boolean reasonTruncated;
+    private List<String> requirementsToAccept;
     private String reviewid;
     private String reviewSummary;
     private String status;
@@ -71,6 +72,16 @@ public class ChangeApprovalReview {
     public boolean getReasonTruncated() { return reasonTruncated; }
     @JsonProperty("reason_truncated")
     public void setReasonTruncated(boolean value) { this.reasonTruncated = value; }
+
+    /**
+     * TERMINAL-REQUIREMENT-ACCEPTANCE-001: present only on the final change when requirements
+     * could not be verified by machine - one "ID: text" entry each. Approving accepts them on
+     * the person's judgment (reported as accepted, never verified).
+     */
+    @JsonProperty("requirements_to_accept")
+    public List<String> getRequirementsToAccept() { return requirementsToAccept; }
+    @JsonProperty("requirements_to_accept")
+    public void setRequirementsToAccept(List<String> value) { this.requirementsToAccept = value; }
 
     @JsonProperty("review_id")
     public String getReviewid() { return reviewid; }

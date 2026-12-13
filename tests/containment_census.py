@@ -220,7 +220,8 @@ FILE_RULES: Dict[str, Tuple[str, str]] = {'tests/architecture/test_containment_d
  'tests/test_verifier_replay_unit_001.py': ('S', 'M'),  # R7-B: the real-unit run-7 shape (verifier replay), gates scripted
  'tests/test_owner_recovery_implicated_scope_001.py': ('S', 'M'),  # run 9: the real-unit two-file owner recovery (implicated scope), gates scripted
  'tests/test_owner_recovery_permitted_scope_001.py': ('S', 'M'),  # D live-4: the real-unit owner recovery (permitted scope), gates scripted
- 'tests/test_convergence_loop_001.py': ('S', 'M'),  # CONVERGENCE-LOOP-001: real-controller repair loop, gates scripted
+ 'tests/test_convergence_loop_001.py': ('S', 'M'),
+ 'tests/test_terminal_requirement_acceptance_001.py': ('S', 'M'),  # TERMINAL-REQUIREMENT-ACCEPTANCE-001: real-controller final approval, gates scripted
  'tests/test_recovery_learning_lifecycle_001.py': ('S', 'M'),  # run 9: no lesson from a local owner success (real unit, lesson channel recorded)
  'tests/test_verifier_semantic_loop_001.py': ('S', 'M'),  # WS3-C slice 2: the generated-verifier semantic seams (real unit, gates scripted per tree)
  'tests/test_mr2_coordinator.py': ('S', 'M'),  # MR-2 steps E/F: the coordinator drives the real enforce controller per repository, gates scripted per tree

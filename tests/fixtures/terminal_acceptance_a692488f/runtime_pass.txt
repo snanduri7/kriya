@@ -1,0 +1,65 @@
+[Broker] BRK-1006 : Using configuration : N/A
+[Broker] BRK-1001 : Startup : Version: 9.2.1 Build: 63289b4d1cf001e1fc3d4b0e2e4dce64d8997241
+[Broker] BRK-1010 : Platform : JVM : Eclipse Adoptium version: 17.0.20+8 OS : Linux version: 6.12.5-linuxkit arch: aarch64 cores: 2
+[Broker] BRK-1011 : Maximum Memory : Heap : 1,073,741,824 bytes Direct : 1,073,741,824 bytes
+[Broker] BRK-1017 : Process : PID : 70
+[Broker] VirtualHostNode (default) : Update : SUCCESS : {virtualHostInitialConfiguration={}}
+[Broker] BRK-1002 : Starting : Listening on TCP port 5672
+[Broker] BRK-1004 : Qpid Broker Ready
+[01:53:31]    __________  ________________ 
+[01:53:31]   /  _/ ___/ |/ /  _/_  __/ __/ 
+[01:53:31]  _/ // (7 7    // /  / / / _/   
+[01:53:31] /___/\___/_/|_/___/ /_/ /x___/  
+[01:53:31] 
+[01:53:31] ver. 2.18.0#20260423-sha1:d49adada
+[01:53:31] 2026 Copyright(C) Apache Software Foundation
+[01:53:31] 
+[01:53:31] Ignite documentation: https://ignite.apache.org
+[01:53:31] 
+[01:53:31] Quiet mode.
+[01:53:31]   ^-- Logging by 'JavaLogger [quiet=true, config=null]'
+[01:53:31]   ^-- To see **FULL** console log here add -DIGNITE_QUIET=false or "-v" to ignite.{sh|bat}
+[01:53:31] 
+[01:53:31] OS: Linux 6.12.5-linuxkit aarch64
+[01:53:31] VM information: OpenJDK Runtime Environment 17.0.20+8 Eclipse Adoptium OpenJDK 64-Bit Server VM 17.0.20+8
+[01:53:31] Please set system property '-Djava.net.preferIPv4Stack=true' to avoid possible problems in mixed environments.
+[01:53:31] Configured plugins:
+[01:53:31]   ^-- None
+[01:53:31] 
+[01:53:31] Configured failure handler: [hnd=StopNodeOrHaltFailureHandler [tryStop=false, timeout=0, super=AbstractFailureHandler [ignoredFailureTypes=UnmodifiableSet [SYSTEM_WORKER_BLOCKED, SYSTEM_CRITICAL_OPERATION_TIMEOUT]]]]
+[01:53:31] Initial heap size is 64MB (should be no less than 512MB, use -Xms512m -Xmx512m).
+[01:53:31] Message queue limit is set to 0 which may lead to potential OOMEs when running cache operations in FULL_ASYNC or PRIMARY_SYNC modes due to message queues growth on sender and receiver sides.
+[01:53:32] Failed to send multicast message (is multicast enabled on this node?).
+[01:53:32] The total amount of RAM configured for nodes running on the local host exceeds the recommended maximum value. This may lead to significant slowdown due to swapping, or even JVM/Ignite crash with OutOfMemoryError (please decrease JVM heap size, data region size or checkpoint buffer size) [configured=1943MB, available=4096MB, recommended=0MB]
+[01:53:32] Data Regions Started: 3
+[01:53:32] 
+[01:53:32]     ^--   sysMemPlc region [type=internal, persistence=false, lazyAlloc=false,
+[01:53:32]       ...  initCfg=40MB, maxCfg=100MB, usedRam=0MB, freeRam=100%, allocRam=40MB]
+[01:53:32]     ^--   default region [type=default, persistence=false, lazyAlloc=true,
+[01:53:32]       ...  initCfg=256MB, maxCfg=819MB, usedRam=0MB, freeRam=100%, allocRam=0MB]
+[01:53:32]     ^--   volatileDsMemPlc region [type=user, persistence=false, lazyAlloc=true,
+[01:53:32]       ...  initCfg=40MB, maxCfg=100MB, usedRam=0MB, freeRam=100%, allocRam=0MB]
+[01:53:32] Security status [authentication=off, sandbox=off, tls/ssl=off]
+[01:53:32] Performance suggestions for grid 'protocol-app-node' (fix if possible)
+[01:53:32] To disable, set -DIGNITE_PERFORMANCE_SUGGESTIONS_DISABLED=true
+[01:53:32]   ^-- Specify JVM heap max size (add '-Xmx<size>[g|G|m|M|k|K]' to JVM options)
+[01:53:32]   ^-- Set max direct memory size if getting 'OOME: Direct buffer memory' (add '-XX:MaxDirectMemorySize=<size>[g|G|m|M|k|K]' to JVM options)
+[01:53:32]   ^-- Speed up flushing of dirty pages by OS (alter vm.dirty_writeback_centisecs and vm.dirty_expire_centisecs parameters by setting to 500)
+[01:53:32]   ^-- Reduce pages swapping ratio (set vm.swappiness=10 or less)
+[01:53:32] Refer to this page for more performance suggestions: https://ignite.apache.org/docs/latest/perf-and-troubleshooting/memory-tuning
+[01:53:32] 
+[01:53:32] 
+[01:53:32] Ignite node started OK (id=9fc1943a, instance name=protocol-app-node)
+[01:53:32] Topology snapshot [ver=1, locNode=9fc1943a, servers=1, clients=0, state=ACTIVE, CPUs=2, offheap=0.8GB, heap=1.0GB]
+[01:53:32]   ^-- Baseline [id=0, size=1, online=1, offline=0]
+[RESULT] PASS
+[VERIFICATION] PASS
+[01:53:33] Ignite node stopped OK [name=protocol-app-node, uptime=00:00:00.459]
+
+Picked up JAVA_TOOL_OPTIONS: -Duser.home=/kriya/tmp
+Picked up JAVA_TOOL_OPTIONS: -Duser.home=/kriya/tmp
+SLF4J(W): No SLF4J providers were found.
+SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+Dec 13, 2026 1:53:31 AM org.apache.ignite.logger.java.JavaLogger warning
+WARNING: Failed to resolve default logging config file: config/java.util.logging.properties

@@ -51,6 +51,7 @@ from kriya.policy.approval import (
     commands_carry_secret,
     fingerprint_of,
     split_reason,
+    split_requirement_acceptance,
 )
 
 # The most diff LINES one response carries. Past it the file is marked truncated and the host must NOT offer approval: a diff shown in part is not "the exact change".
@@ -177,12 +178,16 @@ class ReviewService:
         # bytes, never redacted. The reason (policy note + the automated review, model text) is not in the candidate digest
         # and is shown through the one redaction owner like every other display text.
         reason = redact_text(str(entry.get("reason") or ""))
-        policy_note, review_summary = split_reason(reason)
+        # TERMINAL-REQUIREMENT-ACCEPTANCE-001: the requirements the person accepts by approving are shown as their own list, never folded into "why".
+        reason_without_requirements, requirements_to_accept = split_requirement_acceptance(reason)
+        policy_note, review_summary = split_reason(reason_without_requirements)
         data = {
             "launch_id": launch_id, "review_id": review_id, "status": str(entry.get("status")), "candidate_digest": digest, "verified": True,
             "reason": reason, "policy_note": policy_note, "review_summary": review_summary, "reason_truncated": bool(entry.get("reason_truncated")), "files": files,
             "truncated": any(f["truncated"] for f in files),
         }
+        if requirements_to_accept:
+            data["requirements_to_accept"] = requirements_to_accept
         return data
 
     def runtime_command_review(self, ctx: RequestContext, workspace: str, launch_id: str, review_id: str) -> Dict[str, Any]:

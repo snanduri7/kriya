@@ -72,7 +72,7 @@ class Run:
 
 
 def run_enforce(tmp_path, *, plan: EngineeringPlan, units: Dict[str, Tuple[str, str]], goal: str = "Change the page size", mode: str = "human-in-the-loop",
-                answer: Any = True, run_verification: bool = False, judge_reply: Optional[Dict[str, Any]] = None,
+                answer: Any = True, run_verification: bool = False, judge_reply: Any = None,
                 base_files: Optional[Dict[str, str]] = None, app_output: str = "ok\n", callback: Optional[Callable] = None,
                 record_steps: bool = False, on_execute: Optional[Callable[[Any], None]] = None, on_build: Optional[Callable[[], Any]] = None,
                 run_id: Optional[str] = None, on_workspace: Optional[Callable[[Any], None]] = None, init_git: bool = True,
@@ -165,7 +165,8 @@ def run_enforce(tmp_path, *, plan: EngineeringPlan, units: Dict[str, Tuple[str, 
                 content = sentinel(path, analysis="edit.", content=text_or_pair)
         elif "Run Verification Judge" in first:
             run.judge_calls.append(active.get("id"))
-            content = json.dumps(judge_reply or {"should_run": False, "execution_mode": "finite_command", "run_commands": None, "managed_service": None,
+            reply = judge_reply(active.get("id")) if callable(judge_reply) else judge_reply   # a callable answers per unit (the recorded judge of each)
+            content = reply if isinstance(reply, str) else json.dumps(reply or {"should_run": False, "execution_mode": "finite_command", "run_commands": None, "managed_service": None,
                                                  "command_source": "goal_explicit", "input_channel": "none", "success_criteria": "", "reasoning": "none"})
         elif triage_reply is not None and first.startswith("You are triaging a build/test/runtime failure"):
             content = triage_reply(user_prompt or "")

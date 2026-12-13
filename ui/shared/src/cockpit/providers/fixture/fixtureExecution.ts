@@ -59,7 +59,7 @@ export interface FixtureExecutionOptions {
     noSetupPort?: boolean;
   };
   /** How the scripted change review behaves (DEV/TEST ONLY): Kriya cannot serve the exact change (`unavailable`: no stored diff / `unverified`: the stored diff does not match its digests), or the change is larger than one response (`truncated`). */
-  review?: { fault?: 'unavailable' | 'unverified'; truncated?: boolean; /** The review answers with a candidate digest that is NOT the pending review's (a host or store out of step). */ digestMismatch?: boolean };
+  review?: { fault?: 'unavailable' | 'unverified'; truncated?: boolean; /** The review answers with a candidate digest that is NOT the pending review's (a host or store out of step). */ digestMismatch?: boolean; /** TERMINAL-REQUIREMENT-ACCEPTANCE-001: the final change lists requirements no machine check could prove ("ID: text" each). */ requirementsToAccept?: string[] };
   /** How the scripted runtime-command review behaves (DEV/TEST ONLY): Kriya cannot prove the recorded commands against their fingerprint (`unverified`), so none are shown. */
   runtimeReview?: { fault?: 'unverified' };
   /** The verifier-repair authorization review: `unverified` = Kriya's read-time proof of the recorded verifier/contract failed (the review is served, flagged not verified). */
@@ -310,6 +310,7 @@ export class FixtureExecution {
     return { data: {
       launch_id: LAUNCH_ID, review_id: request.review_id, status: current ? (this.reviewSuperseded ? 'EXPIRED' : this.reviewStatus) : 'EXPIRED', candidate_digest: this.options.review?.digestMismatch ? 'sha256:' + 'ee'.repeat(32) : this.digestFor(sequence), verified: true,
       reason: REVIEW_REASON, policy_note: 'Human-in-the-loop review policy', review_summary: 'The change implements the goal and keeps the public signature.', reason_truncated: false, truncated,
+      ...(this.options.review?.requirementsToAccept ? { requirements_to_accept: this.options.review.requirementsToAccept } : {}),
       files: [{ path: 'src/clamp.py', diff_sha256: 'sha256:' + 'c3'.repeat(32), change_type: 'added', additions: body.length, deletions: 0, truncated,
         hunks: [{ header: `@@ -0,0 +1,${body.length} @@`, old_start: 0, old_lines: 0, new_start: 1, new_lines: body.length, lines: (truncated ? body.slice(0, 1) : body).map((text, i) => ({ kind: 'add', text, old_line: null, new_line: i + 1 })) }] }],
     } };

@@ -80,6 +80,7 @@ from kriya.workflow.requirements import (
     RequirementSet,
     record_requirement_verdicts,
     requirement_outcomes,
+    terminal_acceptance_offer,
     verifier_result_verdicts,
 )
 from kriya.workflow.static_checks import derive_stack_contract, log_stack_contract_boundary
@@ -246,6 +247,11 @@ class TerminalGateReport:
     # be materialized: the commit then refuses, VERIFIED_CANDIDATE_EVIDENCE_MISSING).
     verified_candidate: Optional[CandidateVerificationBinding] = None
 
+    # TERMINAL-REQUIREMENT-ACCEPTANCE-001: when ``requirement_gap`` consists ONLY of requirements no machine evidence could close
+    # (UNVERIFIED / UNKNOWN / PENDING, no counter-evidence, no model "missing", no verifier finding), every one of them as
+    # {"id", "text"} - the list the person may accept at the final approval. Empty otherwise. It never makes the report eligible.
+    acceptable_requirements: Tuple[Dict[str, str], ...] = ()
+
     # SO-A (kriya/workflow/final_regression.py): the final candidate's full suite regressed against the untouched workspace (a multi-unit MR run
     # whose units deferred their suites); the other final gates are not run on a candidate that is about to be repaired or refused.
     regression_gap: Optional[str] = None
@@ -305,6 +311,14 @@ def requirements_fully_verified(outcomes: Any, gap: Optional[str]) -> bool:
     return all(v in _VERIFIED_OUTCOMES or v is RequirementOutcome.NOT_A_CLAIM for v in values) and any(v in _VERIFIED_OUTCOMES for v in values)
 
 
+def acceptable_requirements_for(ledger: ObligationLedger, blocking: Any, verifier_findings: Any) -> List[Dict[str, str]]:
+    """TERMINAL-REQUIREMENT-ACCEPTANCE-001: the requirements the person may accept at the final approval ({"id", "text"} each). None while
+    the model verifier reported findings (a deliberate failure is not "no machine evidence"), else ``terminal_acceptance_offer``'s all-or-nothing."""
+    if verifier_findings:
+        return []
+    return [{"id": req.id, "text": req.text} for req in terminal_acceptance_offer(ledger, blocking)]
+
+
 class TerminalGateService:
     """Runs the terminal gates in order against one candidate."""
 
@@ -342,7 +356,7 @@ class TerminalGateService:
             "terminal_obligations", "failed" if terminal_obligation_gap else "passed", terminal_obligation_gap,
         )
 
-        requirement_gap, closure_attempts = await self._requirement_gap(request, migration_gap)
+        requirement_gap, closure_attempts, acceptable = await self._requirement_gap(request, migration_gap)
         requirements_verified = False
         if requirement_gap is None and request.requirement_set is not None and request.obligation_ledger is not None and request.autonomy is not None and request.autonomy.spec_compliance_enabled:
             requirements_verified = requirements_fully_verified(
@@ -367,6 +381,7 @@ class TerminalGateService:
             static_analysis=static_analysis, static_analysis_gap=static_analysis_gap,
             semantic_safety_gap=semantic_safety_gap, requirement_gap=requirement_gap, requirements_verified=requirements_verified, artifact_error=artifact_error,
             requirement_closure_attempts=tuple(closure_attempts), candidate_derived_artifacts=derived,
+            acceptable_requirements=tuple(acceptable) if requirement_gap else (),
             verified_candidate=verified_candidate,
         )
         _record_terminal_report(report)
@@ -524,7 +539,7 @@ class TerminalGateService:
 
     async def _requirement_gap(
         self, request: TerminalGateRequest, migration_gap: Optional[str],
-    ) -> Tuple[Optional[str], List[Dict[str, Any]]]:
+    ) -> Tuple[Optional[str], List[Dict[str, Any]], List[Dict[str, str]]]:
         """PRD-020: the user's original requirements, judged against the
         whole verified candidate by the verifier (never by the plan's own
         acceptance text), then the requirement policy decides.
@@ -733,8 +748,8 @@ class TerminalGateService:
                 f"{req.id} ({outcome.value}): {req.text}" for req, outcome in blocking)
             if verifier_findings:
                 gap += " [verifier: " + "; ".join(verifier_findings) + "]"
-            return gap, closure_attempts
-        return None, closure_attempts
+            return gap, closure_attempts, acceptable_requirements_for(ledger, blocking, verifier_findings)
+        return None, closure_attempts, []
 
     @staticmethod
     def _close_by_migration_gate(ledger: ObligationLedger, requirement_set: RequirementSet) -> None:

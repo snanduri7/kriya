@@ -29,10 +29,13 @@ from kriya.policy.approval import (
     APPROVAL_REQUIRED_NOT_GRANTED,
     TRIGGER_DIFF_SIZE,
     TRIGGER_HUMAN_IN_THE_LOOP,
+    TRIGGER_PROCESS_PROFILE,
+    TRIGGER_REQUIREMENT_ACCEPTANCE,
     MutationApproval,
     MutationApprovalLedger,
     change_approval_triggers,
     mutation_approval_id,
+    requirement_acceptance_section,
     resolve_approval,
     sensitive_path_reason,
 )
@@ -85,6 +88,7 @@ class TerminalCommitRequest:
 async def approve_terminal_mutation(
     *, plan: EngineeringPlan, candidate_root: str, workspace_path: str, original_plan_revisions: Mapping[str, str], run_id: str,
     autonomy: Any, process_profile_requires_review: bool, ledger: Optional[MutationApprovalLedger], callback: Any,
+    requirements_to_accept: Any = (),
 ) -> Tuple[Optional[MutationApproval], Optional[Dict[str, str]]]:
     """S7: the approval decision for the enforce run's ONE real-workspace mutation, the cumulative plan candidate.
 
@@ -95,6 +99,9 @@ async def approve_terminal_mutation(
     approval, a granted apply-capable approval of this run whose mutation is EXACTLY the cumulative one (a single unit whose approved change is
     the whole change) is reused and nobody is asked twice; any other final subject - several units, a later repair, any changed byte - is put
     to the person once, as the complete change. A candidate that cannot be materialized has no subject: (None, None), and the commit refuses it.
+
+    TERMINAL-REQUIREMENT-ACCEPTANCE-001: ``requirements_to_accept`` ({"id", "text"} each) are listed in the review; with any, a person is
+    ALWAYS asked (trigger ``requirement_acceptance``; no covering approval is reused), and an approval is required=True.
     """
     try:
         writes = plan_terminal_writes(plan, candidate_root, workspace_path, original_plan_revisions)
@@ -111,18 +118,26 @@ async def approve_terminal_mutation(
             human_in_the_loop=is_human_in_the_loop(autonomy.mode), sensitive_match=bool(sensitive_reason),
             diff_lines=sum(len(diff["content"].splitlines()) for diff in diffs), risk_threshold_lines=autonomy.risk_threshold_lines,
             process_profile_requires_review=process_profile_requires_review)
+    if writes and requirements_to_accept:
+        triggers = [*triggers, TRIGGER_REQUIREMENT_ACCEPTANCE]
     if not triggers:
         return MutationApproval(subject_digest=binding.digest, root=root, run_id=run_id, required=False), None
-    covering = ledger.covering(binding.digest, root=os.path.realpath(candidate_root)) if ledger is not None else None
+    covering = (ledger.covering(binding.digest, root=os.path.realpath(candidate_root))
+                if ledger is not None and TRIGGER_REQUIREMENT_ACCEPTANCE not in triggers else None)
     if covering is not None:
         # The same decision (its id, outcome and scope), now bound to the terminal batch it covers exactly.
         return dataclasses.replace(covering, root=root, run_id=run_id, triggers=tuple(triggers)), None
     reason = sensitive_reason or (
         "Human-in-the-loop review policy" if TRIGGER_HUMAN_IN_THE_LOOP in triggers
         else "Risk threshold exceeded for the complete change" if TRIGGER_DIFF_SIZE in triggers
-        else "Engineering process profile requires review")
-    reason += (f"\nThis is the complete change this run will apply to your project ({len(diffs)} file(s)). Every gate has passed on exactly "
-               "these bytes; nothing has been applied yet.")
+        else "Engineering process profile requires review" if TRIGGER_PROCESS_PROFILE in triggers
+        else "Requirements need your acceptance")
+    reason += (f"\nThis is the complete change this run will apply to your project ({len(diffs)} file(s)). "
+               + ("Every check except the requirements listed below has passed on exactly these bytes"
+                  if TRIGGER_REQUIREMENT_ACCEPTANCE in triggers else "Every gate has passed on exactly these bytes")
+               + "; nothing has been applied yet.")
+    if TRIGGER_REQUIREMENT_ACCEPTANCE in triggers:
+        reason += requirement_acceptance_section(requirements_to_accept)
     if callback is None:
         return None, {"failure_category": "approval_required", "reason_code": APPROVAL_REQUIRED_NOT_GRANTED,
                       "reason": f"Not applied: human approval of the complete change was required ({reason.splitlines()[0]}) but no approval callback was provided."}
