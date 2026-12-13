@@ -119,6 +119,29 @@ def test_the_pending_review_serves_the_exact_change_proved_against_its_digests(w
     assert seen["unchanged"] is True, "reading a review must change nothing"
 
 
+def test_the_final_change_serves_the_requirements_to_accept_as_their_own_list(ws):
+    """TERMINAL-REQUIREMENT-ACCEPTANCE-001: the reason the final approval composes (commit_service) travels the real launch review store and
+    the review operation serves the requirement list on its own (validated envelope), never inside policy_note / review_summary."""
+    from kriya.policy.approval import requirement_acceptance_section
+
+    reason = ("Human-in-the-loop review policy\nThis is the complete change this run will apply to your project (2 file(s)). "
+              "Every check except the requirements listed below has passed on exactly these bytes; nothing has been applied yet."
+              + requirement_acceptance_section([{"id": "REQ-2", "text": "Build and RUN the app."}, {"id": "REQ-3", "text": "It exits 0."}]))
+    seen = {}
+
+    def scenario(canonical, pending):
+        seen["env"] = _review(ws, pending["review_id"])
+        return _reject(canonical, pending)
+
+    _hold(ws, scenario, reason=reason)
+    env = seen["env"]
+    assert env["error"] is None, env["error"]
+    data = env["data"]
+    assert data["requirements_to_accept"] == ["REQ-2: Build and RUN the app.", "REQ-3: It exits 0."]
+    assert "REQ-2" not in data["policy_note"] and data["review_summary"] is None
+    assert data["reason"] == reason
+
+
 def test_a_decided_review_is_still_inspectable_afterwards(ws):
     seen = {}
 
