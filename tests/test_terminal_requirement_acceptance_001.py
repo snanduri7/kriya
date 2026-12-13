@@ -169,6 +169,12 @@ def test_desktop_run_puts_the_requirements_to_the_person_and_commits_the_app_on_
     files = delivered(run)
     assert set(files) == {f["path"] for st in PLAN["subtasks"] for f in st["planned_files"]}, sorted(files)
     assert "FileSystemConfiguration" not in files[XML], "the repaired configuration is what was committed"
+    # The desktop reads the sealed run record, never the in-memory result: it must say the same.
+    records = [json.loads(p.read_text(encoding="utf-8")) for p in (run.workspace / ".kriya" / "control" / "runs").glob("*.json")]
+    sealed = [r for r in records if r.get("terminal_status")]
+    assert len(sealed) == 1, [(r.get("run_id"), r.get("terminal_status")) for r in records]
+    assert sealed[0]["terminal_status"] == "SUCCESS", (sealed[0]["terminal_status"], sealed[0].get("requirement_truth"))
+    assert (sealed[0].get("requirement_truth") or {}).get("status") == "RESOLVED_WITH_OPERATOR_ACCEPTANCE", sealed[0].get("requirement_truth")
 
 
 def test_desktop_decline_applies_nothing(tmp_path):

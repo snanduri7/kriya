@@ -87,6 +87,9 @@ describe('the review of a change: the EXACT change first, then why, verification
     expect(list).toHaveTextContent('never as verified');
     const decision = within(review).getByRole('button', { name: 'Approve & Continue' });
     expect(list.compareDocumentPosition(decision) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const help = within(review).getByTestId('decision-help');
+    expect(help).toHaveTextContent('recorded as accepted by you');
+    expect(help).not.toHaveTextContent('will still verify'); // the final checks already ran: no promise of a later verification
   });
 
   it('a change with nothing to accept shows no requirement list', async () => {
