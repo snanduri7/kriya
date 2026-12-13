@@ -1035,3 +1035,37 @@ def test_the_review_stage_truncation_code_is_the_completion_contract_s():
 
     assert OUTPUT_TRUNCATED_REASON == CompletionStatus.OUTPUT_TRUNCATED.value
 
+
+
+# ----------------------------------------------------------------------------- every read is injected by the builder that serves it
+
+_STAGE_BUILDERS = {
+    "_work_unit_deps": ("work_unit_runner", "stage_knowledge_guard", "stage_analysis", "stage_planning", "stage_architecture"),
+    "_development_deps": ("development_loop",),
+    "_late_stage_deps": ("stage_review", "stage_apply"),
+}
+
+
+def test_every_stage_reads_only_what_its_own_builder_injects(tmp_path):
+    """Live run 20261213T193543-86235690: a repair unit carrying a candidate read `deps.model_calls_are_forbidden` in the analysis stage,
+    which only `_late_stage_deps` injected; the broad retrieval catch turned the refusal into "Failed to query Graph RAG" and the unit ran
+    without its code context. Each builder's test above proves it injects its OWN group; this proves every `deps.X` a stage module reads
+    (on any branch, even one no scripted run reaches) is injected by the builder that actually serves that module."""
+    import ast
+    import importlib
+    import inspect
+
+    from kriya.workflow.stage_context import _NotInjected
+
+    engine = _engine(tmp_path)
+    missing = {}
+    for builder, modules in _STAGE_BUILDERS.items():
+        deps = getattr(engine, builder)()
+        injected = {f.name for f in dataclasses.fields(deps) if not isinstance(getattr(deps, f.name), _NotInjected)}
+        for name in modules:
+            tree = ast.parse(inspect.getsource(importlib.import_module(f"kriya.workflow.{name}")))
+            read = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "deps"}
+            gaps = sorted(read - injected)
+            if gaps:
+                missing[f"{name} <- {builder}"] = gaps
+    assert missing == {}, missing

@@ -1969,6 +1969,7 @@ class WorkflowEngine:
             find_conflict_resolution=find_conflict_resolution, record_conflict_resolution=record_conflict_resolution,
             fetch_url_text=fetch_url_text, configured_client=configured_client, run_deadline=run_deadline,
             LocalVectorStore=LocalVectorStore,
+            model_calls_are_forbidden=model_calls_are_forbidden,   # stage_analysis reads it for a unit carrying a candidate (live run 86235690)
             CandidatePrompts=CandidatePrompts, RetrievalLimits=RetrievalLimits,
             _reserve_graph_context_budget=_reserve_graph_context_budget, agent_request_capacity=agent_request_capacity,
             kriya_owned_index_roots=kriya_owned_index_roots, is_knowledge_artifact_dir=is_knowledge_artifact_dir,
