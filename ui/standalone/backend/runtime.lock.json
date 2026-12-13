@@ -14,10 +14,10 @@
   },
   "kriya_wheel": {
     "file": "kriya-0.1.0-py3-none-any.whl",
-    "sha256": "56ebad853d4f86cf1817c20d682785914b47acbb3fa0b263cbea5e6c537e9c70",
-    "commit": "a433be6",
-    "tree": "27b75cbac86e",
-    "accepted": "CANDIDATE (owner GO 0.0.37 2026-12-13 TERMINAL-REQUIREMENT-ACCEPTANCE-001: requirements no machine evidence can close are put to the person at the final approval and recorded HUMAN_ACCEPTED; a433be6; on top of c755179 0.0.36 CONVERGENCE-LOOP-001); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: c755179 tree 1b9aac4aa64c sha256 9981a91b... (0.0.36)"
+    "sha256": "6903068299401ffa883dc8cd02054462cd3f3a9767dd476b9b23f34dba71d17a",
+    "commit": "d0a84a7",
+    "tree": "4f65a27421bd",
+    "accepted": "CANDIDATE (0.0.38 2026-12-13 after live SUCCESS of 0.0.37 run 86235690: design-stage deps inject model_calls_are_forbidden so a carried-candidate repair keeps its Graph RAG context, b86a6b5; a successful run prints no ERROR / misleading WARNING (shipped skills skipped, jdtls containment policy at INFO), d0a84a7); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: a433be6 tree 27b75cbac86e sha256 56ebad85... (0.0.37)"
   },
   "requirements": {
     "file": "tests/certification/requirements.release.hashes.txt",
