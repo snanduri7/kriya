@@ -6,6 +6,14 @@ from typing import Any, Dict, Iterable
 
 logger = logging.getLogger(__name__)
 
+# Project roots whose jdtls start was refused by the containment POLICY (contained execution required; jdtls has no contained mode). That is the
+# configured, expected state of every contained run - not "installed but broken" - so it is said once at INFO, never as a start failure.
+_REFUSED_BY_POLICY: set = set()
+
+
+def jdtls_refused_by_policy(project_root: str) -> bool:
+    return project_root in _REFUSED_BY_POLICY
+
 
 async def _get_or_start_jdtls_client(existing_client: Any, project_root: str, autonomy: Any = None) -> Any:
     """Lazily starts a JdtlsClient for this generation run if jdtls is
@@ -38,6 +46,12 @@ async def _get_or_start_jdtls_client(existing_client: Any, project_root: str, au
         logger.info(f"jdtls started successfully ({jdtls_path}) - LSP grounding active for this run.")
         return client
     except Exception as ex:
+        from kriya.tools.containment import CONTAINMENT_NOT_SUPPORTED_FOR_SUBJECT, ExternalExecutionRefused
+        if isinstance(ex, ExternalExecutionRefused) and ex.reason_code == CONTAINMENT_NOT_SUPPORTED_FOR_SUBJECT:
+            _REFUSED_BY_POLICY.add(project_root)
+            logger.info("LSP grounding is off for this run: contained execution is required and jdtls has no contained mode "
+                        "(it imports the project's build on the host). The build and test gates still run contained.")
+            return None
         # WARNING, not debug: jdtls being found on PATH but failing to start is
         # a real, actionable gap in LSP grounding for this run - a silent debug-
         # level swallow here (confirmed live, 2026-08-03: a real "cannot find

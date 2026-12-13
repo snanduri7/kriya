@@ -284,7 +284,9 @@ def conclude_attempt_failure(state: GenerationState, ctx: Any) -> RecoveryDecisi
     if state.plan_scope_conflict is not None or state.no_progress_terminated:
         _abandon_active_repair_contract_if_any(state, reason="plan_scope_conflict_or_no_progress")
         if state.plan_scope_conflict is not None:
-            logger.error(
+            # WARNING: this unit's attempt stops here and the RUN decides what follows (the convergence loop or an authoritative plan revision
+            # takes it over); a run that ends on it logs its own terminal ERROR (enforce_loop). Live run 86235690 repaired it and succeeded.
+            logger.warning(
                 "Quality Gates stopped early - grounded repair requires file(s) outside the "
                 "validated write scope; authoritative plan revision is required (%s).",
                 state.plan_scope_conflict["required_files"],

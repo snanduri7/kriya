@@ -18,6 +18,7 @@ run's own goal, approved plan, every recorded model answer byte for byte (tests/
 s1-s8, the judge of s8 and s9, the convergence repair) and the recorded application output (failing before the repair, passing after).
 """
 import json
+import logging
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -73,7 +74,7 @@ def desktop_configuration(cfg) -> None:
         if (section, key) not in NOT_REHEARSED:
             setattr(getattr(cfg, section), key, value)
     cfg.llm.context_window = 65536
-    cfg.paths.skills = str(SKILLS)                 # the packaged skills the live run loaded (binary-wire-protocol, qpid, ignite-java17)
+    # paths.skills / skills.load_global stay at the desktop's defaults: like the live run, the skills come from Kriya's own (shipped) library
     cfg.autonomy.spec_compliance_enabled = False   # the live folder's kriya.yaml (and the profile) have the model verifier off
 
 
@@ -86,6 +87,13 @@ def application(validator, commands):
                 "steps": [{"command": list(c), "exit_code": 0, "stdout": RUNTIME_PASS, "stderr": "", "timed_out": False} for c in commands]}
     return {"success": False, "returncode": 1, "output": RUNTIME_FAIL, "timed_out": False,
             "steps": [{"command": list(c), "exit_code": 1, "stdout": RUNTIME_FAIL, "stderr": "", "timed_out": False} for c in commands]}
+
+
+def cli_configuration(cfg) -> None:
+    """The CLI comparison run: the same settings, with the skills folder named explicitly (no launch acknowledges the skill library's
+    knowledge resolution for a plain CLI run; the stop this test pins is the requirement gap, not a knowledge gap)."""
+    desktop_configuration(cfg)
+    cfg.paths.skills = str(SKILLS)
 
 
 def rehearse(tmp_path, *, desktop: bool, final_answer: bool = True):
@@ -124,7 +132,7 @@ def rehearse(tmp_path, *, desktop: bool, final_answer: bool = True):
     run = harness.run_enforce(
         tmp_path, plan=EngineeringPlan.model_validate(PLAN), goal=GOAL, run_verification=True, judge_reply=lambda uid: judges.get(uid),
         on_run=application, units=units, base_files={"kriya.yaml": "# the live folder held only its kriya.yaml\n"}, callback=callback,
-        execute_kwargs={"knowledge_risk_confirmed": True}, configure=desktop_configuration)
+        execute_kwargs={"knowledge_risk_confirmed": True}, configure=desktop_configuration if desktop else cli_configuration)
     run.repairs, run.finals = repairs, finals
     return run
 
@@ -155,8 +163,31 @@ def test_cli_run_keeps_the_live_stop_requirements_unresolved_and_nothing_is_appl
     assert delivered(run) == {}, "nothing may be applied to the folder"
 
 
-def test_desktop_run_puts_the_requirements_to_the_person_and_commits_the_app_on_approval(tmp_path):
+# What a SUCCESSFUL desktop run may say at WARNING: (logger, message prefix). Every entry is a genuine signal a person may want (an attempt
+# failed and was repaired), or is labelled as the test harness's own. Anything else at WARNING, and anything at ERROR, fails the rehearsal:
+# live run 20261213T193543-86235690 succeeded with three ERROR lines and two misleading warnings that this rehearsal printed too.
+SUCCESS_RUN_WARNINGS = (
+    ("kriya.workflow.banners", ""),                                                   # an attempt's gates failed (repaired afterwards)
+    ("kriya.workflow.retry_strategy", "RECOVERY_GENERATION_TARGET_REJECTED"),         # a repair named a file outside the unit's scope
+    ("kriya.workflow.recovery_coordinator", "Quality Gates stopped early - grounded repair requires file(s) outside"),
+    ("kriya.core.llm", "Served context window of dev-model after the call is unverified (not_applicable: probing_disabled)"),  # harness: probe off
+    ("kriya.workflow.self_correction", "Self-correction tool loop failed"),           # harness: the scripted model has no tool-calling route
+)
+
+
+def unexpected_log_records(records):
+    return [(r.name, r.levelname, r.getMessage()[:200]) for r in records if r.name.startswith("kriya") and (
+        r.levelno >= logging.ERROR
+        or (r.levelno == logging.WARNING and not any(r.name == name and r.getMessage().startswith(prefix) for name, prefix in SUCCESS_RUN_WARNINGS)))]
+
+
+def test_desktop_run_puts_the_requirements_to_the_person_and_commits_the_app_on_approval(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
     run = rehearse(tmp_path, desktop=True)
+    assert unexpected_log_records(caplog.records) == []
+    messages = [r.getMessage() for r in caplog.records]
+    assert any(m.startswith("Not recording") and "shipped skill library" in m for m in messages), "the live skill path (shipped library) ran"
+    assert any(m.startswith("LSP grounding is off for this run") for m in messages), "the live jdtls path (containment policy) ran"
     legacy = run.result.legacy_result
     assert legacy.get("status") == "success", why(run)
     assert run.repairs == ["s8"], why(run)

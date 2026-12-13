@@ -1245,8 +1245,24 @@ class SkillEngine:
             self._persisting = False
         return failures
 
+    def _is_shipped_for_this_run(self, skill_name: str) -> bool:
+        """True when a RUN would be refused writing this skill because it lives in the shipped library (SKILL_WRITE_SHIPPED_READ_ONLY). Such a
+        held verification is not persisted - by design, not a bookkeeping failure - and is never attempted (live run 86235690 logged three
+        ERROR refusals for exactly this after a successful commit)."""
+        if self.operator:
+            return False
+        skill = self._resolve_skill(skill_name)
+        return bool(skill and skill.source_path) and \
+            self.classify_path(os.path.join(skill.source_path, "skill.yaml")) is SkillPathClass.PRODUCT_SHIPPED_READ_ONLY
+
     def _apply_held(self, held: List[HeldSkillVerification], failures: List[Dict[str, str]]) -> None:
+        shipped = [item.skill_name for item in held if self._is_shipped_for_this_run(item.skill_name)]
+        if shipped:
+            logger.info("Not recording %d verification(s) in Kriya's shipped skill library, which a run never changes: %s",
+                        len(shipped), ", ".join(sorted(shipped)))
         for item in held:
+            if item.skill_name in shipped:
+                continue
             try:
                 skill = self.get_skill(item.skill_name)
                 if not self.mark_verified(item.skill_name, context=item.context):

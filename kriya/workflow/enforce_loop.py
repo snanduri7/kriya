@@ -5689,7 +5689,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                 requirements_to_accept = terminal_requirement_acceptance_offer(
                     gate_report, legacy_kwargs, mr_mode=mr_mode, isolated=plan_workspace_path != workspace_path)
                 if requirements_to_accept:
-                    deps.logger.warning("TERMINAL_REQUIREMENT_ACCEPTANCE_OFFERED: %d requirement(s) could not be verified by machine; "
+                    deps.logger.info("TERMINAL_REQUIREMENT_ACCEPTANCE_OFFERED: %d requirement(s) could not be verified by machine; "
                                         "they are put to you at the final approval: %s", len(requirements_to_accept),
                                         ", ".join(item["id"] for item in requirements_to_accept))
                     all_completed = True

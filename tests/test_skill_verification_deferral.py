@@ -13,6 +13,7 @@ be persisted, and never persisted for a run whose candidate did not pass.
 The S3 binding itself (`GIT_METADATA_STALE`) is not weakened here: the first test shows it still refuses an advanced HEAD.
 """
 import json
+import logging
 import pathlib
 import subprocess
 import sys
@@ -649,7 +650,9 @@ def test_an_unknown_skill_is_reported_as_a_failure_with_its_error_and_nothing_is
     assert _head(tmp_path) == head and _rule_verified(folder, rule) == [False]
 
 
-def test_a_refused_accidental_shared_skill_write_is_a_persistence_failure_and_rules_do_not_advance(tmp_path, monkeypatch):
+def test_a_shipped_skill_is_never_written_never_reported_as_a_failure_and_its_rules_do_not_advance(tmp_path, monkeypatch, caplog):
+    """Live run 20261213T193543-86235690: three ERROR refusals (and three "Run record problem" lines) after a successful commit, for a write a run
+    is never allowed to make. The shipped library is skipped before any write: nothing changes, nothing is a failure, one INFO line says so."""
     folder = _skill_workspace(tmp_path)
     rule = _unverified_rule_provenance(folder)
     # the skill lives in Kriya's own shared install skills directory while this run's workspace is a different project
@@ -659,11 +662,15 @@ def test_a_refused_accidental_shared_skill_write_is_a_persistence_failure_and_ru
     head = _head(tmp_path)
 
     engine.hold_verifications([_held(rules=(rule,))])
-    failures = engine.apply_held_verifications()
+    with caplog.at_level(logging.INFO, logger="kriya.skills.skill"):
+        failures = engine.apply_held_verifications()
 
-    assert failures == [{"operation": "skill_verification", "skill": "widgetlib",
-                         "error": "skill.yaml was not updated; the skill was not marked verified"}]
+    assert failures == []
     assert _head(tmp_path) == head and "verified" not in _yaml_text(folder) and _rule_verified(folder, rule) == [False]
+    assert [r.levelno for r in caplog.records if r.name == "kriya.skills.skill" and r.levelno >= logging.WARNING] == []
+    assert any("shipped skill library" in r.getMessage() and "widgetlib" in r.getMessage() for r in caplog.records)
+    # the write authority itself is unchanged: a direct run write to the shipped library is still refused
+    assert engine.mark_verified("widgetlib") is False and "verified" not in _yaml_text(folder)
 
 
 def test_a_write_exception_is_a_persistence_failure_and_rules_do_not_advance(tmp_path):

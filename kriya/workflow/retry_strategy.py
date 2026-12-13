@@ -73,7 +73,11 @@ from kriya.workflow.file_resolution import (
     is_runnable_test_file,
 )
 from kriya.workflow.live_lookup import _lookup_external_references, lookup_query_event
-from kriya.workflow.lsp_integration import _build_lsp_diagnostics_context, _get_or_start_jdtls_client
+from kriya.workflow.lsp_integration import (
+    _build_lsp_diagnostics_context,
+    _get_or_start_jdtls_client,
+    jdtls_refused_by_policy,
+)
 from kriya.workflow.model_transition import MODEL_CANDIDATE_UNAVAILABLE, fallback_routing_for_context
 from kriya.workflow.open_findings import (
     DELIVERY_FAILURE_TYPES,
@@ -1989,7 +1993,7 @@ async def _record_attempt_failure(
         state.jdtls_client = await _get_or_start_jdtls_client(state.jdtls_client, ctx.worktree_path, ctx.kernel.config.autonomy)
         if state.jdtls_client is None:
             state.jdtls_unavailable = True
-            if state.lsp_warning is None:
+            if state.lsp_warning is None and not jdtls_refused_by_policy(ctx.worktree_path):   # a policy refusal was already said, at INFO
                 from kriya.tools.lsp import find_jdtls as _find_jdtls_for_warning
                 if _find_jdtls_for_warning():
                     state.lsp_warning = (
