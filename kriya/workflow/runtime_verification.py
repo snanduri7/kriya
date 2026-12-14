@@ -269,13 +269,6 @@ DISTRUSTED_MARKER_NOT_EVIDENCE_NOTE = (
 )
 
 
-_UNCHANGED_MARKER_NOTICE = (
-    "The program's own '[VERIFICATION] PASS/FAIL' lines come from project code this change did not modify, so Kriya removed them from "
-    "the output and evidence below: they are not evidence either way. Judge only whether the remaining actual output and exit codes "
-    "show the goal's success criteria; if they do not, return passed: false."
-)
-
-
 def _without_marker_lines(run_result: Dict[str, Any]) -> Dict[str, Any]:
     """A copy of ``run_result`` with every marker line removed from its output and from each step's stdout/stderr."""
     copy = dict(run_result)
@@ -334,11 +327,11 @@ async def _resolve_runtime_verification_grade(
 
     if state is ContractVerdictState.NOT_AUTHORITATIVE:
         # BROWNFIELD-MARKER-PROVENANCE-001: the grader never sees the ignored marker - it is removed from the output and from every step of
-        # the evidence package - so it cannot be cited as evidence; a trusted notice says why. The grade decides under the ordinary "llm"
-        # authority (as for output with no marker); a nonzero exit or a timeout still fails whatever it says (apply_runtime_disposition at
-        # every caller), and no requirement is closed here.
-        unmarked = {**grade_kwargs, "output": without_verification_markers(str(grade_kwargs.get("output") or "")),
-                    "distrust_notice": _UNCHANGED_MARKER_NOTICE}
+        # the evidence package - so it cannot be cited as evidence. Then it is EXACTLY the markerless (ABSENT) grading: no distrust notice
+        # (the grader's prompt reads one as "the self-check and the exit code prove nothing", which would judge this run more harshly than a
+        # program that never printed a marker). The grade decides under the ordinary "llm" authority; a nonzero exit or a timeout still
+        # fails whatever it says (apply_runtime_disposition at every caller), and no requirement is closed here.
+        unmarked = {**grade_kwargs, "output": without_verification_markers(str(grade_kwargs.get("output") or ""))}
         if run_result is not None:
             unmarked["evidence"] = deps.RetainedRuntimeEvidence.from_run_result(_without_marker_lines(run_result))
         return await ctx.run_verifier.grade(**unmarked), "llm"

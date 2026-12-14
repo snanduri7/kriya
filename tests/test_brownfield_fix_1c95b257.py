@@ -178,6 +178,7 @@ def test_a_correct_xml_only_repair_is_accepted_on_the_real_output_and_the_marker
     assert legacy.get("status") == "success", why(run)
     assert run.planner_calls == 1 and run.unfaithful_answers == [] and len(run.requests) == 1, why(run)   # first attempt, no repair
     assert run.executed and grader_saw_no_marker(run), why(run)
+    assert not any("Distrust Notice" in prompt for prompt in run.grader_prompts), "graded exactly as output with no marker"
     assert any("not authoritative" in r.getMessage() for r in caplog.records)
     truth = legacy.get("requirement_truth") or {}
     assert truth.get("status") == "RESOLVED_WITH_OPERATOR_ACCEPTANCE" and truth.get("verified") == 0, why(run)
