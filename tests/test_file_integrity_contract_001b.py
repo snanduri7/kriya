@@ -130,6 +130,13 @@ CANDIDATE_BYTE_SOURCES = {
     # authority and the edit engine judge them again exactly as in that attempt. Never exempt, never model text from another file.
     "{'filepath': expected_path, 'content': None, 'edits': carried_edits}":
         "sibling reuse (edits): the Developer's own cleared anchored edits of an unchanged existing file; anchor authority reinstated, re-checked",
+    # RETRY-NO-CHANGE-CONTINUITY-001 (live run 20261214T131814-e5da0edc): the Developer's own NO_CHANGE answer for an existing file, carried into
+    # the next attempt while the file holds the exact revision it assessed (candidate_transaction.carried_sibling_no_change). No bytes at all:
+    # an assessment, judged again by the operation contract; never an edit, a create/delete or acceptance evidence.
+    "{'filepath': expected_path, 'content': None, 'edits': None}":
+        "sibling reuse (no change): the Developer's own cleared NO_CHANGE answer after a pre-write refusal; no bytes, revision-bound, re-checked",
+    "{'filepath': path, 'content': None, 'edits': None}":
+        "carried no change: the Developer's own cleared NO_CHANGE answer after a gate-failed attempt; no bytes, revision-bound, re-checked",
 }
 
 

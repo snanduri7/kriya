@@ -1,0 +1,4 @@
+The current `pom.xml` is structurally correct for the Ignite 2.18.0 and Qpid requirements, including the necessary dependencies and exec-maven-plugin configuration with JVM flags. The actual defect causing the `ClassNotFoundException` lies in `src/main/resources/ignite-config.xml`, which references the removed `org.apache.ignite.configuration.FileSystemConfiguration` class. Since the instructions mandate repairing exactly one file (`pom.xml`) and the real defect is in a different file, I must redirect the repair to that file.
+
+<<<KRIYA:REDIRECT to="src/main/resources/ignite-config.xml">>>
+<<<KRIYA:NO_CHANGE path="pom.xml">>>

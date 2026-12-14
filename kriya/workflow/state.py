@@ -463,6 +463,11 @@ class GenerationState:
     # attempt only by candidate_transaction.carried_sibling_edits, never as authority of its own.
     last_candidate_edits: Dict[str, Tuple[int, Tuple[Dict[str, str], ...], Optional[str], Any, Tuple[str, ...]]] = field(
         default_factory=dict)
+    # RETRY-NO-CHANGE-CONTINUITY-001 (live run 20261214T131814-e5da0edc, MEASURED: attempt 1's NO_CHANGE answers for two existing files were
+    # dropped when another file's answer refused the attempt; the targeted retry then failed INCOMPLETE GENERATION for them): path -> the
+    # NO_CHANGE answer for an EXISTING file that cleared the operation contract, as (attempt, the file's revision then). Carried into the
+    # next attempt only by candidate_transaction.carried_sibling_no_change, never as authority of its own: an assessment, not an edit.
+    last_no_change_answers: Dict[str, Tuple[int, Optional[str]]] = field(default_factory=dict)
     # VAL-001 G1 D1 (2026-09-18): path -> the ContextItem actually shown to the
     # Developer for that file THIS attempt, whenever it was built through
     # build_known_target_context() (attempt.py's own known_target_package/

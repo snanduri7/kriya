@@ -351,6 +351,12 @@ async def converge(
                                                       "the repair returned the project to a state already judged", history),
                                       iteration, CONVERGENCE_NO_PROGRESS, own, history)
         seen_trees.add(tree)
+        if own and all(own[path] == read_shared(path) for path in own):
+            # CONVERGENCE-REPLAY-CHANGED-ONLY-001: the unit's own files are all identical to the plan worktree, so the replay would carry no
+            # write (the judge carries changed files only). As before (such a replay was refused), it stops without progress, never runs.
+            return ConvergenceOutcome(False, _stopped(result, CONVERGENCE_NO_PROGRESS,
+                                                      "the repair left every file of the unit identical to its starting bytes", history),
+                                      iteration, CONVERGENCE_NO_PROGRESS, own, history)
         result = dict(await judge(dict(own)))
         record["passed"] = result.get("quality_gates_passed") is True
         if record["passed"]:

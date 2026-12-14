@@ -1,0 +1,3 @@
+Looking at `applicationContext.xml`, it contains only the Qpid JMS connection factory bean and a queue name bean - there is no reference to `org.apache.ignite.configuration.FileSystemConfiguration` or any other problematic class. The file is already correct and needs no changes.
+
+<<<KRIYA:NO_CHANGE path="src/main/resources/applicationContext.xml">>>

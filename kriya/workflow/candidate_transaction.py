@@ -946,6 +946,9 @@ def _check_operation_contracts(deps: CandidateDeps, state: RunState, ctx: Attemp
             state.last_candidate_edits[filepath] = (
                 state.attempt_number, tuple(dict(edit) for edit in file_obj["edits"]), _current_revision(filepath, ctx),
                 deps._current_edit_capability(state, filepath), tuple(state.edit_capability_sent.get(filepath) or ()))
+        elif file_exists and actual_operation is deps.CodeOperation.NO_CHANGE_ASSESSMENT:
+            # RETRY-NO-CHANGE-CONTINUITY-001: a NO_CHANGE answer for an existing file, bound to the revision it assessed.
+            state.last_no_change_answers[filepath] = (state.attempt_number, _current_revision(filepath, ctx))
         if actual_operation is not expected_operation:
             state.record_event(RunEvent(
                 kind="operation.fallback",
@@ -992,6 +995,18 @@ def carried_sibling_edits(state: RunState, ctx: AttemptCtx, path: str, refused_a
         state.edit_capabilities[path] = capability
         state.edit_capability_sent[path] = sent
     return [dict(edit) for edit in edits]
+
+
+def carried_sibling_no_change(state: RunState, ctx: AttemptCtx, path: str, refused_attempt: int) -> bool:
+    """RETRY-NO-CHANGE-CONTINUITY-001: True when the existing file ``path`` was answered NO_CHANGE, and that answer cleared the operation
+    contract, in ``refused_attempt`` (refused for ANOTHER file before anything was written), and the file still holds the exact revision
+    that answer assessed. The carried entry goes through this attempt's contract loop again; it is an assessment, never an edit, a
+    fulfilled create/delete or acceptance evidence. The caller carries it only for a file this attempt did not answer itself."""
+    record = state.last_no_change_answers.get(path)
+    if record is None:
+        return False
+    attempt, revision = record
+    return attempt == refused_attempt and revision is not None and _current_revision(path, ctx) == revision
 
 
 def _capture_originals(deps: CandidateDeps, state: RunState, ctx: AttemptCtx, files: Iterable[Dict[str, Any]]) -> None:

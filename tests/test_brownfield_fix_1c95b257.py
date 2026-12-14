@@ -24,7 +24,8 @@ from typing import Any, Callable, Dict, List, Optional
 import _enforce_unit_harness as harness
 import pytest
 from test_spring_xml_class_resolution import class_file
-from test_terminal_requirement_acceptance_001 import desktop_configuration, unexpected_log_records
+from test_terminal_requirement_acceptance_001 import desktop_configuration
+from test_terminal_requirement_acceptance_001 import unexpected_log_records as _unexpected_log_records
 
 from kriya.policy.approval import (
     REQUIREMENT_ACCEPTANCE_HEADER,
@@ -88,6 +89,29 @@ def application(validator, commands):
     return result
 
 
+# The live fallback model's harness probe notice, the same test-environment notice the base list allows for the primary model.
+FALLBACK_PROBE_NOTICE = "Served context window of fallback-model after the call is unverified (not_applicable: probing_disabled)"
+
+
+# Harness: the scripted transport answers the unscripted live-failure extraction role (JSON mode, after a fallback-model repair) with
+# review text, never the JSON a real model returns.
+HARNESS_ONLY = (("kriya.core.llm", FALLBACK_PROBE_NOTICE),
+                ("kriya.core.llm", "Completion from 'fallback-model' is MALFORMED_STRUCTURED_OUTPUT"),
+                ("kriya.knowledge.channels.live_failure", "Could not recover a fact list from live-failure extraction response: Review: Approved"))
+
+
+def unexpected_log_records(records):
+    return [r for r in _unexpected_log_records(records) if not any(r[0] == name and r[2].startswith(prefix) for name, prefix in HARNESS_ONLY)]
+
+
+def live_configuration(cfg) -> None:
+    """The desktop configuration plus the live folder's llm_chain: ~/delete/10/test/kriya.yaml names one fallback model, and live run
+    e5da0edc's second attempt was "ONE targeted fix on fallback model" - a path a rehearsal without the chain never reaches."""
+    from kriya.config.config import FallbackModelConfig
+    desktop_configuration(cfg)
+    cfg.llm_chain = [FallbackModelConfig(model="fallback-model", context_window=65536, capabilities=cfg.llm.capabilities)]
+
+
 def rehearse(tmp_path, *, first_edit, spring_check: bool = True, goal: str = GOAL, project: Optional[Dict[str, str]] = None,
              on_run: Callable[[Any, Any], Dict[str, Any]] = None, never_fix: bool = False, planner_text: str = PLANNER_TEXT,
              units: Optional[Dict[str, Any]] = None):
@@ -101,9 +125,11 @@ def rehearse(tmp_path, *, first_edit, spring_check: bool = True, goal: str = GOA
         if len(requests) == 1:
             return first_edit
         current = WRONG_BLOCK if WRONG_BLOCK in text else IGFS_BLOCK
+        whole_file_only = "edit" not in (harness.offered_outcomes(text, XML) or {"edit"})   # e.g. the fallback model's targeted fix
         if never_fix:       # a repair that changes the file every time and never removes the IGFS bean
-            return [(current, current.replace("<property", f"<!-- attempt {len(requests)} -->\n        <property", 1))]
-        return [(current, "")]
+            kept = current.replace("<property", f"<!-- attempt {len(requests)} -->\n        <property", 1)
+            return BROKEN.replace(IGFS_BLOCK, kept) if whole_file_only else [(current, kept)]
+        return FIXED if whole_file_only else [(current, "")]
 
     on_compile = None
     if spring_check:
@@ -134,7 +160,7 @@ def rehearse(tmp_path, *, first_edit, spring_check: bool = True, goal: str = GOA
         run_verification=True, judge_reply=JUDGE, on_run=on_run or application, app_output=REAL_RUN_EVIDENCE,
         units=units or {"s1": (XML, developer)}, base_files=project or PROJECT,
         on_workspace=untracked_kriya_yaml, callback=callback, execute_kwargs={"knowledge_risk_confirmed": True},
-        configure=desktop_configuration, on_compile=on_compile, protocol_faithful=True)
+        configure=live_configuration, on_compile=on_compile, protocol_faithful=True)
     run.requests, run.finals = requests, finals
     return run
 
@@ -197,6 +223,10 @@ def test_a_wrong_first_edit_is_refused_by_the_class_check_and_repaired_on_the_sa
     caplog.set_level(logging.INFO)
     run = rehearse(tmp_path, first_edit=[(IGFS_BLOCK, WRONG_BLOCK)])
     assert run.result.legacy_result.get("status") == "success", why(run)
+    messages = [r.getMessage() for r in caplog.records]
+    # the live path: the fallback model's ONE targeted fix repairs it directly (no INCOMPLETE GENERATION detour, no convergence)
+    assert any(m.startswith("Trying ONE targeted fix on fallback model") for m in messages)
+    assert not any("INCOMPLETE GENERATION" in m or m.startswith("CONVERGENCE_STARTED") for m in messages)
     assert len(run.requests) >= 2 and "SPRING_XML_UNRESOLVED" in run.requests[1], why(run)   # the repair request names the gate's finding
     assert committed(run)[XML] == FIXED and len(run.finals) == 1, why(run)
     assert unexpected_log_records(caplog.records) == []
@@ -494,3 +524,148 @@ def test_existing_unchanged_does_not_excuse_a_consumer_that_never_references_the
     root = _brownfield(tmp_path)
     (root / CONSUMER).write_text("class Consumer {}\n", encoding="utf-8")
     assert _judge(root, _uses_plan(), writers={CONSUMER: "s2"}) == ("violated", "existing_unchanged")
+
+
+# ------------------------------------------------------------------------------------------------ 0.0.42: live run e5da0edc
+# Live (0.0.41, run 20261214T131814-e5da0edc): s1 planned four files. Attempt 1 answered NO_CHANGE for applicationContext.xml and
+# MainApplication.java and made the correct XML edit, but the pom.xml answer's header had four '>' (refused, nothing written). The
+# targeted retry carried the XML edit but not the two NO_CHANGE answers: INCOMPLETE GENERATION for all three. Convergence then carried the
+# unchanged pom.xml as a write and every replay was refused VERIFIER_REPLAY_BYTES_MISMATCH.
+APP_CONTEXT, POM = "src/main/resources/applicationContext.xml", "pom.xml"
+
+
+def _sealed_e5(asked: List[str]):
+    """The run's five Developer answers, verbatim, in the order it asked (pom, applicationContext, ignite-config, MainApplication; pom
+    again). Anything asked after those (convergence) gets an answer that changes nothing."""
+    names = ["e5_a1_pom", "e5_a1_appctx", "e5_a1_xml", "e5_a1_main", "e5_a2_pom"]
+    answers = [harness.Raw((FIX / f"developer_live_{n}.txt").read_text(encoding="utf-8")) for n in names]
+
+    def answer(request):
+        asked.append(request)
+        return answers[len(asked) - 1] if len(asked) <= len(answers) else harness.Raw("No change is needed.")
+    return answer
+
+
+def test_the_live_runs_own_answers_now_complete_with_only_the_xml_correction(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    asked: List[str] = []
+    source = _sealed_e5(asked)
+    run = rehearse(tmp_path, first_edit=None, planner_text=(FIX / "planner_live_e5da0edc.json").read_text(encoding="utf-8"),
+                   units={"s1": {POM: source, APP_CONTEXT: source, XML: source, MAIN: source}})
+    legacy = run.result.legacy_result
+    assert legacy.get("status") == "success", why(run)
+    assert len(asked) == 5, why(run)                                   # attempt 1 (four answers) + the targeted pom.xml retry; no convergence
+    assert any(r.getMessage().startswith("Reusing the content attempt 1 returned") and APP_CONTEXT in r.getMessage() and MAIN in r.getMessage()
+               for r in caplog.records)
+    assert not any("INCOMPLETE GENERATION" in r.getMessage() for r in caplog.records)
+    truth = legacy.get("requirement_truth") or {}
+    assert truth.get("status") == "RESOLVED_WITH_OPERATOR_ACCEPTANCE" and truth.get("verified") == 0, why(run)
+    after = committed(run)
+    assert after[XML] == FIXED and {p for p in PROJECT if after[p] != PROJECT[p]} == {XML}
+    assert run.executed and len(run.finals) == 1
+
+
+CONVERGENCE_FIX = f'<<<KRIYA:EDIT path="{XML}">>>\n<<<KRIYA:SEARCH>>>\n{WRONG_BLOCK}<<<KRIYA:REPLACE>>>\n<<<KRIYA:END_EDIT>>>\n'
+
+
+def test_convergence_repairs_a_unit_that_owns_an_unchanged_file_and_verifies_it_in_the_tree(tmp_path, caplog):
+    """s1 owns ignite-config.xml and MainApplication.java (the live f597842a plan). Every attempt of s1 renames the property but keeps the
+    FileSystemConfiguration bean (the Spring class check refuses it) and leaves MainApplication.java unchanged; convergence makes the
+    genuine correction. Before the fix the unchanged MainApplication.java was carried as a write and every replay was refused
+    VERIFIER_REPLAY_BYTES_MISMATCH."""
+    caplog.set_level(logging.INFO)
+    seen_main: List[str] = []
+
+    def app(validator, commands):
+        seen_main.append((Path(validator.workspace_path) / MAIN).read_text(encoding="utf-8"))
+        return application(validator, commands)
+
+    main_answer = harness.Raw((FIX / "developer_live_f597842a_main.txt").read_text(encoding="utf-8"))
+
+    def xml_source(request):
+        if "repairing a change that does not pass its checks yet" in request:
+            return harness.Raw(CONVERGENCE_FIX)
+        if "edit" not in (harness.offered_outcomes(request, XML) or {"edit"}):
+            return BROKEN.replace(IGFS_BLOCK, WRONG_BLOCK)
+        return [(IGFS_BLOCK, WRONG_BLOCK)]
+
+    def main_source(request):
+        return harness.Raw(CONVERGENCE_FIX) if "repairing a change that does not pass its checks yet" in request else main_answer
+
+    run = rehearse(tmp_path, first_edit=None, planner_text=PLANNER_LIVE, on_run=app, units={"s1": {XML: xml_source, MAIN: main_source}})
+    messages = [r.getMessage() for r in caplog.records]
+    assert run.result.legacy_result.get("status") == "success", why(run)
+    assert any(m.startswith("CONVERGENCE_STARTED subtask=s1") for m in messages)
+    assert any("CONVERGENCE_CONVERGED unit=s1" in m for m in messages)
+    assert not any("VERIFIER_REPLAY_BYTES_MISMATCH" in m for m in messages)
+    assert seen_main and seen_main[-1] == PROJECT[MAIN]          # the passing run executed a tree holding the unchanged file
+    after = committed(run)
+    assert after[XML] == FIXED and {p for p in PROJECT if after[p] != PROJECT[p]} == {XML}
+
+
+def test_a_carried_no_change_answer_is_bound_to_its_attempt_and_revision(tmp_path):
+    from kriya.workflow.candidate_transaction import _current_revision, carried_sibling_no_change
+    (tmp_path / "wt").mkdir()
+    (tmp_path / "wt" / "A.java").write_text("class A {}\n", encoding="utf-8")
+    ctx = SimpleNamespace(worktree_path=str(tmp_path / "wt"), workspace_path=str(tmp_path / "wt"))
+    state = SimpleNamespace(last_no_change_answers={"A.java": (1, _current_revision("A.java", ctx))})
+    assert carried_sibling_no_change(state, ctx, "A.java", 1)
+    assert not carried_sibling_no_change(state, ctx, "A.java", 2)            # not the immediately preceding refused attempt
+    assert not carried_sibling_no_change(state, ctx, "B.java", 1)            # no answer recorded for it
+    (tmp_path / "wt" / "A.java").write_text("class A { int x; }\n", encoding="utf-8")
+    assert not carried_sibling_no_change(state, ctx, "A.java", 1)            # the file's revision changed since the answer
+
+
+def test_convergence_stops_without_judging_when_the_units_files_are_back_at_their_starting_bytes():
+    import asyncio
+
+    from kriya.workflow import convergence
+    judged: List[Any] = []
+
+    async def complete(*_args, **_kwargs):
+        return '<<<KRIYA:FILE path="A.java">>>\nclass A {}\n<<<KRIYA:END_FILE>>>\n'
+
+    async def judge(files):
+        judged.append(files)
+        return {"quality_gates_passed": True}
+
+    outcome = asyncio.run(convergence.converge(
+        unit_id="s1", goal="g", planned=["A.java"], own_files={"A.java": "class A { broken }\n"}, own_paths=["A.java"],
+        initial_result={"quality_gates_passed": False, "failure_category": "quality_gates_exhausted"},
+        read_shared=lambda path: "class A {}\n" if path == "A.java" else None, write_shared=lambda p, t: None,
+        complete=complete, judge=judge, pass_through=()))
+    assert outcome.stop_code == convergence.CONVERGENCE_NO_PROGRESS and judged == []
+
+
+def test_a_replay_accepts_an_unwritten_carried_file_only_as_an_exact_identical_rewrite():
+    from kriya.workflow.verifier_replay import staged_bytes_mismatch
+    handle = SimpleNamespace(expected_digests=lambda: {"A.java": "a1", "B.java": "b1"})
+    assert staged_bytes_mismatch(handle, {"A.java": "a1", "B.java": "b1"}, ["A.java"], ["B.java"]) == []         # B unchanged, exact bytes
+    assert staged_bytes_mismatch(handle, {"A.java": "a1", "B.java": "b2"}, ["A.java"], ["B.java"]) == ["B.java", "B.java"]  # altered bytes
+    assert staged_bytes_mismatch(handle, {"A.java": "a1", "B.java": "b1"}, ["A.java"], []) == ["B.java"]      # not written, not identical
+    assert staged_bytes_mismatch(handle, {"A.java": "a1", "B.java": "b1"}, ["A.java", "B.java", "C.java"], []) == ["C.java"]  # not carried
+    assert staged_bytes_mismatch(handle, {"A.java": "a2", "B.java": "b1"}, ["A.java", "B.java"], []) == ["A.java"]  # a changed file's bytes
+
+
+def test_the_fallback_targeted_fix_keeps_the_untouched_files_no_change_answer_on_the_live_two_file_plan(tmp_path, caplog):
+    """The live f597842a plan (s1: ignite-config.xml + MainApplication.java) with the live fallback chain. Attempt 1 writes a wrong XML
+    edit (the Spring class check refuses it) and answers NO_CHANGE for MainApplication.java; the fallback model's ONE targeted fix asks for
+    the XML only. Before the fix that attempt failed INCOMPLETE GENERATION (MainApplication.java) and only convergence could rescue it."""
+    caplog.set_level(logging.INFO)
+    main_answer = harness.Raw((FIX / "developer_live_f597842a_main.txt").read_text(encoding="utf-8"))
+    xml_requests: List[str] = []
+
+    def xml_source(request):
+        xml_requests.append(request)
+        if len(xml_requests) == 1:
+            return [(IGFS_BLOCK, WRONG_BLOCK)]
+        return FIXED if "edit" not in (harness.offered_outcomes(request, XML) or {"edit"}) else [(WRONG_BLOCK if WRONG_BLOCK in request else IGFS_BLOCK, "")]
+
+    run = rehearse(tmp_path, first_edit=None, planner_text=PLANNER_LIVE, units={"s1": {XML: xml_source, MAIN: lambda request: main_answer}})
+    messages = [r.getMessage() for r in caplog.records]
+    assert run.result.legacy_result.get("status") == "success", why(run)
+    assert any(m.startswith("Trying ONE targeted fix on fallback model") for m in messages)
+    assert any(m.startswith("Carrying the NO_CHANGE answer attempt 1 gave for") and MAIN in m for m in messages)
+    assert not any("INCOMPLETE GENERATION" in m or m.startswith("CONVERGENCE_STARTED") for m in messages)
+    after = committed(run)
+    assert after[XML] == FIXED and {p for p in PROJECT if after[p] != PROJECT[p]} == {XML}

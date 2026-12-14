@@ -164,8 +164,8 @@ def test_real_replay_whose_staged_bytes_are_not_the_carried_ones_is_refused_befo
     real = verifier_replay.staged_bytes_mismatch
     answers = iter([[TEST]])
 
-    def mismatch_once(handle, staged, written):
-        return next(answers, None) or real(handle, staged, written)
+    def mismatch_once(handle, staged, written, identical=()):
+        return next(answers, None) or real(handle, staged, written, identical)
 
     with patch.object(verifier_replay, "staged_bytes_mismatch", side_effect=mismatch_once):
         run = _run(tmp_path, [BROKEN, FIXED])
@@ -242,7 +242,8 @@ def test_the_attempt_refuses_a_staged_candidate_that_is_not_the_carried_one(stag
     from kriya.workflow.attempt import _require_the_staged_candidate_is_the_carried_one
 
     outcomes: List[Any] = []
-    state = SimpleNamespace(candidate_digests=staged, all_files_written=written, attempt_number=1, record_gate_outcome=outcomes.append)
+    state = SimpleNamespace(candidate_digests=staged, all_files_written=written, identical_rewrites=set(), attempt_number=1,
+                            record_gate_outcome=outcomes.append)
     ctx = SimpleNamespace(carried_candidate=_carried())
     assert verifier_replay.staged_bytes_mismatch(ctx.carried_candidate, staged, written) == wrong
     if not wrong:

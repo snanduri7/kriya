@@ -2709,7 +2709,8 @@ def _require_the_staged_candidate_is_the_carried_one(state: GenerationState, ctx
     from kriya.workflow.retry_strategy import NO_PROGRESS_STOP_KEY
     from kriya.workflow.verifier_replay import REPLAY_BYTES_MISMATCH, staged_bytes_mismatch
 
-    wrong = staged_bytes_mismatch(handle if handle is not None else ctx.carried_candidate, state.candidate_digests, state.all_files_written)
+    wrong = staged_bytes_mismatch(handle if handle is not None else ctx.carried_candidate, state.candidate_digests, state.all_files_written,
+                                  state.identical_rewrites)
     if not wrong:
         return
     message = (f"{REPLAY_BYTES_MISMATCH}: the staged candidate is not {carried} ({', '.join(wrong)}); it is not {refused} "
@@ -3799,6 +3800,19 @@ async def run_attempt(state: GenerationState, ctx: AttemptContext) -> None:
     # contract loop's ordinary path again, with no authority exemption.
     # API-contract recovery keeps its own fold-in above.
     refused_attempt = state.attempt_number - 1
+    if state.api_contract_recovery is None and refused_attempt >= 1 and state.pre_write_refused_attempt != refused_attempt:
+        # RETRY-NO-CHANGE-CONTINUITY-001, after an attempt that WROTE its candidate and failed a gate (e.g. the fallback model's ONE targeted
+        # fix, which asks only the implicated files): the earlier attempt's NO_CHANGE answers for planned existing files this attempt does
+        # not answer and the run never wrote, while each file holds the exact revision the answer assessed. Judged again below.
+        returned_now = {file_obj["filepath"] for file_obj in files}
+        carried_no_change = [path for path in ctx.architect_files
+                             if path not in returned_now and path not in state.all_files_written and _target_exists(ctx, path)
+                             and candidate_transaction.carried_sibling_no_change(state, ctx, path, refused_attempt)]
+        for path in carried_no_change:
+            files.append({"filepath": path, "content": None, "edits": None})
+        if carried_no_change:
+            logger.info("Carrying the NO_CHANGE answer attempt %d gave for %s: the file is unchanged since.", refused_attempt,
+                        ", ".join(carried_no_change))
     if state.api_contract_recovery is None and refused_attempt >= 1 and state.pre_write_refused_attempt == refused_attempt:
         returned_paths = {file_obj["filepath"] for file_obj in files}
         reused_siblings = []
@@ -3809,6 +3823,10 @@ async def run_attempt(state: GenerationState, ctx: AttemptContext) -> None:
                 carried_edits = candidate_transaction.carried_sibling_edits(state, ctx, expected_path, refused_attempt)
                 if carried_edits is not None:
                     files.append({"filepath": expected_path, "content": None, "edits": carried_edits})
+                    reused_siblings.append(expected_path)
+                elif candidate_transaction.carried_sibling_no_change(state, ctx, expected_path, refused_attempt):
+                    # RETRY-NO-CHANGE-CONTINUITY-001: the earlier attempt's NO_CHANGE answer, at the same revision, judged again below.
+                    files.append({"filepath": expected_path, "content": None, "edits": None})
                     reused_siblings.append(expected_path)
                 continue
             if state.candidate_contents_cleared_at.get(expected_path) != refused_attempt:

@@ -1,0 +1,13 @@
+The pom.xml is already correct - it has all required dependencies, proper exec-maven-plugin configuration with all necessary JVM flags, and the correct exec.mainClass property. The actual defect is in ignite-config.xml which references the non-existent `org.apache.ignite.configuration.FileSystemConfiguration` class.
+
+<<<KRIYA:NO_CHANGE path="pom.xml">>>>
+<<<KRIYA:EDIT path="src/main/resources/ignite-config.xml">>>
+<<<KRIYA:SEARCH>>>
+        <property name="gridFileSystemConfiguration">
+            <bean class="org.apache.ignite.configuration.FileSystemConfiguration">
+                <property name="workDirectory" value="#{systemProperties['java.io.tmpdir']}/ignite-work"/>
+            </bean>
+        </property>
+<<<KRIYA:REPLACE>>>
+        <property name="workDirectory" value="#{systemProperties['java.io.tmpdir']}/ignite-work"/>
+<<<KRIYA:END_EDIT>>>

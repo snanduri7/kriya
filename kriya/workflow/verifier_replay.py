@@ -262,12 +262,20 @@ class FormattedCandidateCarry:
         return {file.path: file.raw_sha256 for file in self.candidate.files}
 
 
-def staged_bytes_mismatch(handle: Any, staged_digests: Mapping[str, Optional[str]], written: Iterable[str]) -> List[str]:
+def staged_bytes_mismatch(handle: Any, staged_digests: Mapping[str, Optional[str]], written: Iterable[str],
+                          identical: Iterable[str] = ()) -> List[str]:
     """Paths whose staged bytes are not the carried ones (``handle``: a ``ReplayHandle`` or a ``FormattedCandidateCarry``), plus any path written
-    that was not carried or carried and not written."""
+    that was not carried or carried and not written.
+
+    CONVERGENCE-REPLAY-UNCHANGED-001 (live run 20261214T131814-e5da0edc, MEASURED: a convergence replay carries every file the unit owns; an
+    owned file it never changed is staged byte-identical to the baseline, so it is not "written", and every replay was refused): a carried
+    path that is not written is accepted only when it is in ``identical`` (the attempt's recorded identical rewrites) AND its staged bytes
+    are exactly the carried ones. It stays in the candidate's identity; it is not a change. Every other rule is unchanged."""
     expected = handle.expected_digests()
     wrong = sorted(path for path, digest in expected.items() if staged_digests.get(path) != digest)
-    return wrong + sorted(set(written) ^ set(expected))
+    written_set, identical_set = set(written), set(identical)
+    unwritten = {path for path in set(expected) - written_set if not (path in identical_set and staged_digests.get(path) == expected[path])}
+    return wrong + sorted((written_set - set(expected)) | unwritten)
 
 
 def replay_facts_block(
