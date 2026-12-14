@@ -203,3 +203,15 @@ conversations near 20 turns, creating new files, or that adaptive beats the pipe
 Recommendation: GO for M1 only if the probe passes at least 2 of 3 trials (independent check PASS, identity OK, contained). The
 decision to ADOPT the adaptive mode rests on the M1 benchmark (pipeline vs adaptive, same tasks and model), including at least
 one task whose cause no check names. No authority boundary needed a new owner; no broad restructuring is required.
+
+### 9.6 Owner live probe result (2026-12-14, qwen4:latest, ollama_native, OCI; command pinned to 34ac98f)
+
+PASS 3/3 (MEASURED, `~/kriya-m0-probe/run-1`). Every trial: recompile first -> read the XML -> inspect_class x2 + list_dependencies ->
+one apply_patch -> recompile SUCCESS; 6 model turns, 13.5-35.4 s loop time, no incidents, no refused tool call. Independent fresh
+check PASS, candidate identity OK and every passing check contained in all three. The three diffs are byte-identical (sha256
+2f1674509571...) and equal the live pipeline's fix (blob abd0aca -> 29df1cd). Prepared project unchanged. Pipeline comparison on the
+same task: run 4dc96b32, 8 model calls with the cause named in the goal; the probe needed 6 with a symptom-only task.
+Probe defect (evidence only): the header's build identity reads "commit UNKNOWN" (editable install has no build info); the revision
+is established by the launch command's HEAD/clean-tree refusal, not recorded by the probe. M1 records `git rev-parse HEAD`.
+Scope of the conclusion: section 9.5 - the check named the cause; long conversations, file creation and symptom-only diagnosis
+without a naming check remain for the M1 benchmark.
