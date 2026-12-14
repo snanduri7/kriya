@@ -132,6 +132,19 @@ class ContractVerdictState(str, Enum):
     FAIL = "FAIL"
     INDETERMINATE_DISTRUSTED = "INDETERMINATE_DISTRUSTED"
     ABSENT = "ABSENT"
+    # BROWNFIELD-MARKER-PROVENANCE-001 (owner GO 0.0.40, 2026-12-14): the marker lines come from project code this run did not change
+    # (decided by runtime_verification from the candidate's own Git identity). They are application output, not a claim of this change:
+    # neither a PASS nor a FAIL nor a distrust. The Run Verification Grader decides from the rest of the evidence, the marker lines removed.
+    NOT_AUTHORITATIVE = "NOT_AUTHORITATIVE"
+
+
+# The literal text every marker-printing program holds (the PASS and the FAIL branch of the convention above).
+VERIFICATION_MARKER_LITERALS = ("[VERIFICATION] PASS", "[VERIFICATION] FAIL")
+
+
+def without_verification_markers(text: str) -> str:
+    """``text`` with every ``[VERIFICATION] PASS/FAIL`` line (the one parse, ``_VERIFICATION_MARKER_RE``) removed, nothing else changed."""
+    return _VERIFICATION_MARKER_RE.sub("", text or "")
 
 
 def classify_contract_verdict(

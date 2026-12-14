@@ -119,6 +119,7 @@ from kriya.workflow.subtask_executor import plannable_tool_names
 from kriya.workflow.terminal_commit import CandidateMaterializationError, bind_candidate
 from kriya.workflow.verification_contract import (
     RUNTIME_FAILURE_IDENTITY_KEY,
+    VERIFICATION_MARKER_LITERALS,
     ContractVerdictState,
     classify_contract_verdict,
 )
@@ -157,6 +158,7 @@ from kriya.workflow.verifier_replay import (
 from kriya.workflow.verifier_replay import goal_digest as replay_goal_digest
 from kriya.workflow.verifier_semantic import RunSemantics, VerifierSemanticLedger
 from kriya.workflow.workflow_types import SubtaskResult, SubtaskStatus, VerificationReport
+from kriya.workflow.worktree import literals_held_only_by_unchanged_tracked_files
 
 
 @dataclass(frozen=True)
@@ -6468,6 +6470,8 @@ def distrusted_marker_cause_stands(unit_result: Mapping[str, Any], root: str, pa
     last = unit_result.get("last_failure") or {}
     if last.get("type") not in _GRADED_RUNTIME_FAILURE_TYPES:
         return False
+    if literals_held_only_by_unchanged_tracked_files(root, VERIFICATION_MARKER_LITERALS):
+        return False     # BROWNFIELD-MARKER-PROVENANCE-001: the gate never distrusts a marker of unchanged project code (same predicate)
     contents: List[str] = []
     for path in sorted(set(paths)):
         try:

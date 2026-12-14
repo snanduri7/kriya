@@ -12,21 +12,26 @@ This is the model-free rehearsal of that ONE live run before it is launched: the
 application output of the two live runs (fails with the IGFS bean, passes without it), and the desktop's final approval. Scripted: the model
 transport (answers written in the live model's shapes: anchored edits of the existing file), the toolchain gates, the application executor.
 """
+import logging
 import re
+import subprocess
 import zipfile
 from pathlib import Path
-from typing import Any, Dict, List
+from types import SimpleNamespace
+from typing import Any, Callable, Dict, List, Optional
 
 import _enforce_unit_harness as harness
 import pytest
 from test_spring_xml_class_resolution import class_file
-from test_terminal_requirement_acceptance_001 import desktop_configuration
+from test_terminal_requirement_acceptance_001 import desktop_configuration, unexpected_log_records
 
 from kriya.policy.approval import (
+    REQUIREMENT_ACCEPTANCE_HEADER,
     PlanReviewDecision,
     RuntimeCommandDecision,
     TypedApprovalCallback,
 )
+from kriya.workflow.verification_contract import verification_markers
 
 FIX = Path(__file__).parent / "fixtures" / "brownfield_fix_1c95b257"
 PROJECT = {str(p.relative_to(FIX / "project")): p.read_text(encoding="utf-8") for p in sorted((FIX / "project").rglob("*")) if p.is_file()}
@@ -36,6 +41,7 @@ JUDGE = (FIX / "judge.json").read_text(encoding="utf-8")
 RUNTIME_FAIL = (FIX / "runtime_fail.txt").read_text(encoding="utf-8")
 RUNTIME_PASS = (FIX / "runtime_pass.txt").read_text(encoding="utf-8")
 XML = "src/main/resources/ignite-config.xml"
+REAL_RUN_EVIDENCE = "Ignite node stopped OK [name=protocol-node"   # in runtime_pass.txt only, never in the goal or the judge
 BROKEN = PROJECT[XML]
 IGFS_START = BROKEN.index('        <property name="gridFileSystemConfiguration">')
 IGFS_END = BROKEN.index("</property>\n", BROKEN.index("FileSystemConfiguration\">")) + len("</property>\n")
@@ -80,7 +86,8 @@ def application(validator, commands):
     return result
 
 
-def rehearse(tmp_path, *, first_edit, spring_check: bool = True, goal: str = GOAL):
+def rehearse(tmp_path, *, first_edit, spring_check: bool = True, goal: str = GOAL, project: Optional[Dict[str, str]] = None,
+             on_run: Callable[[Any, Any], Dict[str, Any]] = None, never_fix: bool = False):
     """One desktop launch of the brownfield fix on the committed project. ``first_edit``: the Developer's first answer for ignite-config.xml
     (anchored edits). A later request that names the refusal gets the correct edit of the file as it then stands."""
     requests: List[str] = []
@@ -91,6 +98,8 @@ def rehearse(tmp_path, *, first_edit, spring_check: bool = True, goal: str = GOA
         if len(requests) == 1:
             return first_edit
         current = WRONG_BLOCK if WRONG_BLOCK in text else IGFS_BLOCK
+        if never_fix:       # a repair that changes the file every time and never removes the IGFS bean
+            return [(current, current.replace("<property", f"<!-- attempt {len(requests)} -->\n        <property", 1))]
         return [(current, "")]
 
     on_compile = None
@@ -117,7 +126,10 @@ def rehearse(tmp_path, *, first_edit, spring_check: bool = True, goal: str = GOA
                                      lambda subject: PlanReviewDecision("approve", subject.fingerprint))
     run = harness.run_enforce(
         tmp_path, plan=None, planner_text=PLANNER_TEXT, goal=goal,   # planner_text: the REAL parse/build/validation of the Planner's text
-        run_verification=True, judge_reply=JUDGE, on_run=application, units={"s1": (XML, developer)}, base_files=PROJECT,
+        # The scripted grader (harness: PASS iff app_output is in the prompt it was shown) keys on a line only the REAL passing output
+        # holds: "[RESULT] PASS" is also in the goal and the judge's criteria, so keying on it would pass on prompt text, not on evidence.
+        run_verification=True, judge_reply=JUDGE, on_run=on_run or application, app_output=REAL_RUN_EVIDENCE,
+        units={"s1": (XML, developer)}, base_files=project or PROJECT,
         on_workspace=untracked_kriya_yaml, callback=callback, execute_kwargs={"knowledge_risk_confirmed": True},
         configure=desktop_configuration, on_compile=on_compile, protocol_faithful=True)
     run.requests, run.finals = requests, finals
@@ -141,7 +153,147 @@ def test_the_rebuilt_project_is_the_failed_runs_own_staged_files():
     import hashlib
     assert hashlib.sha256(BROKEN.encode()).hexdigest().startswith("59b809ac875c")
     assert "ClassNotFoundException: org.apache.ignite.configuration.FileSystemConfiguration" in RUNTIME_FAIL
-    assert "[RESULT] PASS" in RUNTIME_PASS and "FileSystemConfiguration" not in FIXED and FIXED.count("<bean") == BROKEN.count("<bean") - 1
+    assert "[RESULT] PASS" in RUNTIME_PASS and REAL_RUN_EVIDENCE in RUNTIME_PASS and REAL_RUN_EVIDENCE not in GOAL + JUDGE
+    assert "FileSystemConfiguration" not in FIXED and FIXED.count("<bean") == BROKEN.count("<bean") - 1
+
+
+# ------------------------------------------------------------------------------------------------ BROWNFIELD-MARKER-PROVENANCE-001 (D1)
+
+def runtime_gates(run) -> List[Dict[str, Any]]:
+    return [g for g in run.gate_outcomes if g.get("type") in ("run_verification", "run_verification_hung")]
+
+
+def grader_saw_no_marker(run) -> bool:
+    return bool(run.grader_prompts) and all(verification_markers(prompt) == () for prompt in run.grader_prompts)
+
+
+def test_a_correct_xml_only_repair_is_accepted_on_the_real_output_and_the_marker_decides_nothing(tmp_path, caplog):
+    """MEASURED before the fix: this run ended convergence_no_progress - the unchanged MainApplication.java's PASS was "distrusted"
+    because this run did not write it, the grader's PASS was forced to fail, and the Developer was told to rewrite a file outside its
+    scope. Now the marker lines are removed, the grader decides on the actual output (scripted: it passes only on evidence the real
+    passing output alone holds), only ignite-config.xml changes, and no requirement is VERIFIED by it: the person accepts them at the final approval."""
+    caplog.set_level(logging.INFO)
+    run = rehearse(tmp_path, first_edit=[(IGFS_BLOCK, "")])
+    legacy = run.result.legacy_result
+    assert legacy.get("status") == "success", why(run)
+    assert run.planner_calls == 1 and run.unfaithful_answers == [] and len(run.requests) == 1, why(run)   # first attempt, no repair
+    assert run.executed and grader_saw_no_marker(run), why(run)
+    assert any("not authoritative" in r.getMessage() for r in caplog.records)
+    truth = legacy.get("requirement_truth") or {}
+    assert truth.get("status") == "RESOLVED_WITH_OPERATOR_ACCEPTANCE" and truth.get("verified") == 0, why(run)
+    assert len(run.finals) == 1 and REQUIREMENT_ACCEPTANCE_HEADER in run.finals[0], why(run)
+    after = committed(run)
+    assert after[XML] == FIXED
+    assert {p for p in PROJECT if after[p] != PROJECT[p]} == {XML}                # MainApplication.java and every other file untouched
+    assert (run.workspace / "kriya.yaml").read_text(encoding="utf-8").startswith("# written by the desktop")
+    assert unexpected_log_records(caplog.records) == []
+
+
+def test_a_wrong_first_edit_is_refused_by_the_class_check_and_repaired_on_the_same_file(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    run = rehearse(tmp_path, first_edit=[(IGFS_BLOCK, WRONG_BLOCK)])
+    assert run.result.legacy_result.get("status") == "success", why(run)
+    assert len(run.requests) >= 2 and "SPRING_XML_UNRESOLVED" in run.requests[1], why(run)   # the repair request names the gate's finding
+    assert committed(run)[XML] == FIXED and len(run.finals) == 1, why(run)
+    assert unexpected_log_records(caplog.records) == []
+
+
+def test_a_wrong_edit_that_fails_at_runtime_is_repaired_by_actual_recovery(tmp_path):
+    """Class check off: the wrong edit compiles, the application exits 1 with the recorded ClassNotFoundException (its own FAIL line is
+    removed too and decides nothing - the nonzero exit does), and the unit that owns the file repairs it."""
+    run = rehearse(tmp_path, first_edit=[(IGFS_BLOCK, WRONG_BLOCK)], spring_check=False)
+    assert run.result.legacy_result.get("status") == "success", why(run)
+    assert len(run.requests) >= 2 and "SPRING_XML_UNRESOLVED" not in "".join(run.requests), why(run)
+    assert committed(run)[XML] == FIXED
+
+
+def test_a_repair_that_never_removes_the_bean_fails_and_applies_nothing(tmp_path):
+    run = rehearse(tmp_path, first_edit=[(IGFS_BLOCK, WRONG_BLOCK)], spring_check=False, never_fix=True)
+    legacy = run.result.legacy_result
+    assert legacy.get("status") != "success", why(run)
+    assert all(not g.get("passed") for g in runtime_gates(run)), why(run)
+    assert committed(run)[XML] == BROKEN and run.finals == [], why(run)       # the user's folder is unchanged; no approval was offered
+
+
+ALWAYS_PASS_MAIN = (
+    "package com.example;\n\npublic class MainApplication {\n    public static void main(String[] args) {\n"
+    "        System.out.println(\"[VERIFICATION] PASS\");\n    }\n}\n"
+)
+
+
+def test_an_unchanged_always_pass_program_cannot_establish_success_by_its_marker(tmp_path):
+    """The committed program prints "[VERIFICATION] PASS" whatever happens and exits 0. Even with the correct XML repair, the marker is
+    removed from what the grader sees, nothing else in the output shows the application did its work, and the run does not succeed."""
+    project = {**PROJECT, "src/main/java/com/example/MainApplication.java": ALWAYS_PASS_MAIN}
+
+    def always_pass(_validator, commands):
+        out = "[VERIFICATION] PASS\n"
+        return {"success": True, "returncode": 0, "output": out, "timed_out": False,
+                "steps": [{"command": list(c), "exit_code": 0, "stdout": out, "stderr": "", "timed_out": False} for c in commands]}
+
+    run = rehearse(tmp_path, first_edit=[(IGFS_BLOCK, "")], project=project, on_run=always_pass)
+    assert run.result.legacy_result.get("status") != "success", why(run)
+    assert run.executed and grader_saw_no_marker(run), why(run)
+    assert all(not g.get("passed") for g in runtime_gates(run)), why(run)
+    assert run.finals == [] and committed(run)[XML] == BROKEN, why(run)
+
+
+# The classifier and the recovery owner on a real Git candidate: who wrote the program that prints the marker is decided by the
+# candidate's own Git identity, never by a file having been committed once.
+GROUNDED = 'if (ok) { System.out.println("[VERIFICATION] PASS"); } else { System.out.println("[VERIFICATION] FAIL: x"); }\n'
+UNCONDITIONAL = 'System.out.println("[VERIFICATION] PASS");\n'
+
+
+def _candidate(tmp_path, committed_files: Dict[str, str]) -> Path:
+    root = tmp_path / "candidate"
+    root.mkdir()
+    for name, text in committed_files.items():
+        (root / name).write_text(text, encoding="utf-8")
+    for args in (["init", "-q"], ["add", "-A"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "base"]):
+        subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+    return root
+
+
+def _classify(root: Path, written: List[str]):
+    from kriya.workflow.runtime_verification import _classify_grounded_contract_verdict
+    return _classify_grounded_contract_verdict(SimpleNamespace(logger=logging.getLogger("t")), "[VERIFICATION] PASS\n", str(root), written)[0]
+
+
+def _cause_stands(root: Path, paths: List[str]) -> bool:
+    from kriya.workflow.enforce_loop import distrusted_marker_cause_stands
+    return distrusted_marker_cause_stands({"last_failure": {"type": "run_verification", "raw_output": "[VERIFICATION] PASS\n"}}, str(root), paths)
+
+
+def test_an_unchanged_committed_marker_program_is_not_authoritative_for_either_owner(tmp_path):
+    from kriya.workflow.verification_contract import ContractVerdictState
+    root = _candidate(tmp_path, {"Main.java": UNCONDITIONAL, "app.xml": "<beans/>\n"})
+    (root / "app.xml").write_text("<beans><!-- fixed --></beans>\n", encoding="utf-8")       # this run changed only the XML
+    assert _classify(root, ["app.xml"]) is ContractVerdictState.NOT_AUTHORITATIVE
+    assert _cause_stands(root, ["app.xml"]) is False
+
+
+def test_a_model_modified_unconditional_pass_stays_distrusted(tmp_path):
+    from kriya.workflow.verification_contract import ContractVerdictState
+    root = _candidate(tmp_path, {"Main.java": GROUNDED})
+    (root / "Main.java").write_text(UNCONDITIONAL, encoding="utf-8")                        # this run rewrote the program: PASS only
+    assert _classify(root, ["Main.java"]) is ContractVerdictState.INDETERMINATE_DISTRUSTED
+    assert _cause_stands(root, ["Main.java"]) is True
+
+
+def test_a_model_written_new_unconditional_pass_stays_distrusted_beside_a_committed_grounded_one(tmp_path):
+    from kriya.workflow.verification_contract import ContractVerdictState
+    root = _candidate(tmp_path, {"Main.java": GROUNDED})
+    (root / "Other.java").write_text(UNCONDITIONAL, encoding="utf-8")                       # a new, untracked marker program
+    assert _classify(root, ["Other.java"]) is ContractVerdictState.INDETERMINATE_DISTRUSTED
+    assert _cause_stands(root, ["Other.java"]) is True
+
+
+def test_no_git_identity_keeps_the_existing_rule(tmp_path):
+    from kriya.workflow.verification_contract import ContractVerdictState
+    root = tmp_path / "plain"
+    root.mkdir()
+    (root / "Main.java").write_text(UNCONDITIONAL, encoding="utf-8")
+    assert _classify(root, []) is ContractVerdictState.INDETERMINATE_DISTRUSTED
 
 
 # ------------------------------------------------------------------------------------------------ BROWNFIELD-RUNTIME-INTENT-001 (D2)

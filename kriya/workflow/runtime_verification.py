@@ -96,14 +96,17 @@ from kriya.workflow.runtime_observation import candidate_files_digest
 from kriya.workflow.verification_authority import deterministic_sequence_kind, deterministic_verification_kind
 from kriya.workflow.verification_contract import (
     RUNTIME_FAILURE_IDENTITY_KEY,
+    VERIFICATION_MARKER_LITERALS,
     ContractVerdictState,
     classify_contract_verdict,
     verification_markers,
+    without_verification_markers,
 )
 from kriya.workflow.worktree import (
     candidate_has_canonical_membership,
     candidate_member_files,
     clean_untracked_files_since,
+    literals_held_only_by_unchanged_tracked_files,
     snapshot_untracked_files,
 )
 
@@ -204,6 +207,17 @@ def _classify_grounded_contract_verdict(
     _resolve_runtime_verification_grade() below, so classification is
     consistent everywhere, not just wherever someone happened to add it
     first."""
+    if verification_markers(output) and literals_held_only_by_unchanged_tracked_files(worktree_path, VERIFICATION_MARKER_LITERALS):
+        # BROWNFIELD-MARKER-PROVENANCE-001 (owner GO 0.0.40; MEASURED, brownfield rehearsal of failed run 1c95b257): the program that
+        # prints the marker is project code this run did not change - every file holding a marker literal is tracked at the candidate's
+        # start commit and has no working-tree change (any unit's write would show). Its PASS/FAIL line is application output, not this
+        # change's claim: it neither grounds a PASS, nor is a FAIL, nor is distrusted (which forced every such repair to fail and told the
+        # Developer to rewrite a file outside its scope). Any doubt keeps the rules below.
+        deps.logger.info(
+            "Runtime verification: the '[VERIFICATION]' marker lines come from project code this run did not change - not authoritative "
+            "either way; the Run Verification Grader decides from the remaining output and exit status, the marker lines removed."
+        )
+        return ContractVerdictState.NOT_AUTHORITATIVE, None
     files_content = []
     for filepath in files_written:
         full_path = os.path.join(worktree_path, filepath)
@@ -255,6 +269,24 @@ DISTRUSTED_MARKER_NOT_EVIDENCE_NOTE = (
 )
 
 
+_UNCHANGED_MARKER_NOTICE = (
+    "The program's own '[VERIFICATION] PASS/FAIL' lines come from project code this change did not modify, so Kriya removed them from "
+    "the output and evidence below: they are not evidence either way. Judge only whether the remaining actual output and exit codes "
+    "show the goal's success criteria; if they do not, return passed: false."
+)
+
+
+def _without_marker_lines(run_result: Dict[str, Any]) -> Dict[str, Any]:
+    """A copy of ``run_result`` with every marker line removed from its output and from each step's stdout/stderr."""
+    copy = dict(run_result)
+    copy["output"] = without_verification_markers(str(run_result.get("output") or ""))
+    if run_result.get("steps"):
+        copy["steps"] = [{**step, **{stream: without_verification_markers(str(step.get(stream) or ""))
+                                     for stream in ("stdout", "stderr") if stream in step}}
+                         for step in run_result["steps"]]
+    return copy
+
+
 async def _resolve_runtime_verification_grade(
     deps: RuntimeDeps, ctx: AttemptCtx, state: ContractVerdictState,
     contract_verdict: Optional[Dict[str, Any]], grade_kwargs: Dict[str, Any],
@@ -299,6 +331,17 @@ async def _resolve_runtime_verification_grade(
     the notice was heeded."""
     if state in (ContractVerdictState.PASS, ContractVerdictState.FAIL):
         return contract_verdict, "contract"
+
+    if state is ContractVerdictState.NOT_AUTHORITATIVE:
+        # BROWNFIELD-MARKER-PROVENANCE-001: the grader never sees the ignored marker - it is removed from the output and from every step of
+        # the evidence package - so it cannot be cited as evidence; a trusted notice says why. The grade decides under the ordinary "llm"
+        # authority (as for output with no marker); a nonzero exit or a timeout still fails whatever it says (apply_runtime_disposition at
+        # every caller), and no requirement is closed here.
+        unmarked = {**grade_kwargs, "output": without_verification_markers(str(grade_kwargs.get("output") or "")),
+                    "distrust_notice": _UNCHANGED_MARKER_NOTICE}
+        if run_result is not None:
+            unmarked["evidence"] = deps.RetainedRuntimeEvidence.from_run_result(_without_marker_lines(run_result))
+        return await ctx.run_verifier.grade(**unmarked), "llm"
 
     # PRD-025: the grader gets a bounded package built from the per-step
     # retained capture, scanned once here - only when a grader call happens.

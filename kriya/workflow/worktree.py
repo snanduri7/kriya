@@ -39,6 +39,7 @@ from kriya.repository.bound_tree import (
     workspace_root_class,
 )
 from kriya.repository.git import (
+    GIT_READ_FAILURES,
     RepositoryContentFilterRefused,
     git_discovery,
     refuse_dubious_ownership,
@@ -682,6 +683,52 @@ def _create_scoped_snapshot_sandbox(workspace_path: str, sandbox_path: str) -> s
     with open(os.path.join(git_dir, _SCOPED_WRITES_FILE), "w", encoding="utf-8"):
         pass
     return sandbox_path
+
+
+_PROVENANCE_MAX_UNTRACKED_BYTES = 4 * 1024 * 1024
+
+
+def literals_held_only_by_unchanged_tracked_files(worktree_path: str, literals: Tuple[str, ...]) -> bool:
+    """BROWNFIELD-MARKER-PROVENANCE-001: True only when at least one file of the candidate worktree holds one of ``literals`` and EVERY
+    file that holds one is tracked at the worktree's HEAD (the run's start commit: a candidate worktree is detached there and every
+    write of every unit of the run stays a working-tree change - MEASURED) and unchanged (no ``git status`` entry, untracked files
+    included). False on any doubt: Git failing, no holder found, a changed, renamed or untracked file holding a literal, an untracked
+    file too large to read, or anything unreadable. Kriya's own state files are not candidate content (``_not_synced``)."""
+    if not literals:
+        return False
+    try:
+        entries = git_status_entries(worktree_path)
+        args = ["grep", "-l", "-I", "-F"]
+        for literal in literals:
+            args += ["-e", literal]
+        holders = set(git_read_lines(worktree_path, *args))
+    except (RuntimeError, *GIT_READ_FAILURES):
+        return False                     # includes git grep's exit 1 ("no tracked file holds it"): no producer found is a doubt
+    changed: set = set()
+    untracked: List[str] = []
+    for code, path, original in entries:
+        if _not_synced(path):            # Kriya's own state and interpreter caches are not candidate content
+            continue
+        changed.add(path)
+        if original:
+            changed.add(original)
+        if code == "??":
+            untracked.append(path)
+    if not holders or holders & changed:
+        return False
+    encoded = tuple(literal.encode("utf-8") for literal in literals)
+    for path in untracked:
+        full = os.path.join(worktree_path, path)
+        try:
+            if os.path.islink(full) or os.path.getsize(full) > _PROVENANCE_MAX_UNTRACKED_BYTES:
+                return False
+            with open(full, "rb") as handle:
+                data = handle.read()
+        except OSError:
+            return False
+        if any(literal in data for literal in encoded):
+            return False
+    return True
 
 
 def git_read_lines(cwd: str, *args: str) -> List[str]:
