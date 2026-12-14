@@ -329,8 +329,51 @@ _RELATIVE_CLAUSE_RE = re.compile(r"\b(?:that|which)\s+(?:prints|outputs|displays
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?;])\s+|\n\s*\n|\n\s*(?:[-*\u2022]|\d+[.)])\s+")
 
 
+# BROWNFIELD-RUNTIME-INTENT-001 (owner GO 0.0.40, 2026-12-14; MEASURED in the brownfield rehearsal of failed run 1c95b257): a fix goal stated as
+# "Fix this project so that `mvn -q compile exec:exec` exits 0 and prints [RESULT] PASS" or "... so that the application starts" was read as NOT
+# requiring runtime behaviour - "exits 0" was no recognised exit phrase, a backticked command was no executable subject, "starts" no startup verb -
+# so plan normalization removed the runtime verifier and the run ended SUCCESS without the application ever starting. Three clauses, each read per
+# sentence under the documentation framing (a sentence that documents or comments on the behaviour stays text); negation stays first and whole-goal:
+#   a quoted command that launches the application (exec:exec, spring-boot:run, gradle run, java -jar, python app.py, npm start, ./app, ...)
+#   followed by an exit/output outcome - a build/test/lint/install command is not a run;
+#   "exits 0" / "exits with 0" / "exits with code 0" / "exits successfully" after an executable subject or a quoted command;
+#   an executable subject that "starts" / "starts up" / "boots" as the END of its clause ("the service starts a thread pool" describes design).
+# A quoted command that LAUNCHES the application - never a build, test, lint or install command ("`mvn test` exits 0" is a test obligation).
+_QUOTED_COMMAND = (r"`(?:"
+                   r"(?:\./)?mvnw?\b[^`\n]*?\b(?:exec:exec|exec:java|spring-boot:run|quarkus:dev|jetty:run)\b"
+                   r"|(?:\./)?gradlew?\b[^`\n]*?\s(?:run|bootRun)\b"
+                   r"|java\s+(?:-jar\s+|[^-`\s][^`\s]*)"
+                   r"|python3?\s+(?!-m\s+(?:pytest|unittest|pip|venv)\b)(?:-m\s+)?[\w./-]+"
+                   r"|node\s+[\w./-]+|npm\s+(?:run\s+)?start\b|(?:go|cargo|dotnet|deno)\s+run\b|docker\s+run\b"
+                   r"|\./(?!gradlew\b|mvnw\b)[\w./-]+"
+                   r")[^`\n]*`")
+# the subject of "exits 0" / "starts": a runnable APPLICATION - a test/lint/build "script", "command" or "tool" exiting 0 is not an application run
+_RUN_SUBJECT = r"(?:application|app|program|executable|binary|service|server|cli)(?!\s+(?:class|interface|module|package|component|method|function)\b)"
+_EXIT_ZERO = r"exits?\s+(?:with\s+(?:(?:exit\s+)?(?:code|status)\s+)?)?0\b|exits?\s+successfully\b"
+_COMMAND_OUTCOME_RE = re.compile(
+    rf"{_QUOTED_COMMAND}{_WORDS}{{0,6}}?\s+(?:(?:should|must|will|shall)\s+)?"
+    r"(?:exits?\b|returns?\s+(?:exit\s+)?(?:code|status)\b|prints?\b|outputs?\b|displays?\b|emits?\b|echoe?s?\b|succeeds?\b|runs?\s+(?:successfully|cleanly)\b)",
+    re.IGNORECASE)
+_SUBJECT_EXITS_ZERO_RE = re.compile(rf"(?:\b{_RUN_SUBJECT}\b|{_QUOTED_COMMAND}){_WORDS}{{0,6}}?\s+(?:{_EXIT_ZERO})", re.IGNORECASE)
+_SUBJECT_STARTS_RE = re.compile(
+    rf"\b{_RUN_SUBJECT}\b{_WORDS}{{0,3}}?\s+(?:(?:should|must|will|shall|can)\s+)?(?:starts?(?:\s+up)?|boots?(?:\s+up)?)"
+    r"(?=\s*(?:$|[.,;:!?)]|\s+(?:and|then|successfully|correctly|cleanly|normally|without|again|up)\b))",
+    re.IGNORECASE)
+
+
+def _stated_execution_outcome(sentence: str) -> bool:
+    """BROWNFIELD-RUNTIME-INTENT-001: an explicit execution outcome of a quoted command or an executable subject (see the note above)."""
+    for regex in (_COMMAND_OUTCOME_RE, _SUBJECT_EXITS_ZERO_RE, _SUBJECT_STARTS_RE):
+        for match in regex.finditer(sentence):
+            if not _DOCUMENTATION_FRAMING_RE.search(sentence[:match.start()]):
+                return True
+    return False
+
+
 def _sentence_requires_runtime_behavior(sentence: str, prior_sentence: str = "") -> bool:
     if _RUNTIME_EXECUTION_CONTEXT_RE.search(_HOW_TO_RUN_RE.sub(" ", sentence)):
+        return True
+    if _stated_execution_outcome(_HOW_TO_RUN_RE.sub(" ", sentence)):
         return True
     repair_sentence = bool(_REPAIR_LEAD_RE.search(sentence))
     for pattern in (_OUTPUT_INTENT_RE, _EXECUTION_MODALITY_RE):

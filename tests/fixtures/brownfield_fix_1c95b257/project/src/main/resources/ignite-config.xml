@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<beans xmlns="http://www.springframework.org/schema/beans"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://www.springframework.org/schema/beans
+           http://www.springframework.org/schema/beans/spring-beans.xsd">
+
+    <!-- Plain IgniteConfiguration bean - no IgniteSpringBean (direct-ignition-start) -->
+    <bean id="ignite.cfg" class="org.apache.ignite.configuration.IgniteConfiguration">
+        <property name="igniteInstanceName" value="protocol-node"/>
+        <property name="workDirectory" value="#{systemProperties['java.io.tmpdir']}/ignite-work"/>
+        <property name="peerClassLoadingEnabled" value="true"/>
+        <property name="gridFileSystemConfiguration">
+            <bean class="org.apache.ignite.configuration.FileSystemConfiguration">
+                <property name="workDirectory" value="#{systemProperties['java.io.tmpdir']}/ignite-work"/>
+            </bean>
+        </property>
+        <property name="cacheConfiguration">
+            <list>
+                <bean id="protocol-cache" class="org.apache.ignite.configuration.CacheConfiguration">
+                    <property name="name" value="protocol-cache"/>
+                    <property name="cacheMode" value="PARTITIONED"/>
+                    <property name="atomicityMode" value="ATOMIC"/>
+                    <property name="writeSynchronizationMode" value="FULL_SYNC"/>
+                </bean>
+            </list>
+        </property>
+    </bean>
+
+</beans>
