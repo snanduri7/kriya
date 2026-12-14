@@ -73,6 +73,7 @@ KINDS: Dict[Tuple[str, str], str] = {
     (A, 'normalize_written_filepath'): 'function',
     (A, 'run_attempt'): 'async function',
     (A, 'run_managed_service_verification'): 'function',
+    (A, 'run_static_checks'): 'function',  # CONVERGENCE-LOOP-001: patched by tests/test_convergence_loop_001.py
     (A, 'time'): 'module',
     (W, 'final_review'): 'async function',  # P-B (3d453cf): patched by tests/test_skill_verification_deferral.py
     (W, 'RepositoryAnalyzer'): 'class',
@@ -192,6 +193,7 @@ CALL_THROUGH: Dict[str, Tuple[Tuple[str, str], ...]] = {
         (A, "_require_qualified_retry_identity"),
         (A, "_resolve_known_target_member_hints"), (A, "_run_developer_generation"), (A, "defer_execution_until_source_review"),
         (A, "extract_target_test"), (A, "find_runnable_test_files"), (A, "normalize_written_filepath"),
+        (A, "run_static_checks"),   # every attempt's static rules (CONVERGENCE-LOOP-001 patches it)
         (W, "RepositoryAnalyzer"), (W, "_direct_terminal_writes"), (W, "_gate_outcome_proven"), (W, "_migration_identities"), (W, "_run_committed_paths"),
         (W, "_run_static_analysis_gate"), (W, "assert_candidate_unchanged_since_source_review"),
         (W, "capture_brownfield_baselines"), (W, "close_requirements_by_mutation_scope"),
