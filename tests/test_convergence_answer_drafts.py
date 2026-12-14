@@ -79,3 +79,18 @@ def test_a_path_outside_the_plan_in_any_draft_still_refuses_everything():
               '<<<KRIYA:FILE path="pom.xml">>>\n<project>z</project>\n<<<KRIYA:END_FILE>>>\n')
     changes, refusals = apply_answer(answer, planned=PLANNED, files=_files())
     assert changes == {} and "secrets.txt is not a file of the approved plan" in refusals[0]
+
+
+def test_an_ordinary_two_file_answer_with_prose_between_applies_both_files():
+    answer = ('Fix the pom:\n<<<KRIYA:FILE path="pom.xml">>>\n<project>p</project>\n<<<KRIYA:END_FILE>>>\nNow the main class:\n'
+              f'<<<KRIYA:FILE path="{MAIN}">>>\nclass MainApplication {{ int x; }}\n<<<KRIYA:END_FILE>>>\n')
+    changes, refusals = apply_answer(answer, planned=PLANNED, files=_files())
+    assert refusals == [] and sorted(changes) == sorted(["pom.xml", MAIN])
+
+
+def test_a_revision_that_would_drop_an_earlier_file_is_refused_with_the_file_named():
+    answer = ('<<<KRIYA:FILE path="pom.xml">>>\n<project>p</project>\n<<<KRIYA:END_FILE>>>\n'
+              f'<<<KRIYA:FILE path="{MAIN}">>>\nclass A {{}}\n<<<KRIYA:END_FILE>>>\nWait, better:\n'
+              f'<<<KRIYA:FILE path="{MAIN}">>>\nclass B {{}}\n<<<KRIYA:END_FILE>>>\n')
+    changes, refusals = apply_answer(answer, planned=PLANNED, files=_files())
+    assert changes == {} and "but not pom.xml" in refusals[0]

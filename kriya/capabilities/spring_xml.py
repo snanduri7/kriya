@@ -33,17 +33,23 @@ class ClassIndex:
     def __init__(self, class_dirs: Sequence[str], jars: Sequence[str]) -> None:
         self._dirs = list(class_dirs)
         self._jar_of: Dict[str, str] = {}
+        self.jar_packages: set = set()        # packages a dependency jar provides (internal form, a/b)
         for jar in jars:
             try:
                 with zipfile.ZipFile(jar) as archive:
                     for name in archive.namelist():
                         if name.endswith(".class"):
                             self._jar_of.setdefault(name[:-6], jar)
+                            if "/" in name:
+                                self.jar_packages.add(name.rsplit("/", 1)[0])
             except (OSError, zipfile.BadZipFile):
                 continue
 
     def __contains__(self, internal: str) -> bool:
         return internal in self._jar_of or any(os.path.isfile(os.path.join(d, internal + ".class")) for d in self._dirs)
+
+    def from_jar(self, internal: str) -> bool:
+        return internal in self._jar_of and not any(os.path.isfile(os.path.join(d, internal + ".class")) for d in self._dirs)
 
     def read(self, internal: str) -> Optional[bytes]:
         for directory in self._dirs:
@@ -191,12 +197,18 @@ def check_spring_xml(path: str, text: str, index: ClassIndex) -> List[str]:
         line = _line_of(text, f'"{class_name}"')
         where = f"{path}" + (f" line {line}" if line else "")
         if internal is None:
+            # Judged ONLY in a package a dependency jar provides: a project class (any other package) may be written by a LATER unit of
+            # the plan, and a package no jar provides may come from a dependency this scope did not fetch - neither is provable here.
+            if class_name.rsplit(".", 1)[0].replace(".", "/") not in index.jar_packages:
+                continue
             findings.append(f"{where}: bean class '{class_name}' is not in this build - not compiled by the project and not in any "
                             "dependency Maven resolved for it (the declared dependency versions do not contain it). Use a class those "
                             "versions provide, or remove the bean and the property that holds it.")
             continue
         if bean.get("factory-method") or bean.get("factory-bean"):
             continue                 # the bean's type is the factory's product, not ``class``
+        if not index.from_jar(internal):
+            continue                 # a project class: its setters may still be written by a later unit
         for prop in bean.findall(f"{{{BEANS_NS}}}property"):
             name = (prop.get("name") or "").strip()
             if not _PROPERTY_NAME.match(name):
@@ -239,8 +251,6 @@ def spring_xml_findings(workspace: str, files: Iterable[str], jars_root: Optiona
             class_dirs.append(os.path.join(dirpath, "classes"))
     jars = ([os.path.join(dirpath, name) for dirpath, _, names in os.walk(jars_root) for name in names if name.endswith(".jar")]
             if jars_root and os.path.isdir(jars_root) else [])
-    if not jars:
-        return []                    # no dependency set to judge against: no verdict, never a conviction
     index = ClassIndex(class_dirs, jars)
     findings: List[str] = []
     for relative, text in texts.items():

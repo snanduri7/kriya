@@ -488,9 +488,10 @@ The field is `_REPOSITORY_SAFE_FIELDS`. The loop writes only planned files, thro
    (CONVERGENCE-ANSWER-DRAFTS-001, live run 20261214T054429-1c95b257 failed CONVERGENCE_NO_PROGRESS on two correct answers):
    - a header closed with more than three `>`, or with its first `<<<KRIYA:SEARCH>>>` glued on, is read as that header
      (`_normalized_headers`; whole header lines only, payload never touched);
-   - only when the strict parse refuses "text after the last protocol block", the answer's FINAL draft (the blocks after the
-     last prose that follows a block, `_final_draft`) is parsed instead, by the same parser; earlier drafts are never applied
-     and every path any draft names must still be planned;
+   - only when the strict parse refuses "text after the last protocol block", the answer is read as drafts (runs of blocks
+     separated by prose, `_drafts`/`_final_draft`) and parsed again by the same parser: no file repeats -> every block (an
+     ordinary multi-file answer with prose between); the last draft names every earlier file -> only the last draft (a
+     self-revision); otherwise refused, naming the files the last draft would drop. Every path any draft names must be planned;
    - a refusal says the exact expected form back (`_FORMAT_HINT`). The shared Developer parser is unchanged.
    Then:
    - A block for a path outside the editable set refuses the whole answer.
@@ -549,10 +550,13 @@ s6's gates never load the XML, so the defect surfaced two units later when s8 ra
 inside the gate's verification scope. For each Spring beans XML among the gate's files it reads - never executes - every `target/classes`
 and the jars of the scope's ephemeral Maven repository (`_maven_cache_dir()`: seeded from this project's sealed dependency set, used
 offline by the gate):
-- a bean `class` found in neither -> refused (`SPRING_XML_UNRESOLVED`, file + line);
-- a `<property name>` with no one-argument `set<Name>` on the class or its superclasses (class files parsed) -> refused.
-Not judged (no verdict, never a conviction): JDK packages, placeholders/SpEL, factory beans, nested/indexed property paths, an
-unreadable superclass, no scope repository or no jars. Checked by hand against the real ignite-core 2.18.0 jar and the live project's
+- a bean `class` found in neither, in a package a dependency jar provides -> refused (`SPRING_XML_UNRESOLVED`, file + line);
+- a `<property name>` of a class that resolves from a dependency jar, with no one-argument `set<Name>` on the class or its
+  superclasses (class files parsed) -> refused.
+Not judged (no verdict, never a conviction): project classes and their properties (a LATER unit of the plan may write them: XML
+units run before the Java they name), a package no dependency jar provides (a dependency the scope may not have fetched), JDK
+packages, placeholders/SpEL, factory beans, nested/indexed property paths, an unreadable superclass, no scope repository or no
+jars. The scope repository is asked for only when the change has a Spring beans XML. Checked by hand against the real ignite-core 2.18.0 jar and the live project's
 sealed seed: the live XML refused for both, the corrected file and the successful run's XMLs clean. Tests:
 `tests/test_spring_xml_class_resolution.py`; end to end `tests/test_terminal_requirement_acceptance_001.py` (s6 repaired on its own file,
 s8 passes on its first attempt).

@@ -174,41 +174,53 @@ def _normalized_headers(answer: str) -> str:
     return "\n".join(_OVERLONG_HEADER.sub(r"\1>>>", _GLUED_SEARCH.sub(r"\1>>>\n\2", line)) for line in answer.split("\n"))
 
 
-def _final_draft(answer: str) -> Optional[str]:
-    """The model's LAST draft: the protocol blocks after the last line of prose that follows a block (a model that revises itself writes
-    block, prose, block). None when the answer has no such prose (it is one draft). Block bodies are copied verbatim, never re-read."""
+def _drafts(answer: str) -> List[Tuple[int, int, List[str]]]:
+    """The answer's drafts: (first line, last line + 1, paths) of each run of protocol blocks; a line of prose after a block starts the
+    next draft. Block bodies are skipped, never read."""
     lines = answer.split("\n")
-    start: Optional[int] = None      # first line of the current draft
-    seen_block = False
-    prose_after_block = False
+    drafts: List[Tuple[int, int, List[str]]] = []
+    prose_after_block = True
     index = 0
     while index < len(lines):
-        line = lines[index]
-        header = _HEADER_LINE.match(line)
+        header = _HEADER_LINE.match(lines[index])
         if header:
-            if start is None or prose_after_block:
-                start, prose_after_block = index, False
-            seen_block = True
+            if prose_after_block:
+                drafts.append((index, index, []))
+                prose_after_block = False
+            first, _end, paths = drafts[-1]
+            paths.append(_BLOCK_PATH.match(lines[index]).group(1))
             kind = header.group(1)
             index += 1
-            if kind == "NO_CHANGE":
-                continue
-            while index < len(lines) and lines[index].rstrip(" \t\r") not in _END_LINES[kind]:
+            if kind != "NO_CHANGE":
+                while index < len(lines) and lines[index].rstrip(" \t\r") not in _END_LINES[kind]:
+                    index += 1
                 index += 1
-            index += 1
+            drafts[-1] = (first, min(index, len(lines)), paths)
             continue
-        if seen_block and line.strip():
+        if drafts and lines[index].strip():
             prose_after_block = True
         index += 1
-    if start is None:
-        return None
-    draft = lines[start:]
-    while draft and not draft[-1].strip():
-        draft.pop()
-    # trailing prose after the final draft's last block is the model's own commentary: drop it (it is never content)
-    last_end = max((i for i, line in enumerate(draft) if _HEADER_LINE.match(line) or any(line.rstrip(" \t\r") in ends for ends in _END_LINES.values())),
-                   default=None)
-    return "\n".join(draft[: last_end + 1]) + "\n" if last_end is not None else None
+    return drafts
+
+
+def _final_draft(answer: str) -> Tuple[Optional[str], List[str]]:
+    """(the blocks to parse, paths that would be dropped). A model that REVISES itself writes block, prose, block for the same file: when
+    the last draft names every file an earlier draft named, only the last draft counts. When no file repeats, the prose separated an
+    ordinary multi-file answer: every block counts (prose removed). Anything else would silently drop a file: nothing, and the files named."""
+    drafts = _drafts(answer)
+    if not drafts:
+        return None, []
+    lines = answer.split("\n")
+    earlier = [p for _first, _end, paths in drafts[:-1] for p in paths]
+    final_paths = drafts[-1][2]
+    all_paths = earlier + final_paths
+    if len(set(all_paths)) == len(all_paths):
+        chosen = drafts
+    elif set(earlier) <= set(final_paths):
+        chosen = drafts[-1:]
+    else:
+        return None, sorted(set(earlier) - set(final_paths))
+    return "\n".join(line for first, end, _paths in chosen for line in lines[first:end]) + "\n", []
 
 
 def apply_answer(answer: str, *, planned: Sequence[str], files: Mapping[str, Optional[str]]
@@ -230,7 +242,10 @@ def apply_answer(answer: str, *, planned: Sequence[str], files: Mapping[str, Opt
         return {}, [f"{', '.join(outside)} is not a file of the approved plan; only the PROJECT FILES may be changed (nothing was applied)"]
     response = parse_structured(answer, primary, sibling_paths=[p for p in planned if p != primary])
     if response.kind == INVALID and response.detail == "text after the last protocol block":
-        draft = _final_draft(answer)
+        draft, dropped = _final_draft(answer)
+        if dropped:
+            return {}, [f"the answer revised some files in a later set of blocks but not {', '.join(dropped)}; nothing was applied - "
+                        f"{_FORMAT_HINT}"]
         if draft is not None:
             last = _BLOCK_PATH.search(draft)
             primary = last.group(1) if last else primary

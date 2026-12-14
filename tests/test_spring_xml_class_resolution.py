@@ -151,7 +151,7 @@ def test_project_classes_count_and_no_dependency_set_is_no_verdict(tmp_path):
     assert spring_xml_findings(ws, ["src/main/resources/ignite-config.xml"], m2) == []
     # no dependency jars at all: nothing can be judged - not even a class the project itself does not compile
     with open(os.path.join(ws, "src", "main", "resources", "ignite-config.xml"), "w", encoding="utf-8") as handle:
-        handle.write(_beans('<bean class="org.dependency.Only"/>'))
+        handle.write(_beans('<bean class="org.apache.ignite.configuration.NotThere"/>'))
     assert spring_xml_findings(ws, ["src/main/resources/ignite-config.xml"], str(tmp_path / "empty")) == []
     assert spring_xml_findings(ws, ["src/main/resources/ignite-config.xml"], None) == []
     assert len(spring_xml_findings(ws, ["src/main/resources/ignite-config.xml"], m2)) == 1   # with the set, the same class is judged
@@ -196,3 +196,31 @@ def test_a_compile_without_a_spring_xml_never_asks_for_the_dependency_repository
             patch.object(PolymorphicValidator, "_maven_cache_dir", lambda self: asked.append(1)):
         result = PolymorphicValidator(ws).run_compile_check(["pom.xml", "src/main/resources/ignite-config.xml"])
     assert result["success"] is True and asked == []
+
+
+def test_a_project_class_a_later_unit_may_write_and_an_unfetched_package_are_never_judged(tmp_path):
+    """A plan writes XML before the Java it names (s5/s6 before s8): a class outside every dependency package - not compiled YET, or from
+    a dependency this scope did not fetch - is no verdict; and a project class's properties are never judged (its setters may come later)."""
+    ws = workspace_with(str(tmp_path), _beans('<bean class="com.example.Later"/><bean class="org.unfetched.Thing"/>'
+                                               '<bean class="com.example.Other"><property name="notYetWritten" value="1"/></bean>'))
+    classes = os.path.join(ws, "target", "classes", "com", "example")
+    os.makedirs(classes)
+    with open(os.path.join(classes, "Other.class"), "wb") as handle:
+        handle.write(class_file("com/example/Other"))
+    m2 = make_repository(str(tmp_path))
+    assert spring_xml_findings(ws, ["src/main/resources/ignite-config.xml"], m2) == []
+    # ... while a missing class in a package the dependency DOES provide is still refused
+    with open(os.path.join(ws, "src", "main", "resources", "ignite-config.xml"), "w", encoding="utf-8") as handle:
+        handle.write(_beans('<bean class="org.apache.ignite.configuration.NoSuchConfiguration"/>'))
+    assert len(spring_xml_findings(ws, ["src/main/resources/ignite-config.xml"], m2)) == 1
+
+
+def test_a_jdk_class_in_a_package_a_jar_also_provides_is_never_judged(tmp_path):
+    """Split packages: an xml-apis-style jar provides javax/xml/parsers while the JDK holds the rest of that package - a JDK class
+    the jar lacks is not missing."""
+    ws = workspace_with(str(tmp_path), _beans('<bean class="javax.xml.parsers.DocumentBuilderFactory"/>'))
+    m2 = os.path.join(str(tmp_path), "m2")
+    os.makedirs(m2)
+    with zipfile.ZipFile(os.path.join(m2, "xml-apis-1.4.01.jar"), "w") as jar:
+        jar.writestr("javax/xml/parsers/SAXParser.class", class_file("javax/xml/parsers/SAXParser"))
+    assert spring_xml_findings(ws, ["src/main/resources/ignite-config.xml"], m2) == []
