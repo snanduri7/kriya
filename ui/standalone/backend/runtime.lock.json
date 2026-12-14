@@ -14,10 +14,10 @@
   },
   "kriya_wheel": {
     "file": "kriya-0.1.0-py3-none-any.whl",
-    "sha256": "6903068299401ffa883dc8cd02054462cd3f3a9767dd476b9b23f34dba71d17a",
-    "commit": "d0a84a7",
-    "tree": "4f65a27421bd",
-    "accepted": "CANDIDATE (0.0.38 2026-12-13 after live SUCCESS of 0.0.37 run 86235690: design-stage deps inject model_calls_are_forbidden so a carried-candidate repair keeps its Graph RAG context, b86a6b5; a successful run prints no ERROR / misleading WARNING (shipped skills skipped, jdtls containment policy at INFO), d0a84a7); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: a433be6 tree 27b75cbac86e sha256 56ebad85... (0.0.37)"
+    "sha256": "67e928098b10ffef05457738035be3d3da1f2ad4a1cc046a696a0f660a5b11e7",
+    "commit": "fefc737",
+    "tree": "fc95ee7f933e",
+    "accepted": "CANDIDATE (owner GO 0.0.39 2026-12-14 after live FAILURE of 0.0.38 run 1c95b257: convergence applies the final draft and reads over-long/glued headers, 9f60a5e; Maven compile gate refuses a Spring XML naming a class/property the build lacks, fefc737); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: d0a84a7 tree 4f65a27421bd sha256 69030682... (0.0.38)"
   },
   "requirements": {
     "file": "tests/certification/requirements.release.hashes.txt",
