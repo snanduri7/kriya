@@ -164,10 +164,66 @@ def repair_user_prompt(*, goal: str, unit_id: str, evidence: str, files: Mapping
     )
 
 
+# CONVERGENCE-ANSWER-DRAFTS-001 (live run 20261214T054429-1c95b257, sealed calls 43/44): a block header the model closed with MORE than three
+# '>' (the protocol's own two-or-three is unchanged). Only a whole header line matches; a payload line is never touched.
+# Call 43 also glued the EDIT's first line onto its header ('...">>>><<<KRIYA:SEARCH>>>'): a header line holds nothing else, so it is split.
+_OVERLONG_HEADER = re.compile(r'^(<<<KRIYA:(?:FILE|EDIT|NO_CHANGE) path="[^"]+")>{4,}[ \t\r]*$')
+_GLUED_SEARCH = re.compile(r'^(<<<KRIYA:EDIT path="[^"]+")>{3,}(<<<KRIYA:SEARCH>>>)[ \t\r]*$')
+_HEADER_LINE = re.compile(r'^<<<KRIYA:(FILE|EDIT|NO_CHANGE) path="[^"]+">>>?$')
+_END_LINES = {"FILE": ("<<<KRIYA:END_FILE>>>", "<<<KRIYA:END_FILE no_final_newline>>>"), "EDIT": ("<<<KRIYA:END_EDIT>>>",)}
+_FORMAT_HINT = ("send one final set of blocks: each header exactly <<<KRIYA:FILE path=\"...\">>> or <<<KRIYA:EDIT path=\"...\">>> (three '>'), "
+                "each block closed by its END line, and no text after the last block")
+
+
+def _normalized_headers(answer: str) -> str:
+    return "\n".join(_OVERLONG_HEADER.sub(r"\1>>>", _GLUED_SEARCH.sub(r"\1>>>\n\2", line)) for line in answer.split("\n"))
+
+
+def _final_draft(answer: str) -> Optional[str]:
+    """The model's LAST draft: the protocol blocks after the last line of prose that follows a block (a model that revises itself writes
+    block, prose, block). None when the answer has no such prose (it is one draft). Block bodies are copied verbatim, never re-read."""
+    lines = answer.split("\n")
+    start: Optional[int] = None      # first line of the current draft
+    seen_block = False
+    prose_after_block = False
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        header = _HEADER_LINE.match(line)
+        if header:
+            if start is None or prose_after_block:
+                start, prose_after_block = index, False
+            seen_block = True
+            kind = header.group(1)
+            index += 1
+            if kind == "NO_CHANGE":
+                continue
+            while index < len(lines) and lines[index].rstrip(" \t\r") not in _END_LINES[kind]:
+                index += 1
+            index += 1
+            continue
+        if seen_block and line.strip():
+            prose_after_block = True
+        index += 1
+    if start is None:
+        return None
+    draft = lines[start:]
+    while draft and not draft[-1].strip():
+        draft.pop()
+    # trailing prose after the final draft's last block is the model's own commentary: drop it (it is never content)
+    last_end = max((i for i, line in enumerate(draft) if _HEADER_LINE.match(line) or any(line.rstrip(" \t\r") in ends for ends in _END_LINES.values())),
+                   default=None)
+    return "\n".join(draft[: last_end + 1]) + "\n" if last_end is not None else None
+
+
 def apply_answer(answer: str, *, planned: Sequence[str], files: Mapping[str, Optional[str]]
                  ) -> Tuple[Dict[str, str], List[str]]:
     """(path -> new text, refusals). The real protocol parser decides the grammar; a path outside the plan is refused (it would be verified
-    and never committed). Nothing is written here."""
+    and never committed). Nothing is written here.
+
+    CONVERGENCE-ANSWER-DRAFTS-001: a header with extra '>' is that header, and when the strict parse refuses text after a block, the
+    model's FINAL draft (see `_final_draft`) is parsed instead, with the same parser. Every path any draft names must still be planned."""
+    answer = _normalized_headers(answer)
     first = _BLOCK_PATH.search(answer)
     if first is None:
         return {}, ["the answer had no <<<KRIYA:FILE/EDIT path=...>>> block, so nothing was changed"]
@@ -178,8 +234,15 @@ def apply_answer(answer: str, *, planned: Sequence[str], files: Mapping[str, Opt
     if outside:
         return {}, [f"{', '.join(outside)} is not a file of the approved plan; only the PROJECT FILES may be changed (nothing was applied)"]
     response = parse_structured(answer, primary, sibling_paths=[p for p in planned if p != primary])
+    if response.kind == INVALID and response.detail == "text after the last protocol block":
+        draft = _final_draft(answer)
+        if draft is not None:
+            last = _BLOCK_PATH.search(draft)
+            primary = last.group(1) if last else primary
+            response = parse_structured(draft, primary, sibling_paths=[p for p in planned if p != primary])
     if response.kind == INVALID:
-        return {}, [f"the answer did not follow the response protocol ({response.reason_code}: {response.detail}); nothing was applied"]
+        return {}, [f"the answer did not follow the response protocol ({response.reason_code}: {response.detail}); nothing was applied - "
+                    f"{_FORMAT_HINT}"]
     changes: Dict[str, str] = {}
     refusals: List[str] = []
     for path, part in ((primary, response), *response.siblings):

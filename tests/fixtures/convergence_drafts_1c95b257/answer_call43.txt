@@ -1,0 +1,32 @@
+The error is `ClassNotFoundException: org.apache.ignite.configuration.FileSystemConfiguration`. In Ignite 2.18.0, the `FileSystemConfiguration` class was moved to the `ignite-gridio` module. The `ignite-config.xml` references it but the `ignite-gridio` dependency is missing from `pom.xml`. Alternatively, since the `workDirectory` is already set directly on `IgniteConfiguration`, the `gridFileSystemConfiguration` property is redundant and can be removed.
+
+<<<KRIYA:EDIT path="src/main/resources/ignite-config.xml">>>>
+<<<KRIYA:SEARCH>>>
+        <property name="gridFileSystemConfiguration">
+            <bean class="org.apache.ignite.configuration.FileSystemConfiguration">
+                <property name="workDirectory" value="#{systemProperties['java.io.tmpdir']}/ignite-work"/>
+            </bean>
+        </property>
+<<<KRIYA:REPLACE>>>
+        <property name="gridFileSystemConfiguration">
+            <bean class="org.apache.ignite.configuration.FileSystemConfiguration">
+                <property name="workDirectory" value="#{systemProperties['user.home']}/ignite-work"/>
+            </bean>
+        </property>
+<<<KRIYA:END_EDIT>>>
+
+Wait — removing the property is cleaner. Let me reconsider.
+
+The simplest fix: remove the `gridFileSystemConfiguration` property entirely since `workDirectory` is already set on `IgniteConfiguration` directly. But actually, the real fix should be adding the `ignite-gridio` dependency. Let me check — in Ignite 2.18.0, `FileSystemConfiguration` is in `ignite-gridio`. Let me add that dependency to pom.xml instead, which is the proper fix.
+
+Actually, looking more carefully: the `gridFileSystemConfiguration` is redundant since `workDirectory` is already on `IgniteConfiguration`. The cleanest fix is to just remove it. But adding the dependency is also valid. Let me just remove the redundant property to keep things simple.
+
+<<<KRIYA:EDIT path="src/main/resources/ignite-config.xml">>>><<<KRIYA:SEARCH>>>
+        <property name="gridFileSystemConfiguration">
+            <bean class="org.apache.ignite.configuration.FileSystemConfiguration">
+                <property name="workDirectory" value="#{systemProperties['java.io.tmpdir']}/ignite-work"/>
+            </bean>
+        </property>
+<<<KRIYA:REPLACE>>>
+        <!-- gridFileSystemConfiguration removed: workDirectory is set directly on IgniteConfiguration above -->
+<<<KRIYA:END_EDIT>>>

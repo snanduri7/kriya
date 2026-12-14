@@ -1,0 +1,46 @@
+The error is `ClassNotFoundException: org.apache.ignite.configuration.FileSystemConfiguration`. In Apache Ignite 2.18.0, this class was renamed to `org.apache.ignite.configuration.FileSystemConfiguration` doesn't exist - the correct class is `org.apache.ignite.configuration.FileSystemConfiguration` ... actually let me check. In Ignite 2.x the class for file system configuration is `org.apache.ignite.configuration.FileSystemConfiguration`. But the error says it's not found. Looking at Ignite 2.18.0 API, the correct class is likely `org.apache.ignite.configuration.FileSystemConfiguration` - but since it's not found, it may have been removed or renamed. The simplest fix is to remove the `gridFileSystemConfiguration` property entirely and just use the `workDirectory` property on `IgniteConfiguration` directly, which is already set.
+
+<<<KRIYA:EDIT path="src/main/resources/ignite-config.xml">>>>
+<<<KRIYA:SEARCH>>>
+        <property name="gridFileSystemConfiguration">
+            <bean class="org.apache.ignite.configuration.FileSystemConfiguration">
+                <property name="workDirectory" value="#{systemProperties['java.io.tmpdir']}/ignite-work"/>
+            </bean>
+        </property>
+<<<KRIYA:REPLACE>>>
+        <property name="gridFileSystemConfiguration">
+            <bean class="org.apache.ignite.configuration.FileSystemConfiguration">
+                <property name="jobWorkDirectory" value="#{systemProperties['java.io.tmpdir']}/ignite-work"/>
+                <property name="workDirectory" value="#{systemProperties['java.io.tmpdir']}/ignite-work"/>
+            </bean>
+        </property>
+<<<KRIYA:END_EDIT>>>
+
+Wait - the class itself doesn't exist. Let me reconsider. In Ignite 2.18.0, the class might be `org.apache.ignite.configuration.FileSystemConfiguration` but it's clearly not on the classpath. The fix should be to simply remove the `gridFileSystemConfiguration` property since `workDirectory` is already set on `IgniteConfiguration`.
+
+<<<KRIYA:FILE path="src/main/resources/ignite-config.xml">>>>
+<?xml version="1.0" encoding="UTF-8"?>
+<beans xmlns="http://www.springframework.org/schema/beans"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://www.springframework.org/schema/beans
+           http://www.springframework.org/schema/beans/spring-beans.xsd">
+
+    <!-- Plain IgniteConfiguration bean - no IgniteSpringBean (direct-ignition-start) -->
+    <bean id="ignite.cfg" class="org.apache.ignite.configuration.IgniteConfiguration">
+        <property name="igniteInstanceName" value="protocol-node"/>
+        <property name="workDirectory" value="#{systemProperties['java.io.tmpdir']}/ignite-work"/>
+        <property name="peerClassLoadingEnabled" value="true"/>
+        <property name="cacheConfiguration">
+            <list>
+                <bean id="protocol-cache" class="org.apache.ignite.configuration.CacheConfiguration">
+                    <property name="name" value="protocol-cache"/>
+                    <property name="cacheMode" value="PARTITIONED"/>
+                    <property name="atomicityMode" value="ATOMIC"/>
+                    <property name="writeSynchronizationMode" value="FULL_SYNC"/>
+                </bean>
+            </list>
+        </property>
+    </bean>
+
+</beans>
+<<<KRIYA:END_FILE>>>
