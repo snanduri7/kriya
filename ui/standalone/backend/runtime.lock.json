@@ -14,10 +14,10 @@
   },
   "kriya_wheel": {
     "file": "kriya-0.1.0-py3-none-any.whl",
-    "sha256": "966ae78996a32106f75341d87d9e972d8ab436d36f2bb1f5d452f2f9a4337685",
-    "commit": "8e908f1",
-    "tree": "a988b9625837",
-    "accepted": "CANDIDATE (owner GO 0.0.39 2026-12-14 after live FAILURE of 0.0.38 run 1c95b257: convergence final-draft intake 9f60a5e, Spring XML class check fefc737, review follow-ups 4170518/14c164d, seams 8e908f1); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Supersedes the first 0.0.39 build fefc737 (never run). Previous candidate: d0a84a7 (0.0.38)"
+    "sha256": "a77cf88236fb66d4c8742d43af86a0777cb9b261aeb3e9c692a8098d97559633",
+    "commit": "4facf3a",
+    "tree": "98ef4218a6cc",
+    "accepted": "CANDIDATE (owner GO 0.0.40 2026-12-14 after the brownfield rehearsal of failed run 1c95b257: runtime-intent of fix goals 941b388, marker provenance 4facf3a); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: 8e908f1 (0.0.39, live SUCCESS 3d3244e0)"
   },
   "requirements": {
     "file": "tests/certification/requirements.release.hashes.txt",
