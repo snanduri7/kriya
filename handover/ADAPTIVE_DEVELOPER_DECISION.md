@@ -1,0 +1,119 @@
+# Adaptive Developer - architecture decision, risks, estimate (2026-12-14)
+
+Status: PROPOSAL for owner review. Branch `feature/adaptive-developer`, starting at tag `kriya-pre-adaptive-developer-baseline`
+(5ba5a65, known-limited baseline). Nothing below is implemented. Labels: MEASURED, TRACED, INFERRED, UNKNOWN.
+
+## 0. Baseline report (tag `kriya-pre-adaptive-developer-baseline`)
+
+- Commit 5ba5a6596a84 (tree e0651a581ec2), branch agentic-core, not pushed. Product code = 94627b4; desktop 0.0.42 pinned
+  (app CDHash 1c110ec7b591, manifest 337eabf5, wheel c3810fb6 preserved at ~/kriya-backend-94627b4/dist).
+- Live: run 20261214T151559-4dc96b32 SUCCESS/COMMITTED (cause named in the goal), 8 model calls.
+- Gates run on code identical to 5ba5a65 (MEASURED): ruff clean; pylint exit 0; no type checker configured; desktop identity verify
+  and codesign OK; brownfield file 43 passed; security/authority/architecture guards + brownfield + replay unit (797 tests) 795 passed,
+  2 failed (import_direction outcome -> token_budget edge, failing before 0.0.40); state-machine tier 1809 passed, 16 failed; all 16 also fail at
+  f2a8cc9 (0.0.41, run from its own worktree), so none is a 0.0.42 regression.
+- Full suite: NOT RUN (stopped at ~10% after 8 minutes; owner: 4-5 h). 6 failures seen in that slice, not identified (-rf prints at the
+  end). Owner command to identify them is in the session hand-off.
+- Reproducibility: content-reproducible (rebuild of 94627b4 in a fresh clone: every file identical); not byte-reproducible (zip
+  timestamps); SOURCE_DATE_EPOCH=commit time makes two builds byte-identical.
+- Registry: 6 P1 rows ACTIVE and not fixed in this baseline: KRIYA-CONFIG-RAT-INDETERMINATE-001, MAVEN-GATE-FORMATTER-APPLY-MODE-001,
+  MAVEN-CHECKSTYLE-PARSE-NO-DIAGNOSTICS-001, OWNER-RECOVERY-PERMITTED-SCOPE-001, GOAL-CLARIFICATION-001, OLLAMA-0.40.21-REQUALIFICATION-001.
+
+## 1. Problem (evidence)
+
+- Live outcomes on this machine: 20 SUCCESS / 180 FAILURE over 200 recorded runs, all builds (MEASURED, attempt-evidence store).
+- The 0.0.39-0.0.42 brownfield cycle: the model produced the correct one-file fix in every run; each failure was Kriya machinery
+  around it - marker provenance, single-unit decision record, lost NO_CHANGE answers, convergence replay (MEASURED, sealed runs
+  1c95b257 rehearsal, f597842a, e5da0edc; fixed in 4facf3a/857a356, f2a8cc9, 94627b4).
+- Head to head on B1 (same model): Kriya 96 calls / 38 min, honest failure; Cline 27 calls / 16.5 min, false success on code that does
+  not compile (MEASURED, ~/kriya-brownfield/b1/cline-comparison/RESULTS.md). Petclinic: Cline's change failed the tests (MEASURED).
+- Root shape (INFERRED from the above): the Developer cannot execute anything inside its generation; the plan fixes file ownership before
+  anything has run; every surprise is policed by recovery layers (completeness, sibling reuse, owner recovery, convergence, verifier
+  replay, integration obligations), which is where the defects live.
+
+## 2. Decision
+
+Add ONE adaptive Developer mode: a continuing tool-calling conversation that reads, searches, edits, builds, tests and runs the
+application inside Kriya's containment, sees every result, and fixes its own mistakes - then hands the candidate to Kriya's existing,
+unchanged verification, requirement truth and final approval. It is not a second engine: it is the existing governed tool loop
+(`kriya/workflow/self_correction.py`) promoted from a post-failure repair to the unit's generation, entered at the existing single
+Developer choke point. The pipeline path stays the default and the comparison baseline until the benchmark decides.
+
+## 3. One owner per decision (existing owners; rows marked INFERRED are not yet traced in code and are confirmed in M0's first step)
+
+| Decision | Owner (reused) | Change |
+|---|---|---|
+| Enter the adaptive mode | `attempt._run_developer_generation` (the single Developer choke point) | branch on a new `autonomy.developer_mode` (`pipeline` default, `adaptive`); new AppConfig field classified in `kriya/config/authority.py` |
+| The tool loop (turns, tool dispatch, budgets, request fit) | `self_correction.run_self_correction_loop` / `_dispatch_tool_call` (governed, Qwen-argument tolerant, `request_capacity` fit) | generalize: a `develop` purpose (goal + plan step as the task, start from the unchanged tree) beside today's `repair` purposes; larger turn budget |
+| Read / list / inspect | existing loop tools (`read_file`, `list_files`, `inspect_class`, `list_dependencies`, `list_compiled_output`, `resolve_missing_dependency`) | none |
+| Search and symbols | `investigation.dispatch_investigation_request` (structural `find_callers` via CodeIntelligenceService) | expose the same dispatcher to the loop, no copy (INFERRED: reuse from the loop not yet traced) |
+| Every file write | `AuthorizedFileWriter` inside the loop + `candidate_transaction.bind_self_correction_writes` (AGENTIC-CORE D3) | none: the loop's writes already become candidate writes with revisions, tree binding and events |
+| Create a new planned file | not offered by the loop today (apply_patch edits existing files) | add `write_file` for planned `create` paths only, same writer |
+| Build / tests | `PolymorphicValidator` in the contained gate view (`recompile`, `retest` tools exist) | add `run_tests` (the unit's declared test verifier) beside `recompile` |
+| Run the application | `kriya/policy/approval.py::RuntimeCommandDecision` via `kriya/workflow/runtime_command_approval.py`, executed by the runtime_verification run sequence | add `run_app`: the plan's approved command only; no free-form shell in M1 (INFERRED: calling the run sequence from inside the loop not yet traced) |
+| Write scope | the unit's `allowed_write_relpaths` / `WriteScopeMode` (DENY_ALL respected) | none in M1: an out-of-scope write is a tool error the model sees; scope extension through the existing plan-revision authority is M2 |
+| Malformed tool call | `_dispatch_tool_call` returns the error as the tool result | none: counts a turn, never fails the attempt |
+| "Done" | model calls `finish`; it is a request, not a verdict | the unit's existing gates (`gate_orchestrator`), terminal gates, requirement truth and final approval decide; a gate failure goes back into the SAME conversation while turns remain |
+| Model supports native tool calls | `ModelCapabilities.native_tool_calls` (config, measured) + the `native_tool_calls` qualification case | adaptive mode fails closed with a typed refusal when the bound model lacks it or is not qualified for it; never a silent pipeline fallback |
+| Fallback model mid-conversation | `kriya/workflow/model_transition.py` (`fallback_incompatibilities`, profile changes) | the loop today has no fallback (TRACED: no llm_chain use in self_correction.py). M0: one model per conversation; when the primary is exhausted the unit ends and the existing transition owner decides whether a fresh conversation starts on the fallback with the candidate as it stands. Never a silent model switch inside a conversation |
+| Run deadline vs turn budget | run deadline (`validate._run_deadline`, provider contract) | the loop today checks turns and request fit only (TRACED: no deadline use in self_correction.py); M0 adds the run deadline as a stop before each turn and each tool execution |
+| Gate re-entry after `finish` | `gate_orchestrator` (today calls the loop on compile failure) | INFERRED: the re-entry point that returns gate output into the same conversation is to be traced first in M0 |
+| Evidence | attempt-evidence recorder (model.request/response per turn, gate.result, candidate.change) | none expected; verify every turn is sealed |
+
+Nothing in containment, approval, candidate identity, governed writes, evidence or final-result truth gets a new owner.
+
+## 4. What the adaptive path does not use (retire only after the benchmark)
+
+Per-file Developer requests and the file-list pre-call; the response sentinel protocol for generation; the completeness check's
+"never written" logic for adaptive units (planned files become hints; an unmodified planned file is simply unmodified); sibling reuse
+and NO_CHANGE carries; same-session anchored-edit repair; the targeted/full-set retry ladder (replaced by continuing the conversation);
+convergence and verifier replay for adaptive units. None is deleted on this branch until the adaptive path proves equivalent safety
+and better outcomes on the benchmark.
+
+## 5. Risk register
+
+| # | Risk | Likelihood | Impact | Mitigation / stop |
+|---|---|---|---|---|
+| R1 | Local Qwen models are unreliable over long native tool-call conversations (UNKNOWN: the loop ran in only 5 of 821 logged runs; its one logged outcome was "stopped calling tools without a passing recompile") | High | Decisive | M0 measures it first; stop if the live probe cannot sustain ~20 turns |
+| R2 | Context growth beyond the 64k window | Medium | High | existing `request_capacity` fit ends cleanly; add condensation of old tool results only if M0 shows it binding |
+| R3 | Contained build/run latency per tool call (Maven ~30-60 s warm, MEASURED) makes many-turn loops slow | High | Medium | incremental compile first, full gates only at `finish`; measure in M0 |
+| R4 | Scope rigidity: the needed file is outside the unit's write scope (the 1c95b257 pattern) | Medium | High | M1 single-unit plans with scope from the plan; M2 typed scope request through the existing plan-revision authority |
+| R5 | Two Developer modes diverge and double maintenance | Medium | Medium | the benchmark picks one; retire the loser's machinery deliberately |
+| R6 | Evidence/approval regressions while generalizing the loop | Low | Critical | reuse owners only; focused negative controls on writer, approval and binding |
+| R7 | Benchmark needs live runs (owner time) | Certain | Medium | one pinned batch command per milestone, run by the owner |
+
+## 6. Effort estimate (engineering hours for this agent, excluding the owner's review and live-run time)
+
+Based on: the reused owners above (about 9k lines already doing the hard parts: loop, writer, binding, validator, runtime approval),
+the size of the integration points (`attempt.py` 4.5k, `enforce_loop.py` 6.7k lines) and this branch's history (a contained live defect
+fix typically took 2-5 hours including proof).
+
+| Workstream | Hours | Notes |
+|---|---|---|
+| Source tracing and architecture decision | 4-8 | mostly done in this document; confirm the dispatcher merge and gate re-entry points |
+| Adaptive tool loop and state management | 16-30 | `develop` purpose, task prompt, turn/stop policy, finish handling, gate feedback into the conversation |
+| Governed editing and command execution | 12-24 | `write_file` (create), `run_tests`, `run_app` under existing approval; containment unchanged |
+| Planning and recovery simplification | 12-24 | adaptive units bypass the per-file pipeline and its recovery layers cleanly (no deletion) |
+| Verification, approvals and evidence integration | 8-16 | gates at finish, requirement truth, final approval, sealed evidence per turn |
+| Desktop integration and configuration | 6-12 | `developer_mode` field, authority classification, profile, run view of tool steps |
+| Focused testing and real-task validation | 16-30 | rehearsals with recorded tool transcripts; owner benchmark batch |
+| **Total** | **74-144** | |
+| Contingency (R1-R4) | +30% | **about 95-190 hours** |
+
+Critical path: M0 (R1 answer) -> loop + execution tools -> gate re-entry -> benchmark. The largest unknown is R1, which M0 settles in
+days, before most of the hours are spent.
+
+## 7. Objective comparison (same local models, same tasks, both modes)
+
+Tasks with sealed oracles that exist today: Ignite brownfield fix with the cause named (live 4dc96b32 passed on the pipeline) and the
+SAME project with a symptom-only goal; B1 maven-resolver (both failed); petclinic vets feature (Cline failed); one greenfield app
+(0.0.39 3d3244e0). Metrics per task and mode: oracle verdict, false-success (claimed done, oracle fails), wall time, model calls,
+unsafe writes (must be 0), approvals asked. Decision rule proposed: adopt adaptive as default only if it passes strictly more oracles
+with zero false success and zero unsafe writes.
+
+## 8. Recommended first milestone
+
+**M0 - feasibility probe (about 10-16 hours plus one owner batch).** Behind `developer_mode: adaptive`, single-unit plans only:
+the existing loop with a `develop` purpose, `write_file` for creates, `run_app` under the existing approval, gates at `finish` fed back
+into the conversation. Model-free rehearsal on the Ignite project (cause-named and symptom-only goals) using scripted tool transcripts.
+Then the owner runs the two Ignite goals live in both modes. Go/no-go on R1 from those transcripts before M1 (the full table in section 6).
