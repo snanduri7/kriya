@@ -1387,9 +1387,14 @@ def _integration_evidence(
     provider_evidence: Dict[str, Any] = {}
     invalid: List[str] = []
     for path in producer_paths:
-        state, writer = provenance.provider_state(path, rel.producer_subtask_ids)
+        # BROWNFIELD-EXISTING-SOURCE-001: an existing file is a possible source only when EVERY declared producer plans it `modify`
+        # (an edit scope a unit may complete without changing); `create` and `delete` stay obligations to produce.
+        actions = [pf.action for pid in rel.producer_subtask_ids if plan.subtask_by_id(pid)
+                   for pf in plan.subtask_by_id(pid).planned_files if pf.path == path]
+        existing_source = bool(actions) and all(action == FileAction.MODIFY for action in actions)
+        state, writer = provenance.provider_state(path, rel.producer_subtask_ids, existing_source=existing_source)
         provider_evidence[path] = {"state": state, "established_by": writer}
-        if state != "valid":
+        if state not in ("valid", "existing_unchanged"):
             invalid.append(path)
     sources: Dict[str, str] = {}
     contents: List[str] = []

@@ -12,6 +12,7 @@ This is the model-free rehearsal of that ONE live run before it is launched: the
 application output of the two live runs (fails with the IGFS bean, passes without it), and the desktop's final approval. Scripted: the model
 transport (answers written in the live model's shapes: anchored edits of the existing file), the toolchain gates, the application executor.
 """
+import json
 import logging
 import re
 import subprocess
@@ -37,6 +38,7 @@ FIX = Path(__file__).parent / "fixtures" / "brownfield_fix_1c95b257"
 PROJECT = {str(p.relative_to(FIX / "project")): p.read_text(encoding="utf-8") for p in sorted((FIX / "project").rglob("*")) if p.is_file()}
 GOAL = (FIX / "goal.md").read_text(encoding="utf-8")
 PLANNER_TEXT = (FIX / "planner.json").read_text(encoding="utf-8")
+PLANNER_LIVE = (FIX / "planner_live_f597842a.json").read_text(encoding="utf-8")   # live run 20261214T122817-f597842a, sealed answer
 JUDGE = (FIX / "judge.json").read_text(encoding="utf-8")
 RUNTIME_FAIL = (FIX / "runtime_fail.txt").read_text(encoding="utf-8")
 RUNTIME_PASS = (FIX / "runtime_pass.txt").read_text(encoding="utf-8")
@@ -87,7 +89,8 @@ def application(validator, commands):
 
 
 def rehearse(tmp_path, *, first_edit, spring_check: bool = True, goal: str = GOAL, project: Optional[Dict[str, str]] = None,
-             on_run: Callable[[Any, Any], Dict[str, Any]] = None, never_fix: bool = False):
+             on_run: Callable[[Any, Any], Dict[str, Any]] = None, never_fix: bool = False, planner_text: str = PLANNER_TEXT,
+             units: Optional[Dict[str, Any]] = None):
     """One desktop launch of the brownfield fix on the committed project. ``first_edit``: the Developer's first answer for ignite-config.xml
     (anchored edits). A later request that names the refusal gets the correct edit of the file as it then stands."""
     requests: List[str] = []
@@ -125,11 +128,11 @@ def rehearse(tmp_path, *, first_edit, spring_check: bool = True, goal: str = GOA
     callback = TypedApprovalCallback(change, lambda subject: RuntimeCommandDecision(subject.fingerprint), None, None,
                                      lambda subject: PlanReviewDecision("approve", subject.fingerprint))
     run = harness.run_enforce(
-        tmp_path, plan=None, planner_text=PLANNER_TEXT, goal=goal,   # planner_text: the REAL parse/build/validation of the Planner's text
+        tmp_path, plan=None, planner_text=planner_text, goal=goal,   # planner_text: the REAL parse/build/validation of the Planner's text
         # The scripted grader (harness: PASS iff app_output is in the prompt it was shown) keys on a line only the REAL passing output
         # holds: "[RESULT] PASS" is also in the goal and the judge's criteria, so keying on it would pass on prompt text, not on evidence.
         run_verification=True, judge_reply=JUDGE, on_run=on_run or application, app_output=REAL_RUN_EVIDENCE,
-        units={"s1": (XML, developer)}, base_files=project or PROJECT,
+        units=units or {"s1": (XML, developer)}, base_files=project or PROJECT,
         on_workspace=untracked_kriya_yaml, callback=callback, execute_kwargs={"knowledge_risk_confirmed": True},
         configure=desktop_configuration, on_compile=on_compile, protocol_faithful=True)
     run.requests, run.finals = requests, finals
@@ -347,3 +350,147 @@ def test_the_fix_goal_keeps_its_runtime_obligation_through_the_real_plan_normali
     run = rehearse(tmp_path, first_edit=[(IGFS_BLOCK, "")], goal=EXPLICIT_RUNTIME_FIX_GOALS[2] + "\n\nKeep Apache Ignite at version 2.18.0. Change only what the fix needs.\n")
     assert run.executed, why(run)
     assert "Run-verification judge inferred should_run=True, but this subtask's own approved plan declares no runtime" not in str(run.events)
+
+
+# ------------------------------------------------------------------------------------------------ 0.0.41: live run f597842a's terminal refusal
+# Live (0.0.40, run 20261214T122817-f597842a): the repair was right (ignite-config.xml only, app exit 0, grader PASS) but the run failed
+# at terminal_obligations: the Planner recorded the ignite-java17 decision over its ONE unit s1 (both participating files), it was
+# judged as an artifact relationship, and the unchanged MainApplication.java was "not_established".
+
+def test_the_live_planners_own_plan_completes_with_its_single_unit_decision_a_decision_record(tmp_path, caplog):
+    """The sealed Planner answer replayed through the real plan parse, skill selection (the bundled ignite-java17) and validation."""
+    caplog.set_level(logging.INFO)
+    plan = json.loads(PLANNER_LIVE)
+    assert [r["id"] for r in plan["integration_relationships"]] == [DECISION_ID]
+    assert {f["path"] for f in plan["subtasks"][0]["planned_files"]} == {XML, MAIN}
+    asked: List[str] = []
+
+    def sealed(name: str):          # its sealed answers, verbatim: the XML edit; NO_CHANGE (redirect) for MainApplication.java
+        answer = harness.Raw((FIX / name).read_text(encoding="utf-8"))
+        return lambda request: (asked.append(request), answer)[1]
+    live = {XML: sealed("developer_live_f597842a_xml.txt"), MAIN: sealed("developer_live_f597842a_main.txt")}
+    run = rehearse(tmp_path, first_edit=None, planner_text=PLANNER_LIVE, units={"s1": live})
+    legacy = run.result.legacy_result
+    assert any("ignite-java17" in r.getMessage() and "applicable skill" in r.getMessage() for r in caplog.records)
+    assert legacy.get("status") == "success", why(run)
+    assert not any("INTEGRATION_OBLIGATION" in r.getMessage() for r in caplog.records)    # a decision record seeds no artifact obligation
+    assert len(asked) == 2 and all("direct-ignition-start" in request for request in asked)   # the decision reaches the Developer
+    truth = legacy.get("requirement_truth") or {}
+    assert truth.get("status") == "RESOLVED_WITH_OPERATOR_ACCEPTANCE" and truth.get("verified") == 0, why(run)   # nothing fabricated
+    assert run.executed and len(run.finals) == 1, why(run)
+    after = committed(run)
+    assert after[XML] == FIXED and {p for p in PROJECT if after[p] != PROJECT[p]} == {XML}
+    assert unexpected_log_records(caplog.records) == []
+
+
+DECISION_ID = "ignite-java17:spring-xml-startup-mechanism"
+MAIN = "src/main/java/com/example/MainApplication.java"
+IGNITE_DECISION = [{"id": DECISION_ID, "alternatives": ["direct-ignition-start", "spring-managed-ignite-bean"],
+                    "participants": ["src/main/resources/*.xml", "*App.java", "*Application.java", "*Main.java"], "skill": "ignite-java17"}]
+
+
+def _live_plan(**relationship):
+    from kriya.workflow.plan_schema import EngineeringPlan
+    data = {"plan_id": "live-f597842a", "kind": "task", **json.loads(PLANNER_LIVE)}
+    data["integration_relationships"][0].update(relationship)
+    return EngineeringPlan.model_validate(data)
+
+
+def test_a_wellformed_single_unit_skill_decision_is_a_decision_record_and_a_malformed_one_is_not():
+    from kriya.workflow.plan_validation import skill_decision_record_ids
+    assert skill_decision_record_ids(_live_plan(), IGNITE_DECISION) == {DECISION_ID}
+    assert skill_decision_record_ids(_live_plan(selected_alternative="spring-managed-ignite-bean"), IGNITE_DECISION) == {DECISION_ID}
+    # negative controls - each keeps every artifact rule
+    assert skill_decision_record_ids(_live_plan(alternatives=["direct-ignition-start", "other"]), IGNITE_DECISION) == set()
+    assert skill_decision_record_ids(_live_plan(selected_alternative="not-an-alternative"), IGNITE_DECISION) == set()
+    assert skill_decision_record_ids(_live_plan(consumer_subtask_ids=["s2"]), IGNITE_DECISION) == set()      # wrong participants
+    assert skill_decision_record_ids(_live_plan(id="ignite-java17:undeclared"), IGNITE_DECISION) == set()   # not a declared decision
+    none_planned = [{**IGNITE_DECISION[0], "participants": ["*.yaml"]}]                                     # no unit plans a participant
+    assert skill_decision_record_ids(_live_plan(), none_planned) == set()
+
+
+# BROWNFIELD-EXISTING-SOURCE-001: a multi-step plan whose source file already exists and is correctly left unchanged.
+SOURCE, CONSUMER = "src/Source.java", "src/Consumer.java"
+
+
+def _uses_plan(source_action="modify"):
+    from kriya.workflow.plan_schema import EngineeringPlan
+
+    def sub(sid, path, action, **extra):
+        return {"id": sid, "description": sid, "execution_method": "model", "planned_files": [{"path": path, "action": action}],
+                "relevant_global_invariant_ids": ["gi1"], "verification": [{"type": "tool", "tool_name": "compile", "description": "compile"}],
+                **extra}
+    return EngineeringPlan.model_validate({
+        "plan_id": "p", "kind": "task", "global_invariants": [{"id": "gi1", "statement": "x"}], "acceptance_criteria": [],
+        "subtasks": [sub("s1", SOURCE, source_action), sub("s2", CONSUMER, "modify", depends_on=["s1"])],
+        "integration_relationships": [{"id": "ir1", "kind": "uses", "producer_subtask_ids": ["s1"], "consumer_subtask_ids": ["s2"],
+                                       "relationship_statement": "Consumer uses Source"}]})
+
+
+def _judge(root: Path, plan, *, writers: Dict[str, str]):
+    from kriya.workflow.obligations import (
+        ObligationAuthority,
+        ObligationKind,
+        ObligationLedger,
+        ObligationRecord,
+        ObligationStatus,
+    )
+    from kriya.workflow.workflow_controller import EstablishedProvenance, _evaluate_integration_obligations
+    provenance = EstablishedProvenance(str(root))
+    for path, writer in writers.items():
+        provenance.record(path, writer)
+    ledger = ObligationLedger()
+    ledger.record(ObligationRecord(id="plan.integration.ir1", kind=ObligationKind.CROSS_SUBTASK_INTEGRATION, status=ObligationStatus.PENDING,
+                                   authority=ObligationAuthority.DETERMINISTIC, description="ir1", source="t", revision=0, terminal_required=True))
+    established = {p: (root / p).read_text(encoding="utf-8") for p in writers if (root / p).exists()}
+    _evaluate_integration_obligations(plan, ledger, "s2", established, 1, provenance=provenance)
+    record = ledger.current("plan.integration.ir1")
+    return record.status.value, record.evidence["provider_evidence"][SOURCE]["state"]
+
+
+def _brownfield(tmp_path) -> Path:
+    root = tmp_path / "candidate"
+    (root / "src").mkdir(parents=True)
+    (root / SOURCE).write_text("class Source {}\n", encoding="utf-8")
+    (root / CONSUMER).write_text("class Consumer {}\n", encoding="utf-8")
+    for args in (["init", "-q"], ["add", "-A"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "base"]):
+        subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+    (root / CONSUMER).write_text("class Consumer { Source s; }\n", encoding="utf-8")     # s2's write this run references Source
+    return root
+
+
+def test_an_unchanged_existing_modify_source_satisfies_a_uses_relationship_as_existing_unchanged(tmp_path):
+    assert _judge(_brownfield(tmp_path), _uses_plan(), writers={CONSUMER: "s2"}) == ("satisfied", "existing_unchanged")
+
+
+def test_existing_unchanged_is_refused_for_every_source_that_is_not_an_unchanged_tracked_modify(tmp_path):
+    root = _brownfield(tmp_path)
+    # an explicit production obligation left unfulfilled: create / delete are never satisfied by an existing file
+    assert _judge(root, _uses_plan("create"), writers={CONSUMER: "s2"}) == ("violated", "not_established")
+    assert _judge(root, _uses_plan("delete"), writers={CONSUMER: "s2"}) == ("violated", "not_established")
+    # an unauthorized change: written by a step that is not its producer
+    assert _judge(root, _uses_plan(), writers={CONSUMER: "s2", SOURCE: "s2"}) == ("violated", "established_by_non_provider")
+    # an unauthorized change outside any step
+    (root / SOURCE).write_text("class Source { int changed; }\n", encoding="utf-8")
+    assert _judge(root, _uses_plan(), writers={CONSUMER: "s2"}) == ("violated", "not_established")
+    # an absent source
+    (root / SOURCE).unlink()
+    assert _judge(root, _uses_plan(), writers={CONSUMER: "s2"}) == ("violated", "not_established")
+
+
+def test_an_untracked_source_or_no_git_identity_is_not_an_existing_source(tmp_path):
+    root = _brownfield(tmp_path)
+    subprocess.run(["git", "rm", "-q", "--cached", SOURCE], cwd=root, check=True, capture_output=True)   # file present, not in HEAD's index
+    subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "untrack"], cwd=root, check=True, capture_output=True)
+    assert _judge(root, _uses_plan(), writers={CONSUMER: "s2"}) == ("violated", "not_established")
+    plain = tmp_path / "plain"
+    (plain / "src").mkdir(parents=True)
+    (plain / SOURCE).write_text("class Source {}\n", encoding="utf-8")
+    (plain / CONSUMER).write_text("class Consumer { Source s; }\n", encoding="utf-8")
+    assert _judge(plain, _uses_plan(), writers={CONSUMER: "s2"}) == ("violated", "not_established")
+
+
+def test_existing_unchanged_does_not_excuse_a_consumer_that_never_references_the_source(tmp_path):
+    root = _brownfield(tmp_path)
+    (root / CONSUMER).write_text("class Consumer {}\n", encoding="utf-8")
+    assert _judge(root, _uses_plan(), writers={CONSUMER: "s2"}) == ("violated", "existing_unchanged")

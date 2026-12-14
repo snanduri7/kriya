@@ -731,6 +731,20 @@ def literals_held_only_by_unchanged_tracked_files(worktree_path: str, literals: 
     return True
 
 
+def tracked_and_unchanged_at_head(worktree_path: str, path: str) -> bool:
+    """BROWNFIELD-EXISTING-SOURCE-001: True only when ``path`` is a file tracked at the candidate worktree's HEAD (the run's start
+    commit: a candidate worktree is detached there and every write of the run stays a working-tree change - MEASURED) and has no
+    ``git status`` entry (not modified, deleted, renamed or replaced). The literal pathspec matches exactly that path, never a glob.
+    False on any doubt: Git failing (no repository included), a path outside the tree, untracked, or changed."""
+    literal = f":(literal){path}"
+    try:
+        tracked = git_read_lines(worktree_path, "ls-files", "--error-unmatch", "--", literal)
+        entries = git_status_entries(worktree_path, pathspec=(literal,))
+    except (RuntimeError, *GIT_READ_FAILURES):
+        return False
+    return tracked == [path] and not entries
+
+
 def git_read_lines(cwd: str, *args: str) -> List[str]:
     """A read-only git query (``rev-parse``, ``ls-tree``, ``diff --name-only``,
     ``ls-files``) in ``cwd``: its non-empty output lines. Raises on failure

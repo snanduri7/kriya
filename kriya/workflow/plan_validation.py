@@ -503,15 +503,19 @@ def skill_decision_record_ids(plan: EngineeringPlan, required: Optional[Sequence
     (QpidSpringJmsProtocol, 2026-12-11, run 20261211T122546-0f20c60b): all three answers recorded the decision with a valid selection
     over the derived units s4/s6 but named the later unit the producer; the artifact ordering rule refused each and planning failed.
 
-    Authoritative, never the model's marker alone: the id is a decision an APPLICABLE skill declares and binds >= 2 units of this plan;
+    Authoritative, never the model's marker alone: the id is a decision an APPLICABLE skill declares and binds >= 1 unit of this plan;
     exactly one relationship carries it; its alternatives are exactly the declared ids; its selection is one of them; and the units it
-    names are exactly the derived participants. Anything else - another id, a malformed or partial record - keeps every artifact rule."""
+    names are exactly the derived participants. Anything else - another id, a malformed or partial record - keeps every artifact rule.
+
+    BROWNFIELD-SINGLE-UNIT-DECISION-001: one participating unit is enough. Live (run 20261214T122817-f597842a): the Planner recorded the
+    ignite-java17 decision correctly over its one unit s1 (both participating files); as an artifact relationship the unchanged
+    MainApplication.java was 'not established' and the run failed at the terminal. A decision NO unit plans keeps every artifact rule."""
     ids: Set[str] = set()
     for declared in required or ():
         decision_id, alternatives = declared["id"], list(declared["alternatives"])
         participants = decision_participant_subtasks(plan, declared["participants"])
         recorded = [rel for rel in plan.integration_relationships if rel.id == decision_id]
-        if len(participants) < 2 or len(recorded) != 1:
+        if not participants or len(recorded) != 1:
             continue
         rel = recorded[0]
         if (sorted(rel.alternatives) != sorted(alternatives) or len(rel.alternatives) != len(alternatives)

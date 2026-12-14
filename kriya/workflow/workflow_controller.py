@@ -339,7 +339,12 @@ from kriya.workflow.triage import ChangeKind
 from kriya.workflow.verification_report import build_verification_report
 from kriya.workflow.workflow import _log_phase_banner
 from kriya.workflow.workflow_types import SubtaskResult, SubtaskStatus, VerificationReport, WorkflowResult
-from kriya.workflow.worktree import WorktreeSyncError, create_git_worktree, remove_git_worktree
+from kriya.workflow.worktree import (
+    WorktreeSyncError,
+    create_git_worktree,
+    remove_git_worktree,
+    tracked_and_unchanged_at_head,
+)
 
 
 def _evaluate_subtask_verification(
@@ -1142,13 +1147,23 @@ class EstablishedProvenance:
         self.writer[path] = subtask_id
         self.digest[path] = self._raw_digest(path)
 
-    def provider_state(self, path: str, producers: Iterable[str]) -> Tuple[str, Optional[str]]:
+    def provider_state(self, path: str, producers: Iterable[str], *, existing_source: bool = False) -> Tuple[str, Optional[str]]:
         """(state, establishing subtask) for a required provider artifact:
         "valid" (established by a declared producer and unchanged since),
-        "not_established", "established_by_non_provider" or "invalidated"
-        (removed or changed after it was established)."""
+        "existing_unchanged", "not_established", "established_by_non_provider"
+        or "invalidated" (removed or changed after it was established).
+
+        BROWNFIELD-EXISTING-SOURCE-001: "existing_unchanged" only when the
+        caller says the artifact may be an existing source (every declared
+        producer plans it ``modify`` - a ``create`` or ``delete`` stays a
+        production obligation), nothing in this run wrote it, and it is tracked
+        at the candidate's start commit with no change since. It says only that
+        the source is available: not that anything was edited, implemented or
+        verified."""
         writer = self.writer.get(path)
         if writer is None:
+            if existing_source and tracked_and_unchanged_at_head(self.workspace_path, path):
+                return "existing_unchanged", None
             return "not_established", None
         if writer not in set(producers):
             return "established_by_non_provider", writer

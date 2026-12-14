@@ -1,0 +1,4 @@
+The real defect causing the ClassNotFoundException is in `ignite-config.xml` (the invalid `FileSystemConfiguration` reference), not in this Java file. The `MainApplication.java` is correctly structured - it uses direct-ignition-start, proper resource lifecycle, and prints the required verification markers. No changes needed here.
+
+<<<KRIYA:REDIRECT to="src/main/resources/ignite-config.xml">>>
+<<<KRIYA:NO_CHANGE path="src/main/java/com/example/MainApplication.java">>>

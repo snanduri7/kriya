@@ -1,0 +1,11 @@
+The `FileSystemConfiguration` class doesn't exist in Ignite 2.18.0. The `workDirectory` property on `IgniteConfiguration` already handles the work directory setting, so the entire `gridFileSystemConfiguration` block is redundant and should be removed. The rest of the config (plain IgniteConfiguration bean, protocol-cache) is correct.
+
+<<<KRIYA:EDIT path="src/main/resources/ignite-config.xml">>>
+<<<KRIYA:SEARCH>>>
+        <property name="gridFileSystemConfiguration">
+            <bean class="org.apache.ignite.configuration.FileSystemConfiguration">
+                <property name="workDirectory" value="#{systemProperties['java.io.tmpdir']}/ignite-work"/>
+            </bean>
+        </property>
+<<<KRIYA:REPLACE>>>
+<<<KRIYA:END_EDIT>>>
