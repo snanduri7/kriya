@@ -74,7 +74,7 @@ and better outcomes on the benchmark.
 
 | # | Risk | Likelihood | Impact | Mitigation / stop |
 |---|---|---|---|---|
-| R1 | Local Qwen models are unreliable over long native tool-call conversations (UNKNOWN: the loop ran in only 5 of 821 logged runs; its one logged outcome was "stopped calling tools without a passing recompile") | High | Decisive | M0 measures it first; stop if the live probe cannot sustain ~20 turns |
+| R1 | Local Qwen models are unreliable over long native tool-call conversations. Short conversations work (MEASURED, section 9.2: qwen4 answered 50/50 tool requests with tool calls; loops of 1-8 turns). The terminal run logs (`~/.kriya/logs/runs`, 821 dirs) show the loop in only 5 runs because desktop runs log elsewhere; the attempt-evidence store is the authoritative source. Long (~20 turn) conversations remain UNKNOWN | Medium | Decisive | the M1 benchmark measures turns per task; stop if tasks need more turns than the model sustains |
 | R2 | Context growth beyond the 64k window | Medium | High | existing `request_capacity` fit ends cleanly; add condensation of old tool results only if M0 shows it binding |
 | R3 | Contained build/run latency per tool call (Maven ~30-60 s warm, MEASURED) makes many-turn loops slow | High | Medium | incremental compile first, full gates only at `finish`; measure in M0 |
 | R4 | Scope rigidity: the needed file is outside the unit's write scope (the 1c95b257 pattern) | Medium | High | M1 single-unit plans with scope from the plan; M2 typed scope request through the existing plan-revision authority |
@@ -129,7 +129,7 @@ and `scripts/adaptive_m0_probe.py` (owner-launched live probe). Pipeline behavio
 |---|---|---|
 | Search/symbols | `investigation.dispatch_investigation_request` - the one closed dispatch point, reads only through `AuthorizedFileReader`, malformed args become ERROR strings; native calls normalized by `normalize_native_tool_call` | Reusable as is. The loop has no search verb today; M1 routes `find_symbol`/`find_callers`/`search_code`/`inspect_member` from the loop's dispatcher to it (async, so in the loop body). No new authority. |
 | Governed command execution | `PolymorphicValidator.run_compile_check` is `@_verification_gate("compile")`: tree binding checked before/after, a fresh gate view, an ephemeral dependency scope, the configured containment (OCI). The loop's `recompile`/`retest` call only this. | Reusable as is. The loop cannot run anything else (no shell). `run_app` would need the runtime-verification gate + `RuntimeCommandDecision`: NOT needed for M0 (the build check carries the Spring XML class check that exposes this startup failure); deferred to M1. |
-| Feedback into the continuing conversation | `run_self_correction_loop`: every tool result is appended as a `tool` message to the same `messages`; the validation result is returned verbatim (`FAILURE: <output>`). | Works (proven, see 9.2). Protocol defect found: on `ollama_native`, `_native_messages` keeps only role/content/tool_name/images and the loop sends `tool_call_id` without `tool_name`, so tool results reach the model anonymous (matched by order only). qwen4 coped live with two parallel calls; M1 adds `tool_name`. |
+| Feedback into the continuing conversation | `run_self_correction_loop`: every tool result is appended as a `tool` message to the same `messages`; the validation result is returned verbatim (`FAILURE: <output>`). | Works (proven, see 9.2). Protocol defect found (registered NATIVE-TOOL-RESULT-NAME-001): on `ollama_native`, `_native_messages` keeps only role/content/tool_name/images and the loop sends `tool_call_id` without `tool_name`, so tool results reach the model anonymous (matched by order only). qwen4 coped live with two parallel calls; M1 adds `tool_name`. |
 
 Writes: only `AuthorizedFileWriter.commit_file(expected_revision=...)` after `require_unchanged`, inside an explicit writable set;
 `candidate_transaction.bind_self_correction_writes` already binds the loop's revisions into the candidate (AGENTIC-CORE D3).
@@ -140,7 +140,9 @@ Model capability: `ModelCapabilities.native_tool_calls` (config) and runtime adm
 
 Live records (MEASURED, attempt-evidence store, 40 most recent runs): qwen4 was offered native tools in 50 requests and answered
 with tool calls in all 50 (`finish_reason tool_calls`); tool conversations of 1-8 turns; the self-correction loop bound candidate
-writes in 4 runs, each followed by the failed gate passing. Run 3d3244e0's loop is exactly the M0 cycle on this project family:
+writes in 4 runs (3d3244e0, 1c95b257, 16eb026d, dc44553a). In each, the binding comes right after a passing check and is followed by
+passing gates (TRACED, record order); that the loop's repair caused the pass is INFERRED. Three of those runs later ended FAILURE for
+other reasons. Run 3d3244e0's loop is exactly the M0 cycle on this project family:
 compile failure -> read_file + list_dependencies -> two parallel inspect_class -> read pom -> correct diagnosis -> apply_patch ->
 recompile -> gate passed.
 
@@ -151,13 +153,20 @@ candidate bytes = the expected fix and revision = raw digest; a model "done" is 
 a file changed behind the loop is never overwritten. Mutants (scratch worktree): declaration-ends-resolved -> 2 fail; no write scope
 -> 1 fail; no feedback -> 2 fail; no revision check -> survives because `AuthorizedFileWriter` refuses too (both removed -> 3 fail).
 
-Exact-path rehearsal (only the model transport scripted; approved config through `load_config` with a rehearsal-only approval in an
+Loop + compile-gate path rehearsal (only the model transport scripted; approved config through `load_config` with a rehearsal-only approval in an
 isolated authority home; runtime admission; provider truncation check; real OCI-contained Maven + Spring XML check): PASS in 5 turns,
 7.7 s loop time. The model's first `recompile` saw the real SPRING_XML_UNRESOLVED finding on the unchanged tree; the independent
 fresh validator then passed; the diff equals the live pipeline's fix byte for byte (blob abd0aca -> 29df1cd); zero files written in
-the prepared project (marker check). Harness lessons the probe relies on: run from the project directory (config authority resolves
+the prepared project (marker check). Containment (MEASURED, rehearsal 8): every passing check, loop and independent, carries the
+OCI toolchain evidence (image maven:3.9-eclipse-temurin-17 by digest, observed JDK 17 / Maven 3.9.16); the failing SPRING_XML check
+carries none because the refusal drops its Maven run's evidence (TRACED, kriya/capabilities/maven.py ~227; registered
+SPRING-XML-REFUSAL-EVIDENCE-001). NOT exercised by this rehearsal (it is not the full run path): the validator's tree binding
+(`tree_binding=None`, so the gate's before/after binding check is inactive), `bind_self_correction_writes` and the candidate
+transaction, terminal gates, requirement truth, final approval, runtime verification, and `request_capacity` (product call sites pass
+it; the probe does not). Harness lessons the probe relies on: run from the project directory (config authority resolves
 the workspace from there); the desktop's approval does NOT cover the terminal's resolution of this config (`kriya authority inspect`),
-so the probe uses its own authority home and an explicit owner approval - never a bypass.
+so the probe uses its own authority home and an explicit owner approval - never a bypass. (OBSERVED: `kriya authority inspect` reports
+the desktop's approval as not covering; why the resolutions differ is NOT traced.)
 
 ### 9.3 Remaining live-model uncertainties (the owner probe answers them)
 
@@ -184,8 +193,13 @@ Revised M1 (adaptive mode for single-unit plans, entered at the Developer choke 
 
 `run_app` inside the loop (runtime gate + runtime command approval) is a separate +8-16 h, only if the benchmark shows it is needed.
 
-### 9.5 Recommendation
+### 9.5 What the probe can and cannot decide, and the recommendation
 
-CONDITIONAL GO for M1: GO if the owner's live probe passes at least 2 of 3 trials with independent check PASS and candidate identity
-OK; otherwise NO-GO and the transcripts decide whether the cause is the prompt framing (fixable in M1) or the model (stop).
-No authority boundary needed a new owner; no broad restructuring is required.
+The build check names the cause (SPRING_XML_UNRESOLVED gives the line, property and class), and run 3d3244e0 already showed this
+cycle live, so a probe PASS is largely expected. A PASS proves the live native tool protocol and the governed loop work end to end
+on the real model, runtime admission and containment. It does NOT prove symptom-only diagnosis where no check names the cause,
+conversations near 20 turns, creating new files, or that adaptive beats the pipeline. A probe FAIL is a strong NO-GO signal.
+
+Recommendation: GO for M1 only if the probe passes at least 2 of 3 trials (independent check PASS, identity OK, contained). The
+decision to ADOPT the adaptive mode rests on the M1 benchmark (pipeline vs adaptive, same tasks and model), including at least
+one task whose cause no check names. No authority boundary needed a new owner; no broad restructuring is required.

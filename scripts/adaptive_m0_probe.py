@@ -28,7 +28,7 @@ from kriya.config import load_config
 from kriya.core.llm import LLMClient
 from kriya.policy.egress import dependency_lookup_decision
 from kriya.repository.snapshot import file_raw_digest
-from kriya.tools.validate import PolymorphicValidator
+from kriya.tools.validate import PolymorphicValidator, execution_evidence
 from kriya.workflow.self_correction import run_self_correction_loop
 
 TASK = ("The application fails at startup. Find the cause and fix it. "
@@ -54,6 +54,22 @@ class RecordingLLM:
         return result
 
 
+class RecordingValidator:
+    """Pass-through observer of the loop's validator: every build check still runs in PolymorphicValidator (its own gate, scope and
+    containment); this only keeps each verdict's containment evidence (execution_evidence) for the trial record."""
+
+    def __init__(self, validator):
+        self.validator, self.checks = validator, []
+
+    def __getattr__(self, name):
+        return getattr(self.validator, name)
+
+    def run_compile_check(self, files, **kwargs):
+        result = self.validator.run_compile_check(files, **kwargs)
+        self.checks.append({"success": bool(result.get("success")), "execution_evidence": execution_evidence(result)})
+        return result
+
+
 async def _trial(cfg, project, start, workdir, max_turns):
     clone = os.path.join(workdir, "workspace")
     subprocess.run(["git", "clone", "-q", "--no-hardlinks", project, clone], check=True)
@@ -63,8 +79,8 @@ async def _trial(cfg, project, start, workdir, max_turns):
     tracked = [p for p in _git(clone, "ls-files").splitlines() if p != ".gitignore"]
 
     llm = RecordingLLM(LLMClient(cfg))
-    validator = PolymorphicValidator(clone, original_workspace_path=clone, autonomy_cfg=cfg.autonomy,
-                                     dependency_lookup_allowed=dependency_lookup_decision(cfg).allowed)
+    validator = RecordingValidator(PolymorphicValidator(clone, original_workspace_path=clone, autonomy_cfg=cfg.autonomy,
+                                                        dependency_lookup_allowed=dependency_lookup_decision(cfg).allowed))
     started = time.monotonic()
     try:
         result = await run_self_correction_loop(
@@ -80,7 +96,9 @@ async def _trial(cfg, project, start, workdir, max_turns):
     changed = sorted(line[3:] for line in _git(clone, "status", "--porcelain").splitlines())
     identity_ok = (set(changed) == set(result.written_revisions)
                    and all(file_raw_digest(os.path.join(clone, p)) == rev for p, rev in result.written_revisions.items()))
-    verdict = "PASS" if (result.resolved and final.get("success") and identity_ok and changed) else "FAIL"
+    # A failed check may lack evidence: the Spring XML refusal drops its Maven run's evidence (SPRING-XML-REFUSAL-EVIDENCE-001).
+    contained = bool(execution_evidence(final)) and all(c["execution_evidence"] for c in validator.checks if c["success"])
+    verdict = "PASS" if (result.resolved and final.get("success") and identity_ok and changed and contained) else "FAIL"
 
     with open(os.path.join(workdir, "conversation.json"), "w", encoding="utf-8") as fh:
         json.dump(llm.exchanges, fh, indent=1, default=str)
@@ -91,7 +109,10 @@ async def _trial(cfg, project, start, workdir, max_turns):
         "model_calls": len(llm.exchanges), "tools_called": [t["tool"] for t in result.transcript],
         "incidents": result.incidents, "scope_conflict_files": result.scope_conflict_files,
         "changed_files": changed, "written_revisions": result.written_revisions, "candidate_identity_ok": identity_ok,
-        "independent_build_check": {"success": bool(final.get("success")), "output_tail": str(final.get("output", ""))[-3000:]},
+        "every_build_check_contained": contained,
+        "loop_build_checks": validator.checks,
+        "independent_build_check": {"success": bool(final.get("success")), "execution_evidence": execution_evidence(final),
+                                    "output_tail": str(final.get("output", ""))[-3000:]},
         "last_loop_check_tail": str(result.final_compile_output or "")[-1500:],
     }
     with open(os.path.join(workdir, "result.json"), "w", encoding="utf-8") as fh:
@@ -127,7 +148,8 @@ def main():
         results.append(summary)
         print(f"trial {n}: {summary['verdict']} resolved={summary['loop_resolved']} turns={summary['turns_used']} "
               f"calls={summary['model_calls']} {summary['loop_seconds']}s changed={summary['changed_files']} "
-              f"independent_check={summary['independent_build_check']['success']} identity={summary['candidate_identity_ok']}")
+              f"independent_check={summary['independent_build_check']['success']} identity={summary['candidate_identity_ok']} "
+              f"contained={summary['every_build_check_contained']}")
     unchanged = project_before == (_git(args.project, "rev-parse", "HEAD"), _git(args.project, "status", "--porcelain"))
     with open(os.path.join(args.out, "summary.json"), "w", encoding="utf-8") as fh:
         json.dump({"header": header, "trials": results, "prepared_project_unchanged": unchanged}, fh, indent=1, default=str)
