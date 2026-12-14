@@ -14,10 +14,10 @@
   },
   "kriya_wheel": {
     "file": "kriya-0.1.0-py3-none-any.whl",
-    "sha256": "479d7535dddd98ad7a04bc8238c95d66c65a257f79f6a2bd657941a2c6b4e902",
-    "commit": "f2a8cc9",
-    "tree": "e71cefa34fcd",
-    "accepted": "CANDIDATE (owner GO 0.0.41 2026-12-14 after live run f597842a's terminal refusal: single-unit skill decision record + existing unchanged modify source, f2a8cc9); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: 857a356 (0.0.40, live f597842a: correct repair, refused at terminal_obligations)"
+    "sha256": "c3810fb62cac49b6b475c9b9bb02fc47f491422ff7f901a833ece54d12b0e48a",
+    "commit": "94627b4",
+    "tree": "646f0f02e175",
+    "accepted": "CANDIDATE (owner GO 0.0.42 2026-12-14 after live run e5da0edc: NO_CHANGE answers kept across the adjacent retry + convergence replay of unchanged owned files, 94627b4); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: f2a8cc9 (0.0.41, live e5da0edc failed)"
   },
   "requirements": {
     "file": "tests/certification/requirements.release.hashes.txt",
