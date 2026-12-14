@@ -14,10 +14,10 @@
   },
   "kriya_wheel": {
     "file": "kriya-0.1.0-py3-none-any.whl",
-    "sha256": "c3810fb62cac49b6b475c9b9bb02fc47f491422ff7f901a833ece54d12b0e48a",
-    "commit": "94627b4",
-    "tree": "646f0f02e175",
-    "accepted": "CANDIDATE (owner GO 0.0.42 2026-12-14 after live run e5da0edc: NO_CHANGE answers kept across the adjacent retry + convergence replay of unchanged owned files, 94627b4); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: f2a8cc9 (0.0.41, live e5da0edc failed)"
+    "sha256": "e3d5f4c1deb4af6257f4d66f03eadb9a4f6ce84ac84f98b4c2f7991418dbfacc",
+    "commit": "57f4212",
+    "tree": "073ded2dd12b",
+    "accepted": "CANDIDATE (owner GO M1 Checkpoint A 0.0.43 2026-12-14: adaptive Developer, autonomy.developer_mode: adaptive, 2156132 + rehearsal-only 57f4212); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: 94627b4 (0.0.42, live 4dc96b32 PASS in pipeline mode)"
   },
   "requirements": {
     "file": "tests/certification/requirements.release.hashes.txt",
