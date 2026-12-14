@@ -280,5 +280,11 @@ without a naming check remain for the M1 benchmark.
   repair purpose unchanged; `list_compiled_output` neither offered nor invocable in either purpose; unsupported dependency inspection is a
   capability limit (and the supported resolver's real "not found" is unchanged).
 - Negative controls (throwaway worktree): 0.0.43 behaviour, stale-pass reuse, and unsupported-as-missing each fail tests.
-- Exact-path rehearsal `scripts/adaptive_m1_rehearsal.py --developer-replay <fixture>` on the dev tree and on the bundled 0.0.44 backend.
+- Exact-path rehearsal `scripts/adaptive_m1_rehearsal.py --developer-replay tests/fixtures/adaptive_m1/developer_conversation1_live_362d9aff.json`:
+  dev tree PASS (launch 20261214T210442-08fdc17c); BUNDLED 0.0.44 backend PASS (launch 20261214T210754-7e87d248; evidence manifest build ee05a99,
+  not dirty, installed inside Kriya-0.0.44.app): 16 Developer requests, one conversation, plan review / runtime command / change approval
+  accepted, only ignite-config.xml changed, staged == applied c1cfb6aa..., check_run.py PASS with no pipeline recovery.
+- A/B of every test file that mentions the loop: 15 red at HEAD 9b8ae9f and the identical 15 with the change (baseline).
+- Staged: desktop 0.0.44 (`~/Applications/Kriya-0.0.44.app`, CDHash 0b13e005..., backend ee05a99 tree 1ecfdc3ce87a, pin e293411),
+  kit `~/kriya-desktop-0.0.44-candidate/`, live target `~/delete/12/test`. ADAPTIVE-DEVELOPER-001 stays OPEN until the owner's live run.
 
