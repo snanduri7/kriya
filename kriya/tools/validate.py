@@ -2626,6 +2626,10 @@ class PolymorphicValidator:
         # valid}`, so an unexpected failure (a policy denial from the command audit, a coding error) read as a PASS of the
         # pom_validate gate. Now it propagates: _verification_gate records it and the attempt handler classifies it, never a pass.
 
+    # DEPENDENCY-CLASS-INSPECTION-001: whether inspect_external_class can answer at all. False while resolve_maven_classpath() is the S8
+    # stub below; the self-correction loop then reports a capability limit, never a missing class (live run 20261214T201414-362d9aff).
+    external_class_inspection_supported = False
+
     def resolve_maven_classpath(self) -> Optional[str]:
         """The full Maven classpath (including transitive dependencies) for inspect_external_class() below, or None.
 

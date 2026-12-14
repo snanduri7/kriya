@@ -22,9 +22,13 @@ question that isn't really about any one file's content at all. Rather than
 hand-writing another one-off deterministic Python function per newly
 discovered ground-truth gap (unbounded - the whole reason this widening
 exists), the new tools (list_dependencies, inspect_class,
-resolve_missing_dependency, list_compiled_output) give the model a way to
+resolve_missing_dependency) give the model a way to
 check ANY such gap against reality itself, generalizing rather than
-enumerating.
+enumerating. (list_compiled_output was removed 2026-12-14, live run
+20261214T201414-362d9aff: every build check runs in a disposable gate view
+(OI-142), so the worktree's target/classes it listed was always empty and it
+told the model "nothing was actually compiled" right after a passing check.
+The compile gate itself detects a build that compiled nothing.)
 
 Opt-in via autonomy.self_correction_loop_enabled (default False) - this
 module is only ever imported when the flag is on (see the call sites in
@@ -199,10 +203,12 @@ INSPECT_CLASS_TOOL = {
             "Look up the REAL, ground-truth shape of a class by its fully-"
             "qualified name (e.g. 'com.example.Protocol' or "
             "'org.apache.ignite.Ignition') - not a guess from memory. If it's "
-            "a class already written in this sandbox, returns its real "
-            "source. If it's an external dependency, returns its real public "
-            "method/constructor signatures (via the actually-resolved Maven "
-            "classpath). Use this BEFORE assuming a class's package, "
+            "a class already written in this sandbox (or a build-generated "
+            "source of this run), returns its real source. For a class of an "
+            "external dependency it returns the real public signatures only "
+            "where this Kriya version can inspect dependency classes, and "
+            "otherwise says so: that is never evidence the class is missing "
+            "(the build check is). Use this BEFORE assuming a class's package, "
             "constructor signature, or method names."
         ),
         "parameters": {
@@ -239,21 +245,6 @@ RESOLVE_MISSING_DEPENDENCY_TOOL = {
             },
             "required": ["symbol"],
         },
-    },
-}
-
-LIST_COMPILED_OUTPUT_TOOL = {
-    "type": "function",
-    "function": {
-        "name": "list_compiled_output",
-        "description": (
-            "List the real .class files actually produced by the last "
-            "compile, under target/classes. An empty result after a "
-            "'successful' compile means nothing was actually compiled - "
-            "usually a build-layout problem (e.g. source files outside the "
-            "configured sourceDirectory), not a code defect."
-        ),
-        "parameters": {"type": "object", "properties": {}, "required": []},
     },
 }
 
@@ -526,13 +517,20 @@ def _dispatch_tool_call(
 
         snapshot = current_snapshot()
         if snapshot is not None and snapshot.truncated:
-            return (f"'{fqcn}' is not a file in this sandbox, not among the captured build-generated sources (that capture is INCOMPLETE: "
-                    "the build produced more generated sources than are kept, so it may still exist) and not resolvable from the "
-                    "project's dependencies.")
+            where = (f"'{fqcn}' is not a file in this sandbox and not among the captured build-generated sources (that capture is "
+                     "INCOMPLETE: the build produced more generated sources than are kept, so it may still exist)")
+        else:
+            where = f"'{fqcn}' is not a file in this sandbox, not a build-generated source of this run"
+        if getattr(validator, "external_class_inspection_supported", False) is not True:
+            # DEPENDENCY-CLASS-INSPECTION-001 (live run 20261214T201414-362d9aff): the dependency lookup is unavailable (S8:
+            # resolve_maven_classpath always returns None), so its None says nothing about the class. A capability limit, never a
+            # claim that the class is missing or that the project's dependencies are broken.
+            return (f"{where}. Inspecting classes of the project's dependencies is not available in this Kriya version, so this says "
+                    f"NOTHING about whether the class exists in them: {validation_tool_name} (the real build check) is the authority on "
+                    "whether a class resolves.")
         return (
-            f"'{fqcn}' is not a file in this sandbox, not a build-generated source of this run, and its real shape could not be "
-            "resolved from the project's dependencies (is it declared and does the project's classpath actually resolve? try "
-            "list_dependencies or resolve_missing_dependency)."
+            f"{where}, and its real shape could not be resolved from the project's dependencies (is it declared and does the "
+            "project's classpath actually resolve? try list_dependencies or resolve_missing_dependency)."
         )
 
     if name == "resolve_missing_dependency":
@@ -566,16 +564,6 @@ def _dispatch_tool_call(
             f"    <artifactId>{coord['artifactId']}</artifactId>\n"
             f"    <version>{coord['version']}</version>\n</dependency>"
         )
-
-    if name == "list_compiled_output":
-        classes_dir = os.path.join(worktree_path, "target", "classes")
-        compiled = []
-        if os.path.isdir(classes_dir):
-            for dirpath, _dirnames, filenames in os.walk(classes_dir):
-                for fn in filenames:
-                    if fn.endswith(".class"):
-                        compiled.append(os.path.relpath(os.path.join(dirpath, fn), classes_dir))
-        return "\n".join(sorted(compiled)) if compiled else "(target/classes is empty or doesn't exist - nothing was actually compiled)"
 
     if name == "apply_patch":
         filepath = args.get("filepath")
@@ -750,12 +738,11 @@ async def run_self_correction_loop(
     """Runs up to max_turns of native tool-calling against the given llm,
     trying to fix a real failure using small-argument tools: the original 4
     (read_file/list_files/apply_patch/recompile-or-retest) plus, since
-    2026-08-22, 4 read-only "ground truth" tools (list_dependencies,
-    inspect_class, resolve_missing_dependency, list_compiled_output) that
-    close a structural gap none of the original 4 could reach: an external
-    dependency's real API shape, or a real build-layout question (did
-    anything actually get compiled, and where) - see each tool's own
-    description for why. Returns resolved=True the moment a
+    2026-08-22, read-only "ground truth" tools (list_dependencies,
+    inspect_class, resolve_missing_dependency; list_compiled_output was
+    removed 2026-12-14, see the module docstring) that close a structural
+    gap none of the original 4 could reach: an external dependency's real
+    API shape - see each tool's own description for why. Returns resolved=True the moment a
     recompile()/retest() call reports SUCCESS; returns resolved=False if the
     budget runs out or the model stops calling tools without ever getting a
     passing check - either way, the caller (kriya/workflow/attempt.py) treats
@@ -787,7 +774,12 @@ async def run_self_correction_loop(
     PURPOSE_DEVELOP, where ``compile_error_output`` carries the unit's TASK, a passing check mid-conversation does not end the
     loop, and a reply without tool calls is a completion REQUEST: the loop answers it with a real check of the current bytes
     (reusing the last passing check only if nothing was written since), resolves only on SUCCESS, and otherwise returns the
-    check's real output to the same conversation. ``check_files``: the file set the build check judges (the unit's gate set;
+    check's real output to the same conversation. Every other end of a develop conversation (its turn budget, a full request, a
+    model error) is concluded the same way (ADAPTIVE-COMPLETION-001, live run 20261214T201414-362d9aff): the verified state of the
+    final bytes decides, never the model's wording - the check this conversation already ran on exactly these bytes, else one
+    real check when the run's deadline still allows it. A check that raises (a refused or unavailable contained build)
+    propagates; it never becomes success. Resolved here means only "the conversation's bytes passed its build check": the
+    unit's gates, terminal gates and final approval judge the candidate after it. ``check_files``: the file set the build check judges (the unit's gate set;
     default ``files_in_scope``). ``deadline`` (time.monotonic() value, the run's generation deadline): no turn
     starts after it."""
     if purpose not in (PURPOSE_REPAIR, PURPOSE_DEVELOP):
@@ -804,7 +796,6 @@ async def run_self_correction_loop(
     tools = [
         READ_FILE_TOOL, LIST_FILES_TOOL, APPLY_PATCH_TOOL,
         LIST_DEPENDENCIES_TOOL, INSPECT_CLASS_TOOL, RESOLVE_MISSING_DEPENDENCY_TOOL,
-        LIST_COMPILED_OUTPUT_TOOL,
         _validation_tool(
             validation_tool_name,
             "Re-run only the failing targeted test after a patch."
@@ -856,8 +847,10 @@ async def run_self_correction_loop(
                 ),
             },
         ]
-    # PURPOSE_DEVELOP: the modified_files state the last PASSING check judged (None: no passing check yet).
-    passed_check_covers: Optional[Dict[str, str]] = None
+    # PURPOSE_DEVELOP: the modified_files state the last check judged, and its output (None: no check yet in THIS conversation; a
+    # check of an earlier conversation or attempt is never reused).
+    checked_covers: Optional[Dict[str, str]] = None
+    checked_output = ""
 
     def _validate() -> str:
         result = (
@@ -874,7 +867,23 @@ async def run_self_correction_loop(
             transcript=transcript, incidents=[incident] if incident else [],
         )
 
+    def _conclude_develop(incident: Dict[str, str]) -> SelfCorrectionResult:
+        """ADAPTIVE-COMPLETION-001: a develop conversation ends without a completion request; its final bytes' verified state decides."""
+        if checked_covers is not None and checked_covers == modified_files:
+            check = checked_output                       # this conversation's own check of exactly these bytes: no extra check
+        elif deadline is not None and time.monotonic() >= deadline:
+            return _ended(False, last_compile_output, {"source": "self_correction", "type": INCIDENT_RUN_DEADLINE,
+                                                        "message": "the run's generation deadline passed before the final bytes could be checked"})
+        else:
+            check = _validate()                          # raises on a refused/unavailable build: never success
+            transcript.append({"turn": turns_used, "tool": f"{validation_tool_name} (final check)", "arguments": {}, "result": check})
+        passed = check.startswith("SUCCESS")
+        logger.info("Adaptive Developer: the conversation ended (%s) without a completion request; the check of its final bytes %s.",
+                    incident.get("type"), "passed" if passed else "failed")
+        return _ended(passed, check, {**incident, "final_check": "SUCCESS" if passed else "FAILURE"})
+
     turns_used = 0
+    break_incident: Optional[Dict[str, str]] = None   # PURPOSE_DEVELOP: why the loop broke early (concluded below, never success by itself)
     for turn in range(max_turns):
         if deadline is not None and time.monotonic() >= deadline:
             logger.info("Self-correction loop: the run's generation deadline has passed; no further turn starts.")
@@ -882,6 +891,9 @@ async def run_self_correction_loop(
                                                         "message": "the run's generation deadline passed before the next turn"})
         if request_capacity is not None and conversation_tokens(request_capacity, messages, tools) > request_capacity.tokens:
             logger.info("Self-correction loop: the conversation no longer fits its request; stopping (request_full).")
+            if developing:
+                return _conclude_develop({"source": "self_correction", "type": "request_full",
+                                          "message": f"conversation exceeds the request capacity ({request_capacity.tokens} tokens)"})
             return SelfCorrectionResult(
                 resolved=False, turns_used=turns_used, final_compile_output=last_compile_output,
                 modified_files=modified_files, written_revisions=_written_revisions(modified_files, observed_revisions), transcript=transcript,
@@ -927,6 +939,9 @@ async def run_self_correction_loop(
                 "Self-correction tool loop failed (optional micro-loop, not the "
                 f"original compile failure) - preserving original compile error: {exc}"
             )
+            if developing:
+                break_incident = {"source": "self_correction", "type": "model_or_tool_error", "message": str(exc)}
+                break
             return SelfCorrectionResult(
                 resolved=False,
                 turns_used=turns_used,
@@ -943,11 +958,12 @@ async def run_self_correction_loop(
         if not tool_calls and developing:
             # A completion REQUEST: answered by a real check of the current bytes, never by the model's words.
             transcript.append({"turn": turn, "tool": "(completion request)", "arguments": {}, "result": result["content"] or ""})
-            if passed_check_covers is not None and passed_check_covers == modified_files:
+            if checked_covers is not None and checked_covers == modified_files and checked_output.startswith("SUCCESS"):
                 logger.info("Adaptive Developer: completion requested; the last passing check covers the current bytes.")
-                return _ended(True, last_compile_output)
+                return _ended(True, checked_output)
             check = _validate()
             last_compile_output = check
+            checked_covers, checked_output = dict(modified_files), check
             transcript.append({"turn": turn, "tool": f"{validation_tool_name} (completion check)", "arguments": {}, "result": check})
             if check.startswith("SUCCESS"):
                 logger.info("Adaptive Developer: completion requested and the check of the current bytes passed.")
@@ -999,7 +1015,7 @@ async def run_self_correction_loop(
 
             if call["name"] == validation_tool_name and developing:
                 last_compile_output = tool_result_text
-                passed_check_covers = dict(modified_files) if tool_result_text.startswith("SUCCESS") else None
+                checked_covers, checked_output = dict(modified_files), tool_result_text
             elif call["name"] == validation_tool_name:
                 last_compile_output = tool_result_text
                 if tool_result_text.startswith("SUCCESS"):
@@ -1012,8 +1028,10 @@ async def run_self_correction_loop(
                     )
 
     if developing:
-        return _ended(False, last_compile_output, {"source": "self_correction", "type": INCIDENT_BUDGET_EXHAUSTED,
-                                                    "message": f"the conversation used its {max_turns} turn(s) without a passing check of its final bytes"})
+        if break_incident is not None:
+            return _conclude_develop(break_incident)
+        return _conclude_develop({"source": "self_correction", "type": INCIDENT_BUDGET_EXHAUSTED,
+                                  "message": f"the conversation used its {max_turns} turn(s) without a completion request"})
     return SelfCorrectionResult(
         resolved=False,
         turns_used=turns_used,

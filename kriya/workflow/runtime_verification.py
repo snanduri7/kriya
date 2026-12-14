@@ -2303,7 +2303,7 @@ async def _approve_and_execute_runtime_verification(
             # load main class App") is very often an
             # infrastructure/classpath/build-layout problem, not
             # application logic - exactly the class of thing
-            # inspect_class/list_dependencies/list_compiled_output
+            # inspect_class/list_dependencies
             # (kriya/workflow/self_correction.py) exist to ground a
             # fix in, instead of the Developer chasing phantom
             # import/package theories across several full-set

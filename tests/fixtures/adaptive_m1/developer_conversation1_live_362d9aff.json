@@ -1,0 +1,246 @@
+{
+ "source": "sealed attempt evidence of live run 20261214T201414-362d9aff (Kriya 0.0.43, qwen4:latest), adaptive conversation 1 (attempt 1): every Developer model.response, content and tool_calls blobs byte for byte, in order",
+ "run_id": "20261214T201414-362d9aff",
+ "attempt": 1,
+ "turns": [
+  {
+   "content": "",
+   "tool_calls": [
+    {
+     "arguments": "{}",
+     "id": "call_u5cgjvkr",
+     "name": "recompile"
+    },
+    {
+     "arguments": "{}",
+     "id": "call_sn2u8y2q",
+     "name": "list_files"
+    }
+   ],
+   "response_digests": {
+    "content": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "tool_calls": "sha256:d6796cb3a21c6ac9435b9f00b075bcd5fbe89fdd3e81929842e28c6ec35cf553"
+   }
+  },
+  {
+   "content": "",
+   "tool_calls": [
+    {
+     "arguments": "{\"filepath\": \"src/main/resources/ignite-config.xml\"}",
+     "id": "call_d1sd5o5g",
+     "name": "read_file"
+    },
+    {
+     "arguments": "{\"filepath\": \"src/main/java/com/example/MainApplication.java\"}",
+     "id": "call_3ic826wt",
+     "name": "read_file"
+    },
+    {
+     "arguments": "{\"filepath\": \"pom.xml\"}",
+     "id": "call_pbehbydx",
+     "name": "read_file"
+    }
+   ],
+   "response_digests": {
+    "content": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "tool_calls": "sha256:6dd67140ce6377855208daf6906ce1207a389a09c7230c3e4e2802ac13252dc6"
+   }
+  },
+  {
+   "content": "",
+   "tool_calls": [
+    {
+     "arguments": "{\"filepath\": \"src/main/resources/applicationContext.xml\"}",
+     "id": "call_kw0rxx5n",
+     "name": "read_file"
+    }
+   ],
+   "response_digests": {
+    "content": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "tool_calls": "sha256:d969c0bd7fc1f342e888b68e6f95e8b29c434f2cfb36779cdbc59112a0bab3c9"
+   }
+  },
+  {
+   "content": "",
+   "tool_calls": [
+    {
+     "arguments": "{\"fully_qualified_name\": \"org.apache.ignite.configuration.FileSystemConfiguration\"}",
+     "id": "call_hw13it8q",
+     "name": "inspect_class"
+    }
+   ],
+   "response_digests": {
+    "content": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "tool_calls": "sha256:a8c079bb7c57348e81a9a6a558a9cb4df3c24d622a0e168eb4db1523c4715671"
+   }
+  },
+  {
+   "content": "",
+   "tool_calls": [
+    {
+     "arguments": "{\"filepath\": \"src/main/resources/ignite-config.xml\", \"edits\": [{\"replace\": \"\", \"search\": \"        <property name=\\\"gridFileSystemConfiguration\\\">\\n            <bean class=\\\"org.apache.ignite.configuration.FileSystemConfiguration\\\">\\n                <property name=\\\"workDirectory\\\" value=\\\"#{systemProperties['java.io.tmpdir']}/ignite-work\\\"/>\\n            </bean>\\n        </property>\"}]}",
+     "id": "call_704y975f",
+     "name": "apply_patch"
+    }
+   ],
+   "response_digests": {
+    "content": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "tool_calls": "sha256:8ebd9d09228d08f4a528816eb897fe742398fac68dd30b2d632bb9f5bce8d808"
+   }
+  },
+  {
+   "content": "",
+   "tool_calls": [
+    {
+     "arguments": "{}",
+     "id": "call_p4ywueru",
+     "name": "recompile"
+    }
+   ],
+   "response_digests": {
+    "content": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "tool_calls": "sha256:ee0bf160979ad6bd23c6d20583737e3d686c1e30cbeb6bc7ede945c80245edb0"
+   }
+  },
+  {
+   "content": "",
+   "tool_calls": [
+    {
+     "arguments": "{\"filepath\": \"src/main/resources/ignite-config.xml\"}",
+     "id": "call_4dmtk4g3",
+     "name": "read_file"
+    }
+   ],
+   "response_digests": {
+    "content": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "tool_calls": "sha256:e7cf50dca79930662e429ca47e947429ac996b8fad33879b58021ec7953bb5aa"
+   }
+  },
+  {
+   "content": "",
+   "tool_calls": [
+    {
+     "arguments": "{\"filepath\": \"src/main/java/com/example/MainApplication.java\"}",
+     "id": "call_g98ss3hr",
+     "name": "read_file"
+    }
+   ],
+   "response_digests": {
+    "content": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "tool_calls": "sha256:9621666fa5d4aa126f4f65543fb34e73a89b229db750f0e6e867fbe22042b0e3"
+   }
+  },
+  {
+   "content": "",
+   "tool_calls": [
+    {
+     "arguments": "{}",
+     "id": "call_ioilfm9n",
+     "name": "recompile"
+    }
+   ],
+   "response_digests": {
+    "content": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "tool_calls": "sha256:33b3420abd76b1a8ca1acd0b6eeeb8fa58d51db49582cd5732932a6801200449"
+   }
+  },
+  {
+   "content": "",
+   "tool_calls": [
+    {
+     "arguments": "{}",
+     "id": "call_ikb3fv64",
+     "name": "list_compiled_output"
+    }
+   ],
+   "response_digests": {
+    "content": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "tool_calls": "sha256:1d4ea5945f517a41c238a5845ac5c62f1803b53acdd92f3552231b43041afc1c"
+   }
+  },
+  {
+   "content": "",
+   "tool_calls": [
+    {
+     "arguments": "{\"filepath\": \"pom.xml\"}",
+     "id": "call_g9a2m26s",
+     "name": "read_file"
+    }
+   ],
+   "response_digests": {
+    "content": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "tool_calls": "sha256:dacc1f42a1e0561227dc7f7d03c505138f91235e6d6ffe8ed4d2595991a81942"
+   }
+  },
+  {
+   "content": "",
+   "tool_calls": [
+    {
+     "arguments": "{\"filter\": \"target\"}",
+     "id": "call_x01bjhck",
+     "name": "list_files"
+    }
+   ],
+   "response_digests": {
+    "content": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "tool_calls": "sha256:85257e8c684e54ac0df80e5a19fc9acfff8798b66e6bd578a9473a3cb7430577"
+   }
+  },
+  {
+   "content": "",
+   "tool_calls": [
+    {
+     "arguments": "{\"filter\": \".class\"}",
+     "id": "call_0jq29ad0",
+     "name": "list_files"
+    }
+   ],
+   "response_digests": {
+    "content": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "tool_calls": "sha256:2cba8987b85bf64a2482c16a5506dbb0f83f2352e4ecc6958afec81abac36b41"
+   }
+  },
+  {
+   "content": "",
+   "tool_calls": [
+    {
+     "arguments": "{}",
+     "id": "call_7h1ljh4a",
+     "name": "list_files"
+    }
+   ],
+   "response_digests": {
+    "content": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "tool_calls": "sha256:9d739bb60e1290fa23721406213a7f427cd454f825579888b90065687f994613"
+   }
+  },
+  {
+   "content": "",
+   "tool_calls": [
+    {
+     "arguments": "{\"filepath\": \".gitignore\"}",
+     "id": "call_18575r3p",
+     "name": "read_file"
+    }
+   ],
+   "response_digests": {
+    "content": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "tool_calls": "sha256:3ffa49232da76b982f1b3b467640b24fa47bf50f6ef1fb2fee9305c86e7213d4"
+   }
+  },
+  {
+   "content": "",
+   "tool_calls": [
+    {
+     "arguments": "{}",
+     "id": "call_4qysayn4",
+     "name": "recompile"
+    }
+   ],
+   "response_digests": {
+    "content": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "tool_calls": "sha256:2ff224f4f5cb369fe4f3c51f762699d319ce74d04253ad2ab1c9b0f62a09ea09"
+   }
+  }
+ ]
+}

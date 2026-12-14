@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from kriya.workflow.self_correction import run_self_correction_loop
+from kriya.workflow.self_correction import PURPOSE_DEVELOP, PURPOSE_REPAIR, run_self_correction_loop
 
 
 def _write(worktree_path, filepath, content):
@@ -403,6 +403,7 @@ async def test_self_correction_inspect_class_reports_honest_not_found(tmp_path):
     ])
     validator = MagicMock()
     validator.inspect_external_class = MagicMock(return_value=None)
+    validator.external_class_inspection_supported = True      # a resolver that CAN inspect dependencies found nothing: a real absence
 
     result = await run_self_correction_loop(
         llm=llm, worktree_path=worktree_path, validator=validator, files_in_scope=[],
@@ -410,6 +411,33 @@ async def test_self_correction_inspect_class_reports_honest_not_found(tmp_path):
     )
 
     assert "could not be resolved" in result.transcript[0]["result"].lower()
+
+
+@pytest.mark.asyncio
+async def test_unsupported_dependency_class_inspection_is_a_capability_limit_never_a_missing_class(tmp_path):
+    """Live run 20261214T201414-362d9aff: IgniteConfiguration and Ignition (both in ignite-core 2.18.0) were reported as "could not be
+    resolved from the project's dependencies" because the resolver is a stub (S8). The real validator declares it cannot inspect."""
+    from kriya.tools.validate import PolymorphicValidator
+    assert PolymorphicValidator.external_class_inspection_supported is False
+    llm = MagicMock()
+    llm.complete_with_tools = AsyncMock(side_effect=[
+        {"content": "", "tool_calls": [{
+            "id": "1", "name": "inspect_class", "arguments": {"fully_qualified_name": "org.apache.ignite.configuration.IgniteConfiguration"},
+        }]},
+        {"content": "done", "tool_calls": []},
+    ])
+    validator = MagicMock(spec=PolymorphicValidator)
+    validator.external_class_inspection_supported = PolymorphicValidator.external_class_inspection_supported
+    validator.inspect_external_class = MagicMock(return_value=None)
+
+    result = await run_self_correction_loop(
+        llm=llm, worktree_path=str(tmp_path), validator=validator, files_in_scope=[],
+        compile_error_output="err", active_code_context="",
+    )
+
+    text = result.transcript[0]["result"]
+    assert "not available in this Kriya version" in text and "says NOTHING about whether the class exists" in text
+    assert "recompile" in text and "could not be resolved" not in text and "classpath actually resolve" not in text
 
 
 @pytest.mark.asyncio
@@ -513,42 +541,34 @@ async def test_self_correction_resolve_missing_dependency_rejects_a_bare_simple_
 
 
 @pytest.mark.asyncio
-async def test_self_correction_list_compiled_output_reports_empty_build_honestly(tmp_path):
-    worktree_path = str(tmp_path)
+@pytest.mark.parametrize("purpose", [PURPOSE_REPAIR, PURPOSE_DEVELOP])
+async def test_list_compiled_output_is_neither_offered_nor_invocable_in_either_loop(tmp_path, purpose):
+    """Removed (live run 20261214T201414-362d9aff): every build check runs in a disposable gate view (OI-142), so the worktree's
+    target/classes was always empty and the tool told the model "nothing was actually compiled" right after a passing check."""
+    _write(str(tmp_path), "a.xml", "<a/>\n")
+    os.makedirs(tmp_path / "target" / "classes")
+    (tmp_path / "target" / "classes" / "App.class").write_bytes(b"")
+    offered = []
+
+    async def model(messages, tools, **kwargs):
+        del messages, kwargs
+        offered.append([t["function"]["name"] for t in tools])
+        if len(offered) == 1:
+            return {"content": "", "tool_calls": [{"id": "1", "name": "list_compiled_output", "arguments": {}}]}
+        return {"content": "done", "tool_calls": []}
     llm = MagicMock()
-    llm.complete_with_tools = AsyncMock(side_effect=[
-        {"content": "", "tool_calls": [{"id": "1", "name": "list_compiled_output", "arguments": {}}]},
-        {"content": "done", "tool_calls": []},
-    ])
+    llm.complete_with_tools = model
     validator = MagicMock()
+    validator.run_compile_check = MagicMock(return_value={"success": False, "output": "still broken"})
 
     result = await run_self_correction_loop(
-        llm=llm, worktree_path=worktree_path, validator=validator, files_in_scope=[],
-        compile_error_output="err", active_code_context="",
+        llm=llm, worktree_path=str(tmp_path), validator=validator, files_in_scope=["a.xml"], writable_files=["a.xml"],
+        compile_error_output="task", active_code_context="", purpose=purpose, max_turns=2,
     )
 
-    assert "nothing was actually compiled" in result.transcript[0]["result"]
-
-
-@pytest.mark.asyncio
-async def test_self_correction_list_compiled_output_lists_real_class_files(tmp_path):
-    worktree_path = str(tmp_path)
-    os.makedirs(os.path.join(worktree_path, "target", "classes"))
-    with open(os.path.join(worktree_path, "target", "classes", "App.class"), "wb") as fh:
-        fh.write(b"")
-    llm = MagicMock()
-    llm.complete_with_tools = AsyncMock(side_effect=[
-        {"content": "", "tool_calls": [{"id": "1", "name": "list_compiled_output", "arguments": {}}]},
-        {"content": "done", "tool_calls": []},
-    ])
-    validator = MagicMock()
-
-    result = await run_self_correction_loop(
-        llm=llm, worktree_path=worktree_path, validator=validator, files_in_scope=[],
-        compile_error_output="err", active_code_context="",
-    )
-
-    assert "App.class" in result.transcript[0]["result"]
+    assert offered and all("list_compiled_output" not in names and "recompile" in names for names in offered)
+    assert result.transcript[0]["tool"] == "list_compiled_output"
+    assert result.transcript[0]["result"] == "ERROR: unknown tool 'list_compiled_output'."
 
 
 @pytest.mark.asyncio
@@ -576,3 +596,126 @@ async def test_self_correction_run_verification_failure_type_uses_recompile_not_
 
     assert result.resolved is True
     validator.run_compile_check.assert_called_once_with(["App.java"])
+
+
+# ------------------------------------------------------------------ ADAPTIVE-COMPLETION-001 (live run 20261214T201414-362d9aff)
+# A develop conversation that ends without a completion request is concluded by the verified state of its final bytes.
+
+def _developing(tmp_path, turns, checks, model=None, **kwargs):
+    """A develop conversation over one writable file ``a.xml``: ``turns`` are the model's answers (``model``: an async callable answering
+    instead, for ``len(turns)`` turns), ``checks`` the build check's results."""
+    _write(str(tmp_path), "a.xml", "<broken/>\n")
+    llm = MagicMock()
+    llm.complete_with_tools = model or AsyncMock(side_effect=list(turns))
+    validator = MagicMock()
+    validator.run_compile_check = MagicMock(side_effect=[{"success": ok, "output": out} for ok, out in checks])
+    call = run_self_correction_loop(
+        llm=llm, worktree_path=str(tmp_path), validator=validator, files_in_scope=["a.xml"], writable_files=["a.xml"],
+        compile_error_output="task", active_code_context="", purpose=PURPOSE_DEVELOP, max_turns=len(turns), **kwargs)
+    return call, validator
+
+
+def _tool(name, **arguments):
+    return {"content": "", "tool_calls": [{"id": name, "name": name, "arguments": arguments}]}
+
+
+def _edit(search, replace):
+    return _tool("apply_patch", filepath="a.xml", edits=[{"search": search, "replace": replace}])
+
+
+@pytest.mark.asyncio
+async def test_turn_budget_after_a_passing_check_of_the_final_bytes_resolves_without_a_done_and_without_an_extra_check(tmp_path):
+    call, validator = _developing(tmp_path, [_edit("<broken/>", "<fixed/>"), _tool("recompile"), _tool("list_files"), _tool("read_file", filepath="a.xml")],
+                                  [(True, "Maven compilation succeeded.")])
+    result = await call
+    assert result.resolved is True and result.final_compile_output.startswith("SUCCESS")
+    assert validator.run_compile_check.call_count == 1, "valid current evidence exists: no mandatory extra check"
+    assert result.incidents == [{"source": "self_correction", "type": "turn_budget_exhausted", "final_check": "SUCCESS",
+                                 "message": "the conversation used its 4 turn(s) without a completion request"}]
+    assert (tmp_path / "a.xml").read_text() == "<fixed/>\n" and set(result.written_revisions) == {"a.xml"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("final_passes", [False, True])
+async def test_a_passing_check_of_older_bytes_never_verifies_modified_final_bytes(tmp_path, final_passes):
+    call, validator = _developing(tmp_path, [_edit("<broken/>", "<fixed/>"), _tool("recompile"), _edit("<fixed/>", "<worse/>")],
+                                  [(True, "Maven compilation succeeded."), (final_passes, "the final bytes' real check")])
+    result = await call
+    assert validator.run_compile_check.call_count == 2, "the bytes changed after the passing check: the final bytes are checked"
+    assert result.resolved is final_passes
+    assert result.final_compile_output == ("SUCCESS: " if final_passes else "FAILURE: ") + "the final bytes' real check"
+    assert result.transcript[-1]["tool"] == "recompile (final check)"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_check_of_the_final_bytes_is_the_truthful_end_and_is_not_rerun(tmp_path):
+    call, validator = _developing(tmp_path, [_edit("<broken/>", "<fixed/>"), _tool("recompile"), _tool("list_files")],
+                                  [(False, "SPRING_XML_UNRESOLVED")])
+    result = await call
+    assert result.resolved is False and result.final_compile_output == "FAILURE: SPRING_XML_UNRESOLVED"
+    assert validator.run_compile_check.call_count == 1
+    assert result.incidents[0]["type"] == "turn_budget_exhausted" and result.incidents[0]["final_check"] == "FAILURE"
+
+
+@pytest.mark.asyncio
+async def test_a_conversation_never_reuses_another_conversations_pass(tmp_path):
+    """No check in THIS conversation (the bytes may come from an earlier candidate that passed): a real check decides."""
+    call, validator = _developing(tmp_path, [_tool("list_files"), _tool("read_file", filepath="a.xml")], [(False, "still broken")])
+    result = await call
+    assert result.resolved is False and validator.run_compile_check.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_an_expired_deadline_never_produces_success_and_runs_no_check(tmp_path, monkeypatch):
+    import kriya.workflow.self_correction as loop
+    clock = [0.0]
+    monkeypatch.setattr(loop, "time", MagicMock(monotonic=lambda: clock[0]))
+
+    answers = iter([_tool("list_files"), _edit("<broken/>", "<fixed/>")])
+
+    async def model(*_args, **_kwargs):
+        answer = next(answers)
+        if answer["tool_calls"][0]["name"] == "apply_patch":
+            clock[0] = 100.0                               # the deadline passes during the last turn
+        return answer
+    call, validator = _developing(tmp_path, [None, None], [], model=model, deadline=50.0)
+    result = await call
+    assert result.resolved is False and validator.run_compile_check.call_count == 0
+    assert result.incidents[0]["type"] == "run_deadline"
+
+
+@pytest.mark.asyncio
+async def test_a_refused_or_unavailable_final_check_propagates_and_is_never_success(tmp_path):
+    from kriya.tools.gate_view import GATE_VIEW_UNAVAILABLE, GateViewError
+    _write(str(tmp_path), "a.xml", "<broken/>\n")
+    llm = MagicMock()
+    llm.complete_with_tools = AsyncMock(side_effect=[_edit("<broken/>", "<fixed/>")])
+    validator = MagicMock()
+    validator.run_compile_check = MagicMock(side_effect=GateViewError(GATE_VIEW_UNAVAILABLE, "the gate view could not be built"))
+    with pytest.raises(GateViewError):
+        await run_self_correction_loop(
+            llm=llm, worktree_path=str(tmp_path), validator=validator, files_in_scope=["a.xml"], writable_files=["a.xml"],
+            compile_error_output="task", active_code_context="", purpose=PURPOSE_DEVELOP, max_turns=1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("passed", [True, False])
+async def test_a_model_error_after_the_fix_is_concluded_by_the_final_bytes_check(tmp_path, passed):
+    call, validator = _developing(tmp_path, [_edit("<broken/>", "<fixed/>"), _tool("recompile"), RuntimeError("HTTP 500 from the runtime")],
+                                  [(passed, "check of the final bytes")])
+    result = await call
+    assert result.resolved is passed and validator.run_compile_check.call_count == 1
+    assert result.incidents[0]["type"] == "model_or_tool_error" and "HTTP 500" in result.incidents[0]["message"]
+
+
+@pytest.mark.asyncio
+async def test_repair_purpose_is_unchanged_a_budget_end_without_a_pass_is_unresolved_and_runs_no_extra_check(tmp_path):
+    _write(str(tmp_path), "a.xml", "<broken/>\n")
+    llm = MagicMock()
+    llm.complete_with_tools = AsyncMock(side_effect=[_edit("<broken/>", "<fixed/>"), _tool("list_files")])
+    validator = MagicMock()
+    validator.run_compile_check = MagicMock(return_value={"success": True, "output": "ok"})
+    result = await run_self_correction_loop(
+        llm=llm, worktree_path=str(tmp_path), validator=validator, files_in_scope=["a.xml"], writable_files=["a.xml"],
+        compile_error_output="err", active_code_context="", purpose=PURPOSE_REPAIR, max_turns=2)
+    assert result.resolved is False and validator.run_compile_check.call_count == 0

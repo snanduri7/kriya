@@ -165,6 +165,48 @@ def test_an_adaptive_unit_observes_corrects_and_its_exact_bytes_are_verified_app
     assert unexpected_log_records(caplog.records) == []
 
 
+LIVE_362D9AFF = json.loads((Path(__file__).parent / "fixtures" / "adaptive_m1" / "developer_conversation1_live_362d9aff.json")
+                           .read_text(encoding="utf-8"))
+
+
+def _sealed_turns(doc) -> List[Dict[str, Any]]:
+    """The sealed Developer answers, byte for byte, as LLMClient.complete_with_tools hands them to the loop (arguments decoded)."""
+    return [{"content": t["content"], "tool_calls": [{"id": c["id"], "name": c["name"], "arguments": json.loads(c["arguments"])}
+                                                     for c in t["tool_calls"]]} for t in doc["turns"]]
+
+
+def test_the_live_362d9aff_conversation_replayed_reaches_the_verified_fix_without_a_done(tmp_path, caplog):
+    """ADAPTIVE-COMPLETION-001: live run 20261214T201414-362d9aff (0.0.43) discarded this conversation. Its 16 sealed answers patch the
+    XML at turn 5, check (SUCCESS) twice, then explore until the turn budget ends - never a completion request. Replayed through the real
+    controller, the final bytes' own passing check decides: the candidate goes through the unit's gates, runtime verification and the
+    governed final approval, and only ignite-config.xml changes."""
+    caplog.set_level(logging.INFO)
+    turns = _sealed_turns(LIVE_362D9AFF)
+    assert len(turns) == 16 and all(t["tool_calls"] for t in turns), "the sealed conversation never asked to complete"
+    (search,) = [c["arguments"]["edits"][0]["search"] for t in turns for c in t["tool_calls"] if c["name"] == "apply_patch"]
+    assert search + "\n" == IGFS_BLOCK, "the model's patch removes exactly the IGFS property block"
+    run = rehearse(tmp_path, turns, max_turns=16)
+    legacy = run.result.legacy_result
+    assert legacy.get("status") == "success", why(run)
+    assert len(run.conversation) == 16 and run.developer_calls == [], "one conversation of exactly the sealed 16 turns"
+    (event,) = adaptive_events(run)
+    assert event.details["resolved"] is True and event.details["written"] == [XML], why(run)
+    assert event.details["incidents"] == [{"source": "self_correction", "type": "turn_budget_exhausted", "final_check": "SUCCESS",
+                                           "message": "the conversation used its 16 turn(s) without a completion request"}]
+    assert "list_compiled_output" in event.details["tools"], "the sealed call is replayed"
+    results = tool_results(run.conversation[-1])
+    assert "ERROR: unknown tool 'list_compiled_output'." in results
+    assert not any("nothing was actually compiled" in r or "classpath actually resolve" in r for r in results)
+    after = committed(run)
+    assert after[XML] == FIXED, "the IGFS block and its emptied line are removed; nothing else in the XML changes"
+    assert {p for p in PROJECT if after[p] != PROJECT[p]} == {XML}, "only ignite-config.xml changed"
+    (bound,) = [e for e in run.events if e.kind == "candidate.self_correction_bound"]
+    assert bound.details["after_sha256"] == {XML: hashlib.sha256(after[XML].encode()).hexdigest()}
+    assert len(run.finals) == 1 and [path for path, diff in run.finals[0] if diff] == [XML], why(run)
+    assert run.executed, "runtime verification ran the application on the conversation's bytes"
+    assert unexpected_log_records(caplog.records) == []
+
+
 # ------------------------------------------------------------------------------------------------------------- negative controls
 
 def test_a_completion_request_without_a_passing_check_never_succeeds_and_the_real_diagnostics_return_to_the_conversation(tmp_path, caplog):

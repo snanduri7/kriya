@@ -246,3 +246,39 @@ without a naming check remain for the M1 benchmark.
 - Human-in-the-loop with a per-unit source review (no guaranteed final change review) is refused typed (Gap B is never weakened).
 - A rehearsal PASS is not live-model success: whether qwen4 diagnoses from the symptom within 16 turns on the full desktop path is what the one live run measures.
 - Registered, not fixed (AUTHORITY-CONFIG-SOURCE-BINDING-001, P3): a `kriya --config kriya.yaml authority approve` approval did not satisfy a desktop launch of the same folder (MEASURED); the digest inputs are not yet traced. The desktop's own Approve (or a plain `kriya authority approve` in the folder) is the operator path.
+
+## 11. 0.0.44: adaptive completion and misleading tools (owner GO "KRIYA 0.0.44: CORRECT ADAPTIVE COMPLETION AND MISLEADING TOOLS", 2026-12-14)
+
+### 11.1 The live run (0.0.43, launch 20261214T201414-362d9aff, qwen4:latest; MEASURED from its sealed evidence)
+
+- Conversation 1 removed exactly the IGFS property block at turn 5; recompile (incl. the Spring XML class check) reported SUCCESS at turns 6
+  and 9 with no later edit. It then explored until its 16 turns ended, never sending a completion request; the loop ended it unresolved
+  ("without a passing check of its final bytes" - false). Conversation 2 started from those bytes, its first check passed, and it also
+  explored for 16 turns. FAILURE, nothing applied.
+- What misled the model (TRACED): `list_compiled_output` read the worktree's `target/classes`, but every gate runs in a disposable gate
+  view (OI-142), so it always said "nothing was actually compiled", even right after a passing check; `inspect_class` for a dependency
+  class (IgniteConfiguration, Ignition - both in ignite-core 2.18.0) said "could not be resolved from the project's dependencies" because
+  `PolymorphicValidator.resolve_maven_classpath()` is the S8 stub (always None).
+
+### 11.2 The correction (one change)
+
+| Owner | Change |
+|---|---|
+| `self_correction.run_self_correction_loop` (PURPOSE_DEVELOP) | Every end without a completion request (turn budget, request_full, model error) is concluded by `_conclude_develop`: the check THIS conversation already ran on exactly the final bytes decides (no extra check); otherwise one real check when the run deadline allows; a passed deadline is `run_deadline` (unresolved, no check); a check that raises (refused/unavailable contained build) propagates. A check from another conversation or attempt is never reused. Resolved still means only "the conversation's bytes passed its build check"; the unit's gates, terminal gates, requirement truth and final approval judge the candidate after it. PURPOSE_REPAIR unchanged. |
+| tool set (both purposes) | `list_compiled_output` removed (definition, offer, dispatch); a call is `ERROR: unknown tool`. The compile gate stays the build-outcome authority. |
+| `inspect_class` | With `PolymorphicValidator.external_class_inspection_supported = False` (new; tied to the S8 stub), an un-inspectable dependency class is reported as a capability limit that says nothing about existence and names the build check as the authority. Project-source and generated-source inspection unchanged. Registered: DEPENDENCY-CLASS-INSPECTION-001 (P3). |
+
+### 11.3 Proof (model-free; MEASURED)
+
+- `tests/test_adaptive_developer_m1.py::test_the_live_362d9aff_conversation_replayed_reaches_the_verified_fix_without_a_done`: the 16 sealed
+  answers of conversation 1 (`tests/fixtures/adaptive_m1/developer_conversation1_live_362d9aff.json`, byte for byte the sealed response
+  blobs) through the real controller: SUCCESS, one 16-turn conversation, resolved by the final bytes' own passing check, runtime
+  verification ran, one final approval showing only the XML diff, only ignite-config.xml changed (== the clean fix), bound digest == applied.
+- `tests/test_self_correction.py`: budget end after a covering pass resolves with no extra check; a pass of older bytes never verifies modified
+  final bytes (final check decides, both outcomes); a failed final-bytes check is the truthful end and is not rerun; no reuse across
+  conversations; expired deadline -> unresolved, no check; a refused final check propagates; model error concluded by the final bytes;
+  repair purpose unchanged; `list_compiled_output` neither offered nor invocable in either purpose; unsupported dependency inspection is a
+  capability limit (and the supported resolver's real "not found" is unchanged).
+- Negative controls (throwaway worktree): 0.0.43 behaviour, stale-pass reuse, and unsupported-as-missing each fail tests.
+- Exact-path rehearsal `scripts/adaptive_m1_rehearsal.py --developer-replay <fixture>` on the dev tree and on the bundled 0.0.44 backend.
+

@@ -11,12 +11,14 @@ including the final approval that accepts the judgment-verified requirements); t
 What is scripted (the model): a loopback native-API server answers every /api/chat. The Planner, Skill Conflict Checker, Run Verification
 Judge and Reviewer get the sealed answers of live run 20261214T151559-4dc96b32 (byte for byte, tests/fixtures); the grader answers PASS only
 when the real captured application output shows the node stopped cleanly; the adaptive Developer's tool conversation is scripted
-(observe -> read -> patch -> check -> done) and its patch is computed from the project's real bytes. Embeddings are answered with
+(observe -> read -> patch -> check -> done) and its patch is computed from the project's real bytes - or, with --developer-replay, it is
+the SEALED answers of a live conversation replayed byte for byte in order (ADAPTIVE-COMPLETION-001: live run 20261214T201414-362d9aff,
+16 turns, never a completion request); a request past the sealed answers is a violation. Embeddings are answered with
 deterministic vectors (no embedding model runs). /api/ps reports the live served context (65536).
 
 A pipeline Developer request, an unknown role or a missing tool conversation is recorded as a violation and fails the rehearsal.
 
-Usage:  .venv/bin/python scripts/adaptive_m1_rehearsal.py --out <new dir>
+Usage:  .venv/bin/python scripts/adaptive_m1_rehearsal.py --out <new dir> [--developer-replay tests/fixtures/adaptive_m1/<sealed>.json]
 """
 import argparse
 import hashlib
@@ -59,8 +61,9 @@ def igfs_block(xml_text: str) -> str:
 class Model:
     """The scripted model behind the loopback native API."""
 
-    def __init__(self, out: Path, broken_xml: str):
-        self.out, self.block = out, igfs_block(broken_xml)
+    def __init__(self, out: Path, broken_xml: str, replay=None):
+        self.out, self.block, self.replay = out, igfs_block(broken_xml), replay
+        self.developer_requests = 0
         self.log = open(out / "model-requests.jsonl", "a", encoding="utf-8")
         self.violations, self.roles, self.lock = [], [], threading.Lock()
         self.conversations = 0
@@ -106,6 +109,15 @@ class Model:
         turn = sum(1 for m in messages if m.get("role") == "assistant")
         if turn == 0:
             self.conversations += 1
+        self.developer_requests += 1
+        if self.replay is not None:
+            if turn >= len(self.replay):
+                self.violations.append(f"a Developer request past the {len(self.replay)} sealed answers (turn {turn})")
+                return {"role": "assistant", "content": "(no sealed answer)"}
+            sealed = self.replay[turn]
+            return {"role": "assistant", "content": sealed["content"],
+                    "tool_calls": [{"id": c["id"], "function": {"name": c["name"], "arguments": json.loads(c["arguments"])}}
+                                   for c in sealed["tool_calls"]]}
         calls = [("recompile", {}), ("read_file", {"filepath": XML}),
                  ("apply_patch", {"filepath": XML, "edits": [{"search": self.block, "replace": ""}]}), ("recompile", {})]
         if turn < len(calls):
@@ -183,6 +195,7 @@ def main() -> int:
     parser.add_argument("--start", default="198b372")
     parser.add_argument("--kriya", default=str(ROOT / ".venv" / "bin" / "kriya"))
     parser.add_argument("--timeout", type=int, default=3600)
+    parser.add_argument("--developer-replay", default=None, help="sealed Developer answers to replay (tests/fixtures/adaptive_m1/*.json)")
     args = parser.parse_args()
     out = Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=False)
@@ -194,7 +207,8 @@ def main() -> int:
     broken = (project / XML).read_text(encoding="utf-8")
     live_yaml = (Path(args.source) / "kriya.yaml").read_text(encoding="utf-8")
 
-    model = Model(out, broken)
+    replay = json.loads(Path(args.developer_replay).read_text(encoding="utf-8"))["turns"] if args.developer_replay else None
+    model = Model(out, broken, replay)
     httpd = serve(model)
     url = f"http://127.0.0.1:{httpd.server_port}"
     yaml_text = live_yaml.replace("http://localhost:11434/v1", f"{url}/v1").replace("http://localhost:11434", url)
@@ -263,12 +277,14 @@ def main() -> int:
         "identity": {"staged_after_digest": staged, "applied_sha256": applied_sha, "same": staged == [applied_sha]},
         "adaptive_event": "developer.adaptive_conversation" in events, "bound_event": "candidate.self_correction_bound" in events,
         "roles": model.roles, "adaptive_conversations": model.conversations, "violations": model.violations,
+        "developer_replay": args.developer_replay, "developer_requests": model.developer_requests,
         "source_unchanged": source_before == (_git(args.source, "rev-parse", "HEAD"), _git(args.source, "status", "--porcelain")),
     }
     summary["verdict"] = "PASS" if (generate.returncode == 0 and result.get("status") == "success" and closed.get("terminal_status") == "SUCCESS"
                                     and changed == [XML] and summary["xml_is_the_fix"] and summary["identity"]["same"]
                                     and summary["adaptive_event"] and summary["bound_event"] and model.conversations == 1
                                     and not model.violations and summary["source_unchanged"]
+                                    and (replay is None or model.developer_requests == len(replay))
                                     and [r["kind"] for r in reviews][-1:] == ["change_approval"]) else "FAIL"
     (out / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     print(json.dumps(summary, indent=1))
