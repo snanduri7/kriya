@@ -20,7 +20,7 @@ s1-s8, the judge of s8 and s9, the convergence repair) and the recorded applicat
 import json
 import logging
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import _enforce_unit_harness as harness
 import pytest
@@ -96,17 +96,62 @@ def cli_configuration(cfg) -> None:
     cfg.paths.skills = str(SKILLS)
 
 
-def rehearse(tmp_path, *, desktop: bool, final_answer: bool = True):
+def _without_filesystem_property(xml_answer: str) -> str:
+    start = xml_answer.index('<property name="gridFileSystemConfiguration">')
+    start = xml_answer.rindex("\n", 0, start) + 1
+    end = xml_answer.index("</property>", start) + len("</property>\n")
+    return xml_answer[:start] + xml_answer[end:]
+
+
+def spring_build_repository(root: Path) -> str:
+    """A dependency set modelled on the run's CORRECT Spring XMLs (s5's applicationContext.xml, s6's ignite-config.xml without the IGFS
+    property): every bean class they name, with a setter for every property they set - and nothing else, so FileSystemConfiguration (absent
+    from ignite-core 2.18.0, MEASURED by hand against the real jar) is absent here too."""
+    import re
+    import zipfile
+
+    from test_spring_xml_class_resolution import class_file
+
+    classes: Dict[str, set] = {}
+    for xml in (ANSWERS["s5"], _without_filesystem_property(ANSWERS["s6"])):
+        for bean in re.finditer(r'<bean\b[^>]*\bclass="([\w.$]+)"[^>]*?(/?)>', xml):
+            props = classes.setdefault(bean.group(1).replace(".", "/"), set())
+            if bean.group(2) != "/":
+                body = xml[bean.end(): xml.find("</bean>", bean.end())]
+                props.update(re.findall(r'<property\s+name="(\w+)"', body))
+    folder = root / "m2" / "model"
+    folder.mkdir(parents=True)
+    with zipfile.ZipFile(folder / "model.jar", "w") as jar:
+        for name, props in classes.items():
+            jar.writestr(name + ".class", class_file(name, methods=[("set" + p[:1].upper() + p[1:], "(Ljava/lang/Object;)V") for p in sorted(props)]))
+    return str(root / "m2")
+
+
+def rehearse(tmp_path, *, desktop: bool, final_answer: bool = True, spring_check: bool = False, repair_answer: Optional[str] = None):
     """The live path of a692488f. ``desktop``: the launch's typed callback (plan review + runtime-command review ports, as kriya/cli.py builds
     it inside an open launch); otherwise a plain callback (CLI). ``final_answer``: the person's answer to the complete change."""
     repairs: List[str] = []
+    own_repairs: List[str] = []
     finals: List[str] = []
+    on_compile = None
+    if spring_check:
+        from unittest.mock import patch as _patch
+
+        from kriya.capabilities.maven import spring_xml_compile_result
+        repository = spring_build_repository(tmp_path / "deps")
+
+        def on_compile(validator, files):   # the real adapter step after a successful mvn compile, on this model of the dependency set
+            with _patch.object(type(validator), "_maven_cache_dir", lambda _self: repository):
+                return spring_xml_compile_result(validator, list(files or []))
 
     def source(uid):
         def answer(text: str) -> Any:
+            if uid == "s6" and spring_check and "SPRING_XML_UNRESOLVED" in text:
+                own_repairs.append(uid)          # s6's OWN repair, told exactly which class and property the build lacks
+                return Raw(_without_filesystem_property(ANSWERS["s6"]))
             if REPAIR_MARKER in text:
                 repairs.append(uid)
-                return Raw(ANSWERS["repair_s8"])
+                return Raw(repair_answer if repair_answer is not None else ANSWERS["repair_s8"])
             return Raw(ANSWERS[uid])
         return answer
 
@@ -132,8 +177,9 @@ def rehearse(tmp_path, *, desktop: bool, final_answer: bool = True):
     run = harness.run_enforce(
         tmp_path, plan=EngineeringPlan.model_validate(PLAN), goal=GOAL, run_verification=True, judge_reply=lambda uid: judges.get(uid),
         on_run=application, units=units, base_files={"kriya.yaml": "# the live folder held only its kriya.yaml\n"}, callback=callback,
-        execute_kwargs={"knowledge_risk_confirmed": True}, configure=desktop_configuration if desktop else cli_configuration)
-    run.repairs, run.finals = repairs, finals
+        execute_kwargs={"knowledge_risk_confirmed": True}, configure=desktop_configuration if desktop else cli_configuration,
+        on_compile=on_compile)
+    run.repairs, run.finals, run.own_repairs = repairs, finals, own_repairs
     return run
 
 
@@ -170,6 +216,7 @@ SUCCESS_RUN_WARNINGS = (
     ("kriya.workflow.banners", ""),                                                   # an attempt's gates failed (repaired afterwards)
     ("kriya.workflow.retry_strategy", "RECOVERY_GENERATION_TARGET_REJECTED"),         # a repair named a file outside the unit's scope
     ("kriya.workflow.recovery_coordinator", "Quality Gates stopped early - grounded repair requires file(s) outside"),
+    ("kriya.workflow.recovery_coordinator", "Quality Gates stopped - all applicable retry budgets are exhausted"),   # a unit's attempts ended; repaired after
     ("kriya.core.llm", "Served context window of dev-model after the call is unverified (not_applicable: probing_disabled)"),  # harness: probe off
     ("kriya.workflow.self_correction", "Self-correction tool loop failed"),           # harness: the scripted model has no tool-calling route
 )
@@ -361,3 +408,42 @@ def test_a_verifier_finding_means_nothing_is_offered():
     blocking = _blocking(ledger, requirements)
     assert [item["id"] for item in acceptable_requirements_for(ledger, blocking, [])] == [r.id for r in requirements.requirements]
     assert acceptable_requirements_for(ledger, blocking, ["REQ-2: the verifier found it missing"]) == []
+
+
+# ------------------------------------------------------------------------------------------------ SPRING-XML-CLASS-RESOLUTION-001, end to end
+
+def test_the_unit_that_writes_the_bad_xml_repairs_it_itself_and_the_application_passes_first_time(tmp_path, caplog):
+    """Live runs a692488f / 86235690 / 1c95b257: s6's ignite-config.xml named FileSystemConfiguration, s6 passed, s8's application failed
+    and s8 could not edit s6's file (a convergence round from s8, or - 1c95b257 - a failed run). With the class check in the compile gate, s6
+    is refused at its own compile with the exact class and property and repaired on its own file (s6's convergence round), s8's application
+    passes on its first attempt, and the desktop run reaches the final approval and commits. The log stays clean."""
+    caplog.set_level(logging.INFO)
+    run = rehearse(tmp_path, desktop=True, spring_check=True)
+    legacy = run.result.legacy_result
+    assert legacy.get("status") == "success", why(run)
+    assert run.own_repairs == ["s6"], why(run)              # the repair happened AT s6, on s6's own file (its convergence round) ...
+    assert run.repairs == [], why(run)                      # ... so s8 never needed one
+    started = [r.getMessage() for r in caplog.records if r.getMessage().startswith("CONVERGENCE_STARTED")]
+    assert len(started) == 1 and started[0].startswith("CONVERGENCE_STARTED subtask=s6 "), started
+    assert not [r for r in caplog.records if "RECOVERY_GENERATION_TARGET_REJECTED" in r.getMessage() or "stopped early" in r.getMessage()]
+    assert any("Attempt 1: PASSED [subtask=s8 role=planned]" in r.getMessage() for r in caplog.records), "s8 passed on its first attempt"
+    assert len(run.finals) == 1 and REQUIREMENT_ACCEPTANCE_HEADER in run.finals[0], why(run)
+    committed = (run.workspace / XML).read_text(encoding="utf-8")
+    assert "FileSystemConfiguration" not in committed and 'class="org.apache.ignite.configuration.IgniteConfiguration"' in committed
+    assert any("SPRING_XML_UNRESOLVED" in r.getMessage() for r in caplog.records), "the refusal was the gate's, in the log"
+    assert unexpected_log_records(caplog.records) == []
+
+
+def test_the_live_malformed_convergence_answer_now_repairs_the_run(tmp_path, caplog):
+    """Live run 20261214T054429-1c95b257 failed CONVERGENCE_NO_PROGRESS: s8's convergence answers (sealed call 44 replayed here VERBATIM)
+    carried the right fix as their final draft, after four-'>' headers and a first draft, and the strict protocol refused them whole. The
+    same answer now converges s8 in one iteration and the desktop run commits (CONVERGENCE-ANSWER-DRAFTS-001)."""
+    caplog.set_level(logging.INFO)
+    live = (Path(__file__).parent / "fixtures" / "convergence_drafts_1c95b257" / "answer_call44.txt").read_text(encoding="utf-8")
+    run = rehearse(tmp_path, desktop=True, repair_answer=live)
+    assert run.result.legacy_result.get("status") == "success", why(run)
+    assert run.repairs == ["s8"], why(run)
+    assert any(r.getMessage() == "CONVERGENCE_CONVERGED unit=s8 iterations=1" for r in caplog.records)
+    committed = (run.workspace / XML).read_text(encoding="utf-8")
+    assert "FileSystemConfiguration" not in committed and "jobWorkDirectory" not in committed   # the final draft, never the first
+    assert unexpected_log_records(caplog.records) == []

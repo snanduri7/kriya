@@ -484,7 +484,15 @@ The field is `_REPOSITORY_SAFE_FIELDS`. The loop writes only planned files, thro
    - every editable file in full, files named in the failure first.
 3. The editable set is the failed unit's planned files plus the planned files of every unit before it in topological order (all of
    which passed).
-4. The answer is parsed by the real structured-protocol parser (`parse_structured` with siblings). Then:
+4. The answer is parsed by the real structured-protocol parser (`parse_structured` with siblings). Answer intake
+   (CONVERGENCE-ANSWER-DRAFTS-001, live run 20261214T054429-1c95b257 failed CONVERGENCE_NO_PROGRESS on two correct answers):
+   - a header closed with more than three `>`, or with its first `<<<KRIYA:SEARCH>>>` glued on, is read as that header
+     (`_normalized_headers`; whole header lines only, payload never touched);
+   - only when the strict parse refuses "text after the last protocol block", the answer's FINAL draft (the blocks after the
+     last prose that follows a block, `_final_draft`) is parsed instead, by the same parser; earlier drafts are never applied
+     and every path any draft names must still be planned;
+   - a refusal says the exact expected form back (`_FORMAT_HINT`). The shared Developer parser is unchanged.
+   Then:
    - A block for a path outside the editable set refuses the whole answer.
    - The failed unit's own files stay in memory. They start as its refused candidate, or as the plan-worktree bytes when none was
      captured.
@@ -530,3 +538,21 @@ Inside a unit:
 - Units that pass are not re-verified after a repair changes an earlier unit's file. The final gates run as before.
 
 **Tests:** `tests/test_convergence_loop_001.py`.
+
+## Spring XML class resolution in the Maven compile gate (SPRING-XML-CLASS-RESOLUTION-001, owner GO 2026-12-14)
+
+Why (MEASURED, four runs of one goal: dc44553a, a692488f, 86235690, 1c95b257): unit s6 wrote ignite-config.xml with a
+`gridFileSystemConfiguration` -> `org.apache.ignite.configuration.FileSystemConfiguration` bean; neither exists in ignite-core 2.18.0.
+s6's gates never load the XML, so the defect surfaced two units later when s8 ran the application, where s8 may not edit s6's file.
+
+`kriya/capabilities/spring_xml.py`, called by `MavenBuildAdapter.compile` (`spring_xml_compile_result`) after `mvn compile` exited 0,
+inside the gate's verification scope. For each Spring beans XML among the gate's files it reads - never executes - every `target/classes`
+and the jars of the scope's ephemeral Maven repository (`_maven_cache_dir()`: seeded from this project's sealed dependency set, used
+offline by the gate):
+- a bean `class` found in neither -> refused (`SPRING_XML_UNRESOLVED`, file + line);
+- a `<property name>` with no one-argument `set<Name>` on the class or its superclasses (class files parsed) -> refused.
+Not judged (no verdict, never a conviction): JDK packages, placeholders/SpEL, factory beans, nested/indexed property paths, an
+unreadable superclass, no scope repository or no jars. Checked by hand against the real ignite-core 2.18.0 jar and the live project's
+sealed seed: the live XML refused for both, the corrected file and the successful run's XMLs clean. Tests:
+`tests/test_spring_xml_class_resolution.py`; end to end `tests/test_terminal_requirement_acceptance_001.py` (s6 repaired on its own file,
+s8 passes on its first attempt).

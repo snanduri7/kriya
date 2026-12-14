@@ -80,7 +80,8 @@ def run_enforce(tmp_path, *, plan: EngineeringPlan, units: Dict[str, Tuple[str, 
                 execute_kwargs: Optional[Dict[str, Any]] = None, configure: Optional[Callable[[Any], None]] = None,
                 protocol_faithful: bool = False, on_run: Optional[Callable[[Any, Any], Optional[Dict[str, Any]]]] = None,
                 parse_result: Any = None, bind_engine: Optional[Callable[[Any, Any], None]] = None,
-                planner_text: Optional[str] = None, triage_reply: Optional[Callable[[str], str]] = None) -> Run:
+                planner_text: Optional[str] = None, triage_reply: Optional[Callable[[str], str]] = None,
+                on_compile: Optional[Callable[[Any, Any], Optional[Dict[str, Any]]]] = None) -> Run:
     """``units``: a source may be a callable (called once per Developer request of that unit; given the request text when it takes a parameter). ``on_tests(validator)``: the tests gate's answer for that
     validator's tree (default: PASSING). ``existing_workspace``: run again in the workspace an earlier call created (a later run of the same work: nothing is
     created or committed), with ``execute_kwargs`` passed to the controller (``resume=True``). ``configure(cfg)``: adjust the run's configuration.
@@ -201,9 +202,11 @@ def run_enforce(tmp_path, *, plan: EngineeringPlan, units: Dict[str, Tuple[str, 
             result["steps"] = [{"command": list(c), "exit_code": 0, "stdout": app_output, "stderr": "", "timed_out": False} for c in commands]
         return result
 
-    def compile_gate(*_a, **_k):
+    def compile_gate(validator, *args, **kwargs):
         run.builds.append(("compile", on_build() if on_build is not None else None))
-        return {"success": True, "output": "ok"}
+        # ``on_compile(validator, files)``: a check the compile gate runs after a scripted successful mvn compile (None = it passes)
+        decided = on_compile(validator, args[0] if args else kwargs.get("files")) if on_compile is not None else None
+        return decided if decided is not None else {"success": True, "output": "ok"}
 
     def test_gate(validator, *_a, **_k):
         run.builds.append(("tests", on_build() if on_build is not None else None))

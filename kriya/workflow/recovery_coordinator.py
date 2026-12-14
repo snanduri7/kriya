@@ -285,7 +285,7 @@ def conclude_attempt_failure(state: GenerationState, ctx: Any) -> RecoveryDecisi
         _abandon_active_repair_contract_if_any(state, reason="plan_scope_conflict_or_no_progress")
         if state.plan_scope_conflict is not None:
             # WARNING: this unit's attempt stops here and the RUN decides what follows (the convergence loop or an authoritative plan revision
-            # takes it over); a run that ends on it logs its own terminal ERROR (enforce_loop). Live run 86235690 repaired it and succeeded.
+            # takes it over); a run that ends on it says so in its own stop line and its sealed FAILURE record. Live 86235690 repaired it.
             logger.warning(
                 "Quality Gates stopped early - grounded repair requires file(s) outside the "
                 "validated write scope; authoritative plan revision is required (%s).",
@@ -308,7 +308,9 @@ def conclude_attempt_failure(state: GenerationState, ctx: Any) -> RecoveryDecisi
         if retry_decision.action is RetryAction.STOP_ENVIRONMENT:
             logger.error(f"Quality Gates stopped early - {state.environment_failure}")
         else:
-            logger.error("Quality Gates stopped - %s. Continuing to review with errors.", retry_decision.reason)
+            # WARNING (as above): the unit's attempts end here; the convergence loop may still repair it (rehearsal of SPRING-XML-CLASS-
+            # RESOLUTION-001: s6 refused, repaired on its own file, run succeeded). An environment stop above stays ERROR.
+            logger.warning("Quality Gates stopped - %s. Continuing to review with errors.", retry_decision.reason)
         _capture_final_contents_and_remove_sandbox(state, ctx, cleanup="worktree cleanup")
     # An environment/toolchain failure needs an explicit break: unlike genuine
     # budget exhaustion (which coincides with the retry loop's own condition

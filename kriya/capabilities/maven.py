@@ -19,6 +19,31 @@ logger = logging.getLogger(__name__)
 POM = "pom.xml"
 
 
+def _spring_xml_findings(v: Any, files: List[str]) -> List[str]:
+    """SPRING-XML-CLASS-RESOLUTION-001 (kriya/capabilities/spring_xml.py), after a successful compile, inside this gate's verification scope:
+    the scope's own Maven repository is what the build resolved. No scope repository (or any failure to read it) is no verdict - never a
+    conviction, never a pass the compile did not already give."""
+    from kriya.capabilities.spring_xml import spring_beans_files, spring_xml_findings
+    if not spring_beans_files(v.workspace_path, files):
+        return []        # no Spring beans XML in this change: the gate's dependency repository is not even asked for
+    try:
+        cache = v._maven_cache_dir()
+    except Exception as error:  # noqa: BLE001 - no scope repository: the check gives no verdict (logged), the compile verdict stands
+        logger.info("Spring XML class check not run: no verification-scope Maven repository (%s)", error)
+        return []
+    return spring_xml_findings(v.workspace_path, files, cache)
+
+
+def spring_xml_compile_result(v: Any, files: List[str]) -> Optional[Dict[str, Any]]:
+    """The compile gate's refusal when a Spring XML of this change names what the build does not have; None when nothing is provably wrong."""
+    findings = _spring_xml_findings(v, files)
+    if not findings:
+        return None
+    return {"success": False, "output": (
+        "Maven compilation succeeded, but a Spring XML file of this change names classes or properties this build does not have "
+        "(SPRING_XML_UNRESOLVED), so the application context cannot load:\n" + "\n".join(f"- {finding}" for finding in findings))}
+
+
 class MavenBuildAdapter(BuildAdapter):
     build_system = "maven"
     language = "java"
@@ -199,6 +224,9 @@ class MavenBuildAdapter(BuildAdapter):
                                         "conventional src/main/java layout."
                                     ),
                                 }
+                    refused = spring_xml_compile_result(v, files)
+                    if refused is not None:
+                        return refused
                     return v._validation_result(
                         True, f"Maven compilation succeeded for {built_scope}." if selected_modules else "Maven compilation succeeded.", res)
                 captured = f"{res['stdout']}\n{res['stderr']}"
