@@ -244,11 +244,10 @@ def main() -> int:
 
     after = (project / XML).read_text(encoding="utf-8")
     applied_sha = hashlib.sha256((project / XML).read_bytes()).hexdigest()
-    changed = [line[3:] for line in _git(project, "status", "--porcelain").splitlines()
-               if not line.startswith("??")]                         # Kriya applies to the working tree; it never commits (owner ruling)
+    changed = _git(project, "diff", "--name-only", "HEAD").splitlines()   # Kriya applies to the working tree; it never commits (owner ruling)
     log_text = (out / "generate.log").read_text(encoding="utf-8", errors="replace")
     try:
-        result = json.loads(log_text[log_text.index("{"):])
+        result = json.loads(log_text[log_text.rindex("\n{\n") + 1:])   # the launch's final JSON document (log lines precede it)
     except ValueError:
         result = {}
     evidence = Path.home() / ".kriya" / "state" / "attempt-evidence" / launch_id / "records.jsonl"
