@@ -215,3 +215,33 @@ Probe defect (evidence only): the header's build identity reads "commit UNKNOWN"
 is established by the launch command's HEAD/clean-tree refusal, not recorded by the probe. M1 records `git rev-parse HEAD`.
 Scope of the conclusion: section 9.5 - the check named the cause; long conversations, file creation and symptom-only diagnosis
 without a naming check remain for the M1 benchmark.
+
+## 10. M1 Checkpoint A (owner GO "KRIYA M1 CHECKPOINT A: IMPLEMENT AND STAGE 0.0.43", 2026-12-14)
+
+### 10.1 What was built (one change; `autonomy.developer_mode: adaptive`, value-gated SECURITY_AUTHORITY; `developer_adaptive_max_turns` 16)
+
+| Owner | Change |
+|---|---|
+| `kriya/workflow/adaptive_developer.py` (new, a leaf: imports no workflow module) | the predicate, typed refusals before any request (after source review; per-unit source review required - Gap B; model not tool-capable; fallback selected; no writable scope; a planned file to create), the unit scopes (writable = the planned write scope only, readable = tracked + candidate files each admitted by `AuthorizedFileReader`), the task text (goal, plan, design, skills, the last real failure), the run of the loop and the typed ends (deadline -> `time_budget_exhausted` stop; out of scope -> `plan_scope_conflict`, PLAN_SCOPE_INSUFFICIENT; unresolved -> `adaptive_developer_unresolved` with the last real check output) |
+| `kriya/workflow/self_correction.py` | `purpose=develop`: the task prompt; a reply without tool calls is a completion REQUEST answered by a real check of the current bytes (a passing check counts only if nothing was written since) and, on failure, the real output goes back to the same conversation; a mid-loop pass does not end it; run-deadline check before each turn; `check_files` (the gate's file set); only writable files observed up front; bounded file listings. `purpose=repair` (every existing caller) unchanged |
+| `kriya/workflow/attempt.py` | the adaptive branch in `run_attempt` (the loop's writes bound by `bind_self_correction_writes`, the response = no-change answers for untouched planned files, the conversation's bytes fed to the pre-staging content checks); no verifier replay, no carried NO_CHANGE / sibling reuse, no targeted-rejection handling for an adaptive attempt; typed failures |
+| `kriya/workflow/development_loop.py` | an adaptive unit: no fallback chain (primary model only, Checkpoint A), attempt budget `ADAPTIVE_MAX_ATTEMPTS` = 2 (a fresh conversation given the first one's real failure), no targeted attempts, not convergence's 1 |
+| `kriya/workflow/enforce_loop.py`, `gate_orchestrator.py`, `runtime_verification.py` | no convergence, plan-scope revision, owner recovery, verification-owner reopen, final repair, or gate/runtime self-correction micro-loop for an adaptive unit (the conversation owns correction; one recovery owner) |
+| `kriya/core/model_runtime.py` | NATIVE-TOOL-RESULT-NAME-001 (CLOSED) |
+| `kriya/capabilities/maven.py` | SPRING-XML-REFUSAL-EVIDENCE-001 (CLOSED) |
+| `kriya/config/*`, `open_findings.py`, `failure_reporting.py`, `retry_strategy.py` | the two fields and their authority classification; `adaptive` requires `best_of_n_first_attempt` 1; the two failure types classified (refusal = run stop) |
+
+### 10.2 Proof (all model-free; MEASURED)
+
+- `tests/test_adaptive_developer_m1.py` (11 tests, real controller, desktop configuration + the live folder's settings, the live Planner's sealed answer, the real Spring XML class check on the bytes on disk, final approval, apply): full path; completion without a passing check never succeeds and the real diagnostics return to the same conversation; out-of-scope write -> PLAN_SCOPE_INSUFFICIENT with no plan revision or owner recovery (convergence and recovery modes); a retry is a fresh conversation carrying the real failure; a unit gate failure after a resolved conversation gets no second repair owner; refusals; authority classification; native attribution (incl. malformed / duplicate / orphan / stale ids); Spring refusal evidence through the real adapter.
+- 12 targeted mutants (isolated worktree), 12 killed. Defense-in-depth not mutation-proven: the compile/test gate micro-loop guards in `gate_orchestrator.py` (the loop's check and the gate's check are the same validator on the same file set, so a gate compile failure after a resolved conversation was not constructed).
+- Exact-path rehearsal `scripts/adaptive_m1_rehearsal.py` (desktop launch protocol: `kriya generate --launch-id --json`, the private review channel at fd 3; the live folder's kriya.yaml + adaptive; qualification against the real runtime identity; OCI compile, Spring check, runtime verification running Ignite; scripted model only): SUCCESS, RESOLVED_WITH_OPERATOR_ACCEPTANCE, only the XML changed (5 lines removed), staged digest == applied sha256, tool_name on every native tool result, plan review / runtime command / change approval all presented and accepted.
+- Adjacent: 1235 passed; the reds are baseline at HEAD (`import_direction` x2, identical edges; `test_d1_open_findings::test_the_open_finding_is_typed_state_not_prose`; `test_lifecycle_smoke_commits_exactly_the_verified_bytes[enforce]`).
+
+### 10.3 Limits of Checkpoint A (stated, not hidden)
+
+- Primary model only: an adaptive unit has no fallback chain; no model transition.
+- Edits existing files only: a plan that creates a file is refused typed (ADAPTIVE_CREATE_UNSUPPORTED); no search verbs, no run_app tool in the conversation.
+- Human-in-the-loop with a per-unit source review (no guaranteed final change review) is refused typed (Gap B is never weakened).
+- A rehearsal PASS is not live-model success: whether qwen4 diagnoses from the symptom within 16 turns on the full desktop path is what the one live run measures.
+- Observed, not fixed: a `kriya --config kriya.yaml authority approve` approval does not cover a desktop launch's folder resolution (the launch passes no `--config`); the desktop's own Approve is the operator path.

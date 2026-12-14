@@ -968,7 +968,7 @@ async def _record_attempt_failure(
             # PRD-017: the fallback model cannot serve this attempt (evidence:
             # failed qualification, a required patch it cannot return, no
             # prompt room). Re-sending it cannot change that.
-            "fallback_incompatible",
+            "fallback_incompatible", "adaptive_developer_refused",
             # CONTEXT-EDIT-PROTOCOL-001: no mutation operation is feasible under
             # the authoritative context; nothing was sent, and resending the
             # same unwinnable request cannot change that.

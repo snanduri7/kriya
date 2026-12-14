@@ -226,7 +226,8 @@ class MavenBuildAdapter(BuildAdapter):
                                 }
                     refused = spring_xml_compile_result(v, files)
                     if refused is not None:
-                        return refused
+                        # SPRING-XML-REFUSAL-EVIDENCE-001: the refusal keeps the containment evidence of the Maven run it followed (still a FAIL).
+                        return v._validation_result(False, refused["output"], res)
                     return v._validation_result(
                         True, f"Maven compilation succeeded for {built_scope}." if selected_modules else "Maven compilation succeeded.", res)
                 captured = f"{res['stdout']}\n{res['stderr']}"

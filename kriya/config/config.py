@@ -760,6 +760,28 @@ class AutonomyConfig(BaseModel):
     # approved plan plans (protected and sensitive paths still refused at AuthorizedFileWriter) and judges each repair by replaying the
     # failed unit's own gates. Repository-safe: it adds no file, path, command or network authority the approved plan did not grant.
     repair_mode: str = Field(default="recovery")
+    # ADAPTIVE-DEVELOPER-001 (owner GO 2026-12-14, M1 Checkpoint A): how a unit's Developer works. "pipeline" (default) is the
+    # per-file generation with its retry/recovery machinery; "adaptive" gives each unit ONE governed tool conversation
+    # (kriya/workflow/adaptive_developer.py over kriya/workflow/self_correction.py): read, edit through AuthorizedFileWriter inside
+    # the unit's planned write scope, run the contained build check, see every result, correct; its "done" only triggers the
+    # checks. Value-gated in kriya/config/authority.py: the model's edits are compiled before any human review.
+    developer_mode: str = Field(default="pipeline")
+    # The turn budget of one adaptive conversation (each turn is one model request).
+    developer_adaptive_max_turns: int = Field(default=16, ge=1, le=64)
+
+    @field_validator("developer_mode")
+    @classmethod
+    def _developer_mode_must_be_known(cls, v: str) -> str:
+        if v not in ("pipeline", "adaptive"):
+            raise ValueError(f"autonomy.developer_mode must be 'pipeline' or 'adaptive', got {v!r}")
+        return v
+
+    @model_validator(mode="after")
+    def _adaptive_developer_is_one_conversation(self) -> "AutonomyConfig":
+        # ADAPTIVE-DEVELOPER-001: best-of-N runs N pipeline generations; an adaptive unit is one conversation, never a pipeline fallback.
+        if self.developer_mode == "adaptive" and self.best_of_n_first_attempt > 1:
+            raise ValueError("autonomy.developer_mode 'adaptive' requires autonomy.best_of_n_first_attempt 1 (one conversation per unit)")
+        return self
 
     @field_validator("repair_mode")
     @classmethod

@@ -32,6 +32,7 @@ attempt.py), so it costs nothing when disabled."""
 import json
 import logging
 import os
+import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
@@ -40,6 +41,7 @@ from kriya.policy.errors import PolicyDeniedError
 from kriya.policy.filesystem import AuthorizedFileWriter
 from kriya.tools.resolver import resolve_maven_class
 from kriya.tools.validate import PolymorphicValidator, get_pom_dependencies
+from kriya.workflow import adaptive_developer as _adaptive
 from kriya.workflow.context_budget import conversation_tokens
 from kriya.workflow.edit_safety import (
     FileRevisionConflict,
@@ -266,6 +268,39 @@ def _validation_tool(name: str, description: str) -> Dict[str, Any]:
     }
 
 
+PURPOSE_REPAIR, PURPOSE_DEVELOP = _adaptive.PURPOSE_REPAIR, _adaptive.PURPOSE_DEVELOP
+INCIDENT_BUDGET_EXHAUSTED, INCIDENT_RUN_DEADLINE = _adaptive.INCIDENT_BUDGET_EXHAUSTED, _adaptive.INCIDENT_RUN_DEADLINE
+# ADAPTIVE-DEVELOPER-001: the loop's two purposes (constants owned by the leaf module kriya/workflow/adaptive_developer.py). "repair"
+# (every existing caller, unchanged) fixes one reported failure and ends at the first passing check; "develop" carries a unit's task: a
+# passing check mid-conversation does not end it, the model's completion request is answered by a real check of the current bytes.
+# A listing of known files shown to the model is bounded; list_files with a filter reaches the rest.
+_KNOWN_FILES_SHOWN = 40
+_LIST_FILES_SHOWN = 200
+
+
+def _known_files_hint(known_files: Set[str]) -> str:
+    listed = sorted(known_files)
+    if len(listed) <= _KNOWN_FILES_SHOWN:
+        return str(listed)
+    return f"{listed[:_KNOWN_FILES_SHOWN]} ... and {len(listed) - _KNOWN_FILES_SHOWN} more (use list_files with a filter)"
+
+
+def _develop_system_prompt(validation_tool_name: str) -> str:
+    return (
+    "You are the Developer of one unit of a planned change, working in a sandboxed copy of the project. You work through a "
+    "SMALL set of tools and see every result. Find out what the task needs, make the change, check it, and correct it until "
+    "the check passes.\n"
+    "Rules:\n"
+    "- Read before you edit: use read_file, list_files, inspect_class and list_dependencies to learn the REAL code, API and "
+    "dependency versions. Never guess a class's package, constructor or method signature, or a dependency coordinate.\n"
+    "- apply_patch edits must be SMALL, targeted search/replace pairs copied exactly from the file - never a whole file. "
+    "You may only patch the files you are told are writable; you cannot create files here.\n"
+    f"- Call {validation_tool_name} to run the project's build check. Do not assume an edit worked without it.\n"
+    "- When the task is done and the check passes, stop calling tools and reply with a short plain-text summary. Kriya then "
+    "checks the result itself: your summary is not accepted as proof."
+    )
+
+
 @dataclass
 class SelfCorrectionResult:
     """What run_self_correction_loop() hands back to attempt.py. attempt.py
@@ -412,6 +447,7 @@ def _dispatch_tool_call(
     authorized_semantic_regions: Sequence[AuthorizedSemanticRegion] = (),
     strict_existing_java_files: bool = False,
     baseline_contents: Optional[Dict[str, str]] = None,
+    check_files: Optional[List[str]] = None,
 ) -> str:
     """Executes one tool call and returns the string fed back to the model as
     the tool result. Every branch is small-argument-in, small-string-out -
@@ -432,7 +468,7 @@ def _dispatch_tool_call(
     if name == "read_file":
         filepath = args.get("filepath")
         if not filepath or filepath not in known_files:
-            return f"ERROR: '{filepath}' is not a file in this attempt's sandbox. Known files: {sorted(known_files)}"
+            return f"ERROR: '{filepath}' is not a file in this attempt's sandbox. Known files: {_known_files_hint(known_files)}"
         read_files.add(filepath)
         # QWEN-TOOL-ARGUMENTS-001: read_file's schema has only 'filepath'; an argument it does not support (live: 'lines') is said to be
         # ignored, never silently - the whole authorized file follows.
@@ -451,6 +487,8 @@ def _dispatch_tool_call(
     if name == "list_files":
         substring = args.get("filter") or ""
         matches = sorted(f for f in known_files if substring in f)
+        if len(matches) > _LIST_FILES_SHOWN:
+            return "\n".join(matches[:_LIST_FILES_SHOWN]) + f"\n... and {len(matches) - _LIST_FILES_SHOWN} more (narrow the filter)"
         return "\n".join(matches) if matches else "(no files match)"
 
     if name == "list_dependencies":
@@ -543,7 +581,7 @@ def _dispatch_tool_call(
         filepath = args.get("filepath")
         edits = args.get("edits")
         if not filepath or filepath not in known_files:
-            return f"ERROR: '{filepath}' is not a file in this attempt's sandbox - cannot patch a file that doesn't exist here. Known files: {sorted(known_files)}"
+            return f"ERROR: '{filepath}' is not a file in this attempt's sandbox - cannot patch a file that doesn't exist here. Known files: {_known_files_hint(known_files)}"
         if filepath not in writable_files:
             scope_conflict_files.add(filepath)
             return (
@@ -672,7 +710,7 @@ def _dispatch_tool_call(
     if name == validation_tool_name:
         result = (
             validator.run_tests(target_test=target_test)
-            if target_test else validator.run_compile_check(list(files_in_scope))
+            if target_test else validator.run_compile_check(list(files_in_scope if check_files is None else check_files))
         )
         output = result.get("output", "")
         return f"SUCCESS: {output}" if result.get("success") else f"FAILURE: {output}"
@@ -704,6 +742,10 @@ async def run_self_correction_loop(
     strict_existing_java_files: bool = False,
     baseline_contents: Optional[Dict[str, str]] = None,
     request_capacity: Optional[Any] = None,
+    *,
+    purpose: str = PURPOSE_REPAIR,
+    deadline: Optional[float] = None,
+    check_files: Optional[List[str]] = None,
 ) -> SelfCorrectionResult:
     """Runs up to max_turns of native tool-calling against the given llm,
     trying to fix a real failure using small-argument tools: the original 4
@@ -739,7 +781,18 @@ async def run_self_correction_loop(
     RequestCapacity of the binding the loop calls): no request is sent whose
     conversation no longer fits it; the loop ends there (resolved=False,
     incident "request_full") - the same "as if it never ran" contract as any
-    other early end, never a request the dispatch check must refuse."""
+    other early end, never a request the dispatch check must refuse.
+
+    ``purpose`` (ADAPTIVE-DEVELOPER-001): PURPOSE_REPAIR (default, every pre-existing caller, behaviour unchanged) or
+    PURPOSE_DEVELOP, where ``compile_error_output`` carries the unit's TASK, a passing check mid-conversation does not end the
+    loop, and a reply without tool calls is a completion REQUEST: the loop answers it with a real check of the current bytes
+    (reusing the last passing check only if nothing was written since), resolves only on SUCCESS, and otherwise returns the
+    check's real output to the same conversation. ``check_files``: the file set the build check judges (the unit's gate set;
+    default ``files_in_scope``). ``deadline`` (time.monotonic() value, the run's generation deadline): no turn
+    starts after it."""
+    if purpose not in (PURPOSE_REPAIR, PURPOSE_DEVELOP):
+        raise ValueError(f"unknown self-correction purpose {purpose!r}")
+    developing = purpose == PURPOSE_DEVELOP
     validation_tool_name = "retest" if target_test else "recompile"
     writable_file_set = set(files_in_scope if writable_files is None else writable_files)
     if target_test:
@@ -762,30 +815,71 @@ async def run_self_correction_loop(
     read_files: Set[str] = set()
     observed_revisions: Dict[str, str] = {}
     scope_conflict_files: Set[str] = set()
-    for filepath in files_in_scope:
+    # The revision each writable file had when the loop started (a write refuses a file changed behind the loop); a develop
+    # conversation reads a whole repository, so only the files it may write are observed up front.
+    for filepath in (sorted(writable_file_set) if developing else files_in_scope):
         full_path = os.path.join(worktree_path, filepath)
         if os.path.exists(full_path):
             observed_revisions[filepath] = file_raw_digest(full_path)
     transcript: List[Dict[str, Any]] = []
     last_compile_output = compile_error_output
 
-    messages: List[Dict[str, Any]] = [
-        {"role": "system", "content": _repair_system_prompt(failure_label, validation_tool_name)},
-        {
-            "role": "user",
-            "content": (
-                f"The project has this {failure_label}:\n{compile_error_output}\n\n"
-                f"Files currently in the sandbox: {', '.join(sorted(files_in_scope))}\n\n"
-                "Use the available tools to diagnose and fix the failure. Call "
-                f"{validation_tool_name} after applying a fix to check whether it worked. If it "
-                "now succeeds, stop calling tools - just reply with a short "
-                "confirmation in plain text."
-            ),
-        },
-    ]
+    if developing:
+        readable = sorted(files_in_scope)
+        shown = ", ".join(readable) if len(readable) <= _LIST_FILES_SHOWN else (
+            ", ".join(readable[:_LIST_FILES_SHOWN]) + f", ... and {len(readable) - _LIST_FILES_SHOWN} more (use list_files)")
+        messages: List[Dict[str, Any]] = [
+            {"role": "system", "content": _develop_system_prompt(validation_tool_name)},
+            {
+                "role": "user",
+                "content": (
+                    f"Task:\n{compile_error_output}\n\n"
+                    f"Files you may edit: {', '.join(sorted(writable_file_set)) or '(none)'}\n"
+                    f"Files you may read: {shown}\n\n"
+                    f"Start by finding out what the task needs; call {validation_tool_name} to see what the build check "
+                    "reports, and again after your changes."
+                ),
+            },
+        ]
+    else:
+        messages = [
+            {"role": "system", "content": _repair_system_prompt(failure_label, validation_tool_name)},
+            {
+                "role": "user",
+                "content": (
+                    f"The project has this {failure_label}:\n{compile_error_output}\n\n"
+                    f"Files currently in the sandbox: {', '.join(sorted(files_in_scope))}\n\n"
+                    "Use the available tools to diagnose and fix the failure. Call "
+                    f"{validation_tool_name} after applying a fix to check whether it worked. If it "
+                    "now succeeds, stop calling tools - just reply with a short "
+                    "confirmation in plain text."
+                ),
+            },
+        ]
+    # PURPOSE_DEVELOP: the modified_files state the last PASSING check judged (None: no passing check yet).
+    passed_check_covers: Optional[Dict[str, str]] = None
+
+    def _validate() -> str:
+        result = (
+            validator.run_tests(target_test=target_test)
+            if target_test else validator.run_compile_check(list(files_in_scope if check_files is None else check_files))
+        )
+        output = result.get("output", "")
+        return f"SUCCESS: {output}" if result.get("success") else f"FAILURE: {output}"
+
+    def _ended(resolved: bool, final_output: str, incident: Optional[Dict[str, str]] = None) -> SelfCorrectionResult:
+        return SelfCorrectionResult(
+            resolved=resolved, turns_used=turns_used, final_compile_output=final_output,
+            modified_files=modified_files, written_revisions=_written_revisions(modified_files, observed_revisions),
+            transcript=transcript, incidents=[incident] if incident else [],
+        )
 
     turns_used = 0
     for turn in range(max_turns):
+        if deadline is not None and time.monotonic() >= deadline:
+            logger.info("Self-correction loop: the run's generation deadline has passed; no further turn starts.")
+            return _ended(False, last_compile_output, {"source": "self_correction", "type": INCIDENT_RUN_DEADLINE,
+                                                        "message": "the run's generation deadline passed before the next turn"})
         if request_capacity is not None and conversation_tokens(request_capacity, messages, tools) > request_capacity.tokens:
             logger.info("Self-correction loop: the conversation no longer fits its request; stopping (request_full).")
             return SelfCorrectionResult(
@@ -846,6 +940,24 @@ async def run_self_correction_loop(
                 }],
             )
         tool_calls = result["tool_calls"]
+        if not tool_calls and developing:
+            # A completion REQUEST: answered by a real check of the current bytes, never by the model's words.
+            transcript.append({"turn": turn, "tool": "(completion request)", "arguments": {}, "result": result["content"] or ""})
+            if passed_check_covers is not None and passed_check_covers == modified_files:
+                logger.info("Adaptive Developer: completion requested; the last passing check covers the current bytes.")
+                return _ended(True, last_compile_output)
+            check = _validate()
+            last_compile_output = check
+            transcript.append({"turn": turn, "tool": f"{validation_tool_name} (completion check)", "arguments": {}, "result": check})
+            if check.startswith("SUCCESS"):
+                logger.info("Adaptive Developer: completion requested and the check of the current bytes passed.")
+                return _ended(True, check)
+            logger.info("Adaptive Developer: completion requested but the check failed; the result goes back to the conversation.")
+            messages.append({"role": "assistant", "content": result["content"] or ""})
+            messages.append({"role": "user", "content": (
+                f"Kriya ran {validation_tool_name} for your completion request. The task is not done:\n{check}\n\n"
+                "Continue: find the cause, fix it and check again.")})
+            continue
         if not tool_calls:
             # Model gave up (or thinks it's done) without a passing recompile -
             # budget effectively exhausted early, not a success.
@@ -868,7 +980,7 @@ async def run_self_correction_loop(
                 validation_tool_name=validation_tool_name, target_test=target_test,
                 authorized_semantic_regions=authorized_semantic_regions,
                 strict_existing_java_files=strict_existing_java_files,
-                baseline_contents=baseline_contents,
+                baseline_contents=baseline_contents, check_files=check_files,
             )
             transcript.append(
                 {"turn": turn, "tool": call["name"], "arguments": call["arguments"], "result": tool_result_text}
@@ -885,7 +997,10 @@ async def run_self_correction_loop(
                     scope_conflict_files=sorted(scope_conflict_files),
                 )
 
-            if call["name"] == validation_tool_name:
+            if call["name"] == validation_tool_name and developing:
+                last_compile_output = tool_result_text
+                passed_check_covers = dict(modified_files) if tool_result_text.startswith("SUCCESS") else None
+            elif call["name"] == validation_tool_name:
                 last_compile_output = tool_result_text
                 if tool_result_text.startswith("SUCCESS"):
                     return SelfCorrectionResult(
@@ -896,6 +1011,9 @@ async def run_self_correction_loop(
                         transcript=transcript,
                     )
 
+    if developing:
+        return _ended(False, last_compile_output, {"source": "self_correction", "type": INCIDENT_BUDGET_EXHAUSTED,
+                                                    "message": f"the conversation used its {max_turns} turn(s) without a passing check of its final bytes"})
     return SelfCorrectionResult(
         resolved=False,
         turns_used=turns_used,

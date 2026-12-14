@@ -1231,12 +1231,36 @@ def native_request_plan(extra_body: Optional[Dict[str, Any]], *, temperature: Op
                                conflicts=tuple(conflicts))
 
 
+def _tool_call_names(tool_calls: Any) -> Dict[Any, Optional[str]]:
+    """tool_call_id -> the called tool's name, for one assistant turn. An id that is missing, repeated, or whose call has no
+    usable name maps to None: its result is never attributed to a guessed tool (NATIVE-TOOL-RESULT-NAME-001)."""
+    names: Dict[Any, Optional[str]] = {}
+    for call in tool_calls or []:
+        if not isinstance(call, dict) or not isinstance(call.get("id"), str) or not call["id"]:
+            continue
+        name = ((call.get("function") or {}).get("name") if isinstance(call.get("function"), dict) else None)
+        names[call["id"]] = None if call["id"] in names or not isinstance(name, str) or not name else name
+    return names
+
+
 def _native_messages(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """OpenAI-shaped messages as the native API takes them (a tool call's
-    arguments are an object, not a JSON string)."""
+    arguments are an object, not a JSON string).
+
+    NATIVE-TOOL-RESULT-NAME-001: the native API associates a tool result with its call by ``tool_name`` (it has no
+    ``tool_call_id``). A ``tool`` message is given the name of the call its ``tool_call_id`` names in the latest assistant
+    turn - only when that id names exactly one call with a name; otherwise it is sent unattributed, never guessed. An explicit
+    ``tool_name`` the caller set is kept as it is. The OpenAI-compatible path (tool_call_id) is untouched."""
     out = []
+    call_names: Dict[Any, Optional[str]] = {}
     for message in messages:
+        if message.get("role") == "assistant":
+            call_names = _tool_call_names(message.get("tool_calls"))
         converted = {k: v for k, v in message.items() if k in ("role", "content", "tool_name", "images")}
+        if message.get("role") == "tool" and "tool_name" not in converted:
+            name = call_names.get(message.get("tool_call_id"))
+            if name:
+                converted["tool_name"] = name
         converted.setdefault("content", message.get("content") or "")
         calls = []
         for call in message.get("tool_calls") or []:

@@ -161,6 +161,8 @@ _FAILURE_TYPE_TO_CATEGORY: Dict[str, FailureCategory] = {
     "model_binding_not_qualified": FailureCategory.RESOURCE,
     # PRD-017: a fallback model that cannot serve the attempt it was chosen for.
     "fallback_incompatible": FailureCategory.RESOURCE,
+    "adaptive_developer_refused": FailureCategory.RESOURCE,
+    "adaptive_developer_unresolved": FailureCategory.GENERATION_COMPLETENESS,
     # CONTEXT-EDIT-PROTOCOL-001: no feasible mutation operation, before inference.
     "context_edit_protocol_unsatisfiable": FailureCategory.RESOURCE,
     # PROVIDER-CONTRACT-001: provider/runtime contract violation.

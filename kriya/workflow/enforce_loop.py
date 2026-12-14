@@ -70,6 +70,7 @@ from kriya.workflow import convergence as repair_convergence
 from kriya.workflow import final_regression as freg
 from kriya.workflow import mr_prepare
 from kriya.workflow.accepted_candidate import capture_unit, replayable_units, snapshot_document
+from kriya.workflow.adaptive_developer import adaptive_enabled
 from kriya.workflow.control_context import WorkflowControlContext
 from kriya.workflow.execution_units import select_execution_units
 from kriya.workflow.failure import Failure
@@ -671,6 +672,10 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
         # repair loop (_converge_failed_unit) and NONE of the per-unit recovery machinery runs: no grounded plan-scope revision, no owner
         # recovery cycle, no verification-owner reopen, no final-authority / final-regression repair. Those four entries check this flag.
         convergence_mode = repair_convergence.convergence_enabled(kernel_config)
+        # ADAPTIVE-DEVELOPER-001 (owner GO 2026-12-14): an adaptive unit's own conversation owns its correction; the attempt budget stays
+        # with the unit's retry owner. Neither the convergence loop nor any of the four per-unit recovery entries runs for it.
+        adaptive_mode = adaptive_enabled(kernel_config)
+        pipeline_recovery_off = convergence_mode or adaptive_mode
         autonomy = getattr(kernel_config, "autonomy", None)
         admit_workspace_for_mutation(workspace_path)       # W3-3 U4: a non-empty workspace with no Git repository is refused here, before the contract (the controller maps BoundTreeError)
         verification_contract = compile_run_contract(
@@ -3535,7 +3540,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                         )
                 if call_result is None:
                     call_result = await _invoke_bounded_subtask(subtask, position)
-                    if convergence_mode and repair_convergence.convergible(call_result):
+                    if convergence_mode and not adaptive_mode and repair_convergence.convergible(call_result):
                         call_result = await _converge_failed_unit(subtask, position, call_result)
             reverification_result = call_result if is_reentry else None
             scope_conflict = call_result.get("plan_scope_conflict") or {}
@@ -3894,7 +3899,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
             # PRV-03: a chain of grounded owners (each repair surfacing the
             # NEXT file outside scope) needs repeated revise-and-revalidate
             # passes, not just one - see _MAX_PLAN_SCOPE_REVISION_ATTEMPTS.
-            for _scope_revision_attempt in range(0 if convergence_mode else deps._MAX_PLAN_SCOPE_REVISION_ATTEMPTS):
+            for _scope_revision_attempt in range(0 if pipeline_recovery_off else deps._MAX_PLAN_SCOPE_REVISION_ATTEMPTS):
                 if not (
                     scope_conflict.get("classification") == "PLAN_SCOPE_DEFECT"
                     and grounded_scope_files
@@ -4012,7 +4017,14 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                     }
                     break
             else:
-                if (
+                if pipeline_recovery_off:
+                    # The loop above ran no revision at all (convergence or adaptive mode): no bound was hit and no owner recovery follows.
+                    if scope_conflict:
+                        deps.logger.error(
+                            "PLAN_SCOPE_INSUFFICIENT subtask=%s required_files=%s - %s mode revises no plan and reopens no owner; the unit "
+                            "stops with the scope conflict.", subtask.id, sorted(set(scope_conflict.get("required_files", []))),
+                            "adaptive" if adaptive_mode else "convergence")
+                elif (
                     scope_conflict.get("classification") == "PLAN_SCOPE_DEFECT"
                     and grounded_scope_files
                 ):
@@ -4045,7 +4057,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
             # verification unit, was followed by a consumer rerun that failed DIFFERENTLY. This unit's local state only: never
             # persisted, never a stage state, and consumed by the verification-owner episode that follows.
             changed_failure_owners: set = set()
-            for _owner_recovery_cycle in range(0 if convergence_mode else deps._MAX_PLAN_SCOPE_REVISION_ATTEMPTS):
+            for _owner_recovery_cycle in range(0 if pipeline_recovery_off else deps._MAX_PLAN_SCOPE_REVISION_ATTEMPTS):
                 # General Obligation-Centric Recovery Execution (2026-08-30):
                 # generalizes MA8.1's owner-recovery loop from exactly-one-
                 # owner to N independently, unambiguously resolved owners -
@@ -5052,7 +5064,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
             # tree. An unchanged or failed owner candidate leaves the original failure standing (GR-R0: no retry
             # without new information; nothing here ever turns a failure into success).
             if (
-                not convergence_mode
+                not pipeline_recovery_off
                 and call_result.get("no_progress_reason") == deps.VERIFICATION_RETRY_NO_CHANGE_POSSIBLE
                 and not subtask.planned_files
                 and subtask.id not in verification_owner_reopened
@@ -5673,7 +5685,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                         gate_report, legacy_kwargs, mr_mode=mr_mode, isolated=plan_workspace_path != workspace_path):
                     deps.logger.error("CONVERGENCE_FINAL_GATES_REFUSED: every unit passed its own gates, but the final checks refused the "
                                       "candidate; convergence mode does not reopen owners (no final-authority / final-regression repair).")
-                if not convergence_mode and final_repair_allowed(
+                if not pipeline_recovery_off and final_repair_allowed(
                         mr_mode, mr_prepared, resumed=bool(legacy_kwargs.get("resume") or legacy_kwargs.get("resume_id"))):
                     # FINAL-AUTHORITY-REPAIR-001 / SO-A: only a GENERATING run repairs (an MR prepare, or a plain run that is not a resume -
                     # PLAIN-GENERATE-FINAL-REPAIR-001); a preflight or apply never generates. The two transitions share the one reopen budget

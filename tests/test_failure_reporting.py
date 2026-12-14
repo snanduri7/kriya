@@ -51,6 +51,9 @@ _REAL_FAILURE_TYPES = {
     "model_binding_not_qualified": FailureCategory.RESOURCE,   # MODEL-CANDIDATE-UNAVAILABLE-001: a production admission refusal
     # PRD-017: a fallback model that cannot serve the attempt.
     "fallback_incompatible": FailureCategory.RESOURCE,
+    # ADAPTIVE-DEVELOPER-001: a typed refusal to run the adaptive Developer; a conversation without a passing check of its final bytes.
+    "adaptive_developer_refused": FailureCategory.RESOURCE,
+    "adaptive_developer_unresolved": FailureCategory.GENERATION_COMPLETENESS,
     # CONTEXT-EDIT-PROTOCOL-001: no feasible mutation operation, before inference.
     "context_edit_protocol_unsatisfiable": FailureCategory.RESOURCE,
     # PROVIDER-CONTRACT-001: provider/runtime contract violation.

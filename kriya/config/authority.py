@@ -117,6 +117,9 @@ _REPOSITORY_SAFE_FIELDS: frozenset = frozenset({
     # CONVERGENCE-LOOP-001: which repair path a failed unit takes; the repair loop writes only files the approved plan already plans,
     # through the same AuthorizedFileWriter (protected + sensitive paths enforced), so it grants no new authority.
     ("autonomy", "repair_mode"),
+    # ADAPTIVE-DEVELOPER-001: the adaptive conversation's turn bound; it only matters once developer_mode "adaptive" (value-gated
+    # below) has been authorized.
+    ("autonomy", "developer_adaptive_max_turns"),
     # DEV-INV-001 (2026-09-19): strictly read-only (unlike the self-correction
     # loop, which edits and compiles - S3 corrected the old "same risk shape"
     # claim): controls only whether/how many bounded, already-governed read-only
@@ -238,6 +241,8 @@ _SECURITY_AUTHORITY_FIELDS: frozenset = frozenset({
     # S3 (OI-99): enabling values only (see _VALUE_GATED_FIELDS; the restricting
     # value is REPOSITORY_SAFE through value_gated_field_classification()).
     ("autonomy", "self_correction_loop_enabled"), ("autonomy", "web_lookup_auto_approve"),
+    # ADAPTIVE-DEVELOPER-001: enabling value only ("pipeline" is REPOSITORY_SAFE through _VALUE_GATED_FIELDS).
+    ("autonomy", "developer_mode"),
     # PLAN-REVIEW-001 (owner GO 2026-12-11): a repository may switch the plan confirmation ON (True is REPOSITORY_SAFE through
     # _VALUE_GATED_FIELDS); switching it off removes a human check, so only the person (an approved configuration) may.
     ("autonomy", "confirm_plan_before_implementation"),
@@ -379,6 +384,8 @@ def path_field_classification(leaf_key: str, resolved_value: str, container_root
 #     outbound live-lookup search.
 _VALUE_GATED_FIELDS: Dict[FieldPath, Any] = {
     ("autonomy", "self_correction_loop_enabled"): False,
+    # ADAPTIVE-DEVELOPER-001: "adaptive" runs a model edit loop whose contained build compiles model-written files before review.
+    ("autonomy", "developer_mode"): "pipeline",
     ("autonomy", "web_lookup_auto_approve"): False,
     ("autonomy", "confirm_plan_before_implementation"): True,
     # MODEL-QUALIFICATION-ADVISORY-001: a repository may require qualified bindings, never relax an operator's requirement.

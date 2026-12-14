@@ -62,6 +62,7 @@ from kriya.tools.validate import (
     execution_evidence,
 )
 from kriya.workflow.acceptance import output_confirms_nonzero_test_execution, subtask_owns_test_obligation
+from kriya.workflow.adaptive_developer import adaptive_enabled
 from kriya.workflow.banners import log_gate_banner
 from kriya.workflow.candidate_transaction import bind_self_correction_writes
 from kriya.workflow.edit_safety import StagedFileWrite, read_file_revision
@@ -843,7 +844,9 @@ async def _run_executing_candidate_gates(
         })
         if not compile_res["success"]:
             self_correction_result = None
-            if ctx.kernel.config.autonomy.self_correction_loop_enabled and ctx.post_source_review_guard is None and getattr(ctx, "verifier_repair", None) is None:
+            # ADAPTIVE-DEVELOPER-001: an adaptive unit's conversation owns its correction; no second repair conversation here.
+            if (ctx.kernel.config.autonomy.self_correction_loop_enabled and ctx.post_source_review_guard is None
+                    and getattr(ctx, "verifier_repair", None) is None and not adaptive_enabled(ctx.kernel.config)):
                 run_self_correction_loop = deps.load_run_self_correction_loop()
                 deps.logger.info(
                     "Compile gate failed - attempting bounded self-correction "
@@ -1124,6 +1127,7 @@ async def _run_executing_candidate_gates(
                 # VERIFIER-SEMANTIC-AUTHORITY-001: a failing run-authored verifier (or an executed case of unknown provenance) is never
                 # rewritten by this loop; the decision is the failure seam's, from the one ledger.
                 if (ctx.kernel.config.autonomy.self_correction_loop_enabled and ctx.post_source_review_guard is None
+                        and not adaptive_enabled(ctx.kernel.config)  # ADAPTIVE-DEVELOPER-001
                         and getattr(ctx, "verifier_repair", None) is None and _autonomous_rewrite_permitted(ctx, state, test_res)):
                     run_repair_loop = deps.load_run_repair_loop()
                     test_repair_result = await run_repair_loop(

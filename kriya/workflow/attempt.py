@@ -52,6 +52,7 @@ from kriya.tools.service_runtime import (
 )
 from kriya.tools.validate import PolymorphicValidator
 from kriya.workflow import (
+    adaptive_developer,
     candidate_transaction,
     contract_feedback,
     decision_evidence,
@@ -2667,6 +2668,65 @@ def _run_pom_validation_gate(state: GenerationState, ctx: "AttemptContext", tree
     return gate_orchestrator._run_pom_validation_gate(_gate_deps(), state, ctx, tree_binding)
 
 
+def _adaptive_deps() -> adaptive_developer.AdaptiveDeps:
+    """The adaptive Developer's collaborators: this attempt's own owners, resolved here at call time (test patches reach them)."""
+    from kriya.memory.embedding import run_deadline
+    from kriya.policy.filesystem import AuthorizedFileReader
+    from kriya.policy.model import PolicyDecision
+    from kriya.workflow.worktree import git_read_lines
+
+    def read_allowed(worktree: str, relpath: str) -> bool:
+        return AuthorizedFileReader(worktree).authorize(os.path.join(worktree, relpath)).decision is PolicyDecision.ALLOW
+
+    return adaptive_developer.AdaptiveDeps(
+        new_candidate_validator=_new_candidate_validator, resolve_candidate_toolchain=_resolve_candidate_toolchain,
+        as_developer=_as_developer, request_capacity=request_capacity,
+        record_scope_conflict=_record_self_correction_scope_conflict,
+        bind_writes=candidate_transaction.bind_self_correction_writes, load_loop=_load_run_self_correction_loop,
+        run_deadline=run_deadline,
+        tracked_files=lambda worktree: git_read_lines(worktree, "ls-files"), read_allowed=read_allowed,
+    )
+
+
+async def _run_adaptive_developer(
+    state: GenerationState, ctx: "AttemptContext", fallback_selected: bool,
+) -> Tuple[List[Dict[str, Any]], Dict[str, str]]:
+    """ADAPTIVE-DEVELOPER-001: this attempt's Developer as one governed tool conversation (kriya/workflow/adaptive_developer.py).
+    Every typed end that is not a candidate becomes this attempt's failure here: a refusal stops the run, the run deadline stops
+    the run, a needed file outside the planned scope stops the unit (PLAN_SCOPE_INSUFFICIENT), and an unresolved conversation
+    consumes one attempt of the retry owner's budget. Never a fallback to pipeline generation."""
+    def fail(failure_type: str, message: str, evidence: str, reason_code: Optional[str] = None) -> QualityGateFailure:
+        failure = Failure(
+            type=failure_type, message=message, raw_output=evidence or message, source="developer.adaptive",
+            authority="deterministic", attempt=state.attempt_number,
+            diagnostics={"reason_code": reason_code} if reason_code else {},
+        )
+        state.record_gate_outcome(failure.to_gate_outcome())
+        return QualityGateFailure(failure)
+
+    def record(details: Dict[str, Any]) -> None:
+        state.record_event(RunEvent(
+            kind=adaptive_developer.ADAPTIVE_CONVERSATION_EVENT, attempt=state.attempt_number, source="attempt.run_attempt",
+            authority=EventAuthority.ADVISORY,
+            message=(f"adaptive Developer conversation {'resolved' if details['resolved'] else 'did not resolve'} in "
+                     f"{details['turns_used']} turn(s); wrote {len(details['written'])} file(s)"),
+            details=details,
+        ))
+
+    refusal = adaptive_developer.refusal_before_conversation(ctx, fallback_selected or bool(state.primary_candidate_unavailable))
+    try:
+        if refusal is not None:
+            raise refusal
+        planned_existing = [path for path in ctx.architect_files if os.path.isfile(os.path.join(ctx.worktree_path, path))]
+        return await adaptive_developer.run_adaptive_generation(_adaptive_deps(), state, ctx, record, planned_existing)
+    except adaptive_developer.AdaptiveRefusal as error:
+        logger.error("ADAPTIVE_DEVELOPER_REFUSED %s: %s", error.reason_code, error.message)
+        raise fail(adaptive_developer.ADAPTIVE_REFUSED_FAILURE, str(error), str(error), error.reason_code) from error
+    except adaptive_developer.AdaptiveOutcome as error:
+        logger.warning("Adaptive Developer: %s", error.message)
+        raise fail(error.failure_type, error.message, error.evidence) from error
+
+
 def _new_candidate_validator(ctx: "AttemptContext") -> "PolymorphicValidator":
     """The candidate-gates validator for this attempt (a new one every attempt). The body is kriya/workflow/gate_orchestrator.py (E8); its collaborators are
     resolved here, at call time (_gate_deps)."""
@@ -2837,7 +2897,13 @@ async def run_attempt(state: GenerationState, ctx: AttemptContext) -> None:
         and state.attempt_number == 1
     )
     skipping_candidate_gates = bool(reusing_candidate and ctx.resume_plan.skip_candidate_gates)
-    replaying_verifier = bool(ctx.carried_candidate is not None and state.attempt_number == 1 and not reusing_candidate)
+    # ADAPTIVE-DEVELOPER-001: an adaptive unit generates through its own conversation; a carried verifier candidate is never replayed for it.
+    adaptive_attempt = adaptive_developer.adaptive_enabled(ctx.kernel.config) and not reusing_candidate
+    # The conversation's final text of each file it wrote (already bound into the candidate): the pre-staging content checks
+    # below judge these exactly like a pipeline answer's contents.
+    adaptive_written_contents: Dict[str, str] = {}
+    replaying_verifier = bool(ctx.carried_candidate is not None and state.attempt_number == 1 and not reusing_candidate
+                              and not adaptive_attempt)
     # MAVEN-SPOTLESS-FORMATTER-CORRECTION-001 (held execution): the formatter's output for the candidate the person approved in the previous
     # attempt is this attempt's candidate - staged through the same write path, reviewed again, no Developer request. Consumed once.
     carrying_formatted = bool(getattr(ctx, "formatter_carry", None) is not None and not reusing_candidate and not replaying_verifier)
@@ -2873,6 +2939,12 @@ async def run_attempt(state: GenerationState, ctx: AttemptContext) -> None:
             state.restore_gate_outcomes(list(ctx.resume_state.get("gate_outcomes") or state.gate_outcomes),
                                         source="resume_checkpoint")
         state.model_hops = list(ctx.resume_state.get("model_hops") or state.model_hops)
+        model_override = None
+        base_url_override = None
+        api_key_override = None
+        extra_body_override = None
+    elif adaptive_attempt:
+        files, adaptive_written_contents = await _run_adaptive_developer(state, ctx, use_fallback_targeted)
         model_override = None
         base_url_override = None
         api_key_override = None
@@ -3800,7 +3872,9 @@ async def run_attempt(state: GenerationState, ctx: AttemptContext) -> None:
     # contract loop's ordinary path again, with no authority exemption.
     # API-contract recovery keeps its own fold-in above.
     refused_attempt = state.attempt_number - 1
-    if state.api_contract_recovery is None and refused_attempt >= 1 and state.pre_write_refused_attempt != refused_attempt:
+    # ADAPTIVE-DEVELOPER-001: an adaptive attempt's response is its own conversation's outcome; nothing of an earlier attempt is carried into it.
+    if (not adaptive_attempt and state.api_contract_recovery is None and refused_attempt >= 1
+            and state.pre_write_refused_attempt != refused_attempt):
         # RETRY-NO-CHANGE-CONTINUITY-001, after an attempt that WROTE its candidate and failed a gate (e.g. the fallback model's ONE targeted
         # fix, which asks only the implicated files): the earlier attempt's NO_CHANGE answers for planned existing files this attempt does
         # not answer and the run never wrote, while each file holds the exact revision the answer assessed. Judged again below.
@@ -3813,7 +3887,8 @@ async def run_attempt(state: GenerationState, ctx: AttemptContext) -> None:
         if carried_no_change:
             logger.info("Carrying the NO_CHANGE answer attempt %d gave for %s: the file is unchanged since.", refused_attempt,
                         ", ".join(carried_no_change))
-    if state.api_contract_recovery is None and refused_attempt >= 1 and state.pre_write_refused_attempt == refused_attempt:
+    if (not adaptive_attempt and state.api_contract_recovery is None and refused_attempt >= 1
+            and state.pre_write_refused_attempt == refused_attempt):
         returned_paths = {file_obj["filepath"] for file_obj in files}
         reused_siblings = []
         for expected_path in ctx.architect_files:
@@ -3898,6 +3973,10 @@ async def run_attempt(state: GenerationState, ctx: AttemptContext) -> None:
         # unmediated user request) and ctx.structured_plan - filtered here to
         # exactly this subtask's own legal_scope, never a wider allowlist.
         # See kriya/workflow/contract_authority.py's own module docstring.
+        for filepath, text in adaptive_written_contents.items():
+            if os.path.isfile(os.path.join(ctx.workspace_path, filepath)) and filepath in state.all_original_contents:
+                baseline_contents[filepath] = state.all_original_contents[filepath]
+                candidate_contents[filepath] = text
         run_direct_authorizations = derive_direct_contract_authorizations(
             ctx.grounding_goal, ctx.structured_plan,
         )
@@ -4061,6 +4140,10 @@ async def run_attempt(state: GenerationState, ctx: AttemptContext) -> None:
                 except OSError:
                     pass
             surface_candidate_contents[filepath] = file_obj["content"]
+        for filepath, text in adaptive_written_contents.items():
+            if filepath in state.all_original_contents:
+                surface_original_contents[filepath] = state.all_original_contents[filepath]
+            surface_candidate_contents[filepath] = text
         surface_violations = find_unrequested_architectural_surfaces(
             ctx.workspace_path, surface_original_contents, surface_candidate_contents, ctx.goal,
         )
@@ -4183,7 +4266,7 @@ async def run_attempt(state: GenerationState, ctx: AttemptContext) -> None:
     # different known file, redirect there. Otherwise preserve a preceding
     # deterministic locator; only genuinely ungrounded scope widens.
     all_targets_rejected = all_results_are_no_change(files)
-    if (state.last_attempt_mode in ("targeted", "fallback_targeted") and all_targets_rejected
+    if (not adaptive_attempt and state.last_attempt_mode in ("targeted", "fallback_targeted") and all_targets_rejected
             and not _only_response_validity_failures(state)):
         state.record_event(RunEvent(
             kind="operation.no_change",

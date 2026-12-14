@@ -1,0 +1,1 @@
+{"verdict": "PASS", "passed": true, "reasoning": "The command exited with code 0 and stdout contains '[RESULT] PASS'. Apache Ignite 2.18.0 started successfully (version shown in output), the node started OK with instance name 'protocol-node', and stopped cleanly.", "likely_files": []}

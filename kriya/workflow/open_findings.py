@@ -95,6 +95,9 @@ FAMILY_OPENING_FAILURE_TYPES = frozenset({
 # delivery failures, and the operational / resource / internal / environment types the deny-lists below already exclude.
 NON_OPENING_FAILURE_TYPES = frozenset({
     "no_progress_retry", "verifier_replay_refused",
+    # ADAPTIVE-DEVELOPER-001: a typed refusal to run the adaptive Developer (a stop), and a conversation that ended without a passing
+    # check of its final bytes (a retry; the check's real output is carried as evidence, the unit's gates open families).
+    "adaptive_developer_refused", "adaptive_developer_unresolved",
     # OWNER-RECOVERY-PERMITTED-SCOPE-001: a request not sent because it would repeat an earlier one - a statement about Kriya's request, never the candidate
     "repair_request_unchanged",
     "context_budget_unsatisfiable", "context_edit_protocol_unsatisfiable", "fallback_incompatible", "general_error", "internal_framework_error",

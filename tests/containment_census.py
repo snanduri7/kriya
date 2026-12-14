@@ -223,6 +223,7 @@ FILE_RULES: Dict[str, Tuple[str, str]] = {'tests/architecture/test_containment_d
  'tests/test_convergence_loop_001.py': ('S', 'M'),
  'tests/test_terminal_requirement_acceptance_001.py': ('S', 'M'),  # TERMINAL-REQUIREMENT-ACCEPTANCE-001: real-controller final approval, gates scripted
  'tests/test_brownfield_fix_1c95b257.py': ('S', 'M'),  # brownfield rehearsal: the real controller fixes the project failed run 1c95b257 left, gates scripted
+ 'tests/test_adaptive_developer_m1.py': ('S', 'M'),  # ADAPTIVE-DEVELOPER-001: the real controller runs the adaptive Developer on the brownfield fix, model and gates scripted
  'tests/test_recovery_learning_lifecycle_001.py': ('S', 'M'),  # run 9: no lesson from a local owner success (real unit, lesson channel recorded)
  'tests/test_verifier_semantic_loop_001.py': ('S', 'M'),  # WS3-C slice 2: the generated-verifier semantic seams (real unit, gates scripted per tree)
  'tests/test_mr2_coordinator.py': ('S', 'M'),  # MR-2 steps E/F: the coordinator drives the real enforce controller per repository, gates scripted per tree

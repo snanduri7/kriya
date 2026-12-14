@@ -74,6 +74,7 @@ from kriya.workflow.acceptance import (
     classify_runtime_entrypoint,
     runtime_verification_infrastructure_reason,
 )
+from kriya.workflow.adaptive_developer import adaptive_enabled
 from kriya.workflow.candidate_transaction import bind_self_correction_writes
 from kriya.workflow.failure import Failure, QualityGateFailure
 from kriya.workflow.failure_grounding import (
@@ -2314,7 +2315,8 @@ async def _approve_and_execute_runtime_verification(
             # output is almost always an application-logic defect
             # too) - see run_self_correction_loop()'s own
             # docstring for the same scoping rationale.
-            if not grade["passed"] and ctx.kernel.config.autonomy.self_correction_loop_enabled and ctx.post_source_review_guard is None:
+            if (not grade["passed"] and ctx.kernel.config.autonomy.self_correction_loop_enabled and ctx.post_source_review_guard is None
+                    and not adaptive_enabled(ctx.kernel.config)):  # ADAPTIVE-DEVELOPER-001: the adaptive conversation owns correction
                 run_self_correction_loop = deps.load_run_self_correction_loop()
                 deps.logger.info(
                     "Runtime verification failed with a plain nonzero exit (no hang) - "
