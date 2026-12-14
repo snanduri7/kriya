@@ -12,6 +12,7 @@ recorded 0.0.35 artifacts (tests/fixtures/static_rule_comment_20261212) and the 
 answers are SCRIPTED (no live model has answered the new repair request yet).
 """
 import asyncio
+import logging
 import re
 from pathlib import Path
 from typing import Any, Dict, List
@@ -21,6 +22,8 @@ import _enforce_unit_harness as harness
 import pytest
 from _enforce_unit_harness import Raw
 
+from kriya.core.llm import InferenceDeadlineError
+from kriya.core.token_budget import ContextBudgetUnsatisfiableError, plan_dispatch
 from kriya.policy.filesystem import AuthorizedFileWriter
 from kriya.repository.commit import read_file_revision
 from kriya.workflow import convergence
@@ -44,6 +47,8 @@ JUDGE = {"should_run": True, "execution_mode": "finite_command", "run_commands":
          "managed_service": None, "command_source": "goal_explicit", "input_channel": "none",
          "success_criteria": "The output contains [RESULT] PASS", "reasoning": "the goal asks to run it"}
 REPAIR_MARKER = "does not pass its checks yet"
+
+PASS_THROUGH = (InferenceDeadlineError, ContextBudgetUnsatisfiableError)   # what the controller hands the loop (EnforceDeps)
 
 
 def file_block(path: str, text: str) -> str:
@@ -113,7 +118,10 @@ def run_16eb(tmp_path, repair_answers: List[str], *, mode: str = "convergence", 
             if REPAIR_MARKER in text:
                 repairs.append(text)
                 assert repair_answers, "an unexpected extra repair request"
-                return Raw(repair_answers.pop(0))
+                answer_ = repair_answers.pop(0)
+                if isinstance(answer_, BaseException):
+                    raise answer_                    # the repair request itself fails (a provider/budget error)
+                return Raw(answer_)
             return planned_answers.get(uid, "")
         return answer
 
@@ -224,7 +232,7 @@ def _converge(tmp_path, answers, *, planned, judge_passes=lambda files: False, o
                "last_failure": {"type": "run_verification", "message": "boom", "raw_output": "Exception in thread main"}}
     outcome = asyncio.run(convergence.converge(
         unit_id="s9", goal="g", planned=planned, own_files=own or {}, own_paths=list(own or {}), initial_result=initial,
-        read_shared=read, write_shared=write, complete=complete, judge=judge))
+        read_shared=read, write_shared=write, complete=complete, judge=judge, pass_through=PASS_THROUGH))
     return outcome, judged, shared
 
 
@@ -399,10 +407,21 @@ def test_a_failing_repair_request_is_a_typed_stop(tmp_path):
 
 
 def test_the_run_deadline_is_never_swallowed_by_the_loop(tmp_path):
-    from kriya.core.llm import InferenceDeadlineError
-
     with pytest.raises(InferenceDeadlineError):
         _converge_raising(tmp_path, InferenceDeadlineError("RUN_DEADLINE_EXCEEDED", {}))
+
+
+def test_a_budget_refusal_of_the_repair_request_is_the_runs_own_stop_through_the_real_controller(tmp_path, caplog):
+    """The controller hands the loop its typed-stop errors (EnforceDeps; the loop imports no provider module): a pre-dispatch budget
+    refusal of the repair request reaches the controller's own stop instead of becoming a convergence model failure."""
+    caplog.set_level(logging.INFO)
+    refusal = ContextBudgetUnsatisfiableError(plan_dispatch(messages=[{"role": "user", "content": "x"}], requested_max_tokens=1,
+                                                            context_window=None, window_source="unknown"))
+    run = run_16eb(tmp_path, [refusal])
+    assert len(run.repairs) == 1, why(run)
+    assert run.result.legacy_result["status"] != "success", why(run)
+    assert not [r for r in caplog.records if "CONVERGENCE_MODEL_FAILED" in r.getMessage()]
+    assert run.result.legacy_result.get("failure_category") != "convergence_model_failed", why(run)
 
 
 def _converge_raising(tmp_path, error):
@@ -418,7 +437,7 @@ def _converge_raising(tmp_path, error):
                "last_failure": {"type": "run_verification", "message": "boom", "raw_output": "x"}}
     outcome = asyncio.run(convergence.converge(
         unit_id="s9", goal="g", planned=[XML], own_files={}, initial_result=initial, read_shared=lambda p: None,
-        write_shared=lambda p, t: None, complete=complete, judge=judge))
+        write_shared=lambda p, t: None, complete=complete, judge=judge, pass_through=PASS_THROUGH))
     return outcome, [], None
 
 

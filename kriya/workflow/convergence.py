@@ -26,8 +26,6 @@ from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from kriya.agents.response_protocol import EDITS, FILE, INVALID, parse_structured
-from kriya.core.llm import InferenceDeadlineError
-from kriya.core.token_budget import ContextBudgetUnsatisfiableError
 from kriya.workflow.file_integrity import AnchoredReplace, apply_line_block_edits
 
 logger = logging.getLogger(__name__)
@@ -45,9 +43,6 @@ CONVERGENCE_EXHAUSTED = "CONVERGENCE_EXHAUSTED"
 CONVERGENCE_NO_PROGRESS = "CONVERGENCE_NO_PROGRESS"
 CONVERGENCE_MODEL_FAILED = "CONVERGENCE_MODEL_FAILED"
 CONVERGENCE_STOP_CODES = (CONVERGENCE_EXHAUSTED, CONVERGENCE_NO_PROGRESS, CONVERGENCE_MODEL_FAILED)
-# Errors the controller already turns into the run's own typed stop (workflow_controller: the run deadline, a pre-dispatch budget refusal):
-# never swallowed here.
-_PASS_THROUGH_ERRORS = (InferenceDeadlineError, ContextBudgetUnsatisfiableError)
 
 # The unit stops the loop may repair: the candidate itself did not pass. Never an environment, containment, budget, deadline, authority or
 # ledger stop - those are not fixed by editing files.
@@ -274,6 +269,7 @@ async def converge(
     complete: Callable[..., Awaitable[str]],
     judge: Callable[[Dict[str, str]], Awaitable[Dict[str, Any]]],
     advisory: Callable[[Mapping[str, Any]], Sequence[str]] = lambda _result: (),
+    pass_through: Tuple[type, ...],
     max_iterations: int = CONVERGENCE_MAX_ITERATIONS,
 ) -> ConvergenceOutcome:
     """Repair until the failed unit's own gates pass on the repaired tree, or a stop. ``own_files``: the failed unit's refused candidate
@@ -298,7 +294,9 @@ async def converge(
                 goal=goal, unit_id=unit_id, evidence=evidence, files=files, planned=planned, feedback=feedback, advisory=advisory(result)),
                 require_complete=True)
         except Exception as error:     # the repair model did not answer; typed, with the unit's failure kept (budget/deadline pass through)
-            if isinstance(error, _PASS_THROUGH_ERRORS):
+            # ``pass_through``: the errors the controller turns into the run's own typed stop (the run deadline, a pre-dispatch budget
+            # refusal), handed in by the caller so this module imports no provider module (import direction; no cycle through core.llm)
+            if isinstance(error, pass_through):
                 raise
             history.append({"iteration": iteration, "model_error": f"{type(error).__name__}: {error}"})
             logger.error("CONVERGENCE_MODEL_FAILED unit=%s iteration=%d: %s: %s", unit_id, iteration, type(error).__name__, error)

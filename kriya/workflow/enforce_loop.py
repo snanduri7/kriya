@@ -41,6 +41,9 @@ import os
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
+import kriya.policy.filesystem as policy_filesystem  # call-time lookups: a lazy kernel module binds no patched name at import
+import kriya.repository.snapshot as repository_snapshot
+import kriya.workflow.final_authority_repair as far
 from kriya.config.authority import AutonomyModeError, is_human_in_the_loop
 from kriya.control.run_coordinator import ResumeLedgerRefused, open_work_ledger
 from kriya.core.state_paths import resolve_state_directory
@@ -58,16 +61,12 @@ from kriya.policy.approval import (
     verifier_repair_matches,
     verifier_repair_reviewable,
 )
-from kriya.policy.filesystem import AuthorizedFileWriter
-from kriya.policy.filesystem import project_authority_relpaths as filesystem_project_authority_relpaths
 from kriya.repository.atomic_write import DurableWriteError
 from kriya.repository.bound_tree import BoundTreeError, admit_workspace_for_mutation
 from kriya.repository.git import RepositoryContentFilterRefused
 from kriya.repository.project_view import EstablishedSource
-from kriya.repository.snapshot import raw_digest
 from kriya.tools.tool import ToolEffectBoundary
 from kriya.workflow import convergence as repair_convergence
-from kriya.workflow import final_authority_repair as far
 from kriya.workflow import final_regression as freg
 from kriya.workflow import mr_prepare
 from kriya.workflow.accepted_candidate import capture_unit, replayable_units, snapshot_document
@@ -258,6 +257,7 @@ class EnforceDeps:
     attempt_evidence_scope: Any
     # kriya.core.llm (all-import cycle)
     InferenceDeadlineError: Any
+    ContextBudgetUnsatisfiableError: Any
     # kriya.policy.filesystem
     WriteScopeMode: Any
     # kriya.static_analysis.service
@@ -2519,9 +2519,9 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
             earlier = [pf.path for sid in order[:order.index(target.id)] if (st := plan.subtask_by_id(sid)) is not None
                        for pf in st.planned_files]
             planned = list(dict.fromkeys([*own_paths, *earlier]))
-            writer = AuthorizedFileWriter(
+            writer = policy_filesystem.AuthorizedFileWriter(
                 plan_workspace_path, protected_relpaths=tuple(sorted({*(immutable_tests or ()), *frozen_files})),
-                project_authority_relpaths=filesystem_project_authority_relpaths(
+                project_authority_relpaths=policy_filesystem.project_authority_relpaths(
                     workspace_path, getattr(getattr(kernel_config, "paths", None), "skills", None)),
             )
 
@@ -2531,7 +2531,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
 
             async def judge(files: Dict[str, str]) -> Dict[str, Any]:
                 candidate = RefusedCandidate(
-                    files=tuple(CarriedFile(path, text, raw_digest(text.encode("utf-8"))) for path, text in sorted(files.items())),
+                    files=tuple(CarriedFile(path, text, repository_snapshot.raw_digest(text.encode("utf-8"))) for path, text in sorted(files.items())),
                     binding_digest=None, failure_type=None, failure_digest=None)
                 return await _invoke_bounded_subtask(
                     target, target_position, execution_role=repair_convergence.CONVERGENCE_REPLAY_ROLE,
@@ -2545,6 +2545,7 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                 unit_id=target.id, goal=goal, planned=planned, own_files=own, own_paths=own_paths, initial_result=first_result,
                 read_shared=lambda path: _read_plan_text(path) if os.path.isfile(os.path.join(plan_workspace_path, path)) else None,
                 write_shared=write_shared, complete=deps.workflow_engine.developer.llm.complete, judge=judge,
+                pass_through=(deps.InferenceDeadlineError, deps.ContextBudgetUnsatisfiableError),
             )
             deps.logger.info("CONVERGENCE_FINISHED subtask=%s stop=%s iterations=%d", target.id, outcome.stop_code, outcome.iterations)
             return outcome.result
