@@ -163,10 +163,6 @@ async def prepare_development(ctx: StageContext, deps: StageDeps) -> Union[Dict[
     from kriya.workflow.adaptive_developer import ADAPTIVE_MAX_ATTEMPTS, adaptive_enabled
 
     adaptive = adaptive_enabled(deps.config)
-    if adaptive:
-        # ADAPTIVE-DEVELOPER-001 (Checkpoint A): the adaptive conversation runs on the primary model only, so the unit has no fallback
-        # chain - every retry/routing decision of this unit then sees exactly that (no fallback-targeted mode it would have to refuse).
-        chain = []
     max_retries = max(4, 1 + len(chain)) if chain else 4
     # See GenerationState/RetryBudgets in kriya/workflow/state.py for the
     # rationale behind each of these counters/flags/caches - state itself
@@ -177,7 +173,10 @@ async def prepare_development(ctx: StageContext, deps: StageDeps) -> Union[Dict[
     if adaptive:
         # The retry owner keeps the attempt budget: each attempt is one whole adaptive conversation; a later one is a fresh conversation given
         # the last real failure. No targeted attempts (the conversation reads and edits what it needs) and no convergence (it owns correction).
-        max_retries, TARGETED_MAX_RETRIES = ADAPTIVE_MAX_ATTEMPTS, 0
+        # ADAPTIVE-DEVELOPER-002: the fallback chain is the retry owner's as for the pipeline - a later conversation may go to a configured
+        # fallback (attempt._adaptive_model_kwargs: the same selection, attempt-scoped refusal of a fallback without native tool calls), so
+        # the budget covers the first conversation, one fresh one, and one per configured fallback.
+        max_retries, TARGETED_MAX_RETRIES = max(ADAPTIVE_MAX_ATTEMPTS, 1 + len(chain)), 0
     elif convergence_enabled(deps.config):
         # CONVERGENCE-LOOP-001: a unit makes ONE attempt; a failure goes to the run's convergence loop, which sees every planned file and
         # judges with the unit's own gates (MEASURED dc44553a: 9 in-unit attempts refused by one heuristic before any other repair could run).

@@ -890,12 +890,12 @@ def _raise_fallback_incompatible(state: GenerationState, requested: str, rejecte
 
 
 def _select_developer_fallback(state: GenerationState, ctx: "AttemptContext", retry_count: int, *,
-                              targets: Iterable[str] = (), allow_primary: bool = False) -> Any:
+                              targets: Iterable[str] = (), allow_primary: bool = False, require_native_tools: bool = False) -> Any:
     """PRD-017 / LR-R1-P1: the llm_chain fallback this attempt escalates to (None for the primary; the typed terminal
     failure when no configured fallback remains). The body is kriya/workflow/fallback_decision.py (E6); its
     collaborators are resolved here, at call time (_fallback_deps)."""
     return fallback_decision._select_developer_fallback(_fallback_deps(), state, ctx, retry_count, targets=targets,
-                                                   allow_primary=allow_primary)
+                                                   allow_primary=allow_primary, require_native_tools=require_native_tools)
 
 
 def _substitute_for_required_patch(state: GenerationState, ctx: "AttemptContext", kwargs: Dict[str, Any],
@@ -2678,6 +2678,13 @@ def _adaptive_deps() -> adaptive_developer.AdaptiveDeps:
     def read_allowed(worktree: str, relpath: str) -> bool:
         return AuthorizedFileReader(worktree).authorize(os.path.join(worktree, relpath)).decision is PolicyDecision.ALLOW
 
+    def tool_capable(config: Any, model_override: Optional[str]) -> bool:
+        from kriya.core.model_capabilities import capabilities_for_model
+
+        if not model_override:
+            return config.llm.capabilities.native_tool_calls is True
+        return capabilities_for_model(config, model_override).native_tool_calls is True
+
     return adaptive_developer.AdaptiveDeps(
         new_candidate_validator=_new_candidate_validator, resolve_candidate_toolchain=_resolve_candidate_toolchain,
         as_developer=_as_developer, request_capacity=request_capacity,
@@ -2685,11 +2692,137 @@ def _adaptive_deps() -> adaptive_developer.AdaptiveDeps:
         bind_writes=candidate_transaction.bind_self_correction_writes, load_loop=_load_run_self_correction_loop,
         run_deadline=run_deadline,
         tracked_files=lambda worktree: git_read_lines(worktree, "ls-files"), read_allowed=read_allowed,
+        planned_creates=lambda ctx: planned_new_artifact_paths(ctx.structured_plan, ctx.current_subtask_id),
+        model_kwargs=_adaptive_model_kwargs, tool_capable=tool_capable, extra_tools=_adaptive_extra_tools,
     )
 
 
+def _adaptive_model_kwargs(state: GenerationState, ctx: "AttemptContext") -> Dict[str, Any]:
+    """ADAPTIVE-DEVELOPER-002: the model this adaptive conversation runs on - the retry owner's choice, never the conversation's. The same
+    selection as a full-set attempt (_select_developer_fallback at the attempt's retry position; a requested fallback-targeted repair is the
+    next fallback, consumed once), with a fallback that does not declare native tool calls skipped for this attempt (typed, recorded); then
+    the Developer model entry (model.transition, qualification-based substitution). An adaptive attempt is one whole conversation: its mode is
+    recorded as full_set. ``binding``: the chain entry (None = the primary), for the request capacity."""
+    if state.last_attempt_mode == "fallback_targeted":
+        state.budgets.fallback_targeted_attempted = True
+        state.budgets.fallback_targeted_requested = False
+        position = 1
+    else:
+        position = state.budgets.retry_count
+    state.last_attempt_mode = "full_set"
+    primary_unavailable = bool(state.primary_candidate_unavailable)
+    fallback = _select_developer_fallback(
+        state, ctx, max(position, 1) if primary_unavailable else position, targets=ctx.architect_files,
+        allow_primary=not primary_unavailable, require_native_tools=True)
+    kwargs: Dict[str, Any] = {"model_override": None, "base_url_override": None, "api_key_override": None, "extra_body_override": None}
+    if fallback is not None:
+        state.budgets.fallback_attempts_used += 1
+        kwargs = {"model_override": fallback.model, "base_url_override": fallback.base_url, "api_key_override": fallback.api_key,
+                  "extra_body_override": fallback.extra_body}
+    kwargs = dict(_enter_developer_model(state, ctx, kwargs))
+    kwargs["binding"] = _chain_binding(ctx, kwargs.get("model_override"))
+    return kwargs
+
+
+_ADAPTIVE_TOOL_OUTPUT_SHOWN = 6000
+
+
+def _tail(text: Any, limit: int = _ADAPTIVE_TOOL_OUTPUT_SHOWN) -> str:
+    text = str(text or "")
+    return text if len(text) <= limit else f"... ({len(text) - limit} earlier characters not shown)\n" + text[-limit:]
+
+
+def _adaptive_extra_tools(state: GenerationState, ctx: "AttemptContext", validator: Any) -> adaptive_developer.AdaptiveTools:
+    """ADAPTIVE-DEVELOPER-002: the adaptive conversation's tools beyond the loop's own, each answered by its existing owner.
+
+    - find_symbol / find_callers / search_code / inspect_member: the investigation dispatcher (its AuthorizedFileReader, the dependency
+      graph, the hybrid search), offered only when this workspace has a dependency-graph index (without one they can only say "nothing").
+    - run_app: the runtime-verification gate itself (gate_orchestrator.run_runtime_verification_gate) on the current bytes - its judged
+      command, the RuntimeCommandDecision review (asked on first use, reused only for the identical approved command set: the existing
+      fingerprint contract), containment, timeout and evidence. Argument-free: nothing the model sends reaches a command. A run inside the
+      conversation is evidence for the model, not the attempt's verdict: the attempt's gate outcomes are restored after it (its evidence
+      records stay) and the unit's own runtime gate judges the final bytes after the conversation. Before each run the conversation's
+      writes so far are bound into the candidate (bind_self_correction_writes), so the run executes the candidate, the judgment is
+      re-made when its invocation basis changed, and a changed command is reviewed again. Offered only when runtime verification is
+      enabled."""
+    from types import SimpleNamespace
+
+    from kriya.workflow.investigation import (
+        INVESTIGATION_TOOLS,
+        InvestigationDependencies,
+        InvestigationRequest,
+        dispatch_investigation_request,
+    )
+
+    schemas: List[Dict[str, Any]] = []
+    handlers: Dict[str, Any] = {}
+    db_path = _dependency_graph_db_path(ctx)
+    if os.path.exists(db_path):
+        investigation_deps = generation_service._investigation_dependencies(_generation_deps(), state, ctx, db_path, (),
+                                                                            InvestigationDependencies)
+
+        def investigate(verb: str) -> Any:
+            async def handler(arguments: Dict[str, Any], _written: Dict[str, str]) -> str:
+                text, _evidence = await dispatch_investigation_request(investigation_deps, InvestigationRequest(verb=verb, arguments=arguments))
+                return text
+            return handler
+
+        for tool in INVESTIGATION_TOOLS:
+            schemas.append(tool)
+            handlers[tool["function"]["name"]] = investigate(tool["function"]["name"])
+    if ctx.kernel.config.autonomy.run_verification_enabled and getattr(ctx, "run_verifier", None) is not None:
+        async def run_app(_arguments: Dict[str, Any], written: Dict[str, str]) -> str:
+            # The bytes run_app executes are the candidate: the conversation's writes so far are bound first (the same binding the
+            # conversation's end performs), so the judge's invocation basis, the verification tree binding and the candidate digests
+            # describe exactly these bytes - an edit since the last run re-judges, and a changed command is reviewed again.
+            candidate_transaction.bind_self_correction_writes(
+                state, ctx, SimpleNamespace(written_revisions=dict(written), resolved=False), adaptive_developer.ADAPTIVE_BINDING_GATE)
+            before, events_before = list(state.gate_outcomes), len(state.run_events)
+            try:
+                await gate_orchestrator.run_runtime_verification_gate(_gate_deps(), state, ctx, validator, "")
+                passed = next((o for o in state.gate_outcomes[len(before):]
+                               if o.get("success") is True and o.get("type") in ("run_verification", "test")), None)
+                advisory = next((e for e in state.run_events[events_before:] if e.kind == "runtime_verification.advisory_failure"), None)
+                if passed is not None:
+                    text = "SUCCESS: the application ran and Kriya's runtime verification passed.\n" + _tail(passed.get("output"))
+                elif advisory is not None:
+                    text = ("FAILURE: the application ran and its (optional) runtime check was graded failed.\n"
+                            + _tail((advisory.details or {}).get("output")))
+                elif state.run_verification_declined:
+                    text = "NOT RUN: the runtime command was not approved, so nothing was executed."
+                else:
+                    text = ("NOT RUN: Kriya's runtime verification judged that this change needs no application run here (or the run could "
+                            "not be observed); nothing was graded. The build check stays the authority.")
+            except QualityGateFailure as failure:
+                if state.run_verification_declined:      # the review declined: the gate raises for a REQUIRED check, nothing ran
+                    text = f"NOT RUN: the runtime command was not approved, so nothing was executed ({failure.failure.message})."
+                else:
+                    text = f"FAILURE: {failure.failure.message}\n" + _tail(failure.failure.raw_output)
+            finally:
+                if len(state.gate_outcomes) != len(before):
+                    state.restore_gate_outcomes(before, source="adaptive_developer.run_app")
+            return text
+
+        schemas.append(_RUN_APP_TOOL)
+        handlers["run_app"] = run_app
+    return adaptive_developer.AdaptiveTools(schemas=schemas, handlers=handlers)
+
+
+_RUN_APP_TOOL: Dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "run_app",
+        "description": (
+            "Run the application on the current sandbox state exactly as Kriya verifies it (Kriya decides the command; the person may have "
+            "to approve it first) and see its real output and verdict. Takes no arguments."
+        ),
+        "parameters": {"type": "object", "properties": {}, "required": []},
+    },
+}
+
+
 async def _run_adaptive_developer(
-    state: GenerationState, ctx: "AttemptContext", fallback_selected: bool,
+    state: GenerationState, ctx: "AttemptContext",
 ) -> Tuple[List[Dict[str, Any]], Dict[str, str]]:
     """ADAPTIVE-DEVELOPER-001: this attempt's Developer as one governed tool conversation (kriya/workflow/adaptive_developer.py).
     Every typed end that is not a candidate becomes this attempt's failure here: a refusal stops the run, the run deadline stops
@@ -2713,7 +2846,7 @@ async def _run_adaptive_developer(
             details=details,
         ))
 
-    refusal = adaptive_developer.refusal_before_conversation(ctx, fallback_selected or bool(state.primary_candidate_unavailable))
+    refusal = adaptive_developer.refusal_before_conversation(ctx)
     try:
         if refusal is not None:
             raise refusal
@@ -2944,11 +3077,11 @@ async def run_attempt(state: GenerationState, ctx: AttemptContext) -> None:
         api_key_override = None
         extra_body_override = None
     elif adaptive_attempt:
-        files, adaptive_written_contents = await _run_adaptive_developer(state, ctx, use_fallback_targeted)
-        model_override = None
-        base_url_override = None
-        api_key_override = None
-        extra_body_override = None
+        files, adaptive_written_contents = await _run_adaptive_developer(state, ctx)
+        model_override = state.last_model_override
+        base_url_override = state.last_base_url_override
+        api_key_override = state.last_api_key_override
+        extra_body_override = state.last_extra_body_override
     elif replaying_verifier:
         # ENFORCE-OWNER-RECOVERY-DEPENDENT-VERIFIER-REGENERATED-001: the consumer's refused candidate is the verifier of an upstream
         # owner's repair. Its exact files are staged through the same write path as model output; no Developer request is made.

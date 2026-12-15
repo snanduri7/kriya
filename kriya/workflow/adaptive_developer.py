@@ -1,4 +1,13 @@
-"""ADAPTIVE-DEVELOPER-001 (owner GO 2026-12-14, M1 Checkpoint A): one unit's Developer as ONE governed tool conversation.
+"""ADAPTIVE-DEVELOPER-001 (owner GO 2026-12-14, M1 Checkpoint A) and ADAPTIVE-DEVELOPER-002 (owner GO 2026-12-15, Checkpoint B): one
+unit's Developer as ONE governed tool conversation.
+
+Checkpoint B widened what the conversation may do, each through its existing owner: create the files the validated plan marks ``create``
+for this unit (``write_file``, the same AuthorizedFileWriter and revision binding), search and inspect the repository (``find_symbol``,
+``find_callers``, ``search_code``, ``inspect_member``: the investigation dispatcher and its authorized reader), run the project's tests
+(``retest``: the validator's contained test gate) and run the application (``run_app``: the runtime-verification gate itself - its judged
+command, RuntimeCommandDecision review, containment, deadline and evidence; no command text from the model). A later conversation may go
+to a configured fallback model: the retry owner's fallback selection, which skips (attempt-scoped, typed) a fallback without native tool
+calls.
 
 ``autonomy.developer_mode: adaptive`` (value-gated, kriya/config/authority.py). In place of the pipeline's per-file generation,
 ``run_attempt`` gives the unit to the existing tool loop (kriya/workflow/self_correction.py, PURPOSE_DEVELOP): the model reads,
@@ -17,7 +26,7 @@ reason. Attempt budgets stay with the retry owner; a fresh attempt is a fresh co
 
 import os
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
 
 DEVELOPER_MODE_ADAPTIVE = "adaptive"
 
@@ -29,13 +38,11 @@ INCIDENT_BUDGET_EXHAUSTED, INCIDENT_RUN_DEADLINE = "turn_budget_exhausted", "run
 # Typed refusals of an adaptive attempt (reason codes; the attempt raises them as deterministic stops, never a fallback).
 ADAPTIVE_REQUIRES_FINAL_CHANGE_REVIEW = "ADAPTIVE_REQUIRES_FINAL_CHANGE_REVIEW"
 ADAPTIVE_MODEL_NOT_TOOL_CAPABLE = "ADAPTIVE_MODEL_NOT_TOOL_CAPABLE"
-ADAPTIVE_FALLBACK_TRANSITION_UNSUPPORTED = "ADAPTIVE_FALLBACK_TRANSITION_UNSUPPORTED"
 ADAPTIVE_NO_WRITABLE_SCOPE = "ADAPTIVE_NO_WRITABLE_SCOPE"
 ADAPTIVE_CREATE_UNSUPPORTED = "ADAPTIVE_CREATE_UNSUPPORTED"
 ADAPTIVE_AFTER_SOURCE_REVIEW = "ADAPTIVE_AFTER_SOURCE_REVIEW"
 ADAPTIVE_REFUSALS = frozenset({
-    ADAPTIVE_REQUIRES_FINAL_CHANGE_REVIEW, ADAPTIVE_MODEL_NOT_TOOL_CAPABLE, ADAPTIVE_FALLBACK_TRANSITION_UNSUPPORTED,
-    ADAPTIVE_NO_WRITABLE_SCOPE, ADAPTIVE_CREATE_UNSUPPORTED, ADAPTIVE_AFTER_SOURCE_REVIEW,
+    ADAPTIVE_REQUIRES_FINAL_CHANGE_REVIEW, ADAPTIVE_MODEL_NOT_TOOL_CAPABLE, ADAPTIVE_NO_WRITABLE_SCOPE, ADAPTIVE_CREATE_UNSUPPORTED, ADAPTIVE_AFTER_SOURCE_REVIEW,
 })
 # The failure types an adaptive attempt raises (classified in kriya/workflow/open_findings.py; the refusal is a run stop in
 # retry_strategy, the unresolved conversation consumes one attempt of the retry owner's budget).
@@ -72,6 +79,16 @@ class AdaptiveRefusal(Exception):
 class AdaptiveScope:
     readable: List[str]
     writable: List[str]
+    # Files the validated plan has this unit CREATE, inside its write scope, absent when the conversation starts (write_file only).
+    creatable: Tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class AdaptiveTools:
+    """The conversation's tools beyond the loop's own, each answered by an existing owner (resolved by attempt.py)."""
+
+    schemas: List[Dict[str, Any]]
+    handlers: Dict[str, Callable[[Dict[str, Any], Dict[str, str]], Awaitable[str]]]
 
 
 @dataclass(frozen=True)
@@ -88,9 +105,15 @@ class AdaptiveDeps:
     run_deadline: Callable[[Any], Optional[float]]
     tracked_files: Callable[[str], List[str]]
     read_allowed: Callable[[str, str], bool]
+    # ADAPTIVE-DEVELOPER-002: the plan's validated creates for this unit; the conversation's model (the retry owner's selection, entered
+    # through the Developer model entry: model.transition, qualification-based substitution); its tools beyond the loop's own.
+    planned_creates: Callable[[Any], List[str]]
+    model_kwargs: Callable[[Any, Any], Dict[str, Any]]
+    tool_capable: Callable[[Any, Optional[str]], bool]
+    extra_tools: Callable[[Any, Any, Any], AdaptiveTools]
 
 
-def refusal_before_conversation(ctx: Any, fallback_selected: bool) -> Optional[AdaptiveRefusal]:
+def refusal_before_conversation(ctx: Any) -> Optional[AdaptiveRefusal]:
     """Why this attempt may not run adaptively, if it may not (checked before any model request or execution). The context
     fields are read directly: a renamed field fails loudly, never silently disabling a guard."""
     if ctx.post_source_review_guard is not None:
@@ -104,10 +127,6 @@ def refusal_before_conversation(ctx: Any, fallback_selected: bool) -> Optional[A
     if ctx.kernel.config.llm.capabilities.native_tool_calls is not True:
         return AdaptiveRefusal(ADAPTIVE_MODEL_NOT_TOOL_CAPABLE, (
             "the bound Developer model is not declared native-tool-call capable (llm.capabilities.native_tool_calls)"))
-    if fallback_selected:
-        return AdaptiveRefusal(ADAPTIVE_FALLBACK_TRANSITION_UNSUPPORTED, (
-            "the retry decision selected a fallback model; an adaptive conversation on a fallback model is not supported "
-            "in this version (Checkpoint B), and pipeline generation is never used in its place"))
     return None
 
 
@@ -129,7 +148,12 @@ def adaptive_scope(deps: AdaptiveDeps, ctx: Any, state: Any) -> AdaptiveScope:
     candidates = set(deps.tracked_files(ctx.worktree_path)) | set(state.all_files_written) | set(ctx.architect_files)
     readable = sorted(path for path in candidates
                       if os.path.isfile(os.path.join(ctx.worktree_path, path)) and deps.read_allowed(ctx.worktree_path, path))
-    return AdaptiveScope(readable=readable, writable=sorted(path for path in writable if path in set(readable)))
+    # A create is the validated plan's (its ``create`` action for this unit), inside the write scope, and absent now. Without a structured
+    # plan (top-level generation) the Architect's planned files are the plan. The writer's own authorization still decides each write.
+    planned = set(deps.planned_creates(ctx)) if ctx.structured_plan is not None else set(ctx.architect_files)
+    creatable = sorted(path for path in planned & set(writable)
+                       if not os.path.lexists(os.path.join(ctx.worktree_path, path)))
+    return AdaptiveScope(readable=readable, writable=sorted(path for path in writable if path in set(readable)), creatable=tuple(creatable))
 
 
 def _bounded(text: str) -> str:
@@ -154,6 +178,7 @@ def check_files(ctx: Any, state: Any, scope: AdaptiveScope) -> List[str]:
     """The files the conversation's build check judges: the set the unit's compile gate judges (its candidate files and the
     run's established files) plus the unit's writable files - never the whole readable repository."""
     return sorted(set(state.all_files_written) | set(ctx.established_files) | set(scope.writable))
+    # (files the conversation creates join the check as they are written: self_correction's check covers every file it wrote)
 
 
 async def run_adaptive_generation(deps: AdaptiveDeps, state: Any, ctx: Any, record_event: Callable[[Dict[str, Any]], None],
@@ -167,17 +192,23 @@ async def run_adaptive_generation(deps: AdaptiveDeps, state: Any, ctx: Any, reco
     happened. Typed outcomes, raised as :class:`AdaptiveOutcome` for the attempt to turn into its failure:
     a passed run deadline (a stop), a needed file outside the planned scope (PLAN_SCOPE_INSUFFICIENT, recorded through the
     attempt's existing reporter), and a conversation that ended without a passing check of its final bytes."""
-    missing = sorted(path for path in ctx.architect_files if not os.path.isfile(os.path.join(ctx.worktree_path, path)))
+    scope = adaptive_scope(deps, ctx, state)
+    missing = sorted(path for path in ctx.architect_files
+                     if not os.path.lexists(os.path.join(ctx.worktree_path, path)) and path not in set(scope.creatable))
     if missing:
         raise AdaptiveRefusal(ADAPTIVE_CREATE_UNSUPPORTED, (
-            f"the plan has this unit create {', '.join(missing[:10])}; the adaptive Developer edits existing files only in this "
-            "version (Checkpoint B)"))
-    scope = adaptive_scope(deps, ctx, state)
-    if not scope.writable:
-        raise AdaptiveRefusal(ADAPTIVE_NO_WRITABLE_SCOPE, "the unit's planned write scope holds no existing file to edit")
+            f"the unit's planned file(s) {', '.join(missing[:10])} do not exist and are not a validated 'create' of this unit inside its "
+            "write scope; the adaptive Developer creates only what the plan authorizes"))
+    if not scope.writable and not scope.creatable:
+        raise AdaptiveRefusal(ADAPTIVE_NO_WRITABLE_SCOPE, "the unit's planned write scope holds no file to edit or create")
+    model = deps.model_kwargs(state, ctx)
+    if not deps.tool_capable(ctx.kernel.config, model.get("model_override")):
+        raise AdaptiveRefusal(ADAPTIVE_MODEL_NOT_TOOL_CAPABLE, (
+            f"the model selected for this conversation ({model.get('model_override')}) is not declared native-tool-call capable"))
     validator = deps.new_candidate_validator(ctx)
     deps.resolve_candidate_toolchain(state, ctx, validator)
     config = ctx.kernel.config
+    tools = deps.extra_tools(state, ctx, validator)
     run_loop = deps.load_loop()
     result = await deps.as_developer(run_loop(
         llm=ctx.developer.llm,
@@ -188,13 +219,20 @@ async def run_adaptive_generation(deps: AdaptiveDeps, state: Any, ctx: Any, reco
         compile_error_output=task_text(ctx, state),
         active_code_context="",
         max_turns=config.autonomy.developer_adaptive_max_turns,
+        model_override=model.get("model_override"),
+        base_url_override=model.get("base_url_override"),
+        api_key_override=model.get("api_key_override"),
+        extra_body_override=model.get("extra_body_override"),
         authorized_semantic_regions=ctx.authorized_semantic_regions,
         strict_existing_java_files=config.autonomy.semantic_region_enforcement_required,
         baseline_contents=state.all_original_contents,
-        request_capacity=deps.request_capacity(config),
+        request_capacity=deps.request_capacity(config, model.get("binding")),
         purpose=PURPOSE_DEVELOP,
         deadline=deps.run_deadline(config),
         check_files=check_files(ctx, state, scope),
+        creatable_files=list(scope.creatable),
+        extra_tools=tools.schemas,
+        tool_handlers=tools.handlers,
     ))
     # Whatever the outcome, the conversation's writes are part of the candidate from here on (AGENTIC-CORE D3).
     deps.bind_writes(state, ctx, result, ADAPTIVE_BINDING_GATE)
@@ -204,7 +242,9 @@ async def run_adaptive_generation(deps: AdaptiveDeps, state: Any, ctx: Any, reco
         "max_turns": config.autonomy.developer_adaptive_max_turns,
         "written": sorted(result.written_revisions), "scope_conflict_files": list(result.scope_conflict_files),
         "incidents": incidents, "tools": [entry.get("tool") for entry in result.transcript],
-        "readable_files": len(scope.readable), "writable_files": scope.writable,
+        "readable_files": len(scope.readable), "writable_files": scope.writable, "creatable_files": list(scope.creatable),
+        "model": model.get("model_override") or config.llm.model,
+        "offered_tools": sorted(tools.handlers), "refused_operations": list(result.refused_operations),
     })
     if not result.resolved:
         if any(incident.get("type") == INCIDENT_RUN_DEADLINE for incident in incidents):

@@ -125,6 +125,53 @@ def _record_regeneration_delivery(state: RunState, semantics: Any, regeneration:
             ))
 
 
+def _investigation_dependencies(deps: GenerationDeps, state: RunState, ctx: AttemptCtx, db_path: str, shown_whole: Any,
+                                InvestigationDependencies: Any) -> Any:
+    """The investigation dispatcher's dependencies for this attempt (the authorized reader's roots, the dependency graph, the hybrid search
+    with EMBEDDING-CONTRACT-001's lexical-only degradation, the captured generated sources). One construction for the pipeline's
+    investigation pre-pass and the adaptive Developer's search tools (ADAPTIVE-DEVELOPER-002)."""
+    async def _search_code(query: str) -> List[Dict[str, Any]]:
+        from kriya.memory.project_store import project_store_path
+
+        vector_index_path = project_store_path(ctx.kernel.config, "vector_index.db")  # C-05
+        if vector_index_path is None:
+            return []
+        from types import SimpleNamespace
+
+        configured_client, run_deadline, LocalVectorStore, semantic_query_embedding = deps.load_investigation_search()
+
+        store = LocalVectorStore(vector_index_path)
+        try:
+            # EMBEDDING-CONTRACT-001: an unavailable semantic leg is recorded,
+            # and only the lexical leg answers - never a zero-vector search.
+            availability = SimpleNamespace(semantic_unavailable=None)
+            query_emb, fingerprint = await semantic_query_embedding(
+                configured_client(ctx.kernel.config), store, query, availability,
+                run_deadline(ctx.kernel.config),
+            )
+            if availability.semantic_unavailable:
+                state.record_event(RunEvent(
+                    kind="retrieval.semantic_unavailable", attempt=state.attempt_number,
+                    source="investigation.search_code", authority=EventAuthority.ADVISORY,
+                    message=f"semantic search unavailable ({availability.semantic_unavailable}); lexical only",
+                    details={"reason_code": availability.semantic_unavailable},
+                ))
+            return store.query_hybrid(
+                query, query_emb, top_k=5, model_name=ctx.kernel.config.embedding.model,
+                dimensions=len(query_emb) if query_emb else 0, fingerprint=fingerprint,
+            )
+        finally:
+            store.close()
+
+    from kriya.core.attempt_evidence.generated_sources import current_snapshot
+
+    return InvestigationDependencies(
+        workspace_path=ctx.workspace_path, worktree_path=ctx.worktree_path,
+        dependency_graph_db_path=db_path, search_code=_search_code,
+        source_cache=ctx.source_cache, generated_sources=current_snapshot(), shown_whole=tuple(shown_whole),
+    )
+
+
 async def _maybe_run_developer_investigation(
     deps: GenerationDeps, state: RunState, ctx: AttemptCtx, kwargs: Dict[str, Any], active_model: str,
 ) -> None:
@@ -184,46 +231,7 @@ async def _maybe_run_developer_investigation(
 
     capability_profile = resolve_model_capability_profile(ctx.kernel.config, active_model)
 
-    async def _search_code(query: str) -> List[Dict[str, Any]]:
-        from kriya.memory.project_store import project_store_path
-
-        vector_index_path = project_store_path(ctx.kernel.config, "vector_index.db")  # C-05
-        if vector_index_path is None:
-            return []
-        from types import SimpleNamespace
-
-        configured_client, run_deadline, LocalVectorStore, semantic_query_embedding = deps.load_investigation_search()
-
-        store = LocalVectorStore(vector_index_path)
-        try:
-            # EMBEDDING-CONTRACT-001: an unavailable semantic leg is recorded,
-            # and only the lexical leg answers - never a zero-vector search.
-            availability = SimpleNamespace(semantic_unavailable=None)
-            query_emb, fingerprint = await semantic_query_embedding(
-                configured_client(ctx.kernel.config), store, query, availability,
-                run_deadline(ctx.kernel.config),
-            )
-            if availability.semantic_unavailable:
-                state.record_event(RunEvent(
-                    kind="retrieval.semantic_unavailable", attempt=state.attempt_number,
-                    source="investigation.search_code", authority=EventAuthority.ADVISORY,
-                    message=f"semantic search unavailable ({availability.semantic_unavailable}); lexical only",
-                    details={"reason_code": availability.semantic_unavailable},
-                ))
-            return store.query_hybrid(
-                query, query_emb, top_k=5, model_name=ctx.kernel.config.embedding.model,
-                dimensions=len(query_emb) if query_emb else 0, fingerprint=fingerprint,
-            )
-        finally:
-            store.close()
-
-    from kriya.core.attempt_evidence.generated_sources import current_snapshot
-
-    investigation_deps = InvestigationDependencies(
-        workspace_path=ctx.workspace_path, worktree_path=ctx.worktree_path,
-        dependency_graph_db_path=db_path, search_code=_search_code,
-        source_cache=ctx.source_cache, generated_sources=current_snapshot(), shown_whole=tuple(shown_whole),
-    )
+    investigation_deps = _investigation_dependencies(deps, state, ctx, db_path, shown_whole, InvestigationDependencies)
     # MUTATION_RELEVANCE_GATE for readiness (2026-09-19, VAL-001 G1 follow-
     # up): "an exact member exists in the right file" is NOT the same claim
     # as "an exact member exists for the region this attempt actually

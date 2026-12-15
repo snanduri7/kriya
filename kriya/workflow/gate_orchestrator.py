@@ -774,6 +774,296 @@ def apply_pre_review_candidate_corrections(deps: GateDeps, state: RunState, ctx:
 
 
 
+async def run_runtime_verification_gate(
+    deps: GateDeps, state: RunState, ctx: AttemptCtx, validator: Any, active_code_context: str,
+) -> None:
+    """The runtime-verification gate of one candidate (extracted unchanged from _run_executing_candidate_gates): judge (cached per
+    invocation-affecting basis), ground, approve (RuntimeCommandDecision through the existing review), execute in containment, grade and
+    record. A failure raises QualityGateFailure; returning means it passed, was not warranted, or an optional check was declined/unobserved.
+    The adaptive Developer's argument-free ``run_app`` tool (ADAPTIVE-DEVELOPER-002) calls exactly this, never another execution path.
+    The evidence gate purpose is the caller's: ``candidate_verification`` inside _run_executing_candidate_gates; none for a run_app call
+    inside the conversation (like the conversation's own build checks)."""
+    # Quality Gates: Runtime Verification. Compiling and passing whatever tests
+    # exist only proves the code is valid - it says nothing about whether it does
+    # what the goal actually asked for, which matters most for goals with no test
+    # suite at all. Judgment decides per-attempt whether this goal describes
+    # self-terminating runtime behavior worth actually running and checking.
+    deps.assert_candidate_unchanged_since_source_review(state, ctx)  # before the runtime-command review can be raised for a candidate the tests may have changed
+    autonomy_cfg_rv = ctx.kernel.config.autonomy
+    if ctx.runtime_verification_required and not autonomy_cfg_rv.run_verification_enabled:
+        message = (
+            "REQUIRED_RUNTIME_VERIFICATION_DISABLED: the declared verification contract "
+            "requires observable execution, but runtime verification is disabled."
+        )
+        failure = Failure(
+            type="verification_infrastructure_failure", message=message,
+            raw_output=message, attempt=state.attempt_number,
+        )
+        state.record_gate_outcome(failure.to_gate_outcome())
+        raise QualityGateFailure(failure)
+    deps._raise_if_required_runtime_verification_declined(state, ctx)
+    if autonomy_cfg_rv.run_verification_enabled and not state.run_verification_declined:
+        from kriya.workflow.runtime_verification import seed_frozen_run_judgment
+
+        seed_frozen_run_judgment(ctx, state)
+        current_judgment_basis = deps._run_verification_basis_hash(ctx, state)
+        if (
+            state.cached_run_verification_judgment is not None
+            and not getattr(state, "run_verification_judgment_frozen", False)
+            and state.cached_run_verification_basis_hash != current_judgment_basis
+        ):
+            deps.logger.info(
+                "Invocation-affecting workspace content changed - invalidating cached "
+                "runtime-verification judgment."
+            )
+            state.cached_run_verification_judgment = None
+        if state.cached_run_verification_judgment is None:
+            pom_content_for_judge = None
+            try:
+                with open(os.path.join(ctx.worktree_path, "pom.xml"), "r", encoding="utf-8") as f:
+                    pom_content_for_judge = f.read()
+            except Exception as e:
+                deps.logger.debug(f"No pom.xml available for run-verification judgment: {e}")
+            raw_judgment = await ctx.run_verifier.judge(
+                goal=ctx.goal,
+                design=ctx.design,
+                # Merge in ctx.established_files (see its own docstring) -
+                # same "known_files should span the whole workspace, not
+                # just this attempt's own writes" gap as the self-
+                # diagnosis attribution fix above, just at a different
+                # call site. Found live, 2026-08-21 (ignite_qpid_protocol
+                # milestone 3/4): App.java (this milestone's own file)
+                # imports Protocol and needs ProtocolParser, both written
+                # by EARLIER milestones - judge() only ever saw
+                # state.all_files_written (this milestone's own writes:
+                # applicationContext.xml, App.java), so it had no way to
+                # know those two files existed at all, and inferred a
+                # bare `java -cp . App` assuming pre-compiled classes
+                # (or, on a pom.xml-less project, a Maven-classpath
+                # command that also doesn't apply) instead of a real
+                # `javac App.java Protocol.java ProtocolParser.java &&
+                # java App` - 6 attempts straight rewrote perfectly
+                # correct application code chasing a ClassNotFoundException
+                # that was never a code bug, until the run's time budget
+                # was exhausted.
+                files_written=sorted(set(state.all_files_written) | set(ctx.established_files)),
+                build_file_content=pom_content_for_judge,
+            )
+            if raw_judgment.get("infrastructure_error") and ctx.runtime_verification_required:
+                message = (
+                    "VERIFICATION INFRASTRUCTURE FAILURE: runtime behavior is required, but "
+                    f"the runtime-verification judge was unavailable: "
+                    f"{raw_judgment['infrastructure_error']}"
+                )
+                failure = Failure(
+                    type="verification_infrastructure_failure",
+                    message=message,
+                    raw_output=message,
+                    attempt=state.attempt_number,
+                )
+                state.record_gate_outcome(failure.to_gate_outcome())
+                raise QualityGateFailure(failure)
+            # Independent brutal review finding #2 (2026-08-15): don't trust
+            # command_source="goal_explicit" as self-reported - verify it's
+            # actually grounded in the goal text before it gets cached (and
+            # before the approval-gate check below ever sees it), same
+            # "never trust an LLM claim without an independent check" pattern
+            # already applied to grade()'s likely_files. See
+            # downgrade_ungrounded_goal_explicit_commands()'s own docstring
+            # for the full reasoning.
+            state.cached_run_verification_judgment = downgrade_ungrounded_goal_explicit_commands(
+                raw_judgment, ctx.goal
+            )
+            state.cached_run_verification_basis_hash = current_judgment_basis
+        else:
+            deps.logger.debug("Reusing cached run-verification judgment from an earlier attempt in this run.")
+        judgment = state.cached_run_verification_judgment
+        if deps._runtime_verification_is_advisory_only(ctx, judgment):
+            # PRV-17 (2026-09-03): the SAME authority _execute_runtime_
+            # verification_directly() consults for a DENY_ALL
+            # verification-only subtask - this is the OTHER, much more
+            # common call site (an ordinary ALLOWLIST implementation
+            # subtask's own candidate-gates run-verification), which a
+            # prior fix missed entirely: patching only the DENY_ALL copy
+            # left this one free to still execute a FUTURE-owned
+            # endpoint's inferred command for an ordinary scaffold
+            # subtask. Forcing should_run False here (rather than an
+            # early return) lets every later section of this same
+            # attempt - candidate_gates_succeeded, Spec Compliance, etc.
+            # - proceed exactly as it already does for judge()'s own
+            # genuine should_run=False verdict, matching precedent
+            # already established a few lines below for the Java-
+            # entrypoint self-heal.
+            deps.logger.info(
+                "Run-verification judge inferred should_run=True, but this subtask's own "
+                "approved plan declares no runtime-verification obligation - treating as "
+                "advisory only, not executing (a later subtask that DOES own this "
+                "obligation still runs it for real)."
+            )
+            judgment = dict(judgment)
+            judgment["should_run"] = False
+            judgment["run_commands"] = None
+        if _judged_test_command_is_owned_by_the_test_gate(ctx, judgment):
+            # B6 (walkthrough run 304c8d2e): the judge's inferred command is a TEST command and the goal has no runtime obligation - the test gate above already ran and owns it.
+            deps.logger.info(
+                "Run-verification judge inferred a test command (%s) for a goal with no runtime obligation - the test gate owns that verification, not executing it as a runtime check.",
+                judgment.get("run_commands"),
+            )
+            judgment = dict(judgment)
+            judgment["should_run"] = False
+            judgment["run_commands"] = None
+        if ctx.runtime_verification_required and not judgment.get("should_run"):
+            message = deps._required_runtime_verification_missing_message(judgment)
+            failure = Failure(
+                type="verification_infrastructure_failure", message=message,
+                raw_output=message, attempt=state.attempt_number,
+            )
+            state.record_gate_outcome(failure.to_gate_outcome())
+            raise QualityGateFailure(failure)
+        execution_mode, execution_mode_error = deps._resolve_execution_mode(judgment)
+        if execution_mode_error:
+            message = f"MANAGED_SERVICE_CONTRACT_INVALID: {execution_mode_error}"
+            failure = Failure(
+                type="verification_infrastructure_failure", message=message,
+                raw_output=message, attempt=state.attempt_number,
+            )
+            state.record_gate_outcome(failure.to_gate_outcome())
+            raise QualityGateFailure(failure)
+        if judgment.get("should_run") and execution_mode == "managed_service":
+            await deps._execute_managed_service_verification(
+                state, ctx, judgment,
+                sorted(set(state.all_files_written) | set(ctx.established_files)),
+                validator,
+            )
+            # OI-55 (owner decision 2026-10-18): a managed-service verification that PASSED, or that an optional check declined (recorded as run_verification_declined), is one gate of
+            # the attempt - not its end. A failure or a REQUIRED decline raised above, so reaching here means the later required gates (migration completion, goal-spec compliance,
+            # candidate_gates_succeeded) must still run, exactly once. The ordinary runtime-command path below must NOT run a second time for the same judgment, so it is neutralised the
+            # way the advisory-only case above does (a local copy; the cached judgment is untouched).
+            judgment = dict(judgment)
+            judgment["should_run"] = False
+            judgment["run_commands"] = None
+        if (
+            ctx.runtime_verification_required
+            and judgment.get("should_run")
+            and deterministic_sequence_kind(judgment.get("run_commands") or []) == "build"
+        ):
+            message = (
+                "BEHAVIORAL_GOAL_WITH_BUILD_ONLY_VERIFICATION: observable runtime behavior "
+                "is required, but the inferred sequence contains only build commands."
+            )
+            failure = Failure(
+                type="verification_infrastructure_failure", message=message,
+                raw_output=message, attempt=state.attempt_number,
+            )
+            state.record_gate_outcome(failure.to_gate_outcome())
+            raise QualityGateFailure(failure)
+        # Deterministic Java entrypoint resolution - applied fresh every
+        # attempt (never cached alongside judge()'s own should_run/
+        # success_criteria decision above, unlike everything else on
+        # this dict): a retry can edit file content between attempts, so
+        # which file has the real entrypoint must be re-checked against
+        # what's actually on disk right now, not a stale snapshot. See
+        # ground_java_entrypoint_in_no_build_file_projects()'s own
+        # docstring (kriya/workflow/file_resolution.py) for the full
+        # incident and design - this replaces a free-form LLM guess with
+        # a real javac+java sequence for a Java project with no pom.xml/
+        # build.gradle, the one shape PolymorphicValidator's stack
+        # detection has zero deterministic compile capability for today.
+        # Applied here, BEFORE the human-in-the-loop approval display
+        # below builds commands_desc from judgment["run_commands"] -
+        # never correct AFTER a human already approved a different,
+        # uncorrected command than what would actually execute.
+        if judgment["should_run"] and judgment.get("run_commands"):
+            pom_content_for_correction = None
+            try:
+                with open(os.path.join(ctx.worktree_path, "pom.xml"), "r", encoding="utf-8") as f:
+                    pom_content_for_correction = f.read()
+            except Exception:
+                pass
+            entrypoint_known_files = sorted(set(state.all_files_written) | set(ctx.established_files))
+            java_files = [f for f in entrypoint_known_files if f.endswith(".java")]
+            if java_files and not pom_content_for_correction:
+                corrected_commands = ground_java_entrypoint_in_no_build_file_projects(
+                    judgment["run_commands"],
+                    judgment["command_source"],
+                    entrypoint_known_files,
+                    deps._build_java_main_class_map(java_files, ctx),
+                    extract_jvm_module_flags(ctx.skills_prompt),
+                    pom_content_for_correction,
+                )
+                if corrected_commands is None:
+                    # ground_java_entrypoint_in_no_build_file_projects() returns None
+                    # (distinct from "unchanged") only when it's already checked and
+                    # confirmed zero of files_written has a real main() method, yet the
+                    # judged command still tries to `java <SomeClass>` anyway - that
+                    # class name is provably fabricated, not merely unverified, so
+                    # trusting it would just repeat the exact live incident (a
+                    # hallucinated "ProtocolParserTest" class) that motivated this
+                    # fix. Force should_run False rather than execute a command known
+                    # in advance to fail - matches judge()'s own system-prompt rule
+                    # for a pure-library milestone with no runnable entrypoint at all.
+                    deps.logger.info(
+                        "Deterministic Java entrypoint resolution: no pom.xml/build.gradle "
+                        "found and no known .java file has a main() method - overriding "
+                        "should_run to False instead of executing a command that targets "
+                        "a nonexistent entrypoint class."
+                    )
+                    judgment = dict(judgment)
+                    judgment["should_run"] = False
+                    judgment["run_commands"] = None
+                elif corrected_commands != judgment["run_commands"]:
+                    deps.logger.info(
+                        "Deterministic Java entrypoint resolution: no pom.xml/build.gradle "
+                        "found and exactly one real entrypoint was detected - overriding the "
+                        f"inferred run command(s) with {corrected_commands} instead of "
+                        "trusting the model's own guess."
+                    )
+                    judgment = dict(judgment)
+                    judgment["run_commands"] = corrected_commands
+
+            # VER-005 implementation (2026-09-13): the Python sibling of
+            # the Java entrypoint grounding just above - see
+            # ground_python_runtime_target()'s own docstring (kriya/
+            # workflow/file_resolution.py) for the live E4 defect this
+            # closes. Applied fresh every attempt, same as the Java
+            # branch above - never cached alongside judge()'s own
+            # judgment, since a retry can edit file content between
+            # attempts. Independent of the Java branch (mutually
+            # exclusive in practice - java_files is empty for a real
+            # Python project, and this block's own gate is False for a
+            # real Java one), so no interaction between them.
+            if any(f.endswith(".py") for f in entrypoint_known_files) or validator.stack == "python":
+                all_python_files, package_dirs, entrypoint_files = deps._build_python_runtime_grounding(
+                    validator.workspace_path, state.all_files_written   # W3-3 U1: DECLARED = tracked or proven written by THIS run
+                )
+                corrected_py_commands = ground_python_runtime_target(
+                    judgment["run_commands"], judgment["command_source"],
+                    all_python_files, package_dirs, entrypoint_files,
+                )
+                if corrected_py_commands is None:
+                    deps.logger.info(
+                        "Deterministic Python runtime-target grounding: the run-verification "
+                        "judge's proposed target is not a valid application runtime target "
+                        "(test-shaped, nonexistent, or unguarded), and no unambiguous real "
+                        "entrypoint exists elsewhere in the repository to substitute - "
+                        "overriding should_run to False instead of executing an invalid target."
+                    )
+                    judgment = dict(judgment)
+                    judgment["should_run"] = False
+                    judgment["run_commands"] = None
+                elif corrected_py_commands != judgment["run_commands"]:
+                    deps.logger.info(
+                        "Deterministic Python runtime-target grounding: the run-verification "
+                        "judge's proposed target was not a valid application runtime target - "
+                        f"substituting {corrected_py_commands} instead of trusting the model's "
+                        "own guess."
+                    )
+                    judgment = dict(judgment)
+                    judgment["run_commands"] = corrected_py_commands
+        if judgment["should_run"]:
+            await deps._approve_and_execute_runtime_verification(state, ctx, validator, active_code_context, judgment, autonomy_cfg_rv)
+
+
 @attempt_evidence_scope.declares_gate_purpose("candidate_verification")
 async def _run_executing_candidate_gates(
     deps: GateDeps, state: RunState, ctx: AttemptCtx, skipping_candidate_gates: bool, tree_binding: Any, active_code_context: str,
@@ -1297,285 +1587,8 @@ async def _run_executing_candidate_gates(
         if accepted_test_output is not None and this_subtask_owns_tests:
             deps._raise_unexecuted_test_delta(state, ctx, validator, accepted_test_result, target_test)
 
-        # Quality Gates: Runtime Verification. Compiling and passing whatever tests
-        # exist only proves the code is valid - it says nothing about whether it does
-        # what the goal actually asked for, which matters most for goals with no test
-        # suite at all. Judgment decides per-attempt whether this goal describes
-        # self-terminating runtime behavior worth actually running and checking.
-        deps.assert_candidate_unchanged_since_source_review(state, ctx)  # before the runtime-command review can be raised for a candidate the tests may have changed
-        autonomy_cfg_rv = ctx.kernel.config.autonomy
-        if ctx.runtime_verification_required and not autonomy_cfg_rv.run_verification_enabled:
-            message = (
-                "REQUIRED_RUNTIME_VERIFICATION_DISABLED: the declared verification contract "
-                "requires observable execution, but runtime verification is disabled."
-            )
-            failure = Failure(
-                type="verification_infrastructure_failure", message=message,
-                raw_output=message, attempt=state.attempt_number,
-            )
-            state.record_gate_outcome(failure.to_gate_outcome())
-            raise QualityGateFailure(failure)
-        deps._raise_if_required_runtime_verification_declined(state, ctx)
-        if autonomy_cfg_rv.run_verification_enabled and not state.run_verification_declined:
-            from kriya.workflow.runtime_verification import seed_frozen_run_judgment
-
-            seed_frozen_run_judgment(ctx, state)
-            current_judgment_basis = deps._run_verification_basis_hash(ctx, state)
-            if (
-                state.cached_run_verification_judgment is not None
-                and not getattr(state, "run_verification_judgment_frozen", False)
-                and state.cached_run_verification_basis_hash != current_judgment_basis
-            ):
-                deps.logger.info(
-                    "Invocation-affecting workspace content changed - invalidating cached "
-                    "runtime-verification judgment."
-                )
-                state.cached_run_verification_judgment = None
-            if state.cached_run_verification_judgment is None:
-                pom_content_for_judge = None
-                try:
-                    with open(os.path.join(ctx.worktree_path, "pom.xml"), "r", encoding="utf-8") as f:
-                        pom_content_for_judge = f.read()
-                except Exception as e:
-                    deps.logger.debug(f"No pom.xml available for run-verification judgment: {e}")
-                raw_judgment = await ctx.run_verifier.judge(
-                    goal=ctx.goal,
-                    design=ctx.design,
-                    # Merge in ctx.established_files (see its own docstring) -
-                    # same "known_files should span the whole workspace, not
-                    # just this attempt's own writes" gap as the self-
-                    # diagnosis attribution fix above, just at a different
-                    # call site. Found live, 2026-08-21 (ignite_qpid_protocol
-                    # milestone 3/4): App.java (this milestone's own file)
-                    # imports Protocol and needs ProtocolParser, both written
-                    # by EARLIER milestones - judge() only ever saw
-                    # state.all_files_written (this milestone's own writes:
-                    # applicationContext.xml, App.java), so it had no way to
-                    # know those two files existed at all, and inferred a
-                    # bare `java -cp . App` assuming pre-compiled classes
-                    # (or, on a pom.xml-less project, a Maven-classpath
-                    # command that also doesn't apply) instead of a real
-                    # `javac App.java Protocol.java ProtocolParser.java &&
-                    # java App` - 6 attempts straight rewrote perfectly
-                    # correct application code chasing a ClassNotFoundException
-                    # that was never a code bug, until the run's time budget
-                    # was exhausted.
-                    files_written=sorted(set(state.all_files_written) | set(ctx.established_files)),
-                    build_file_content=pom_content_for_judge,
-                )
-                if raw_judgment.get("infrastructure_error") and ctx.runtime_verification_required:
-                    message = (
-                        "VERIFICATION INFRASTRUCTURE FAILURE: runtime behavior is required, but "
-                        f"the runtime-verification judge was unavailable: "
-                        f"{raw_judgment['infrastructure_error']}"
-                    )
-                    failure = Failure(
-                        type="verification_infrastructure_failure",
-                        message=message,
-                        raw_output=message,
-                        attempt=state.attempt_number,
-                    )
-                    state.record_gate_outcome(failure.to_gate_outcome())
-                    raise QualityGateFailure(failure)
-                # Independent brutal review finding #2 (2026-08-15): don't trust
-                # command_source="goal_explicit" as self-reported - verify it's
-                # actually grounded in the goal text before it gets cached (and
-                # before the approval-gate check below ever sees it), same
-                # "never trust an LLM claim without an independent check" pattern
-                # already applied to grade()'s likely_files. See
-                # downgrade_ungrounded_goal_explicit_commands()'s own docstring
-                # for the full reasoning.
-                state.cached_run_verification_judgment = downgrade_ungrounded_goal_explicit_commands(
-                    raw_judgment, ctx.goal
-                )
-                state.cached_run_verification_basis_hash = current_judgment_basis
-            else:
-                deps.logger.debug("Reusing cached run-verification judgment from an earlier attempt in this run.")
-            judgment = state.cached_run_verification_judgment
-            if deps._runtime_verification_is_advisory_only(ctx, judgment):
-                # PRV-17 (2026-09-03): the SAME authority _execute_runtime_
-                # verification_directly() consults for a DENY_ALL
-                # verification-only subtask - this is the OTHER, much more
-                # common call site (an ordinary ALLOWLIST implementation
-                # subtask's own candidate-gates run-verification), which a
-                # prior fix missed entirely: patching only the DENY_ALL copy
-                # left this one free to still execute a FUTURE-owned
-                # endpoint's inferred command for an ordinary scaffold
-                # subtask. Forcing should_run False here (rather than an
-                # early return) lets every later section of this same
-                # attempt - candidate_gates_succeeded, Spec Compliance, etc.
-                # - proceed exactly as it already does for judge()'s own
-                # genuine should_run=False verdict, matching precedent
-                # already established a few lines below for the Java-
-                # entrypoint self-heal.
-                deps.logger.info(
-                    "Run-verification judge inferred should_run=True, but this subtask's own "
-                    "approved plan declares no runtime-verification obligation - treating as "
-                    "advisory only, not executing (a later subtask that DOES own this "
-                    "obligation still runs it for real)."
-                )
-                judgment = dict(judgment)
-                judgment["should_run"] = False
-                judgment["run_commands"] = None
-            if _judged_test_command_is_owned_by_the_test_gate(ctx, judgment):
-                # B6 (walkthrough run 304c8d2e): the judge's inferred command is a TEST command and the goal has no runtime obligation - the test gate above already ran and owns it.
-                deps.logger.info(
-                    "Run-verification judge inferred a test command (%s) for a goal with no runtime obligation - the test gate owns that verification, not executing it as a runtime check.",
-                    judgment.get("run_commands"),
-                )
-                judgment = dict(judgment)
-                judgment["should_run"] = False
-                judgment["run_commands"] = None
-            if ctx.runtime_verification_required and not judgment.get("should_run"):
-                message = deps._required_runtime_verification_missing_message(judgment)
-                failure = Failure(
-                    type="verification_infrastructure_failure", message=message,
-                    raw_output=message, attempt=state.attempt_number,
-                )
-                state.record_gate_outcome(failure.to_gate_outcome())
-                raise QualityGateFailure(failure)
-            execution_mode, execution_mode_error = deps._resolve_execution_mode(judgment)
-            if execution_mode_error:
-                message = f"MANAGED_SERVICE_CONTRACT_INVALID: {execution_mode_error}"
-                failure = Failure(
-                    type="verification_infrastructure_failure", message=message,
-                    raw_output=message, attempt=state.attempt_number,
-                )
-                state.record_gate_outcome(failure.to_gate_outcome())
-                raise QualityGateFailure(failure)
-            if judgment.get("should_run") and execution_mode == "managed_service":
-                await deps._execute_managed_service_verification(
-                    state, ctx, judgment,
-                    sorted(set(state.all_files_written) | set(ctx.established_files)),
-                    validator,
-                )
-                # OI-55 (owner decision 2026-10-18): a managed-service verification that PASSED, or that an optional check declined (recorded as run_verification_declined), is one gate of
-                # the attempt - not its end. A failure or a REQUIRED decline raised above, so reaching here means the later required gates (migration completion, goal-spec compliance,
-                # candidate_gates_succeeded) must still run, exactly once. The ordinary runtime-command path below must NOT run a second time for the same judgment, so it is neutralised the
-                # way the advisory-only case above does (a local copy; the cached judgment is untouched).
-                judgment = dict(judgment)
-                judgment["should_run"] = False
-                judgment["run_commands"] = None
-            if (
-                ctx.runtime_verification_required
-                and judgment.get("should_run")
-                and deterministic_sequence_kind(judgment.get("run_commands") or []) == "build"
-            ):
-                message = (
-                    "BEHAVIORAL_GOAL_WITH_BUILD_ONLY_VERIFICATION: observable runtime behavior "
-                    "is required, but the inferred sequence contains only build commands."
-                )
-                failure = Failure(
-                    type="verification_infrastructure_failure", message=message,
-                    raw_output=message, attempt=state.attempt_number,
-                )
-                state.record_gate_outcome(failure.to_gate_outcome())
-                raise QualityGateFailure(failure)
-            # Deterministic Java entrypoint resolution - applied fresh every
-            # attempt (never cached alongside judge()'s own should_run/
-            # success_criteria decision above, unlike everything else on
-            # this dict): a retry can edit file content between attempts, so
-            # which file has the real entrypoint must be re-checked against
-            # what's actually on disk right now, not a stale snapshot. See
-            # ground_java_entrypoint_in_no_build_file_projects()'s own
-            # docstring (kriya/workflow/file_resolution.py) for the full
-            # incident and design - this replaces a free-form LLM guess with
-            # a real javac+java sequence for a Java project with no pom.xml/
-            # build.gradle, the one shape PolymorphicValidator's stack
-            # detection has zero deterministic compile capability for today.
-            # Applied here, BEFORE the human-in-the-loop approval display
-            # below builds commands_desc from judgment["run_commands"] -
-            # never correct AFTER a human already approved a different,
-            # uncorrected command than what would actually execute.
-            if judgment["should_run"] and judgment.get("run_commands"):
-                pom_content_for_correction = None
-                try:
-                    with open(os.path.join(ctx.worktree_path, "pom.xml"), "r", encoding="utf-8") as f:
-                        pom_content_for_correction = f.read()
-                except Exception:
-                    pass
-                entrypoint_known_files = sorted(set(state.all_files_written) | set(ctx.established_files))
-                java_files = [f for f in entrypoint_known_files if f.endswith(".java")]
-                if java_files and not pom_content_for_correction:
-                    corrected_commands = ground_java_entrypoint_in_no_build_file_projects(
-                        judgment["run_commands"],
-                        judgment["command_source"],
-                        entrypoint_known_files,
-                        deps._build_java_main_class_map(java_files, ctx),
-                        extract_jvm_module_flags(ctx.skills_prompt),
-                        pom_content_for_correction,
-                    )
-                    if corrected_commands is None:
-                        # ground_java_entrypoint_in_no_build_file_projects() returns None
-                        # (distinct from "unchanged") only when it's already checked and
-                        # confirmed zero of files_written has a real main() method, yet the
-                        # judged command still tries to `java <SomeClass>` anyway - that
-                        # class name is provably fabricated, not merely unverified, so
-                        # trusting it would just repeat the exact live incident (a
-                        # hallucinated "ProtocolParserTest" class) that motivated this
-                        # fix. Force should_run False rather than execute a command known
-                        # in advance to fail - matches judge()'s own system-prompt rule
-                        # for a pure-library milestone with no runnable entrypoint at all.
-                        deps.logger.info(
-                            "Deterministic Java entrypoint resolution: no pom.xml/build.gradle "
-                            "found and no known .java file has a main() method - overriding "
-                            "should_run to False instead of executing a command that targets "
-                            "a nonexistent entrypoint class."
-                        )
-                        judgment = dict(judgment)
-                        judgment["should_run"] = False
-                        judgment["run_commands"] = None
-                    elif corrected_commands != judgment["run_commands"]:
-                        deps.logger.info(
-                            "Deterministic Java entrypoint resolution: no pom.xml/build.gradle "
-                            "found and exactly one real entrypoint was detected - overriding the "
-                            f"inferred run command(s) with {corrected_commands} instead of "
-                            "trusting the model's own guess."
-                        )
-                        judgment = dict(judgment)
-                        judgment["run_commands"] = corrected_commands
-
-                # VER-005 implementation (2026-09-13): the Python sibling of
-                # the Java entrypoint grounding just above - see
-                # ground_python_runtime_target()'s own docstring (kriya/
-                # workflow/file_resolution.py) for the live E4 defect this
-                # closes. Applied fresh every attempt, same as the Java
-                # branch above - never cached alongside judge()'s own
-                # judgment, since a retry can edit file content between
-                # attempts. Independent of the Java branch (mutually
-                # exclusive in practice - java_files is empty for a real
-                # Python project, and this block's own gate is False for a
-                # real Java one), so no interaction between them.
-                if any(f.endswith(".py") for f in entrypoint_known_files) or validator.stack == "python":
-                    all_python_files, package_dirs, entrypoint_files = deps._build_python_runtime_grounding(
-                        validator.workspace_path, state.all_files_written   # W3-3 U1: DECLARED = tracked or proven written by THIS run
-                    )
-                    corrected_py_commands = ground_python_runtime_target(
-                        judgment["run_commands"], judgment["command_source"],
-                        all_python_files, package_dirs, entrypoint_files,
-                    )
-                    if corrected_py_commands is None:
-                        deps.logger.info(
-                            "Deterministic Python runtime-target grounding: the run-verification "
-                            "judge's proposed target is not a valid application runtime target "
-                            "(test-shaped, nonexistent, or unguarded), and no unambiguous real "
-                            "entrypoint exists elsewhere in the repository to substitute - "
-                            "overriding should_run to False instead of executing an invalid target."
-                        )
-                        judgment = dict(judgment)
-                        judgment["should_run"] = False
-                        judgment["run_commands"] = None
-                    elif corrected_py_commands != judgment["run_commands"]:
-                        deps.logger.info(
-                            "Deterministic Python runtime-target grounding: the run-verification "
-                            "judge's proposed target was not a valid application runtime target - "
-                            f"substituting {corrected_py_commands} instead of trusting the model's "
-                            "own guess."
-                        )
-                        judgment = dict(judgment)
-                        judgment["run_commands"] = corrected_py_commands
-            if judgment["should_run"]:
-                await deps._approve_and_execute_runtime_verification(state, ctx, validator, active_code_context, judgment, autonomy_cfg_rv)
+        # Quality Gates: Runtime Verification (one owner: run_runtime_verification_gate, also the adaptive Developer's run_app tool).
+        await run_runtime_verification_gate(deps, state, ctx, validator, active_code_context)
 
 
     # Quality Gates: Migration Completion. Deliberately runs BEFORE Spec

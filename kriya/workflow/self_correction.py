@@ -38,7 +38,7 @@ import logging
 import os
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from kriya.core.llm import LLMClient
 from kriya.policy.errors import PolicyDeniedError
@@ -248,6 +248,51 @@ RESOLVE_MISSING_DEPENDENCY_TOOL = {
     },
 }
 
+WRITE_FILE_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "write_file",
+        "description": (
+            "Create one NEW file with its complete content. Only for the files you are told you may create (the approved plan's new "
+            "files); you may call it again for a file you created in this conversation to replace its content. Existing files are "
+            "edited with apply_patch, never with write_file."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "filepath": {"type": "string", "description": "Path relative to the project root, exactly as listed under 'Files you may create'."},
+                "content": {"type": "string", "description": "The file's complete content."},
+            },
+            "required": ["filepath", "content"],
+        },
+    },
+}
+
+RETEST_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "retest",
+        "description": (
+            "Run the project's tests against the current sandbox state (the contained test gate Kriya uses) and see the real result. "
+            "Takes no arguments."
+        ),
+        "parameters": {"type": "object", "properties": {}, "required": []},
+    },
+}
+
+_TEST_OUTPUT_SHOWN = 8000
+
+
+def _test_execution_line(report: Any) -> str:
+    """One truthful line about WHICH tests ran (the structured report of exactly this invocation), never inferred from console text."""
+    if report is None:
+        return "[tests: no structured test report]"
+    read = report.get if isinstance(report, Mapping) else (lambda key, default=None: getattr(report, key, default))
+    completeness = getattr(read("completeness"), "value", read("completeness"))
+    reason = getattr(read("reason"), "value", read("reason"))
+    return f"[tests: {read('cases', '?')} case(s) in the structured report, completeness {completeness}" + (f", {reason}" if reason else "") + "]"
+
+
 def _validation_tool(name: str, description: str) -> Dict[str, Any]:
     return {
         "type": "function",
@@ -276,20 +321,36 @@ def _known_files_hint(known_files: Set[str]) -> str:
     return f"{listed[:_KNOWN_FILES_SHOWN]} ... and {len(listed) - _KNOWN_FILES_SHOWN} more (use list_files with a filter)"
 
 
-def _develop_system_prompt(validation_tool_name: str) -> str:
-    return (
-    "You are the Developer of one unit of a planned change, working in a sandboxed copy of the project. You work through a "
-    "SMALL set of tools and see every result. Find out what the task needs, make the change, check it, and correct it until "
-    "the check passes.\n"
-    "Rules:\n"
-    "- Read before you edit: use read_file, list_files, inspect_class and list_dependencies to learn the REAL code, API and "
-    "dependency versions. Never guess a class's package, constructor or method signature, or a dependency coordinate.\n"
-    "- apply_patch edits must be SMALL, targeted search/replace pairs copied exactly from the file - never a whole file. "
-    "You may only patch the files you are told are writable; you cannot create files here.\n"
-    f"- Call {validation_tool_name} to run the project's build check. Do not assume an edit worked without it.\n"
-    "- When the task is done and the check passes, stop calling tools and reply with a short plain-text summary. Kriya then "
-    "checks the result itself: your summary is not accepted as proof."
-    )
+def _develop_system_prompt(validation_tool_name: str, offered: Set[str]) -> str:
+    """The develop purpose's rules; a line about a tool appears only when that tool is offered in this conversation."""
+    lines = [
+        "You are the Developer of one unit of a planned change, working in a sandboxed copy of the project. You work through a "
+        "SMALL set of tools and see every result. Find out what the task needs, make the change, check it, and correct it until "
+        "the check passes.",
+        "Rules:",
+        "- Read before you edit: use read_file, list_files, inspect_class and list_dependencies to learn the REAL code, API and "
+        "dependency versions. Never guess a class's package, constructor or method signature, or a dependency coordinate.",
+    ]
+    if offered & {"find_symbol", "find_callers", "search_code", "inspect_member"}:
+        lines.append("- To find code you have not seen, use " + ", ".join(sorted(offered & {"find_symbol", "find_callers", "search_code",
+                                                                                         "inspect_member"}))
+                     + " (the repository's real index), then read_file the file you need.")
+    lines.append("- apply_patch edits must be SMALL, targeted search/replace pairs copied exactly from the file - never a whole file. "
+                 "You may only patch the files you are told are writable.")
+    if "write_file" in offered:
+        lines.append("- Create a new file only with write_file, only for the files you are told you may create, with its complete content.")
+    else:
+        lines.append("- You cannot create files in this unit.")
+    lines.append(f"- Call {validation_tool_name} to run the project's build check. Do not assume an edit worked without it.")
+    if "retest" in offered:
+        lines.append("- Call retest to run the project's tests when the task's behaviour is covered by tests.")
+    if "run_app" in offered:
+        lines.append("- Call run_app to run the application exactly as Kriya verifies it and see its real output (the person may have to "
+                     "approve the command first; if it is not approved nothing runs). Use it when the task is about what the running "
+                     "application does.")
+    lines.append("- When the task is done and the check passes, stop calling tools and reply with a short plain-text summary. Kriya then "
+                 "checks the result itself: your summary is not accepted as proof.")
+    return "\n".join(lines)
 
 
 @dataclass
@@ -320,6 +381,9 @@ class SelfCorrectionResult:
     # bytes this loop authored, whatever the outcome). The caller binds exactly these into candidate authority
     # (candidate_transaction.bind_self_correction_writes) - never the decoded text above, never a fresh read of the disk.
     written_revisions: Dict[str, str] = field(default_factory=dict)
+    # ADAPTIVE-DEVELOPER-002: every operation the loop refused without writing (tool, path, reason code) - an unplanned creation, a denied
+    # write - recorded for the run's evidence; the conversation continued.
+    refused_operations: List[Dict[str, str]] = field(default_factory=list)
 
 
 def _to_openai_tool_call_dicts(tool_calls: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -439,6 +503,9 @@ def _dispatch_tool_call(
     strict_existing_java_files: bool = False,
     baseline_contents: Optional[Dict[str, str]] = None,
     check_files: Optional[List[str]] = None,
+    creatable_files: Sequence[str] = (),
+    refused_operations: Optional[List[Dict[str, str]]] = None,
+    retest_offered: bool = False,
 ) -> str:
     """Executes one tool call and returns the string fed back to the model as
     the tool result. Every branch is small-argument-in, small-string-out -
@@ -698,12 +765,87 @@ def _dispatch_tool_call(
     if name == validation_tool_name:
         result = (
             validator.run_tests(target_test=target_test)
-            if target_test else validator.run_compile_check(list(files_in_scope if check_files is None else check_files))
+            if target_test else validator.run_compile_check(_check_list(files_in_scope, check_files, modified_files))
         )
         output = result.get("output", "")
         return f"SUCCESS: {output}" if result.get("success") else f"FAILURE: {output}"
 
+    if name == "write_file" and creatable_files:
+        return _write_new_file(args, worktree_path, validator, set(creatable_files), writable_files, modified_files, read_files,
+                               observed_revisions, authorized_semantic_regions, strict_existing_java_files, baseline_contents,
+                               validation_tool_name, refused_operations if refused_operations is not None else [])
+
+    if name == "retest" and retest_offered:
+        result = validator.run_tests()
+        output = str(result.get("output", "") or "")
+        if len(output) > _TEST_OUTPUT_SHOWN:
+            output = f"... ({len(output) - _TEST_OUTPUT_SHOWN} earlier characters not shown)\n" + output[-_TEST_OUTPUT_SHOWN:]
+        line = _test_execution_line(result.get("test_execution"))
+        return f"{'SUCCESS' if result.get('success') else 'FAILURE'}: {line}\n{output}"
+
     return f"ERROR: unknown tool '{name}'."
+
+
+def _check_list(files_in_scope: List[str], check_files: Optional[List[str]], modified_files: Dict[str, str]) -> List[str]:
+    """The build check's file set: the caller's (default: the readable files) plus every file this loop wrote that it does not name - a
+    file the conversation created is judged by the check from its creation on."""
+    base = list(files_in_scope if check_files is None else check_files)
+    return base + sorted(set(modified_files) - set(base))
+
+
+def _write_new_file(args: Dict[str, Any], worktree_path: str, validator: PolymorphicValidator, creatable: Set[str],
+                    writable_files: Set[str], modified_files: Dict[str, str], read_files: Set[str], observed_revisions: Dict[str, str],
+                    authorized_semantic_regions: Sequence[AuthorizedSemanticRegion], strict_existing_java_files: bool,
+                    baseline_contents: Optional[Dict[str, str]], validation_tool_name: str,
+                    refused_operations: List[Dict[str, str]]) -> str:
+    """ADAPTIVE-DEVELOPER-002: create one file the validated plan has this unit create, through AuthorizedFileWriter, bound to the
+    revision it had when the conversation last saw it (absent, or this conversation's own last write). Anything else is refused and
+    nothing is written: an existing file is patched, never replaced; a path the plan does not create is not created."""
+    from kriya.policy.model import PolicyDecision
+
+    filepath, content = args.get("filepath"), args.get("content")
+    if not isinstance(filepath, str) or not filepath:
+        return "ERROR: write_file requires 'filepath'."
+    if not isinstance(content, str):
+        return "ERROR: write_file requires 'content' as one string holding the file's complete content."
+    if filepath not in creatable:
+        if filepath in writable_files:
+            return (f"ERROR: '{filepath}' is an existing file; edit it with apply_patch. write_file creates only: {sorted(creatable)}")
+        refused_operations.append({"tool": "write_file", "path": filepath, "reason_code": "NOT_A_PLANNED_CREATE"})
+        return (f"REFUSED: '{filepath}' is not a file the approved plan has this unit create, so nothing was written. Files you may "
+                f"create: {sorted(creatable)}. Work within the plan's files.")
+    full_path = os.path.join(worktree_path, filepath)
+    if os.path.lexists(full_path) and filepath not in modified_files:
+        refused_operations.append({"tool": "write_file", "path": filepath, "reason_code": "CREATED_BEHIND_THE_CONVERSATION"})
+        return f"ERROR: '{filepath}' appeared on disk without this conversation writing it; it is not overwritten."
+    expected_revision = observed_revisions.get(filepath) or file_raw_digest(full_path)   # absent: the digest of no bytes
+    if baseline_contents is not None:
+        violations = find_unauthorized_semantic_changes(
+            {filepath: baseline_contents.get(filepath, "")}, {filepath: content}, authorized_semantic_regions,
+            strict_existing_java_files=strict_existing_java_files,
+        )
+        if violations:
+            detail = "; ".join(f"{v.reason_code}: {v.detail}" for v in violations)
+            return f"ERROR: write_file to '{filepath}' rejected - outside authorized semantic scope: {detail}"
+    writer = AuthorizedFileWriter(worktree_path)
+    decision = writer.authorize(full_path)
+    if decision.decision is not PolicyDecision.ALLOW:
+        refused_operations.append({"tool": "write_file", "path": filepath, "reason_code": str(decision.reason_code or "WRITE_DENIED")})
+        return f"ERROR: writing '{filepath}' is denied: {decision.explanation}"
+    os.makedirs(os.path.dirname(full_path) or worktree_path, exist_ok=True)
+    try:
+        new_revision = writer.commit_file(full_path, content, expected_revision=expected_revision)
+    except FileRevisionConflict as revision_ex:
+        return f"ERROR: {revision_ex}"
+    except PolicyDeniedError as denial:
+        refused_operations.append({"tool": "write_file", "path": filepath, "reason_code": "WRITE_DENIED"})
+        return f"ERROR: {denial}"
+    modified_files[filepath] = content
+    observed_revisions[filepath] = new_revision
+    read_files.add(filepath)
+    if getattr(validator, "tree_binding", None) is not None:
+        validator.tree_binding.authorize(filepath)  # Kriya's own authorized write
+    return f"File '{filepath}' written ({len(content.encode('utf-8'))} bytes). Call {validation_tool_name} to check it."
 
 
 def _written_revisions(modified_files: Dict[str, str], observed_revisions: Dict[str, str]) -> Dict[str, str]:
@@ -734,6 +876,9 @@ async def run_self_correction_loop(
     purpose: str = PURPOSE_REPAIR,
     deadline: Optional[float] = None,
     check_files: Optional[List[str]] = None,
+    creatable_files: Optional[List[str]] = None,
+    extra_tools: Sequence[Dict[str, Any]] = (),
+    tool_handlers: Optional[Mapping[str, Callable[[Dict[str, Any], Dict[str, str]], Awaitable[str]]]] = None,
 ) -> SelfCorrectionResult:
     """Runs up to max_turns of native tool-calling against the given llm,
     trying to fix a real failure using small-argument tools: the original 4
@@ -781,12 +926,24 @@ async def run_self_correction_loop(
     propagates; it never becomes success. Resolved here means only "the conversation's bytes passed its build check": the
     unit's gates, terminal gates and final approval judge the candidate after it. ``check_files``: the file set the build check judges (the unit's gate set;
     default ``files_in_scope``). ``deadline`` (time.monotonic() value, the run's generation deadline): no turn
-    starts after it."""
+    starts after it.
+
+    ADAPTIVE-DEVELOPER-002 (PURPOSE_DEVELOP only): ``creatable_files`` - the files the validated plan has the unit create (offered
+    ``write_file``; once created they are writable and judged by every later check); ``retest`` (the validator's contained test gate) is
+    offered; ``extra_tools``/``tool_handlers`` - further tools answered by an existing owner outside this module (the investigation
+    dispatcher's search verbs, the runtime-verification gate's ``run_app``): a handler gets the call's arguments and the
+    conversation's writes so far (path -> revision); its string is the tool result, and an exception it raises propagates like a refused
+    build check (never success)."""
     if purpose not in (PURPOSE_REPAIR, PURPOSE_DEVELOP):
         raise ValueError(f"unknown self-correction purpose {purpose!r}")
     developing = purpose == PURPOSE_DEVELOP
     validation_tool_name = "retest" if target_test else "recompile"
     writable_file_set = set(files_in_scope if writable_files is None else writable_files)
+    creatable = sorted(creatable_files or ()) if developing else []
+    writable_file_set |= set(creatable)          # a file the conversation created may be patched or rewritten by it afterwards
+    handlers: Dict[str, Callable[[Dict[str, Any], Dict[str, str]], Awaitable[str]]] = dict(tool_handlers or {}) if developing else {}
+    retest_offered = developing and not target_test
+    refused_operations: List[Dict[str, str]] = []
     if target_test:
         failure_label = "targeted test failure"
     elif failure_type == "run_verification":
@@ -802,6 +959,13 @@ async def run_self_correction_loop(
             if target_test else "Re-run the project's compile check after a patch.",
         ),
     ]
+    if developing:
+        if creatable:
+            tools.append(WRITE_FILE_TOOL)
+        if retest_offered:
+            tools.append(RETEST_TOOL)
+        tools.extend(tool for tool in extra_tools if tool["function"]["name"] in handlers)
+    offered = {tool["function"]["name"] for tool in tools}
     modified_files: Dict[str, str] = {}
     read_files: Set[str] = set()
     observed_revisions: Dict[str, str] = {}
@@ -820,13 +984,14 @@ async def run_self_correction_loop(
         shown = ", ".join(readable) if len(readable) <= _LIST_FILES_SHOWN else (
             ", ".join(readable[:_LIST_FILES_SHOWN]) + f", ... and {len(readable) - _LIST_FILES_SHOWN} more (use list_files)")
         messages: List[Dict[str, Any]] = [
-            {"role": "system", "content": _develop_system_prompt(validation_tool_name)},
+            {"role": "system", "content": _develop_system_prompt(validation_tool_name, offered)},
             {
                 "role": "user",
                 "content": (
                     f"Task:\n{compile_error_output}\n\n"
-                    f"Files you may edit: {', '.join(sorted(writable_file_set)) or '(none)'}\n"
-                    f"Files you may read: {shown}\n\n"
+                    f"Files you may edit: {', '.join(sorted(writable_file_set - set(creatable))) or '(none)'}\n"
+                    + (f"Files you may create (write_file): {', '.join(creatable)}\n" if creatable else "")
+                    + f"Files you may read: {shown}\n\n"
                     f"Start by finding out what the task needs; call {validation_tool_name} to see what the build check "
                     "reports, and again after your changes."
                 ),
@@ -855,7 +1020,7 @@ async def run_self_correction_loop(
     def _validate() -> str:
         result = (
             validator.run_tests(target_test=target_test)
-            if target_test else validator.run_compile_check(list(files_in_scope if check_files is None else check_files))
+            if target_test else validator.run_compile_check(_check_list(files_in_scope, check_files, modified_files))
         )
         output = result.get("output", "")
         return f"SUCCESS: {output}" if result.get("success") else f"FAILURE: {output}"
@@ -864,7 +1029,7 @@ async def run_self_correction_loop(
         return SelfCorrectionResult(
             resolved=resolved, turns_used=turns_used, final_compile_output=final_output,
             modified_files=modified_files, written_revisions=_written_revisions(modified_files, observed_revisions),
-            transcript=transcript, incidents=[incident] if incident else [],
+            transcript=transcript, incidents=[incident] if incident else [], refused_operations=refused_operations,
         )
 
     def _conclude_develop(incident: Dict[str, str]) -> SelfCorrectionResult:
@@ -989,15 +1154,22 @@ async def run_self_correction_loop(
         )
 
         for call in tool_calls:
-            tool_result_text = _dispatch_tool_call(
-                call, worktree_path, validator, files_in_scope, writable_file_set,
-                active_code_context, modified_files, read_files, observed_revisions,
-                scope_conflict_files,
-                validation_tool_name=validation_tool_name, target_test=target_test,
-                authorized_semantic_regions=authorized_semantic_regions,
-                strict_existing_java_files=strict_existing_java_files,
-                baseline_contents=baseline_contents, check_files=check_files,
-            )
+            handler = handlers.get(call["name"])
+            if handler is not None and not call.get("argument_error"):
+                # The handler sees the conversation's writes so far (path -> the writer's revision): run_app binds them into the candidate first.
+                tool_result_text = await handler(call["arguments"] if isinstance(call["arguments"], dict) else {},
+                                                 _written_revisions(modified_files, observed_revisions))
+            else:
+                tool_result_text = _dispatch_tool_call(
+                    call, worktree_path, validator, files_in_scope, writable_file_set,
+                    active_code_context, modified_files, read_files, observed_revisions,
+                    scope_conflict_files,
+                    validation_tool_name=validation_tool_name, target_test=target_test,
+                    authorized_semantic_regions=authorized_semantic_regions,
+                    strict_existing_java_files=strict_existing_java_files,
+                    baseline_contents=baseline_contents, check_files=check_files,
+                    creatable_files=creatable, refused_operations=refused_operations, retest_offered=retest_offered,
+                )
             transcript.append(
                 {"turn": turn, "tool": call["name"], "arguments": call["arguments"], "result": tool_result_text}
             )
@@ -1010,7 +1182,7 @@ async def run_self_correction_loop(
                     final_compile_output=last_compile_output,
                     modified_files=modified_files, written_revisions=_written_revisions(modified_files, observed_revisions),
                     transcript=transcript,
-                    scope_conflict_files=sorted(scope_conflict_files),
+                    scope_conflict_files=sorted(scope_conflict_files), refused_operations=refused_operations,
                 )
 
             if call["name"] == validation_tool_name and developing:

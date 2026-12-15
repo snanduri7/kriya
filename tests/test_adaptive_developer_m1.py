@@ -57,16 +57,21 @@ def _patch(path, search, replace=""):
     return ("apply_patch", {"filepath": path, "edits": [{"search": search, "replace": replace}]})
 
 
-def rehearse(tmp_path, turns: List[Any], *, plan: str = LIVE_PLAN, max_turns: int = 16, configure=None, on_run=application):
+def rehearse(tmp_path, turns: List[Any], *, plan: str = LIVE_PLAN, max_turns: int = 16, configure=None, on_run=application,
+             runtime=None, judge: Any = JUDGE, on_tests=None):
     """One desktop launch with the adaptive Developer. ``turns``: the scripted model's answer to each tool-conversation request, in order
     (a callable gets the messages it is answering). Every request's messages are recorded on ``run.conversation``."""
     conversation: List[List[Dict[str, Any]]] = []
+    models: List[Any] = []
+    offered: List[List[str]] = []
+    checked: List[List[str]] = []
     finals: List[Any] = []
     repository = dependency_repository(tmp_path / "deps")
 
     async def model(self, messages, tools, **kwargs):
-        del self, tools
-        assert kwargs.get("model_override") is None, "the adaptive conversation runs on the primary model only"
+        del self
+        models.append(kwargs.get("model_override"))       # None = the primary; a fallback only by the retry owner's selection
+        offered.append(sorted(tool["function"]["name"] for tool in tools))
         conversation.append(json.loads(json.dumps(messages)))
         if len(conversation) > len(turns):
             return _done("I cannot do more.")
@@ -77,6 +82,7 @@ def rehearse(tmp_path, turns: List[Any], *, plan: str = LIVE_PLAN, max_turns: in
         from unittest.mock import patch as _patch_
 
         from kriya.capabilities.maven import spring_xml_compile_result
+        checked.append(sorted(files or []))
         with _patch_.object(type(validator), "_maven_cache_dir", lambda _self: repository):
             return spring_xml_compile_result(validator, list(files or []))
 
@@ -96,15 +102,22 @@ def rehearse(tmp_path, turns: List[Any], *, plan: str = LIVE_PLAN, max_turns: in
         if configure is not None:
             configure(cfg)
 
-    callback = TypedApprovalCallback(change, lambda subject: RuntimeCommandDecision(subject.fingerprint), None, None,
+    runtime_asks: List[Any] = []
+
+    def runtime_review(subject):
+        runtime_asks.append(subject)
+        return runtime(subject) if runtime is not None else RuntimeCommandDecision(subject.fingerprint)
+
+    callback = TypedApprovalCallback(change, runtime_review, None, None,
                                      lambda subject: PlanReviewDecision("approve", subject.fingerprint))
     from unittest.mock import patch
     with patch.object(LLMClient, "complete_with_tools", new=model):
         run = harness.run_enforce(
-            tmp_path, plan=None, planner_text=plan, goal=GOAL, run_verification=True, judge_reply=JUDGE, on_run=on_run,
+            tmp_path, plan=None, planner_text=plan, goal=GOAL, run_verification=True, judge_reply=judge, on_run=on_run, on_tests=on_tests,
             app_output=REAL_RUN_EVIDENCE, units={}, base_files=PROJECT, callback=callback,
             execute_kwargs={"knowledge_risk_confirmed": True}, configure=configured, on_compile=on_compile, protocol_faithful=True)
-    run.conversation, run.finals = conversation, finals
+    run.conversation, run.finals, run.models, run.offered, run.runtime_asks = conversation, finals, models, offered, runtime_asks
+    run.checked = checked
     return run
 
 
@@ -250,8 +263,9 @@ def test_an_out_of_scope_write_is_refused_and_stops_the_unit_as_plan_scope_insuf
 
 
 def test_a_retry_is_a_fresh_conversation_given_the_last_real_failure(tmp_path, caplog):
-    """Attempt 1 ends unresolved; the retry owner's second attempt is a NEW conversation on the primary model whose task carries attempt
-    1's real check output. The live folder's fallback chain is not used by an adaptive unit (Checkpoint A: primary model only)."""
+    """Attempt 1 ends unresolved; the retry owner's second attempt is a NEW conversation whose task carries attempt 1's real check output.
+    ADAPTIVE-DEVELOPER-002: the retry owner's fallback selection decides its model - the live folder's chain entry, tool-capable here, so the
+    fresh conversation goes to it (model.transition recorded), never a pipeline generation."""
     caplog.set_level(logging.INFO)
 
     def second_conversation_start(messages):
@@ -265,8 +279,31 @@ def test_a_retry_is_a_fresh_conversation_given_the_last_real_failure(tmp_path, c
     task = run.conversation[4][1]["content"]
     assert "The previous attempt failed with this real result" in task and "SPRING_XML_UNRESOLVED" in task, task[-800:]
     assert committed(run)[XML] == FIXED and run.developer_calls == []
-    assert not any("fallback" in r.getMessage().lower() and "model" in r.getMessage().lower() for r in caplog.records
-                   if r.levelno >= logging.WARNING), why(run)
+    assert run.models == [None] * 4 + ["fallback-model"] * 4, run.models
+    assert [e.details["model"] for e in events] == ["dev-model", "fallback-model"]
+    transitions = [e for e in run.events if e.kind == "model.transition"]
+    assert [e.details["fallback"] for e in transitions] == [False, True], [e.details for e in transitions]
+
+
+def test_a_fallback_without_native_tool_calls_is_skipped_typed_and_the_fresh_conversation_stays_on_the_primary(tmp_path, caplog):
+    """ADAPTIVE-DEVELOPER-002 (the live folder's real shape: its llm_chain entry declares no capabilities, so it resolves to the conservative
+    profile without native tool calls): the fallback selection skips it for THIS attempt with ADAPTIVE_MODEL_NOT_TOOL_CAPABLE (recorded) and
+    the fresh conversation stays on the primary - never a refusal of the retry, never a pipeline generation."""
+    caplog.set_level(logging.INFO)
+    from kriya.config.config import ModelCapabilities
+
+    def no_tools(cfg):
+        cfg.llm_chain[0].capabilities = ModelCapabilities(native_tool_calls=False, json_mode=True)
+    turns = [_done("done")] * 4 + [_calls(_patch(XML, IGFS_BLOCK)), _calls(("recompile", {})), _done()]
+    run = rehearse(tmp_path, turns, max_turns=4, configure=no_tools)
+    events = adaptive_events(run)
+    assert [e.details["resolved"] for e in events] == [False, True], why(run)
+    assert run.result.legacy_result.get("status") == "success", why(run)
+    assert run.models == [None] * 7, run.models
+    selections = [e for e in run.events if e.kind == "model.fallback_selection"]
+    reasons = [reason for e in selections for item in (e.details.get("rejected") or []) for reason in item.get("reasons", [])]
+    assert any(reason.startswith("ADAPTIVE_MODEL_NOT_TOOL_CAPABLE") for reason in reasons), [e.details for e in selections]
+    assert all(e.details.get("primary_route") for e in selections if e.details.get("rejected")), [e.details for e in selections]
 
 
 def test_a_unit_gate_failure_after_a_resolved_conversation_gets_no_second_repair_owner(tmp_path, caplog):
@@ -302,16 +339,17 @@ def _ctx(config, **fields):
 def test_each_typed_refusal_happens_before_any_model_request():
     from tests._strict_doubles import strict_config
     capable = strict_config(llm={"capabilities": {"native_tool_calls": True}})
-    assert adaptive_developer.refusal_before_conversation(_ctx(capable), False) is None
+    assert adaptive_developer.refusal_before_conversation(_ctx(capable)) is None
     cases = {
-        adaptive_developer.ADAPTIVE_AFTER_SOURCE_REVIEW: (_ctx(capable, post_source_review_guard=lambda: True), False),
-        adaptive_developer.ADAPTIVE_REQUIRES_FINAL_CHANGE_REVIEW: (_ctx(capable, defer_execution_until_source_review_enabled=True), False),
-        adaptive_developer.ADAPTIVE_MODEL_NOT_TOOL_CAPABLE: (_ctx(strict_config(llm={"capabilities": {"native_tool_calls": False}})), False),
-        adaptive_developer.ADAPTIVE_FALLBACK_TRANSITION_UNSUPPORTED: (_ctx(capable), True),
+        adaptive_developer.ADAPTIVE_AFTER_SOURCE_REVIEW: _ctx(capable, post_source_review_guard=lambda: True),
+        adaptive_developer.ADAPTIVE_REQUIRES_FINAL_CHANGE_REVIEW: _ctx(capable, defer_execution_until_source_review_enabled=True),
+        adaptive_developer.ADAPTIVE_MODEL_NOT_TOOL_CAPABLE: _ctx(strict_config(llm={"capabilities": {"native_tool_calls": False}})),
     }
-    for code, (ctx, fallback) in cases.items():
-        refusal = adaptive_developer.refusal_before_conversation(ctx, fallback)
+    for code, ctx in cases.items():
+        refusal = adaptive_developer.refusal_before_conversation(ctx)
         assert refusal is not None and refusal.reason_code == code, code
+    # ADAPTIVE-DEVELOPER-002: a fallback is no longer a refusal - the retry owner's selection decides (see the two retry tests above)
+    assert not hasattr(adaptive_developer, "ADAPTIVE_FALLBACK_TRANSITION_UNSUPPORTED")
 
 
 def test_the_mode_is_value_gated_authority_and_fails_closed():
@@ -378,3 +416,142 @@ def test_a_spring_xml_refusal_keeps_the_maven_runs_containment_evidence_and_stay
     assert refused["success"] is False and "SPRING_XML_UNRESOLVED" in refused["output"], "the refusal stays a refusal"
     assert refused.get("toolchain_identity") == evidence["toolchain_identity"], "the refusal keeps the evidence of the run it followed"
     assert passed["success"] is True and passed.get("toolchain_identity") == evidence["toolchain_identity"]
+
+
+# ---------------------------------------------------------------------------------------- ADAPTIVE-DEVELOPER-002 (Checkpoint B)
+
+NEW_FILE = "src/main/java/com/example/StartupCheck.java"
+NEW_SOURCE = "package com.example;\n\nfinal class StartupCheck {\n    private StartupCheck() {\n    }\n}\n"
+
+
+def _plan_with_create(path: str = NEW_FILE) -> str:
+    plan = json.loads(LIVE_PLAN)
+    plan["subtasks"][0]["planned_files"].append({"path": path, "action": "create", "environment_requirements": [],
+                                                 "requires_capabilities": [], "preserved_references": []})
+    return json.dumps(plan)
+
+
+def test_a_planned_create_and_edits_to_several_files_are_one_governed_candidate_and_an_unplanned_create_is_refused(tmp_path, caplog):
+    """write_file creates exactly the validated plan's ``create`` of the unit (AuthorizedFileWriter, the revision it was absent at), the
+    conversation edits two existing files, and every write is bound, verified, approved and committed as one candidate. A creation the plan
+    does not authorize writes nothing, is recorded, and the conversation goes on; write_file never replaces an existing file."""
+    caplog.set_level(logging.INFO)
+    unplanned = "src/main/java/com/example/Extra.java"
+    main_old = PROJECT[MAIN].splitlines(keepends=True)[0]
+    turns = [
+        _calls(("write_file", {"filepath": unplanned, "content": "class Extra {}\n"}),
+               ("write_file", {"filepath": XML, "content": FIXED})),
+        _calls(("write_file", {"filepath": NEW_FILE, "content": NEW_SOURCE})),
+        _calls(("read_file", {"filepath": XML}), ("read_file", {"filepath": MAIN})),
+        _calls(_patch(XML, IGFS_BLOCK), _patch(MAIN, main_old, main_old + "// started by Kriya's adaptive Developer\n")),
+        _calls(("retest", {})),
+        _calls(("recompile", {})),
+        _done(),
+    ]
+    run = rehearse(tmp_path, turns, plan=_plan_with_create())
+    assert run.result.legacy_result.get("status") == "success", why(run)
+    results = tool_results(run.conversation[1])
+    assert results[0].startswith("REFUSED: 'src/main/java/com/example/Extra.java' is not a file the approved plan has this unit create"), results
+    assert results[1].startswith(f"ERROR: '{XML}' is an existing file; edit it with apply_patch"), results
+    assert "write_file" in run.offered[0] and "retest" in run.offered[0]
+    assert NEW_FILE in run.checked[0], "the conversation's build check judges the file it created"
+    retest = tool_results(run.conversation[5])[-1]
+    assert retest.startswith("SUCCESS: [tests:"), retest
+    (event,) = adaptive_events(run)
+    assert event.details["creatable_files"] == [NEW_FILE]
+    assert event.details["refused_operations"] == [{"tool": "write_file", "path": unplanned, "reason_code": "NOT_A_PLANNED_CREATE"}]
+    assert sorted(event.details["written"]) == sorted([NEW_FILE, XML, MAIN])
+    workspace = run.workspace
+    assert (workspace / NEW_FILE).read_text(encoding="utf-8") == NEW_SOURCE
+    assert (workspace / XML).read_text(encoding="utf-8") == FIXED
+    assert (workspace / MAIN).read_text(encoding="utf-8") == PROJECT[MAIN].replace(main_old, main_old + "// started by Kriya's adaptive Developer\n", 1)
+    assert not (workspace / unplanned).exists()
+    (final,) = run.finals
+    assert sorted(path for path, diff in final if diff) == sorted([NEW_FILE, XML, MAIN]), final   # the created file is shown
+
+
+def test_run_app_runs_the_judged_command_under_one_approval_and_returns_the_real_outcome_without_deciding_the_attempt(tmp_path, caplog,
+                                                                                                                      monkeypatch):
+    """run_app is the runtime-verification gate on the current bytes: the judged command, asked for approval on first use and reused for
+    the identical approved command set, the real application output fed back (failing, then passing after the fix). A run inside the
+    conversation is evidence, not the attempt's verdict: its failed outcome does not remain on the attempt, and the unit's own runtime
+    gate runs again on the final bytes after the conversation."""
+    caplog.set_level(logging.INFO)
+    from kriya.workflow.state import GenerationState
+
+    restored: List[Any] = []
+    real_restore = GenerationState.restore_gate_outcomes
+
+    def spy(state, outcomes, *, source):
+        restored.append((len(state.gate_outcomes) - len(outcomes), [o.get("success") for o in state.gate_outcomes[len(outcomes):]], source))
+        return real_restore(state, outcomes, source=source)
+    monkeypatch.setattr(GenerationState, "restore_gate_outcomes", spy)
+    turns = [_calls(("run_app", {})), _calls(_patch(XML, IGFS_BLOCK)), _calls(("run_app", {})), _calls(("recompile", {})), _done()]
+    run = rehearse(tmp_path, turns)
+    assert run.result.legacy_result.get("status") == "success", why(run)
+    first, second = tool_results(run.conversation[1])[0], tool_results(run.conversation[3])[-1]
+    assert first.startswith("FAILURE:") and "FileSystemConfiguration" in first, first[:600]
+    assert second.startswith("SUCCESS:") and REAL_RUN_EVIDENCE in second, second[:600]
+    assert len(run.runtime_asks) == 1, "one approval for the identical command set, reused by the second run_app and the unit's gate"
+    assert len(run.executed) == 3, run.executed      # two run_app calls and the unit's own runtime gate after the conversation
+    assert all(command == run.executed[0] for command in run.executed) and run.executed[0][0][-1] == "exec:exec", run.executed
+    assert [list(c) for c in run.runtime_asks[0].commands] == run.executed[0], "the reviewed command is exactly the executed one"
+    # each run inside the conversation left its outcome (the failing one, then the passing one) and the attempt's outcomes were restored
+    assert restored == [(1, [False], "adaptive_developer.run_app"), (1, [True], "adaptive_developer.run_app")], restored
+
+
+def test_a_changed_runtime_command_is_reviewed_again_and_a_declined_one_never_runs(tmp_path, caplog):
+    """The approval binds the exact command set (RuntimeCommandDecision fingerprint): after an edit the judge is asked again, and a different
+    command is a new review. Declining it means nothing runs and the model is told so - no fallback, no other execution path."""
+    caplog.set_level(logging.INFO)
+    judged = json.loads(JUDGE)
+    other = dict(judged, run_commands=[["mvn", "-q", "-o", "compile", "exec:exec"]])
+    replies = iter([judged, other])
+
+    def judge(_unit):
+        return next(replies, other)
+
+    def review(subject):
+        return RuntimeCommandDecision(subject.fingerprint if len(asks) == 0 else None)
+    asks: List[Any] = []
+
+    def counted(subject):
+        decision = review(subject)
+        asks.append(subject)
+        return decision
+    turns = [_calls(("run_app", {})), _calls(_patch(XML, IGFS_BLOCK)), _calls(("run_app", {})), _calls(("recompile", {})), _done()]
+    run = rehearse(tmp_path, turns, judge=judge, runtime=counted)
+    assert len(asks) == 2 and asks[0].fingerprint != asks[1].fingerprint, [a.commands for a in asks]
+    second = tool_results(run.conversation[3])[-1]
+    assert second.startswith("NOT RUN: the runtime command was not approved"), second
+    assert len(run.executed) == 1 and [list(c) for c in asks[0].commands] == run.executed[0], run.executed   # only the approved command ran
+
+
+def test_search_tools_answer_through_the_investigation_dispatcher_and_its_read_authority(tmp_path, caplog, monkeypatch):
+    """With a dependency-graph index the conversation is offered find_symbol / find_callers / search_code / inspect_member, answered by the
+    investigation dispatcher (its AuthorizedFileReader); a sensitive path is refused. Without an index they are not offered."""
+    caplog.set_level(logging.INFO)
+    from kriya.analyzer.graph import DependencyGraph
+    from kriya.workflow import attempt as attempt_module
+
+    db = tmp_path / "graph" / "dependency_graph.db"
+    db.parent.mkdir()
+    graph = DependencyGraph(str(db))
+    graph.index_file(MAIN, PROJECT[MAIN], 1.0)
+    graph.close()
+    monkeypatch.setattr(attempt_module, "_dependency_graph_db_path", lambda _ctx: str(db))
+    turns = [_calls(("find_symbol", {"symbol": "main"}), ("inspect_member", {"path": ".env"})),
+             _calls(_patch(XML, IGFS_BLOCK)), _calls(("recompile", {})), _done()]
+    run = rehearse(tmp_path, turns, configure=lambda cfg: None)
+    assert run.result.legacy_result.get("status") == "success", why(run)
+    assert {"find_symbol", "find_callers", "search_code", "inspect_member"} <= set(run.offered[0])
+    found, sensitive = tool_results(run.conversation[1])
+    assert MAIN in found, found
+    assert sensitive.startswith("ERROR"), sensitive
+
+
+def test_without_an_index_the_search_tools_are_not_offered(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    run = rehearse(tmp_path, FIXING_CONVERSATION)
+    assert run.result.legacy_result.get("status") == "success", why(run)
+    assert not {"find_symbol", "find_callers", "search_code", "inspect_member"} & set(run.offered[0]), run.offered[0]

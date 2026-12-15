@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from kriya.core.attempt_evidence import scope as attempt_evidence_scope
+from kriya.workflow.adaptive_developer import ADAPTIVE_MODEL_NOT_TOOL_CAPABLE
 from kriya.workflow.failure import Failure, QualityGateFailure
 from kriya.workflow.run_events import EventAuthority, RunEvent
 
@@ -119,7 +120,7 @@ def escalation_position(state: RunState, ctx: AttemptCtx, retry_count: int) -> i
 
 
 def _select_developer_fallback(deps: FallbackDeps, state: RunState, ctx: AttemptCtx, retry_count: int, *,
-                              targets: Iterable[str] = (), allow_primary: bool = False) -> Any:
+                              targets: Iterable[str] = (), allow_primary: bool = False, require_native_tools: bool = False) -> Any:
     """PRD-017: the llm_chain fallback this attempt escalates to, chosen
     before its prompt is built (the prompt is sized for the chosen model's
     window). The configured order is kept (resolve_fallback_model); a
@@ -141,7 +142,13 @@ def _select_developer_fallback(deps: FallbackDeps, state: RunState, ctx: Attempt
     OWNER-RECOVERY-REPEATED-FAILURE-ESCALATION-001: the position is ``escalation_position``. When it is above ``retry_count`` only
     because of the invocation's initial position, it is a PREFERENCE: with no fallback able to serve it the attempt stays on the
     primary (None, recorded) and the preference is declined for the invocation - it never ends a unit the retry count alone would
-    have sent to the primary."""
+    have sent to the primary.
+
+    ``require_native_tools`` (ADAPTIVE-DEVELOPER-002): the attempt is an adaptive Developer conversation, which works only through native
+    tool calls. A fallback whose capabilities (``capabilities_for_model``, the same reader LLMClient.complete_with_tools enforces) do not
+    declare them cannot serve THIS attempt: it is skipped with the typed reason ADAPTIVE_MODEL_NOT_TOOL_CAPABLE, attempt-scoped exactly like
+    a patch-only skip (never a run-wide verdict), so with ``allow_primary`` and nothing else rejecting, the fresh conversation stays on the
+    primary. Never a pipeline generation in its place."""
     existing_target_sizes, fallback_incompatibilities, patch_only_files = deps.load_fallback_selection()
 
     actual_retry_count = retry_count
@@ -162,6 +169,11 @@ def _select_developer_fallback(deps: FallbackDeps, state: RunState, ctx: Attempt
         if reasons:
             state.incompatible_fallbacks[binding.model] = reasons
             newly_rejected.append(deps._fallback_rejection(profile, reasons))
+            continue
+        if require_native_tools and not _declares_native_tools(ctx.kernel.config, binding.model):
+            patch_rejected[binding.model] = deps._fallback_rejection(profile, [
+                f"{ADAPTIVE_MODEL_NOT_TOOL_CAPABLE}: the adaptive Developer works through native tool calls and {binding.model} does not "
+                "declare them (llm_chain capabilities.native_tool_calls)"])
             continue
         files = patch_only_files(ctx.kernel.config, binding, sizes)[0] if sizes else ()
         patch_reasons = fallback_incompatibilities(ctx.kernel.config, profile, patch_required_files=files) \
@@ -202,6 +214,12 @@ def _select_developer_fallback(deps: FallbackDeps, state: RunState, ctx: Attempt
     if selected is None and not stays_on_primary:
         deps._raise_fallback_incompatible(state, requested.model, rejected)
     return selected
+
+
+def _declares_native_tools(config: Any, model: str) -> bool:
+    from kriya.core.model_capabilities import capabilities_for_model
+
+    return capabilities_for_model(config, model).native_tool_calls is True
 
 
 def _substitute_for_required_patch(deps: FallbackDeps, state: RunState, ctx: AttemptCtx, kwargs: Dict[str, Any],
