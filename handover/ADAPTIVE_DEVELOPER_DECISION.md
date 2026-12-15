@@ -288,3 +288,20 @@ without a naming check remain for the M1 benchmark.
 - Staged: desktop 0.0.44 (`~/Applications/Kriya-0.0.44.app`, CDHash 0b13e005..., backend ee05a99 tree 1ecfdc3ce87a, pin e293411),
   kit `~/kriya-desktop-0.0.44-candidate/`, live target `~/delete/12/test`. ADAPTIVE-DEVELOPER-001 stays OPEN until the owner's live run.
 
+
+### 11.4 The 0.0.44 live run (Checkpoint A closed; MEASURED from sealed evidence `~/.kriya/state/attempt-evidence/20261215T052226-14ede1eb/`)
+
+- Desktop `Kriya-0.0.44.app`, qwen4:latest (ollama_native), target `~/delete/12/test` (198b372 + adaptive kriya.yaml), operator Approve in the app.
+- `check_run.py` verdict PASS: run.closed SUCCESS / COMMITTED, 21 model calls, `unit_invocations {s1: 1}`; attempt modes `[full_set]`; one adaptive
+  conversation bound by `gate.adaptive_developer.self_correction`; 16 Developer tool requests (21 tool calls); `pipeline_recovery_events` empty;
+  workspace changes = `src/main/resources/ignite-config.xml` only (the 5-line IGFS `gridFileSystemConfiguration` block removed); staged digest ==
+  applied sha256 `c1cfb6aa...` (the same bytes as the sealed-replay rehearsal's result).
+- The 11.2 path ran live: all 16 conversation turns ended `tool_calls` (no completion request); the first compile failed, every later compile
+  passed; the conversation was concluded by its final bytes' passing check; candidate verification (compile + runtime_verification, exit 0) passed.
+- Rows that read red and are baseline/by design: `tests` validator `STRUCTURED_REPORT_MISSING` before and after (regression decision
+  `PRE_EXISTING_FAILURE`, non-blocking); `original_requirements` terminal `requirements_verified false` -> human-bound acceptance at final approval
+  (identical in the passing rehearsal 7e87d248); two advisory `operation.fallback` (`no_change_assessment`) for planned files delivered unchanged
+  (also two in the rehearsal).
+- Independent oracle (owner, 2026-12-15): `cd ~/delete/12/test && mvn -q compile exec:exec` -> `[RESULT] PASS`, `[VERIFICATION] PASS`, exit 0.
+- ADAPTIVE-DEVELOPER-001 CLOSED (Checkpoint A). Checkpoints B/C: ADAPTIVE-DEVELOPER-002 (owner GO 2026-12-15). Scope of the conclusion: one
+  known-cause, single-file, edit-only task whose build check names the cause; M1 is NOT complete.
