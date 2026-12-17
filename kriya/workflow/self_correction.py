@@ -43,6 +43,7 @@ from typing import Any, Awaitable, Callable, Dict, Iterable, List, Mapping, Opti
 from kriya.core.llm import LLMClient
 from kriya.policy.errors import PolicyDeniedError
 from kriya.policy.filesystem import AuthorizedFileWriter
+from kriya.tools.classpath_index import compile_classpath_note
 from kriya.tools.resolver import resolve_maven_class
 from kriya.tools.validate import (
     ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES,
@@ -597,9 +598,12 @@ def _dispatch_tool_call(
             # DEPENDENCY-CLASS-INSPECTION-001 (live run 20261214T201414-362d9aff): the dependency lookup is unavailable (S8:
             # resolve_maven_classpath always returns None), so its None says nothing about the class. A capability limit, never a
             # claim that the class is missing or that the project's dependencies are broken.
-            return (f"{where}. Inspecting classes of the project's dependencies is not available in this Kriya version, so this says "
-                    f"NOTHING about whether the class exists in them: {validation_tool_name} (the real build check) is the authority on "
-                    "whether a class resolves.")
+            # ADAPTIVE-DEPENDENCY-API-001: the dependency lookup answers from the class index of the last build check of the CURRENT build
+            # files; with none (no check yet in this conversation, a non-Maven build, or the build files changed since) it says nothing.
+            return (f"{where}. The classes of the project's dependencies can be looked up only after a build check of the current build files "
+                    f"(none yet in this conversation, the build files changed since, or this build tool is not indexed), so this says NOTHING about "
+                    f"whether the class exists in them: call {validation_tool_name} (the real build check, which also lists the resolved classes), "
+                    "then inspect_class again.")
         return (
             f"{where}, and its real shape could not be resolved from the project's dependencies (is it declared and does the "
             "project's classpath actually resolve? try list_dependencies"
@@ -770,7 +774,7 @@ def _dispatch_tool_call(
 
     if name == validation_tool_name:
         return _build_check(validator, _check_list(files_in_scope, check_files, modified_files), target_test=target_test,
-                            descriptors=_changed_build_descriptors(worktree_path, validator, writable_files, modified_files))
+                            descriptors=_changed_build_descriptors(worktree_path, validator, writable_files, modified_files), worktree_path=worktree_path)
 
     if name == "write_file" and creatable_files:
         return _write_new_file(args, worktree_path, validator, set(creatable_files), writable_files, modified_files, read_files,
@@ -811,7 +815,18 @@ def _changed_build_descriptors(worktree_path: str, validator: Any, writable_file
     return sorted(found)
 
 
-def _build_check(validator: PolymorphicValidator, files: List[str], *, target_test: Optional[str], descriptors: Sequence[str]) -> str:
+def _classpath_note(validator: Any, output: str, worktree_path: Optional[str]) -> str:
+    """ADAPTIVE-DEPENDENCY-API-001 (live run 80297255 s8): under a failed compile, the classes of each unresolved simple name that THIS build's resolved
+    classpath holds (``kriya.tools.classpath_index.classpath_hint``); empty when there is no valid index or nothing to say. Informational only."""
+    current = getattr(validator, "current_dependency_class_index", None)
+    index = current() if callable(current) else None
+    if index is None or not isinstance(worktree_path, str):
+        return ""
+    return compile_classpath_note(index, output, worktree_path)
+
+
+def _build_check(validator: PolymorphicValidator, files: List[str], *, target_test: Optional[str], descriptors: Sequence[str],
+                 worktree_path: Optional[str] = None) -> str:
     """The conversation's build check (recompile / retest of one test), as the tool result string.
 
     ADAPTIVE-DEPENDENCY-CLOSURE-001 (MEASURED, run 301fb574 s1: ``recompile`` said "Maven compilation succeeded" for a POM whose runtime-scope dependency exists
@@ -824,7 +839,9 @@ def _build_check(validator: PolymorphicValidator, files: List[str], *, target_te
         output = result.get("output", "")
         return f"SUCCESS: {output}" if result.get("success") else f"FAILURE: {output}"
     descriptors = list(descriptors)
-    result = validator.run_compile_check(files, resolve_test_scope=True) if descriptors else validator.run_compile_check(files)
+    # ADAPTIVE-DEPENDENCY-API-001: every in-conversation check also rebuilds the class index of the classpath it resolved (inspect_class reads it).
+    result = (validator.run_compile_check(files, resolve_test_scope=True, index_classpath=True) if descriptors
+              else validator.run_compile_check(files, index_classpath=True))
     output = result.get("output", "")
     if result.get("success"):
         return f"SUCCESS: {output}"
@@ -835,7 +852,8 @@ def _build_check(validator: PolymorphicValidator, files: List[str], *, target_te
         return (f"FAILURE: NOT CONFIRMED - you changed {', '.join(descriptors)}, so this check also resolves the dependencies the tests and the application "
                 f"need; that resolution returned no verdict ({result['environment_reason_code']}). This is not a verdict on your code, but the build is not "
                 f"confirmed either.\n{output}")
-    return f"FAILURE: {output}"
+    note = _classpath_note(validator, output, worktree_path)
+    return f"FAILURE: {output}" + (f"\n\n{note}" if note else "")
 
 
 def _check_list(files_in_scope: List[str], check_files: Optional[List[str]], modified_files: Dict[str, str]) -> List[str]:
@@ -1005,6 +1023,10 @@ async def run_self_correction_loop(
     # ADAPTIVE-DEPENDENCY-CLOSURE-001 (MEASURED, run 301fb574: six turns spent on a lookup the egress policy always refuses): the external dependency
     # lookup is offered only when the egress authority allows it.
     lookup_offered = bool(getattr(validator, "dependency_lookup_allowed", False))
+    # ADAPTIVE-DEPENDENCY-API-001: a class index answers only from THIS conversation's own build checks (an earlier unit's index is never reused).
+    reset_index = getattr(validator, "reset_dependency_class_index", None)
+    if callable(reset_index):
+        reset_index()
     tools = [
         READ_FILE_TOOL, LIST_FILES_TOOL, APPLY_PATCH_TOOL,
         LIST_DEPENDENCIES_TOOL, INSPECT_CLASS_TOOL, *([RESOLVE_MISSING_DEPENDENCY_TOOL] if lookup_offered else []),
@@ -1074,7 +1096,7 @@ async def run_self_correction_loop(
 
     def _validate() -> str:
         return _build_check(validator, _check_list(files_in_scope, check_files, modified_files), target_test=target_test,
-                            descriptors=_changed_build_descriptors(worktree_path, validator, writable_file_set, modified_files))
+                            descriptors=_changed_build_descriptors(worktree_path, validator, writable_file_set, modified_files), worktree_path=worktree_path)
 
     def _ended(resolved: bool, final_output: str, incident: Optional[Dict[str, str]] = None) -> SelfCorrectionResult:
         return SelfCorrectionResult(

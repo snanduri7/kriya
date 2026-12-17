@@ -1,0 +1,40 @@
+{
+    "name": "localhost",
+    "modelVersion": "8.0",
+    "authenticationproviders": [
+        {
+            "name": "anonymous",
+            "type": "Anonymous"
+        }
+    ],
+    "ports": [
+        {
+            "name": "AMQP",
+            "port": 5672,
+            "protocol": "AMQP",
+            "virtualhostaliases": [
+                {
+                    "name": "defaultAlias",
+                    "hostName": "localhost"
+                }
+            ]
+        }
+    ],
+    "virtualhostnodes": [
+        {
+            "name": "default",
+            "type": "Memory",
+            "virtualHostInitialConfigurationNodes": {
+                "default": {
+                    "type": "Memory"
+                }
+            },
+            "nodeAutoCreationPolicies": [
+                {
+                    "name": "defaultAlias",
+                    "pattern": ".*"
+                }
+            ]
+        }
+    ]
+}

@@ -486,3 +486,51 @@ focused tests only.
   `--s1-pom-first` 20261217T170026-a5effa2a (277 s, 10 conversations) and `--s1-gives-up` 20261217T170519-e3f8aba6 (599 s, 11
   conversations): the absence reported in-conversation (once / in both s1 conversations), no environment stop, s6/s8 recovery, SUCCESS,
   staged == applied, final change_approval, kit oracle PASS, 0 violations. Kit ~/kriya-desktop-0.0.47-candidate, target ~/delete/16/test.
+
+### 12.7 0.0.48: dependency class discovery (owner GO "KRIYA 0.0.48: DEPENDENCY CLASS DISCOVERY", 2026-12-17; ADAPTIVE-DEPENDENCY-API-001)
+
+Live Run 16 (0.0.47, 20261217T174424-80297255, ~/delete/16/test): FAILURE / NOT_COMMITTED, 1359 s, oracle FAIL (nothing applied), truthful.
+The 0.0.47 correction worked live: s1's `recompile` reported `com.sleepycat:je:7.4.5` absent with its chain, the model excluded it, s1-s7 passed.
+s8 imported the guessed `org.apache.qpid.broker.SystemLauncher`; the class is `org.apache.qpid.server.SystemLauncher` in qpid-broker-core-9.2.1,
+which the build had resolved. Two 16-turn conversations spent ~13 `inspect_class` calls on guessed packages, each answered "inspecting
+classes of the project's dependencies is not available in this Kriya version" (the S8 resolver stub: `resolve_maven_classpath` always None,
+because its host `mvn dependency:build-classpath` could not be contained). Classification: model behaviour (the guess) on a Kriya capability gap.
+
+The change (existing owners; no new authority, process, network or persistent store):
+1. The adaptive check (`self_correction._build_check` -> `run_compile_check(index_classpath=True)`) adds the pinned
+   `maven-dependency-plugin:3.8.1:list` (`-DoutputFile=target/kriya-dependency-list.txt -DoutputAbsoluteArtifactFilename=true
+   -DincludeScope=test`) to its SAME contained invocation, after `clean` and before the build; the plugin is fetched by the same
+   registry-scoped acquisition. The listing lands in the gate VIEW's `target/` (the S8 blocker was a path outside the mount). MEASURED
+   (real container): compiler errors byte-identical, the je absence verdict unchanged, ~7 s the first time (plugin acquisition).
+2. `PolymorphicValidator.index_dependency_classpath` runs inside the compile gate (view and layer alive): parses the listing
+   (`kriya/tools/classpath_index.py`), reads each listed jar's ZIP directory (names only; nothing executed, loaded or decompressed; bounded
+   artifacts / jar bytes / entries / classes; a malformed, oversized, missing or out-of-layer jar is skipped and NAMED, after which absence is
+   never claimed), records each class's artifact and scope, and binds the index to the candidate's pom.xml digests. It is cleared at each
+   conversation start and before every indexed check; `current_dependency_class_index` drops it when any pom.xml changed.
+3. `inspect_external_class` (the existing `classpath_inspection` owner; its host `javap` call removed) answers from the index: present (artifact,
+   scope), not present with the one/all bounded same-simple-name classes (never choosing), or none. No index: the conversation is told to run
+   the build check first, never that the class is missing. Method signatures are not shown (no contained class inspector exists; per the GO no
+   class-file parser was written): the compiler stays the authority on usage.
+4. A failed check's output gets a `KRIYA CLASSPATH NOTE` after the unchanged compiler output: for each class javac could not resolve
+   (`package X does not exist` read through the source's `import X.Name;`, or `cannot find symbol` of a capitalized class/variable), the
+   classes of that simple name the index holds; test-scope-only classes are marked invisible to src/main; "no class of that name" only on a
+   complete index. Nothing is edited.
+Trust: the candidate POM chooses its plugins, so the index is build evidence that informs the model; it never decides a verdict.
+
+Proof (MEASURED, model-free; dev tree before the 0.0.48 build):
+- Real container, run 80297255's staged files + s8's sealed first write, through `run_compile_check(index_classpath=True)`: index of 110
+  artifacts / 19474 classes (complete); `inspect_class org.apache.qpid.broker.SystemLauncher` -> the one class
+  `org.apache.qpid.server.SystemLauncher (org.apache.qpid:qpid-broker-core:9.2.1, scope compile)`; the compile note names it under the
+  unchanged compiler output (line-130 error kept); a changed pom.xml drops the index; no listing left in the worktree. Run 301fb574's s1 POM:
+  the absence verdict unchanged, no index built.
+- Greenfield rehearsal `--s8-wrong-import` (s8 opens with run 80297255's sealed s8 bytes): PASS - first check carries the original errors and
+  the grounded note, the lookup names the one real class, the import corrected with the name READ from the lookup resolves it (javac moves on
+  to ordinary feedback: `non-static method startup(Map)`, the line-130 incompatible types), then 3d3244e0's s8 bytes (scripted stand-in for
+  the model's further repair), s6 owner recovery, s8 consumer retry, SUCCESS, oracle PASS, 10 conversations, 0 violations. r1 failed on a
+  harness defect (the scripted multi-edit patches assumed sequential matching; the engine locates every edit of one call in the same text) -
+  fixed in `_small_patches`, verified through the real engine.
+- Focused tests (tests/test_polymorphic_validation.py `adaptive_dependency_api`, 6) + updated call-shape/wording contracts; 469 passed in the
+  11 adjacent files (one pre-existing red); architecture/inventory guards 412 passed; 5 negative controls in a scratch copy all killed (M4
+  only after an assertion was added: an incomplete index must not say "no class of that name" in the compile note).
+- Pre-existing at 2048c56 (clean export, identical): test_oi142_gate_view x3 -> ADAPTIVE-BRANCH-PREEXISTING-REDS-002.
+Unproven: whether qwen4 uses the note/lookup and then repairs its own line-130 error within 16 turns (live model behaviour).

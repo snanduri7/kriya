@@ -24,6 +24,14 @@ from kriya.policy.execution import ExecutionPolicy, extract_install_package_targ
 from kriya.policy.filesystem import is_within_scope, make_workspace_scope
 from kriya.policy.model import ActionRequest, ActionType
 from kriya.tools import test_execution
+from kriya.tools.classpath_index import (
+    MAVEN_DEPENDENCY_LIST_FILE,
+    MAX_LISTING_BYTES,
+    ClassIndex,
+    build_class_index,
+    build_descriptor_digests,
+    describe_class_lookup,
+)
 from kriya.tools.containment import (
     BACKEND_BIND_SOURCE_MISSING_BUT_PRESENT_ON_HOST,
     BACKEND_TARGET_NOT_STARTED,
@@ -2769,9 +2777,60 @@ class PolymorphicValidator:
         optional recovery-tool lookup that returns nothing is an honest degrade, never a gate and never a bypass of anything security-relevant."""
         return None
 
+    # ADAPTIVE-DEPENDENCY-API-001: the class index of this validator's last indexed build check (``run_compile_check(index_classpath=True)``),
+    # bound to the build-descriptor bytes that build ran on. Cleared by the adaptive conversation at its start; never persisted.
+    dependency_class_index: Optional[ClassIndex] = None
+
+    def reset_dependency_class_index(self) -> None:
+        self.dependency_class_index = None
+
+    def current_dependency_class_index(self) -> Optional[ClassIndex]:
+        """The last indexed build's class index while the candidate's build descriptors are byte-identical to what that build ran on; else None (and
+        dropped): a changed POM may resolve a different classpath, so nothing of the old one is reused."""
+        index = self.dependency_class_index
+        if index is None:
+            return None
+        if build_descriptor_digests(self.workspace_path) != index.bound_descriptors:
+            self.dependency_class_index = None
+            return None
+        return index
+
+    def index_dependency_classpath(self, build_root: str) -> None:
+        """ADAPTIVE-DEPENDENCY-API-001: called inside the compile gate's scope right after an indexed Maven build: reads the ``dependency:list`` files the
+        build wrote under ``build_root`` (the gate's view) and the jars they name in this scope's layer. Never raises: no listing (the build stopped before
+        resolving) leaves no index."""
+        self.dependency_class_index = None
+        listings = []
+        try:
+            for current, dirs, files in os.walk(build_root):
+                dirs[:] = sorted(d for d in dirs if d not in (".git", ".kriya", "node_modules", "classes", "test-classes", "generated-sources"))
+                if os.path.basename(current) == "target" and MAVEN_DEPENDENCY_LIST_FILE in files:
+                    path = os.path.join(current, MAVEN_DEPENDENCY_LIST_FILE)
+                    if os.path.islink(path) or os.path.getsize(path) > MAX_LISTING_BYTES:
+                        logger.info("Classpath index: %s skipped (a link or over %d bytes)", os.path.relpath(path, build_root), MAX_LISTING_BYTES)
+                        continue
+                    with open(path, encoding="utf-8", errors="replace") as handle:
+                        listings.append(handle.read())
+            if not listings:
+                logger.info("Classpath index: the build wrote no dependency listing (it stopped before resolving its dependencies); no index")
+                return
+            index = build_class_index(listings, cache_dir=self._maven_cache_dir(), container_root=MAVEN_CACHE_MOUNT,
+                                      bound_descriptors=build_descriptor_digests(build_root))
+        except (OSError, DependencyCacheError) as error:
+            logger.warning("Classpath index not built: %s: %s", type(error).__name__, error)
+            return
+        self.dependency_class_index = index
+        logger.info("Classpath index: %d artifacts, %d classes (identity %s)%s", len(index.artifacts), len(index.classes), index.identity[:16],
+                    f"; INCOMPLETE: {'; '.join(index.incomplete[:3])}" if index.incomplete else "")
+
     @_verification_gate("classpath_inspection")
     def inspect_external_class(self, fully_qualified_class_name: str) -> Optional[str]:
-        """Deterministic ground truth for an external dependency's REAL
+        """ADAPTIVE-DEPENDENCY-API-001: what THIS build's resolved classpath holds for a class that is not a workspace file - presence, artifact and
+        scope, or the classes of the same simple name - read from the class index of the last indexed build check (``current_dependency_class_index``).
+        None when there is no valid index (no indexed check yet, or the build descriptors changed since): the caller then says the lookup is
+        unavailable, never that the class is missing. Nothing is executed (the earlier host ``javap`` lookup is gone with it).
+
+        Historical note: deterministic ground truth for an external dependency's REAL
         public API surface, instead of trusting the model's own (possibly
         hallucinated) memory of a third-party library's method/constructor
         signatures - the gap that let a package-mismatch/build-layout guess
@@ -2786,24 +2845,12 @@ class PolymorphicValidator:
         source. Returns None if the classpath can't be resolved or the
         class genuinely isn't found on it - the caller reports an honest
         "not found" to the model, never fabricates a shape."""
-        classpath = self.resolve_maven_classpath()
-        if not classpath:
-            return None
-        try:
-            res = self._run_cmd_with_timeout(
-                ["javap", "-public", "-classpath", classpath, fully_qualified_class_name],
-                cwd=self.workspace_path, timeout=30,
-            )
-            if res["returncode"] != 0:
-                return None
-            return res["stdout"].strip() or None
-        except Exception as e:
-            logger.debug(f"Failed to inspect external class '{fully_qualified_class_name}': {e}")
-            return None
+        index = self.current_dependency_class_index()
+        return describe_class_lookup(index, fully_qualified_class_name) if index is not None else None
 
     @_verification_gate("compile")
     def run_compile_check(self, files: List[str], *, deadline: Optional[float] = None, whole_build: bool = False,
-                          resolve_test_scope: bool = False) -> Dict[str, Any]:
+                          resolve_test_scope: bool = False, index_classpath: bool = False) -> Dict[str, Any]:
         """Runs language-specific compilation check on changed files.
 
         ``deadline`` (D3): the run's root generation deadline, when the check
@@ -2812,14 +2859,20 @@ class PolymorphicValidator:
         ``whole_build`` (MAVEN-COMPILE-GATE-SCOPE-001): build every module of a Maven reactor instead of the modules owning ``files``; only the
         runtime prerequisite asks for it (the deadline cannot tell it apart: a run without a generation budget has none).
         ``resolve_test_scope`` (ADAPTIVE-DEPENDENCY-CLOSURE-001, Maven): the build runs to ``test-compile`` so the dependency scopes the test and run gates need are
-        resolved by this check too; asked for by the Developer's in-conversation check after it changed a build descriptor, never by the compile gate."""
+        resolved by this check too; asked for by the Developer's in-conversation check after it changed a build descriptor, never by the compile gate.
+        ``index_classpath`` (ADAPTIVE-DEPENDENCY-API-001, Maven): the same contained invocation also lists the resolved dependencies (``dependency:list``),
+        and the class index is rebuilt from it (``dependency_class_index``); asked for by the Developer's in-conversation check only."""
         self.compile_whole_build = whole_build is True
         self.compile_resolves_test_scope = resolve_test_scope is True
+        self.compile_indexes_classpath = index_classpath is True
+        if self.compile_indexes_classpath:
+            self.dependency_class_index = None     # this check's build is the only source; a failed listing leaves none, never the previous one
         try:
             return self._run_compile_check(files, deadline=deadline)
         finally:
             self.compile_whole_build = False
             self.compile_resolves_test_scope = False
+            self.compile_indexes_classpath = False
 
     def _run_compile_check(self, files: List[str], *, deadline: Optional[float]) -> Dict[str, Any]:
         if not files:

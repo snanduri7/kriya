@@ -970,36 +970,161 @@ def test_resolve_maven_classpath_returns_none_on_resolution_failure(tmp_path):
         assert validator.resolve_maven_classpath() is None
 
 
-def test_inspect_external_class_returns_public_api_via_javap(tmp_path):
-    (tmp_path / "pom.xml").write_text("<project></project>")
+def _jar(path, entries):
+    import zipfile
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w") as archive:
+        for name in entries:
+            archive.writestr(name, b"\xca\xfe\xba\xbe")
+    return path
+
+
+def _listing(*rows):
+    return "\nThe following files have been resolved:\n" + "".join(f"   {row}\n" for row in rows)
+
+
+def _qpid_cache(tmp_path):
+    """The layout run 20261217T174424-80297255 resolved (entry names of the real jars; bytes are placeholders - only ZIP names are read)."""
+    cache = tmp_path / "m2"
+    _jar(cache / "org/apache/qpid/qpid-broker-core/9.2.1/qpid-broker-core-9.2.1.jar",
+         ["META-INF/MANIFEST.MF", "org/apache/qpid/server/SystemLauncher.class", "org/apache/qpid/server/SystemLauncher$1.class",
+          "org/apache/qpid/server/model/Broker.class", "module-info.class"])
+    _jar(cache / "org/apache/ignite/ignite-core/2.18.0/ignite-core-2.18.0.jar",
+         ["org/apache/ignite/Ignition.class", "org/apache/ignite/configuration/IgniteConfiguration.class"])
+    _jar(cache / "org/junit/jupiter/junit-jupiter-api/5.10.0/junit-jupiter-api-5.10.0.jar", ["org/junit/jupiter/api/Test.class"])
+    listing = _listing(
+        "org.apache.qpid:qpid-broker-core:jar:9.2.1:compile:/kriya/cache/m2/org/apache/qpid/qpid-broker-core/9.2.1/qpid-broker-core-9.2.1.jar"
+        " -- module qpid.broker.core (auto)",
+        "org.apache.ignite:ignite-core:jar:2.18.0:compile:/kriya/cache/m2/org/apache/ignite/ignite-core/2.18.0/ignite-core-2.18.0.jar",
+        "org.junit.jupiter:junit-jupiter-api:jar:5.10.0:test:/kriya/cache/m2/org/junit/jupiter/junit-jupiter-api/5.10.0/junit-jupiter-api-5.10.0.jar",
+    )
+    return cache, listing
+
+
+def _index(tmp_path, listing=None, cache=None):
+    from kriya.tools.classpath_index import build_class_index
+    default_cache, default_listing = _qpid_cache(tmp_path)
+    return build_class_index([listing if listing is not None else default_listing], cache_dir=str(cache or default_cache),
+                             container_root="/kriya/cache/m2", bound_descriptors={"pom.xml": "d"})
+
+
+def test_adaptive_dependency_api_the_wrong_package_finds_the_real_class(tmp_path):
+    """ADAPTIVE-DEPENDENCY-API-001 (live run 80297255 s8): the guessed org.apache.qpid.broker.SystemLauncher answers with the one real class."""
+    from kriya.tools.classpath_index import describe_class_lookup
+    index = _index(tmp_path)
+    assert not index.incomplete and len(index.artifacts) == 3
+    text = describe_class_lookup(index, "org.apache.qpid.broker.SystemLauncher")
+    assert "is NOT on" in text and "org.apache.qpid.server.SystemLauncher (org.apache.qpid:qpid-broker-core:9.2.1, scope compile)" in text
+    found = describe_class_lookup(index, "org.apache.qpid.server.SystemLauncher")
+    assert found.startswith("'org.apache.qpid.server.SystemLauncher' IS on") and "qpid-broker-core:9.2.1 (scope compile)" in found
+    assert "SystemLauncher$1" not in str(index.classes) and "module-info" not in str(index.classes)    # nested / module entries are not classes to import
+
+
+def test_adaptive_dependency_api_missing_and_ambiguous_names_are_never_resolved_by_guess(tmp_path):
+    from kriya.tools.classpath_index import describe_class_lookup
+    cache, listing = _qpid_cache(tmp_path)
+    _jar(cache / "com/other/broker/1.0/broker-1.0.jar", ["com/other/server/SystemLauncher.class"])
+    listing += "   com.other:broker:jar:1.0:compile:/kriya/cache/m2/com/other/broker/1.0/broker-1.0.jar\n"
+    index = _index(tmp_path, listing, cache)
+    ambiguous = describe_class_lookup(index, "org.apache.qpid.broker.SystemLauncher")
+    assert "2 classes named SystemLauncher" in ambiguous and "does not choose" in ambiguous
+    assert "com.other.server.SystemLauncher" in ambiguous and "org.apache.qpid.server.SystemLauncher" in ambiguous
+    missing = describe_class_lookup(index, "com.example.NoSuchThing")
+    assert "no class named NoSuchThing is" in missing and "INCOMPLETE" not in missing
+
+
+def test_adaptive_dependency_api_malformed_oversized_and_escaping_archives_fail_safe(tmp_path, monkeypatch):
+    """A bad archive is skipped and NAMED; the index then never claims a class is absent."""
+    import kriya.tools.classpath_index as ci
+    cache, listing = _qpid_cache(tmp_path)
+    bad = cache / "x/bad/1/bad-1.jar"
+    bad.parent.mkdir(parents=True)
+    bad.write_bytes(b"not a zip at all")
+    listing += "   x:bad:jar:1:compile:/kriya/cache/m2/x/bad/1/bad-1.jar\n"
+    listing += "   x:escape:jar:1:compile:/kriya/cache/m2/../../../etc/passwd.jar\n"
+    listing += "   garbage line that is not a coordinate\n"
+    index = _index(tmp_path, listing, cache)
+    reasons = " | ".join(index.incomplete)
+    assert "x:bad:1: not a readable jar (BadZipFile)" in reasons and "x:escape:1: its jar is not in this build's dependency layer" in reasons
+    assert "listing line(s) not understood" in reasons
+    assert "org.apache.qpid.server.SystemLauncher" in index.classes                     # the good jars are still indexed
+    assert "INCOMPLETE" in ci.describe_class_lookup(index, "com.example.NoSuchThing")   # absence is no longer claimed
+    unresolved = "[ERROR] /kriya/workspace/A.java:[9,9] cannot find symbol\n  symbol:   class Brokerz\n"
+    assert ci.compile_classpath_note(index, unresolved, str(tmp_path)) == ""              # nor in the compile note
+    monkeypatch.setattr(ci, "MAX_JAR_BYTES", 10)
+    monkeypatch.setattr(ci, "MAX_ENTRIES_PER_JAR", 1)
+    capped = _index(tmp_path / "capped")
+    assert not capped.classes and all("over the 10 limit" in r for r in capped.incomplete)
+    monkeypatch.setattr(ci, "MAX_JAR_BYTES", 256 * 1024 * 1024)
+    capped = _index(tmp_path / "entries")
+    assert any("archive entries over the 1 limit" in r for r in capped.incomplete)
+
+
+def test_adaptive_dependency_api_compile_note_is_grounded_by_the_index_and_the_source_line(tmp_path):
+    from kriya.tools.classpath_index import compile_classpath_note
+    index = _index(tmp_path)
+    work = tmp_path / "wt"
+    (work / "src/main/java/com/example").mkdir(parents=True)
+    (work / "src/main/java/com/example/MainApplication.java").write_text(
+        "package com.example;\n\nimport org.apache.qpid.broker.SystemLauncher;\nimport org.junit.jupiter.api.Test;\n")
+    output = ("[ERROR] /kriya/workspace/src/main/java/com/example/MainApplication.java:[3,30] package org.apache.qpid.broker does not exist\n"
+              "[ERROR] /kriya/workspace/src/main/java/com/example/MainApplication.java:[4,32] package org.junit.jupiter.api does not exist\n"
+              "[ERROR] /kriya/workspace/src/main/java/com/example/MainApplication.java:[57,13] cannot find symbol\n"
+              "  symbol:   variable SystemLauncher\n"
+              "[ERROR] /kriya/workspace/src/main/java/com/example/MainApplication.java:[90,9] cannot find symbol\n"
+              "  symbol:   class Brokerz\n"
+              "[ERROR] /kriya/workspace/src/main/java/com/example/MainApplication.java:[130,43] incompatible types: java.lang.Object cannot be "
+              "converted to com.example.Protocol\n")
+    note = compile_classpath_note(index, output, str(work))
+    assert "- SystemLauncher: on this build's classpath as org.apache.qpid.server.SystemLauncher" in note
+    assert "- Test: only in TEST scope" in note and "not visible to MainApplication.java under src/main" in note
+    assert "- Brokerz: no class of that name is on this build's resolved classpath" in note
+    assert note.count("SystemLauncher:") == 1 and "Protocol" not in note                 # one line per name; other errors untouched
+    assert compile_classpath_note(index, output.replace("/kriya/workspace/", "/elsewhere/"), str(work)).count("- SystemLauncher:") == 1  # cannot-find still grounds
+
+
+def test_adaptive_dependency_api_the_validator_answers_only_while_the_build_files_are_unchanged(tmp_path, monkeypatch):
+    """The index of the last indexed check is bound to the build-descriptor bytes it ran on; a changed POM drops it (no stale answer)."""
+    from kriya.tools.classpath_index import build_descriptor_digests
+    (tmp_path / "pom.xml").write_text("<project/>")
     validator = PolymorphicValidator(str(tmp_path))
-    with patch.object(validator, "resolve_maven_classpath", return_value="/fake/ignite-core.jar"), \
-         patch.object(
-             validator, "_run_cmd_with_timeout",
-             return_value={"returncode": 0, "stdout": "public class Ignition {\n  public static Ignite start(String);\n}", "stderr": ""},
-         ) as mock_run:
-        result = validator.inspect_external_class("org.apache.ignite.Ignition")
+    assert validator.inspect_external_class("org.apache.qpid.server.SystemLauncher") is None          # no indexed check yet
+    index = _index(tmp_path / "x")
+    index.bound_descriptors = build_descriptor_digests(str(tmp_path))
+    validator.dependency_class_index = index
+    assert "IS on" in validator.inspect_external_class("org.apache.qpid.server.SystemLauncher")
+    (tmp_path / "pom.xml").write_text("<project><!-- changed --></project>")
+    assert validator.inspect_external_class("org.apache.qpid.server.SystemLauncher") is None
+    assert validator.dependency_class_index is None
+    validator.dependency_class_index = index
+    validator.reset_dependency_class_index()
+    assert validator.dependency_class_index is None
 
-    assert result == "public class Ignition {\n  public static Ignite start(String);\n}"
-    invoked_cmd = mock_run.call_args.args[0]
-    assert invoked_cmd == ["javap", "-public", "-classpath", "/fake/ignite-core.jar", "org.apache.ignite.Ignition"]
 
-
-def test_inspect_external_class_returns_none_when_classpath_unresolvable(tmp_path):
+def test_adaptive_dependency_api_the_check_lists_dependencies_in_the_same_invocation_and_indexes_inside_the_gate(tmp_path, monkeypatch):
+    """The indexed check adds the pinned dependency:list goals after clean and before the build, and indexes before the gate scope closes; the
+    plain compile gate is unchanged. The listing a failed build never wrote leaves NO index (never the previous one)."""
+    from kriya.tools.classpath_index import MAVEN_DEPENDENCY_LIST_GOALS
+    (tmp_path / "pom.xml").write_text("<project/>")
+    (tmp_path / "src/main/java").mkdir(parents=True)
+    (tmp_path / "src/main/java/A.java").write_text("class A {}")
     validator = PolymorphicValidator(str(tmp_path))
-    with patch.object(validator, "resolve_maven_classpath", return_value=None):
-        assert validator.inspect_external_class("org.apache.ignite.Ignition") is None
+    seen = []
 
+    def fake_mvn(goals, cwd, **_kw):
+        seen.append((list(goals), validator._gate_caches is not None))
+        return {"returncode": 1, "stdout": "[ERROR] boom", "stderr": ""}
 
-def test_inspect_external_class_returns_none_when_class_not_on_classpath(tmp_path):
-    (tmp_path / "pom.xml").write_text("<project></project>")
-    validator = PolymorphicValidator(str(tmp_path))
-    with patch.object(validator, "resolve_maven_classpath", return_value="/fake/ignite-core.jar"), \
-         patch.object(
-             validator, "_run_cmd_with_timeout",
-             return_value={"returncode": 1, "stdout": "", "stderr": "Error: class not found"},
-         ):
-        assert validator.inspect_external_class("com.nonexistent.Thing") is None
+    indexed = []
+    monkeypatch.setattr(validator, "_run_maven_cmd", fake_mvn)
+    monkeypatch.setattr(validator, "index_dependency_classpath", lambda root: indexed.append((root, validator._gate_caches is not None)))
+    validator.dependency_class_index = object()
+    validator.run_compile_check(["src/main/java/A.java"], index_classpath=True)
+    validator.run_compile_check(["src/main/java/A.java"])
+    assert seen[0][0][:1 + len(MAVEN_DEPENDENCY_LIST_GOALS)] == ["clean", *MAVEN_DEPENDENCY_LIST_GOALS] and seen[0][0][1 + len(MAVEN_DEPENDENCY_LIST_GOALS)] == "compile"
+    assert seen[1][0][:2] == ["clean", "compile"] and not any("dependency-plugin" in g for g in seen[1][0])
+    assert len(indexed) == 1 and indexed[0][1] is True                       # indexed once, while the scope (and its layer) was still open
+    assert validator.dependency_class_index is None                           # the stale object was dropped before the build ran
 
 
 def test_java_compile_check_enables_rawtypes_unchecked_lint_flags(tmp_path, monkeypatch):

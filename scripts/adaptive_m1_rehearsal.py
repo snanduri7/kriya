@@ -92,6 +92,11 @@ GF_JUDGE = json.loads((GF / "judge_by_unit.json").read_text(encoding="utf-8"))
 # com.sleepycat:je:7.4.5, which exists in no approved registry. Its runtime scope compiled, so 0.0.46's in-conversation check passed and the test gate stopped the run.
 GF_S1_POM_301FB574 = FIX / "adaptive_m1" / "greenfield_301fb574" / "s1_pom.xml"
 ABSENCE_CODE = "MAVEN_ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES"
+# 0.0.48 (ADAPTIVE-DEPENDENCY-API-001): live run 20261217T174424-80297255's s8 first write_file (sealed): imports the guessed
+# org.apache.qpid.broker.SystemLauncher; the class on the resolved classpath is org.apache.qpid.server.SystemLauncher (qpid-broker-core 9.2.1).
+GF_S8_RUN16 = FIX / "adaptive_m1" / "greenfield_80297255" / "s8_first_write_MainApplication.java"
+MAIN = "src/main/java/com/example/MainApplication.java"
+WRONG_LAUNCHER = "org.apache.qpid.broker.SystemLauncher"
 GF_XML_RELATIVE = "#system['user.dir']/ignite-work"
 
 
@@ -144,6 +149,9 @@ class Model:
         self.s1_absence_reports = []     # the in-conversation check's report of that POM (must name the proven absence and its ancestry)
         self.s1_gives_up = False         # --s1-gives-up: that first conversation stops after the report (the retry / gate route), the next one repairs
         self.s1_conversations = 0
+        self.s8_wrong_import = False     # --s8-wrong-import: s8's first conversation opens with run 80297255's sealed s8 bytes
+        self.s8_conversations = 0
+        self.s8_reports = {}             # what that conversation's checks and lookup said (the verdict reads them)
         self.s1_reported = 0             # the last POM-unit conversation whose first check report was recorded (one per conversation)
 
     def record(self, entry):
@@ -319,6 +327,10 @@ class Model:
                 if not (tool_results[1].startswith("FAILURE: ") and ABSENCE_CODE in tool_results[1] and "com.sleepycat:je:jar:7.4.5" in tool_results[1]
                         and "org.apache.qpid:qpid-broker:9.2.1 -> org.apache.qpid:qpid-bdbstore:9.2.1 -> com.sleepycat:je:7.4.5" in tool_results[1]):
                     self.violations.append(f"the in-conversation check did not report the proven absence of Run 3's s1 POM: {tool_results[1][:400]!r}")
+        if self.s8_wrong_import and MAIN in creatable and not [m for m in messages if m.get("role") == "assistant"]:
+            self.s8_conversations += 1
+        if self.s8_wrong_import and MAIN in creatable and self.s8_conversations == 1:
+            calls = self._s8_wrong_import_opening(messages) + calls[1:]      # calls[0] was the trajectory's write_file of MainApplication
         if XML in creatable:
             calls += [("apply_patch", {"filepath": XML, "edits": [{"search": igfs_block((GF / "as_generated" / XML).read_text(encoding="utf-8")),
                                                                    "replace": ""}]}), ("recompile", {})]
@@ -332,6 +344,47 @@ class Model:
             if runs:
                 calls.append(("run_app", {}))
         return calls
+
+
+def _stored(text):
+    """What write_file leaves on disk: the content with one final newline."""
+    return text if text.endswith("\n") else text + "\n"
+
+
+def _s8_wrong_import_opening(self, messages):
+    """0.0.48: run 80297255's s8 opening (its sealed first write and build check), the lookup of the guessed class, the import corrected with the
+    name THE LOOKUP returned (read from the tool result, never hardcoded), a build check, then 3d3244e0's s8 bytes by small patches (the scripted stand-in
+    for the model's further repair through ordinary compiler feedback)."""
+    results = [m.get("content") or "" for m in messages if m.get("role") == "tool"]
+    if len(results) >= 2 and "first_check" not in self.s8_reports:
+        self.s8_reports["first_check"] = results[1]
+        if not (results[1].startswith("FAILURE: ") and "KRIYA CLASSPATH NOTE" in results[1]
+                and "SystemLauncher: on this build's classpath as org.apache.qpid.server.SystemLauncher (org.apache.qpid:qpid-broker-core:9.2.1" in results[1]
+                and f"package {WRONG_LAUNCHER.rsplit('.', 1)[0]} does not exist" in results[1]):
+            self.violations.append(f"s8's first check did not carry the original error AND the grounded classpath note: {results[1][-900:]!r}")
+    found = None
+    if len(results) >= 3:
+        self.s8_reports.setdefault("lookup", results[2])
+        match = re.search(r"The one class named SystemLauncher there is: (\S+) \(", results[2])
+        found = match.group(1) if match else None
+        if found is None and "lookup_violation" not in self.s8_reports:
+            self.s8_reports["lookup_violation"] = True
+            self.violations.append(f"inspect_class of the guessed class did not name the one real class: {results[2][:600]!r}")
+    if len(results) >= 5 and "after_import_fix" not in self.s8_reports:
+        self.s8_reports["after_import_fix"] = results[4]
+        if f"package {WRONG_LAUNCHER.rsplit('.', 1)[0]} does not exist" in results[4] or "symbol:   variable SystemLauncher" in results[4]:
+            self.violations.append(f"the import fix from the lookup did not resolve SystemLauncher: {results[4][-900:]!r}")
+    wrong = _stored(GF_S8_RUN16.read_text(encoding="utf-8"))
+    fixed = wrong.replace(f"import {WRONG_LAUNCHER};", f"import {found or 'org.apache.qpid.server.SystemLauncher'};", 1)
+    final = _stored((GF / "files" / MAIN).read_text(encoding="utf-8"))
+    return ([("write_file", {"filepath": MAIN, "content": GF_S8_RUN16.read_text(encoding="utf-8")}), ("recompile", {}),
+             ("inspect_class", {"fully_qualified_name": WRONG_LAUNCHER}),
+             ("apply_patch", {"filepath": MAIN, "edits": [{"search": f"import {WRONG_LAUNCHER};", "replace": f"import {found or '?'};"}]}),
+             ("recompile", {})]
+            + [("apply_patch", {"filepath": MAIN, "edits": edits}) for edits in _small_patches(fixed.splitlines(True), final.splitlines(True))])
+
+
+Model._s8_wrong_import_opening = _s8_wrong_import_opening
 
 
 def serve(model: Model):
@@ -407,6 +460,8 @@ def main() -> int:
     parser.add_argument("--fail-first", action="store_true", help="symptom task: conversation 1 ends without the fix (the retry stage)")
     parser.add_argument("--pipeline", action="store_true", help="symptom task only: developer_mode pipeline (the kit's symptom-pipeline.yaml)")
     parser.add_argument("--developer-replay", default=None, help="sealed Developer answers to replay (tests/fixtures/adaptive_m1/*.json)")
+    parser.add_argument("--s8-wrong-import", action="store_true",
+                        help="greenfield task only: s8 first writes live run 80297255's sealed s8 file (guessed Qpid package) and must find the real class")
     parser.add_argument("--s1-gives-up", action="store_true",
                         help="with the s1 POM: that conversation stops after its build check reports the absence; the unit's next conversation repairs")
     parser.add_argument("--s1-pom-first", action="store_true",
@@ -438,6 +493,8 @@ def main() -> int:
     assert not args.s1_pom_first or args.task == "greenfield", "--s1-pom-first is the greenfield task's Run 3 opening"
     model.s1_pom_first = args.s1_pom_first or args.s1_gives_up
     model.s1_gives_up = args.s1_gives_up
+    assert not args.s8_wrong_import or args.task == "greenfield", "--s8-wrong-import is the greenfield task's run 80297255 opening"
+    model.s8_wrong_import = args.s8_wrong_import
     if args.s1_gives_up:
         task = {**task, "conversations": task["conversations"] + 1}   # the POM unit's retry conversation
     if args.fail_first:
@@ -539,34 +596,46 @@ def main() -> int:
 
 
 def _small_patches(a, b, limit=5000):
-    """The repair of a POM as apply_patch calls a model would send: one edit per differing hunk (with the fewest leading context lines that make its
-    SEARCH unique in the text as edited so far), grouped under the tool-argument limit (MEASURED: one whole-region edit was refused, > 8192 chars)."""
-    text, edits = "".join(a), []
-    ops = [o for o in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if o[0] != "equal"]
-    shift = 0                                     # line offset of the text as edited so far vs a
-    current = list(a)
-    for _, i1, i2, j1, j2 in ops:
-        start = i1 + shift
-        for ctx in range(1, 12):
-            lo = max(0, start - ctx)
-            search = "".join(current[lo:start + (i2 - i1)])
-            if search and "".join(current).count(search) == 1:
+    """The repair of a file as apply_patch calls a model would send, under the edit engine's semantics (kriya/workflow/edit_safety.py: every edit of
+    ONE call is located in the same pre-call text, exactly once, without overlap): one edit per differing hunk with the fewest leading context lines that
+    make its SEARCH unique in that call's base text, never reaching into the previous edit; calls kept under the tool-argument limit (MEASURED: one
+    whole-region edit was refused, > 8192 chars). Each call's base is the text the previous calls left."""
+    base, groups = list(a), []
+    while True:
+        ops = [o for o in difflib.SequenceMatcher(None, base, b, autojunk=False).get_opcodes() if o[0] != "equal"]
+        if not ops:
+            break
+        edits, size, floor, used = [], 0, 0, []
+        whole = "".join(base)
+        for _, i1, i2, j1, j2 in ops:
+            if i1 < floor:                                   # would overlap the previous edit's context: the next call takes it
                 break
-        else:
-            raise AssertionError(f"no unique SEARCH for hunk at line {i1}")
-        replace = "".join(current[lo:start]) + "".join(b[j1:j2])
-        edits.append({"search": search, "replace": replace})
-        current[start:start + (i2 - i1)] = b[j1:j2]
-        shift += (j2 - j1) - (i2 - i1)
-    assert "".join(current) == "".join(b) and text
-    groups, size = [[]], 0
-    for edit in edits:
-        n = len(json.dumps(edit))
-        if groups[-1] and size + n > limit:
-            groups.append([])
-            size = 0
-        groups[-1].append(edit)
-        size += n
+            found = None
+            for ctx in range(0, 12):
+                for after in range(0, 6):
+                    lo, hi = max(floor, i1 - ctx), min(len(base), i2 + after)
+                    search = "".join(base[lo:hi])
+                    if search.strip() and whole.count(search) == 1:
+                        found = (lo, hi, search)
+                        break
+                if found:
+                    break
+            if found is None:
+                raise AssertionError(f"no unique SEARCH for hunk at line {i1}")
+            lo, hi, search = found
+            replacement = base[lo:i1] + b[j1:j2] + base[i2:hi]
+            edit = {"search": search, "replace": "".join(replacement)}
+            n = len(json.dumps(edit))
+            if edits and size + n > limit:
+                break
+            edits.append(edit)
+            used.append((lo, hi, replacement))
+            size += n
+            floor = hi
+        for lo, hi, replacement in reversed(used):      # apply this call's edits, all located in the same base text
+            base[lo:hi] = replacement
+        groups.append(edits)
+    assert "".join(base) == "".join(b)
     return groups
 
 
@@ -601,10 +670,13 @@ def _task_verdict(name, task, summary, out, project, changed, before_files, stag
             # 0.0.47: the s1 conversation saw the proven absence of its first POM in its own build check (never a stop), and no gate stopped on it.
             recovery["s1_absence_reports"] = [text[:600] for text in model.s1_absence_reports]
             recovery["environment_stops"] = re.findall(r"VERIFICATION_INFRASTRUCTURE_FAILURE[^\n]*", log)
+        if model.s8_wrong_import:
+            recovery["s8_reports"] = {k: (v[-1200:] if isinstance(v, str) else v) for k, v in model.s8_reports.items()}
         summary["recovery"] = recovery
         recovery_ok = (recovery["grounded"] and recovery["owners_reopened"] == ["s6"] and recovery["owner_recovery_passed"] == ["s6"]
                        and recovery["consumer_retry"] == ["s8"]
                        and not recovery["refused"] and recovery["owner_saw_evidence"] and recovery["owner_conversations"] == 1
+                       and (not model.s8_wrong_import or {"first_check", "lookup", "after_import_fix"} <= set(model.s8_reports))
                        and (not model.s1_pom_first or (len(recovery["s1_absence_reports"]) == (2 if model.s1_gives_up else 1)
                                                        and not recovery["environment_stops"])))
     identity_ok = bool(applied_by_path) and all(staged_by_path.get(p) == sha for p, sha in applied_by_path.items())

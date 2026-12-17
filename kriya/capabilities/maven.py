@@ -12,6 +12,7 @@ import os
 from typing import Any, Dict, List, Optional
 
 from kriya.capabilities.ports import BuildAdapter
+from kriya.tools.classpath_index import MAVEN_DEPENDENCY_LIST_GOALS
 from kriya.tools.containment import ContainmentSetupError
 
 logger = logging.getLogger(__name__)
@@ -135,15 +136,21 @@ class MavenBuildAdapter(BuildAdapter):
                 # the lifecycle to ``test-compile``, which resolves the TEST scope (compile + runtime + provided + test) the later test and run gates need, in this
                 # one reactor-aware invocation; the classification below is the compile gate's, unchanged.
                 compile_goal = "test-compile" if getattr(v, "compile_resolves_test_scope", False) is True else "compile"
+                # ADAPTIVE-DEPENDENCY-API-001: the Developer's in-conversation check also lists the resolved dependencies, in this SAME contained
+                # invocation (after ``clean``, before the build, so a failed compile still leaves the listing); its plugin is fetched by the same
+                # registry-scoped acquisition. MEASURED: compiler errors and the dependency-absence verdict are unchanged by it.
+                indexing = getattr(v, "compile_indexes_classpath", False) is True
                 res = v._run_maven_cmd(
                     [
-                        "clean", compile_goal,
+                        "clean", *(MAVEN_DEPENDENCY_LIST_GOALS if indexing else ()), compile_goal,
                         "-Dmaven.compiler.showWarnings=true",
                         "-Dmaven.compiler.compilerArgument=-Xlint:rawtypes,unchecked",
                         *selection,
                     ],
                     cwd=v.workspace_path, timeout=300, deadline=deadline,
                 )
+                if indexing:
+                    v.index_dependency_classpath(v.workspace_path)   # inside the gate: the view and the scope's layer still exist
                 if not isinstance(res, dict) or not isinstance(res.get("returncode"), int):
                     return compile_environment_result(
                         MAVEN_COMPILE_INDETERMINATE,

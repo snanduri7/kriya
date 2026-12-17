@@ -47,7 +47,7 @@ async def test_self_correction_resolves_within_budget(tmp_path):
     assert result.modified_files == {"a.py": "def foo():\n    return 2\n"}
     with open(os.path.join(worktree_path, "a.py"), encoding="utf-8") as fh:
         assert fh.read() == "def foo():\n    return 2\n"
-    validator.run_compile_check.assert_called_once_with(["a.py"])
+    validator.run_compile_check.assert_called_once_with(["a.py"], index_classpath=True)
 
 
 @pytest.mark.asyncio
@@ -436,7 +436,7 @@ async def test_unsupported_dependency_class_inspection_is_a_capability_limit_nev
     )
 
     text = result.transcript[0]["result"]
-    assert "not available in this Kriya version" in text and "says NOTHING about whether the class exists" in text
+    assert "can be looked up only after a build check of the current build files" in text and "says NOTHING about whether the class exists" in text
     assert "recompile" in text and "could not be resolved" not in text and "classpath actually resolve" not in text
 
 
@@ -595,7 +595,7 @@ async def test_self_correction_run_verification_failure_type_uses_recompile_not_
     )
 
     assert result.resolved is True
-    validator.run_compile_check.assert_called_once_with(["App.java"])
+    validator.run_compile_check.assert_called_once_with(["App.java"], index_classpath=True)
 
 
 # ------------------------------------------------------------------ ADAPTIVE-COMPLETION-001 (live run 20261214T201414-362d9aff)
