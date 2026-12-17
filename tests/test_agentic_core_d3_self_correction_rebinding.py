@@ -236,3 +236,127 @@ def test_a_patched_established_file_joins_the_terminal_batch_and_a_later_foreign
         bind_self_correction_writes(state, ctx, result, "compile")
     assert stop.value.failure.diagnostics["reason_code"] == "WORKTREE_CONTENT_MISMATCH"
     assert state.all_files_written == {"app.py"} and "lib.py" not in state.candidate_digests
+
+
+# ATTEMPT-EVIDENCE-SELF-CORRECTION-CHANGE-001 (live Run 18, 20261217T214405-cef2141b): a self-correction write was bound into
+# the candidate and committed, but the sealed attempt evidence held only the attempt's earlier STAGED record of that path, so
+# the candidate reconstructed from the evidence (candidate_export) was the pre-correction one. The Run 18 shape: the
+# Developer's file fails the compile gate, the loop repairs it in-attempt, the gate passes, the change is committed.
+B_FIXED = "def b():\n    return 20\n"
+_RUN18_SHAPE = {"developer": {A: ["def a():\n    return 10\n"], B: ["def b():\n    return 20 +\n"]},
+                "loop_turns": [[_call("apply_patch", filepath=B, edits=[{"search": "return 20 +", "replace": "return 20"}]),
+                                _call("recompile")], []],
+                "compiles": [RED, GREEN]}
+
+
+def _sealed_run(state_dir, before):
+    import os
+
+    from kriya.core.attempt_evidence import reader
+    root = os.path.join(state_dir, "attempt-evidence")
+    [run_id] = sorted(set(os.listdir(root)) - set(before))
+    return run_id, reader.open_run(state_dir, run_id)
+
+
+def _evidence_dirs(state_dir):
+    import os
+    root = os.path.join(state_dir, "attempt-evidence")
+    return set(os.listdir(root)) if os.path.isdir(root) else set()
+
+
+def _replay_run18_shape(tmp_path):
+    import os
+    state_dir = os.environ["KRIYA_STATE_DIR"]
+    before = _evidence_dirs(state_dir)
+    result, _events, _requests, workspace = _run(tmp_path, **{k: list(v) if isinstance(v, list) else v for k, v in _RUN18_SHAPE.items()})
+    assert result.get("quality_gates_passed") is True, result.get("status")
+    assert (workspace / B).read_text() == B_FIXED                                   # the loop's repair was committed
+    run_id, run = _sealed_run(state_dir, before)
+    return state_dir, run_id, run, workspace
+
+
+@pytest.mark.usefixtures("requirements_closed", "complete_change_approved")
+def test_a_bound_self_correction_is_sealed_and_the_reconstructed_candidate_is_the_committed_one(tmp_path):
+    from kriya.core.attempt_evidence.candidate_export import EXPORT_MANIFEST, export_candidate
+    from kriya.repository.snapshot import raw_digest
+
+    state_dir, run_id, run, workspace = _replay_run18_shape(tmp_path / "r")
+    committed = {rel: (workspace / rel).read_bytes() for rel in (A, B)}
+    staged = [r for r in run.records() if r.get("kind") == "candidate.change" and (r.get("payload") or {}).get("decision") == "STAGED"]
+    corrections = [r["payload"] for r in staged if r["payload"].get("staged_by")]
+    # exactly the corrected file, attributed to the gate's loop, bound to the committed bytes and the candidate's revision
+    assert [(p["path"], p["staged_by"]) for p in corrections] == [(B, "self_correction.compile")]
+    assert corrections[0]["after_digest"] == raw_digest(committed[B])
+    assert corrections[0]["candidate_revision"].startswith("sha256:")
+    # the attempt's own earlier record still says what the Developer staged first (the history is kept, not rewritten)
+    assert [r["payload"]["after_digest"] for r in staged if r["payload"]["path"] == B][0] == raw_digest(b"def b():\n    return 20 +\n")
+    manifest = export_candidate(state_dir, run_id, str(tmp_path / "export"), workspace=str(workspace))
+    assert sorted(e["path"] for e in manifest["paths"]) == [A, B]                   # one entry per path
+    for rel, data in committed.items():
+        assert (tmp_path / "export" / rel).read_bytes() == data, rel
+    assert (tmp_path / "export" / EXPORT_MANIFEST).is_file()
+
+
+@pytest.mark.usefixtures("requirements_closed", "complete_change_approved")
+def test_without_the_post_staging_record_the_reconstruction_is_the_pre_correction_candidate(tmp_path, monkeypatch):
+    """Negative control: the same run with the self-correction record removed reproduces the Run 18 gap."""
+    from kriya.core.attempt_evidence.candidate_export import export_candidate
+    from kriya.workflow import candidate_transaction
+
+    real = candidate_transaction.record_staged_changes
+    monkeypatch.setattr(candidate_transaction, "record_staged_changes",
+                        lambda state, ctx, paths=None, *, staged_by=None, logger=None:
+                        None if staged_by is not None else real(state, ctx, paths, logger=logger))
+    state_dir, run_id, run, workspace = _replay_run18_shape(tmp_path / "r")
+    assert not [r for r in run.records() if r.get("kind") == "candidate.change" and (r.get("payload") or {}).get("staged_by")]
+    export_candidate(state_dir, run_id, str(tmp_path / "export"), workspace=str(workspace))
+    assert (tmp_path / "export" / B).read_text() == "def b():\n    return 20 +\n"   # not what was committed
+    assert (workspace / B).read_text() == B_FIXED
+
+
+def test_only_a_bound_write_is_recorded_never_a_stale_or_unapplied_one(tmp_path, monkeypatch):
+    """At the binder: a write that is bound is recorded with its exact digest; a loop that wrote nothing records nothing;
+    a write the file no longer holds (stale) stops the unit and records nothing; before the attempt's own STAGED records
+    exist (no verification binding yet) nothing is recorded - those records will carry the bytes."""
+    from types import SimpleNamespace
+
+    from kriya.repository.snapshot import raw_digest
+    from kriya.workflow import candidate_transaction
+    from kriya.workflow.failure import QualityGateFailure
+
+    emitted = []
+    monkeypatch.setattr(candidate_transaction.attempt_evidence_scope, "capture_mode", lambda: "full")
+    monkeypatch.setattr(candidate_transaction.attempt_evidence_scope, "emit",
+                        lambda kind, payload, content=None, **_: emitted.append((kind, dict(payload), dict(content or {}))))
+    workspace, worktree = tmp_path / "ws", tmp_path / "wt"
+    for root in (workspace, worktree):
+        root.mkdir()
+        (root / "lib.py").write_text("LIB = 1\n")
+    (worktree / "lib.py").write_text("LIB = 2\n")
+    ctx = SimpleNamespace(worktree_path=str(worktree), workspace_path=str(workspace))
+    written = SimpleNamespace(written_revisions={"lib.py": raw_digest(b"LIB = 2\n")}, resolved=True)
+
+    def fresh(bound=True):
+        state = GenerationState()
+        state.attempt_number = 1
+        state.verification_tree_binding = SimpleNamespace(authorize=lambda relpath: None) if bound else None
+        return state
+
+    candidate_transaction.bind_self_correction_writes(fresh(), ctx, written, "targeted_test")
+    [(kind, payload, content)] = emitted
+    assert kind == "candidate.change" and payload["decision"] == "STAGED" and payload["path"] == "lib.py"
+    assert payload["staged_by"] == "self_correction.targeted_test"
+    assert payload["after_digest"] == raw_digest(b"LIB = 2\n") and payload["before_digest"] == raw_digest(b"LIB = 1\n")
+    assert content["after"] == b"LIB = 2\n" and content["before"] == b"LIB = 1\n"
+
+    emitted.clear()
+    candidate_transaction.bind_self_correction_writes(fresh(), ctx, SimpleNamespace(written_revisions={}, resolved=False), "compile")
+    assert emitted == []                                                         # proposed but never written: nothing
+
+    candidate_transaction.bind_self_correction_writes(fresh(bound=False), ctx, written, "compile")
+    assert emitted == []                                                         # before the attempt's STAGED records
+
+    (worktree / "lib.py").write_text("LIB = 3\n")                                # stale: something rewrote it after the loop
+    with pytest.raises(QualityGateFailure):
+        candidate_transaction.bind_self_correction_writes(fresh(), ctx, written, "compile")
+    assert emitted == []

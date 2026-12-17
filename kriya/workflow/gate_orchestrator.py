@@ -67,7 +67,7 @@ from kriya.tools.validate import (
 from kriya.workflow.acceptance import output_confirms_nonzero_test_execution, subtask_owns_test_obligation
 from kriya.workflow.adaptive_developer import adaptive_enabled
 from kriya.workflow.banners import log_gate_banner
-from kriya.workflow.candidate_transaction import bind_self_correction_writes
+from kriya.workflow.candidate_transaction import bind_self_correction_writes, candidate_revision, record_staged_changes
 from kriya.workflow.edit_safety import StagedFileWrite, read_file_revision
 from kriya.workflow.failure import Failure, FileLocation, QualityGateFailure
 from kriya.workflow.failure_grounding import (
@@ -350,6 +350,7 @@ def _apply_candidate_pom_corrections(
     state.candidate_digests["pom.xml"] = raw_digest(data)
     if state.verification_tree_binding is not None:
         state.verification_tree_binding.authorize("pom.xml")
+    record_staged_changes(state, ctx, ["pom.xml"], staged_by="deterministic_transformation.pom_corrections", logger=deps.logger)
     state.record_event(RunEvent(
         kind="candidate.deterministic_transformation", attempt=state.attempt_number,
         source="attempt.pom_corrections", authority=EventAuthority.ADVISORY,
@@ -370,9 +371,8 @@ FORMATTER_CARRIED_EVENT = "candidate.formatter_output_carried"
 
 
 def _candidate_revision(state: RunState) -> str:
-    """The candidate as staged, as one identity: every candidate path with its raw digest."""
-    payload = json.dumps(sorted(state.candidate_digests.items()), separators=(",", ":"))
-    return "sha256:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    """The candidate as staged, as one identity (``candidate_transaction.candidate_revision``)."""
+    return candidate_revision(state)
 
 
 def _formatter_correction_permitted(state: RunState, ctx: AttemptCtx) -> bool:
@@ -496,6 +496,7 @@ def _stage_formatter_output(deps: GateDeps, state: RunState, ctx: AttemptCtx, co
     for relpath, digest in after.items():
         state.candidate_digests[relpath] = digest
         tree_binding.authorize(relpath)
+    record_staged_changes(state, ctx, after, staged_by="deterministic_transformation.spotless_apply", logger=deps.logger)
     state.record_event(RunEvent(
         kind="candidate.deterministic_transformation", attempt=state.attempt_number,
         source="gate.compile.spotless_apply", authority=EventAuthority.ADVISORY,
@@ -525,46 +526,10 @@ def _bind_verification_tree(deps: GateDeps, state: RunState, ctx: AttemptCtx) ->
 
 def _record_candidate_change(deps: GateDeps, state: RunState, ctx: AttemptCtx) -> None:
     """LR-R1-M1 ``candidate.change`` (STAGED): the candidate exactly as it is
-    frozen for this attempt's gates - per path the base and candidate raw
-    digests (the commit-evidence digests) and, as content, both byte
-    versions and their unified diff. Observational."""
-    if attempt_evidence_scope.capture_mode() is None:
-        return
-    import difflib
-
-    for relpath, after_digest in sorted(state.candidate_digests.items()):
-        try:
-            before = state.all_original_raw.get(relpath)
-            path = os.path.join(ctx.worktree_path, relpath)
-            after = None
-            if after_digest is not None and os.path.isfile(path):
-                with open(path, "rb") as handle:
-                    after = handle.read()
-            try:
-                before_text = before.decode("utf-8") if before is not None else ""
-                after_text = after.decode("utf-8") if after is not None else ""
-            except UnicodeDecodeError:
-                before_text = after_text = None   # bytes are recorded; no lossy text diff
-            diff = None if before_text is None else "".join(
-                line if line.endswith("\n") else line + "\n\\ No newline at end of file\n"
-                for line in difflib.unified_diff(
-                    before_text.splitlines(keepends=True), after_text.splitlines(keepends=True),
-                    fromfile="/dev/null" if before is None else f"a/{relpath}",
-                    tofile="/dev/null" if after is None else f"b/{relpath}"))
-            diff_lines = (diff or "").splitlines()
-            added = sum(1 for line in diff_lines if line.startswith("+") and not line.startswith("+++"))
-            removed = sum(1 for line in diff_lines if line.startswith("-") and not line.startswith("---"))
-            before_digest = raw_digest(before) if before is not None else None
-            payload = {"decision": "STAGED", "path": relpath, "before_digest": before_digest,
-                       "after_digest": after_digest, "created": before is None, "deleted": after_digest is None,
-                       # ENFORCE-IDENTICAL-WRITE-COMPLETION-001: the candidate equals the base - no change.
-                       "unchanged": before_digest is not None and before_digest == after_digest,
-                       "lines_added": added, "lines_removed": removed, "text_diff": diff is not None}
-        except Exception as error:  # observational: never alters the attempt
-            deps.logger.warning("Attempt evidence: candidate.change for %s not built (%s)", relpath, error)
-            continue
-        attempt_evidence_scope.emit("candidate.change", payload,
-                                    content={"before": before, "after": after, "diff": diff})
+    frozen for this attempt's gates. The body is
+    ``candidate_transaction.record_staged_changes`` (one recorder for the attempt's
+    records and for a change staged after them). Observational."""
+    record_staged_changes(state, ctx, logger=deps.logger)
 
 
 

@@ -21,13 +21,20 @@ EXPORT_MANIFEST = "CANDIDATE_MANIFEST.json"
 
 
 def staged_changes(run: reader.EvidenceRun, attempt: Optional[int] = None) -> List[Dict[str, Any]]:
-    """The STAGED ``candidate.change`` records of ``run`` (the last attempt's by default)."""
+    """The STAGED ``candidate.change`` records of ``run`` (the last attempt's by default), one per path: the path's LAST
+    record in that attempt. A change staged after the attempt's own records (a bound self-correction write, a formatter or
+    pom correction: ATTEMPT-EVIDENCE-SELF-CORRECTION-CHANGE-001) is recorded later and supersedes them."""
     staged = [r for r in run.records()
               if r.get("kind") == "candidate.change" and (r.get("payload") or {}).get("decision") == "STAGED"]
     if not staged:
         return []
     wanted = attempt if attempt is not None else max(int(r.get("attempt_number") or 0) for r in staged)
-    return [r for r in staged if int(r.get("attempt_number") or 0) == wanted]
+    latest: Dict[str, Dict[str, Any]] = {}
+    for record in staged:   # store order is seq order
+        if int(record.get("attempt_number") or 0) == wanted:
+            latest.pop(str((record.get("payload") or {}).get("path")), None)
+            latest[str((record.get("payload") or {}).get("path"))] = record
+    return list(latest.values())
 
 
 def export_candidate(state_dir: str, run_id: str, out_dir: str, *, attempt: Optional[int] = None,

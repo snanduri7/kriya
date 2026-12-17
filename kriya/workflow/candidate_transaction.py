@@ -44,10 +44,15 @@ counted on attempt.py). Names of modules outside that cycle that never reach thi
 state module is not imported; AttemptContext lives in attempt.py, OI-46), as is the ``operations.CodeOperation`` of the
 signatures (an all-import-cycle module).
 """
+import difflib
+import hashlib
+import json
+import logging
 import os
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 
+from kriya.core.attempt_evidence import scope as attempt_evidence_scope
 from kriya.policy.filesystem import AuthorizedFileWriter, WriteScopeMode, normalize_workspace_relpath
 from kriya.workflow.dependency_invalidation import invalidate_validated_revisions
 from kriya.workflow.edit_safety import (
@@ -167,6 +172,71 @@ def _capture_original(state: RunState, ctx: AttemptCtx, relpath: str) -> None:
 
 SELF_CORRECTION_BOUND_EVENT = "candidate.self_correction_bound"
 
+_logger = logging.getLogger(__name__)
+
+
+def candidate_revision(state: RunState) -> str:
+    """The candidate as staged, as one identity: every candidate path with its raw digest."""
+    payload = json.dumps(sorted(state.candidate_digests.items()), separators=(",", ":"))
+    return "sha256:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def record_staged_changes(state: RunState, ctx: AttemptCtx, paths: Optional[Iterable[str]] = None, *,
+                          staged_by: Optional[str] = None, logger: Any = None) -> None:
+    """LR-R1-M1 ``candidate.change`` (STAGED): per path the base and candidate raw digests (the commit-evidence digests)
+    and, as content, both byte versions and their unified diff. Observational.
+
+    ``paths`` None: every candidate path, as frozen for an attempt's gates (``gate_orchestrator._bind_verification_tree``).
+    ``paths`` given with ``staged_by``: ATTEMPT-EVIDENCE-SELF-CORRECTION-CHANGE-001 - a change that entered the candidate
+    AFTER the attempt's STAGED records were taken (a bound self-correction write, the project formatter's staged output,
+    a compile-gate pom correction). Recorded only then: while ``state.verification_tree_binding`` is unset the attempt's
+    own STAGED records are still to come and will carry these bytes. Each such record names who staged it and the
+    candidate's revision after it; the last STAGED record of a path in an attempt is that path's candidate bytes."""
+    if attempt_evidence_scope.capture_mode() is None:
+        return
+    if staged_by is not None and state.verification_tree_binding is None:
+        return
+    log = logger or _logger
+    selected = sorted(state.candidate_digests.items()) if paths is None else [
+        (relpath, state.candidate_digests[relpath]) for relpath in sorted(set(paths)) if relpath in state.candidate_digests]
+    revision = candidate_revision(state) if staged_by is not None else None
+    for relpath, after_digest in selected:
+        try:
+            before = state.all_original_raw.get(relpath)
+            path = os.path.join(ctx.worktree_path, relpath)
+            after = None
+            if after_digest is not None and os.path.isfile(path):
+                with open(path, "rb") as handle:
+                    after = handle.read()
+            try:
+                before_text = before.decode("utf-8") if before is not None else ""
+                after_text = after.decode("utf-8") if after is not None else ""
+            except UnicodeDecodeError:
+                before_text = after_text = None   # bytes are recorded; no lossy text diff
+            diff = None if before_text is None else "".join(
+                line if line.endswith("\n") else line + "\n\\ No newline at end of file\n"
+                for line in difflib.unified_diff(
+                    before_text.splitlines(keepends=True), after_text.splitlines(keepends=True),
+                    fromfile="/dev/null" if before is None else f"a/{relpath}",
+                    tofile="/dev/null" if after is None else f"b/{relpath}"))
+            diff_lines = (diff or "").splitlines()
+            added = sum(1 for line in diff_lines if line.startswith("+") and not line.startswith("+++"))
+            removed = sum(1 for line in diff_lines if line.startswith("-") and not line.startswith("---"))
+            before_digest = raw_digest(before) if before is not None else None
+            payload = {"decision": "STAGED", "path": relpath, "before_digest": before_digest,
+                       "after_digest": after_digest, "created": before is None, "deleted": after_digest is None,
+                       # ENFORCE-IDENTICAL-WRITE-COMPLETION-001: the candidate equals the base - no change.
+                       "unchanged": before_digest is not None and before_digest == after_digest,
+                       "lines_added": added, "lines_removed": removed, "text_diff": diff is not None}
+            if staged_by is not None:
+                payload["staged_by"] = staged_by
+                payload["candidate_revision"] = revision
+        except Exception as error:  # observational: never alters the attempt
+            log.warning("Attempt evidence: candidate.change for %s not built (%s)", relpath, error)
+            continue
+        attempt_evidence_scope.emit("candidate.change", payload,
+                                    content={"before": before, "after": after, "diff": diff})
+
 
 def bind_self_correction_writes(state: RunState, ctx: AttemptCtx, result: Any, gate: str) -> None:
     """AGENTIC-CORE D3: the bounded self-correction loop (kriya/workflow/self_correction.py) writes the sandbox through
@@ -213,6 +283,7 @@ def bind_self_correction_writes(state: RunState, ctx: AttemptCtx, result: Any, g
         details={"gate": gate, "resolved": bool(getattr(result, "resolved", False)), "paths": sorted(written),
                  "joined_terminal_batch": joined, "before_sha256": before, "after_sha256": dict(sorted(written.items()))},
     ))
+    record_staged_changes(state, ctx, written, staged_by=f"self_correction.{gate}")
 
 
 def _completeness_gated_operation(

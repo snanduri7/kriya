@@ -587,3 +587,20 @@ Unproven: whether qwen4 uses the note/lookup and then repairs its own line-130 e
   record (control/commits/...-2cd9b1be5a7d.json) binds the applied digests. Product authority correct; the sealed attempt evidence has
   no candidate.change for self-correction writes (neither digest appears in records.jsonl). Registry ATTEMPT-EVIDENCE-SELF-CORRECTION-
   CHANGE-001 (P2).
+
+### 12.11 ATTEMPT-EVIDENCE-SELF-CORRECTION-CHANGE-001 closed (owner GO "CLOSE ADAPTIVE CANDIDATE-EVIDENCE GAP", 2026-12-17)
+
+- Root cause (TRACED): gate_orchestrator._record_candidate_change writes an attempt's STAGED candidate.change records once, in
+  _bind_verification_tree, before the first gate. Three later candidate rewrites never recorded theirs: the bound self-correction write
+  (candidate_transaction.bind_self_correction_writes; Run 18), the formatter's staged output (_stage_formatter_output) and the compile-gate
+  pom correction (_apply_candidate_pom_corrections at the compile gate). Product authority was already correct (candidate_digests, the
+  terminal binding and the commit record carry the bytes).
+- Fix: one recorder, candidate_transaction.record_staged_changes (the body moved from gate_orchestrator, unchanged for the attempt's own
+  records). A rewrite records STAGED for exactly its paths, with staged_by and candidate_revision, only when
+  state.verification_tree_binding is set (the attempt's records already exist; before that they will carry the bytes). The binder records
+  only after its drift check, so a stale write records nothing. candidate_export keeps each path's last STAGED record per attempt.
+  Developer behaviour, gates, approvals, containment and candidate identity are unchanged.
+- Proof: tests/test_agentic_core_d3_self_correction_rebinding.py (3 new tests; Run 18 shape through the real workflow; negative control;
+  binder stale/unapplied/pre-staging). The formatter and pom sites are wired to the same recorder and covered by the binder-level rule and
+  the unchanged gate/runtime goldens; no dedicated live-shaped scenario for them. Adjacent gates 928 passed, 9 failed - all 9 identical
+  on an export of bfc2e90 (ADAPTIVE-BRANCH-PREEXISTING-REDS-002/003). pylint and ruff clean.
