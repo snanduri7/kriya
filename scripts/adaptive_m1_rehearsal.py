@@ -124,6 +124,7 @@ class Model:
     def __init__(self, out: Path, broken_xml: str, replay=None, task: str = "known-cause", pipeline: bool = False):
         self.out, self.block, self.replay, self.task = out, igfs_block(broken_xml) if task == "known-cause" else "", replay, task
         self.pipeline, self.pipeline_requests = pipeline, 0
+        self.fail_first = False
         self.offered = []
         self.developer_requests = 0
         self.log = open(out / "model-requests.jsonl", "a", encoding="utf-8")
@@ -236,6 +237,8 @@ class Model:
         tools = self.offered[-1] if self.offered else []
         first_user = next((m.get("content") or "" for m in messages if m.get("role") == "user"), "")
         if self.task == "symptom":
+            if self.fail_first and self.conversations == 1:   # --fail-first: conversation 1 looks around and stops without the fix
+                return [("run_app", {})] if "run_app" in tools else [("recompile", {})]
             calls = [("run_app", {})] if "run_app" in tools else []
             if "search_code" in tools:
                 calls.append(("search_code", {"query": "Cached body mismatch"}))
@@ -339,6 +342,7 @@ def main() -> int:
     parser.add_argument("--start", default=None)
     parser.add_argument("--kriya", default=str(ROOT / ".venv" / "bin" / "kriya"))
     parser.add_argument("--timeout", type=int, default=3600)
+    parser.add_argument("--fail-first", action="store_true", help="symptom task: conversation 1 ends without the fix (the retry stage)")
     parser.add_argument("--pipeline", action="store_true", help="symptom task only: developer_mode pipeline (the kit's symptom-pipeline.yaml)")
     parser.add_argument("--developer-replay", default=None, help="sealed Developer answers to replay (tests/fixtures/adaptive_m1/*.json)")
     args = parser.parse_args()
@@ -364,6 +368,9 @@ def main() -> int:
 
     replay = json.loads(Path(args.developer_replay).read_text(encoding="utf-8"))["turns"] if args.developer_replay else None
     model = Model(out, broken, replay, args.task, pipeline=args.pipeline)
+    model.fail_first = args.fail_first
+    if args.fail_first:
+        task = {**task, "conversations": 2}
     httpd = serve(model)
     url = f"http://127.0.0.1:{httpd.server_port}"
     yaml_text = live_yaml.replace("http://localhost:11434/v1", f"{url}/v1").replace("http://localhost:11434", url)
