@@ -14,10 +14,10 @@
   },
   "kriya_wheel": {
     "file": "kriya-0.1.0-py3-none-any.whl",
-    "sha256": "5a7f08ef312b4b0416d90057b8ba1a7a5fdee94de4c842d2f3667fbcf78498f4",
-    "commit": "fe67ef3",
-    "tree": "c3cabab4aa58",
-    "accepted": "CANDIDATE (owner GO KRIYA 0.0.47 2026-12-17: repairable dependency failures fe67ef3, ADAPTIVE-DEPENDENCY-CLOSURE-001); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: 8ffb8ad (0.0.46, live Run 3 20261217T143158-301fb574)"
+    "sha256": "548ba71f9c83236802602d530d58b26beafc30fa13a9e78b6fad1f0db883a47f",
+    "commit": "8000379",
+    "tree": "3f29a2038ffb",
+    "accepted": "CANDIDATE (owner GO KRIYA 0.0.48 2026-12-17: dependency class discovery 8000379, ADAPTIVE-DEPENDENCY-API-001, on fe67ef3 ADAPTIVE-DEPENDENCY-CLOSURE-001); built from a clean clone with KRIYA_BUILD_REQUIRE_CLEAN=1; not yet owner-accepted. Previous candidate: fe67ef3 (0.0.47, live Run 16 20261217T174424-80297255)"
   },
   "requirements": {
     "file": "tests/certification/requirements.release.hashes.txt",
