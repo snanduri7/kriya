@@ -538,3 +538,23 @@ Unproven: whether qwen4 uses the note/lookup and then repairs its own line-130 e
   20261217T185941-c27068ff (461 s), `--s1-pom-first` 20261217T190737-d7427180 (458 s, vs 277 s on 0.0.47: the listing plugin is acquired
   into every check's fresh layer, ~7 s per check), symptom adaptive 20261217T191531-4bfe444c (140 s). Kit ~/kriya-desktop-0.0.48-candidate,
   target ~/delete/17/test.
+
+### 12.8 Live Run 17 on 0.0.48 (20261217T192033-dec6b380, ~/delete/17/test) - classification
+
+- Outcome (MEASURED, check_run + sealed evidence): FAILURE / NOT_COMMITTED, 5443 s, 107 model calls, nothing applied. s1-s9 passed
+  (one conversation each); s10 (verification-only, the goal's `mvn -q compile exec:exec` runtime check) stopped with
+  REQUIRED_RUNTIME_VERIFICATION_DECLINED.
+- Cause (CONFIRMED, launch record ~/.kriya/authority/launches/6e24.../20261217T192033-dec6b380.json): the runtime_command review
+  ra-222b4792298880a4f8b2a911 (`mvn -e -q compile exec:exec`, unit s10) was requested 19:51:16 local and EXPIRED at 20:51:16
+  (decision source "timeout", APPROVAL_WAIT_SECONDS 3600); nobody declined it. Fail-closed as designed: an unanswered required runtime
+  review is UNAVAILABLE, never a pass. Not a generation defect; the candidate was never executed.
+- 0.0.47 fix, live (MEASURED): s1 got MAVEN_ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES twice (com.sleepycat:je:7.4.5, then
+  qpid-broker-plugins-memory-storage 9.2.1), repaired the POM in-run, passed.
+- 0.0.48 fix, live (MEASURED): s9's first inspect_class calls answered "unavailable until a build check"; the model called recompile, then
+  inspect_class named org.apache.qpid.server.SystemLauncher (qpid-broker-core 9.2.1) for the guessed org.apache.qpid.broker one and
+  confirmed 8 further classes; MainApplication (imports the real class) compiled and passed 15 tests on its first write.
+- Candidate (preserved in ~/delete/17/test/.kriya/control/accepted_candidate.json; digests = check_run "staged"): the kit oracle's static
+  checks pass (Ignition.start("ignite-config.xml"), BytesMessage producer/consumer, cache put/get, no IgniteSpringBean); runtime behaviour
+  UNKNOWN (never run).
+- Registry: ADAPTIVE-DEPENDENCY-CLOSURE-001 and ADAPTIVE-DEPENDENCY-API-001 CLOSED on this evidence; ADAPTIVE-OWNER-RECOVERY-001 not
+  exercised (stays ACTIVE).
