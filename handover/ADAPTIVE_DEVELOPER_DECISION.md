@@ -534,3 +534,7 @@ Proof (MEASURED, model-free; dev tree before the 0.0.48 build):
   only after an assertion was added: an incomplete index must not say "no class of that name" in the compile note).
 - Pre-existing at 2048c56 (clean export, identical): test_oi142_gate_view x3 -> ADAPTIVE-BRANCH-PREEXISTING-REDS-002.
 Unproven: whether qwen4 uses the note/lookup and then repairs its own line-130 error within 16 turns (live model behaviour).
+- BUNDLED 0.0.48 (~/Applications/Kriya-0.0.48.app, backend 8000379 / tree 3f29a2038ffb, pin ce77d8f), all PASS: `--s8-wrong-import`
+  20261217T185941-c27068ff (461 s), `--s1-pom-first` 20261217T190737-d7427180 (458 s, vs 277 s on 0.0.47: the listing plugin is acquired
+  into every check's fresh layer, ~7 s per check), symptom adaptive 20261217T191531-4bfe444c (140 s). Kit ~/kriya-desktop-0.0.48-candidate,
+  target ~/delete/17/test.
