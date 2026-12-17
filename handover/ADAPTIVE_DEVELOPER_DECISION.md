@@ -325,3 +325,28 @@ without a naming check remain for the M1 benchmark.
 - Negative controls (throwaway worktree): 6/6 killed - write_file ignoring the plan, run_app not binding, fallback ignoring tool capability, run_app keeping its outcomes, the build check omitting created files, a declined review executing.
 - Own defect found and fixed before commit: the gate extraction first displaced `@declares_gate_purpose("candidate_verification")` onto the new function, dropping the evidence purpose from every candidate gate; 3 kernel goldens caught it (A/B: after the fix the golden failures are identical to HEAD 8896c2b - 22 baseline reds, one root, `effective_config_fingerprint`, MEASURED failing at HEAD).
 - Adjacent (fallback, runtime command approval, convergence, greenfield/brownfield runtime, generation service, investigation, file-integrity / network / architecture / mirroring guards, state-machine tier): 1040 passed; reds = the 22 baseline goldens + `test_greenfield_runtime_end_to_end::test_CHARACTERISATION_gap_c...` (MEASURED failing identically at HEAD).
+
+### 12.3 Checkpoint C: prepared, rehearsed, staged as 0.0.45 (no live run by the agent)
+
+Known-cause comparison (sealed records, MEASURED): same goal (contained byte for byte in both Planner prompts), same base tree 194bd09a82f8,
+qwen4:latest t=0.7 for every call, config differs only by the adaptive lines; BACKENDS DIFFER (94627b4 vs ee05a99) - not a controlled speed
+comparison. Both SUCCESS, oracle PASS.
+
+| | pipeline 4dc96b32 | adaptive 14ede1eb |
+|---|---|---|
+| elapsed | 540 s | 384 s |
+| model calls | 8 (developer 3) | 21 (developer 16, one conversation) |
+| prompt tokens | 104,677 | 221,408 |
+| unit invocations / recovery | 1 / none | 1 / none |
+
+Symptom-only task (new, controlled pair): fixture ~/kriya-desktop-0.0.45-candidate/symptom-fixture = the live-fixed Ignite application
+(198b372 + the 14ede1eb fix + a cast fix that makes its own test file compile) with `Protocol.body` declared `transient`: compile and
+`mvn test` green, the application fails deterministically with only `Cached body mismatch` (Ignite's binary marshaller drops transient fields;
+the unit tests never serialize). Goal names the symptom only. Pipeline and adaptive folders differ only by developer_mode; both enable
+`autonomy.auto_index_missing_dependency_graph` (without an index the adaptive search tools are not offered - MEASURED in rehearsal 1).
+Greenfield task: 3d3244e0's goal and configuration plus the adaptive lines, empty folder.
+Independent oracles (kit-owned) proven on positive and negative controls (IDENTITY.txt). Rehearsals of all three runs PASS on the dev tree
+and on the bundled 0.0.45 backend, verdict including the oracle. Harness defects found and fixed during rehearsal (scripted judge keyed on the
+wrong text; config read before the --pipeline override; the pipeline investigation pre-pass misrouted) - none in the product; the product
+refused honestly in each (no false success).
+Remaining before M1 can be called complete: the three live runs and their oracle verdicts (false-success count is the key number).
