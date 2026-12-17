@@ -558,3 +558,32 @@ Unproven: whether qwen4 uses the note/lookup and then repairs its own line-130 e
   UNKNOWN (never run).
 - Registry: ADAPTIVE-DEPENDENCY-CLOSURE-001 and ADAPTIVE-DEPENDENCY-API-001 CLOSED on this evidence; ADAPTIVE-OWNER-RECOVERY-001 not
   exercised (stays ACTIVE).
+
+### 12.9 Run 17 recovery (owner GO "RECOVER VERIFIED WORK, DO NOT REGENERATE", 2026-12-17) - RESUME UNSUPPORTED
+
+- TRACED, read-only, no code change. The desktop cannot resume: a `--launch-id` run refuses `--resume`/`--resume-id` (kriya/cli.py
+  _launched_generate) and "Run again" is a new run (ui/shared/src/cockpit/core/execution.tsx). A CLI resume re-calls the live Planner
+  (enforce_loop.py planner.run) and replays accepted units only when raw_plan.content_hash() - over the whole model-written plan plus
+  plan id = run id - equals the recorded 04bd9342...; otherwise PLAN_CHANGED and every unit is generated again. It also runs outside
+  the desktop review channel. Only the MR prepared-apply path replays a frozen plan model-free; Run 17 was not prepared.
+- Runtime card: ra-222b... was PENDING 14:21:16Z-15:21:16Z with the launch RUNNING and live, so the card was derived
+  (activeRuntimeCommandReview) and a notification requested (shown only if the window was not focused). No desktop log exists, so
+  display is not provable; no delivery defect found.
+- Decision: one fresh 0.0.48 run (Run 18, below). Future option (not approved): a desktop Resume that reuses the stored approved plan
+  model-free and asks a NEW runtime approval.
+
+### 12.10 Live Run 18 on 0.0.48 (20261217T214405-cef2141b, ~/delete/18/test) - VERIFIED SUCCESS
+
+- Outcome (MEASURED, check_run): SUCCESS / COMMITTED, 1466 s, 38 model calls (qwen4:latest), 9 unit invocations, no fallback, no
+  refusals, no tool errors. Owner approved plan review (16:15Z), the s10 runtime command ra-99d07a5d... (requested 16:35:13Z, approved
+  16:35:53Z, ISOLATED_WORKTREE) and the change (16:38:31Z), all via review-channel. requirement_truth RESOLVED_WITH_OPERATOR_ACCEPTANCE
+  (24 accepted, 0 verified).
+- Independent oracle (MEASURED, oracle_greenfield.sh): PASS - mvn -o test incl. OracleProtocolTest, and mvn -o compile exec:exec shows
+  "BRK-1004 : Qpid Broker Ready", "Ignite node started OK", "[RESULT] PASS", "Ignite node stopped OK" in order.
+- check_run identity same=false (MEASURED): ignite-config.xml (staged 9613b591 -> applied 43c66e12: an invalid gridFileSystemConfiguration
+  property removed) and ProtocolParserTest.java (da90f950 -> dc6d20cd: `(byte)` casts added). Producer (TRACED): the in-attempt
+  self-correction loop at the compile and targeted_test gates (two candidate.self_correction_bound events);
+  candidate_transaction.bind_self_correction_writes joins those bytes to candidate_digests and the terminal binding, and the commit
+  record (control/commits/...-2cd9b1be5a7d.json) binds the applied digests. Product authority correct; the sealed attempt evidence has
+  no candidate.change for self-correction writes (neither digest appears in records.jsonl). Registry ATTEMPT-EVIDENCE-SELF-CORRECTION-
+  CHANGE-001 (P2).
