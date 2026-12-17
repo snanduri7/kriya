@@ -132,7 +132,8 @@ def refusal_before_conversation(ctx: Any) -> Optional[AdaptiveRefusal]:
 
 def adaptive_scope(deps: AdaptiveDeps, ctx: Any, state: Any) -> AdaptiveScope:
     """Writable: the unit's planned scope only (ALLOWLIST: its allowed paths; UNRESTRICTED top-level generation: its planned
-    files; DENY_ALL: nothing). Readable: the worktree's tracked files and this run's candidate files, each admitted by the
+    files; DENY_ALL: nothing). Readable: the worktree's tracked files, this run's candidate files and the files earlier units of the
+    run established, each admitted by the
     authorized reader's own decision (sensitive and out-of-scope paths never reach the model)."""
     from kriya.policy.filesystem import WriteScopeMode
 
@@ -145,7 +146,10 @@ def adaptive_scope(deps: AdaptiveDeps, ctx: Any, state: Any) -> AdaptiveScope:
         writable = sorted(set(ctx.architect_files))
     else:
         raise AdaptiveRefusal(ADAPTIVE_NO_WRITABLE_SCOPE, f"unknown write scope mode {mode!r}")
-    candidates = set(deps.tracked_files(ctx.worktree_path)) | set(state.all_files_written) | set(ctx.architect_files)
+    # ctx.established_files: what earlier units of THIS run created or changed (untracked in a greenfield run) - the unit's build check
+    # already judges them (check_files), so the conversation must be able to read them too.
+    candidates = (set(deps.tracked_files(ctx.worktree_path)) | set(state.all_files_written) | set(ctx.architect_files)
+                  | set(ctx.established_files or ()))
     readable = sorted(path for path in candidates
                       if os.path.isfile(os.path.join(ctx.worktree_path, path)) and deps.read_allowed(ctx.worktree_path, path))
     # A create is the validated plan's (its ``create`` action for this unit), inside the write scope, and absent now. Without a structured

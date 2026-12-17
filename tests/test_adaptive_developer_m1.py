@@ -555,3 +555,21 @@ def test_without_an_index_the_search_tools_are_not_offered(tmp_path, caplog):
     run = rehearse(tmp_path, FIXING_CONVERSATION)
     assert run.result.legacy_result.get("status") == "success", why(run)
     assert not {"find_symbol", "find_callers", "search_code", "inspect_member"} & set(run.offered[0]), run.offered[0]
+
+
+def test_a_later_unit_reads_the_files_earlier_units_of_the_run_created_but_writes_only_its_own(tmp_path):
+    """Greenfield (rehearsal 20261217T120840-68ed1fe1): s8 was offered NO readable file - the earlier units' created files are untracked and
+    were missing from the readable set although its build check judged them. Established files are readable; the write scope is unchanged."""
+    from kriya.policy.filesystem import WriteScopeMode
+
+    for rel in ("src/Protocol.java", "src/ignite-config.xml", "secret.env"):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("x", encoding="utf-8")
+    deps = SimpleNamespace(tracked_files=lambda root: [], read_allowed=lambda root, path: not path.endswith(".env"),
+                           planned_creates=lambda ctx: ["src/Main.java"])
+    ctx = SimpleNamespace(write_scope_mode=WriteScopeMode.ALLOWLIST, allowed_write_relpaths=["src/Main.java"], architect_files=["src/Main.java"],
+                          worktree_path=str(tmp_path), structured_plan=object(),
+                          established_files=["src/Protocol.java", "src/ignite-config.xml", "secret.env"])
+    scope = adaptive_developer.adaptive_scope(deps, ctx, SimpleNamespace(all_files_written=[]))
+    assert scope.readable == ["src/Protocol.java", "src/ignite-config.xml"]   # the authorized reader still refuses secret.env
+    assert scope.writable == [] and scope.creatable == ("src/Main.java",)
