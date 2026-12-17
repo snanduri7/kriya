@@ -35,6 +35,7 @@ ADAPTIVE-DEVELOPER-002 (M1 Checkpoint C) adds two task profiles on the same path
   follows a FAILED run only), and the run must end SUCCESS with live's final bytes, oracle PASS and 10 conversations.
 """
 import argparse
+import difflib
 import hashlib
 import json
 import os
@@ -87,6 +88,10 @@ def _symptom_plan() -> str:
 
 
 GF_JUDGE = json.loads((GF / "judge_by_unit.json").read_text(encoding="utf-8"))
+# 0.0.47 (ADAPTIVE-DEPENDENCY-CLOSURE-001): live Run 3 20261217T143158-301fb574's sealed s1 POM (sha256 ad4d8412...): org.apache.qpid:qpid-broker pulls
+# com.sleepycat:je:7.4.5, which exists in no approved registry. Its runtime scope compiled, so 0.0.46's in-conversation check passed and the test gate stopped the run.
+GF_S1_POM_301FB574 = FIX / "adaptive_m1" / "greenfield_301fb574" / "s1_pom.xml"
+ABSENCE_CODE = "MAVEN_ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES"
 GF_XML_RELATIVE = "#system['user.dir']/ignite-work"
 
 
@@ -135,6 +140,11 @@ class Model:
         self.violations, self.roles, self.lock = [], [], threading.Lock()
         self.conversations = 0
         self.owner_recoveries = []
+        self.s1_pom_first = False        # --s1-pom-first: the pom.xml unit opens with Run 3's sealed s1 POM before 3d3244e0's trajectory
+        self.s1_absence_reports = []     # the in-conversation check's report of that POM (must name the proven absence and its ancestry)
+        self.s1_gives_up = False         # --s1-gives-up: that first conversation stops after the report (the retry / gate route), the next one repairs
+        self.s1_conversations = 0
+        self.s1_reported = 0             # the last POM-unit conversation whose first check report was recorded (one per conversation)
 
     def record(self, entry):
         with self.lock:
@@ -274,6 +284,41 @@ class Model:
         creatable = [p.strip() for p in line.split(": ", 1)[1].split(",")] if line else []
         calls = [("write_file", {"filepath": p, "content": (GF / "as_generated" / p).read_text(encoding="utf-8")}) for p in creatable]
         calls.append(("recompile", {}))
+        pom_unit = "pom.xml" in creatable or "pom.xml" in editable.split(": ", 1)[-1].split(", ")
+        if self.s1_pom_first and pom_unit and not [m for m in messages if m.get("role") == "assistant"]:
+            self.s1_conversations += 1
+        if self.s1_pom_first and self.s1_gives_up and self.s1_conversations >= 2 and pom_unit:
+            # the unit's NEXT conversation (the retry, the POM already on disk): its own check must report the absence again, then it repairs the POM
+            # into 3d3244e0's bytes (one patch of the differing region) and checks again.
+            bad = GF_S1_POM_301FB574.read_text(encoding="utf-8")
+            good = (GF / "files" / "pom.xml").read_text(encoding="utf-8")   # the bytes the trajectory's write_file left (final newline)
+            a, b = bad.splitlines(True), good.splitlines(True)
+            patches = _small_patches(a, b)
+            tool_results = [m.get("content") or "" for m in messages if m.get("role") == "tool"]
+            if len(tool_results) == 1 and self.s1_reported < self.s1_conversations:
+                self.s1_reported = self.s1_conversations
+                self.s1_absence_reports.append(tool_results[0])
+                if not (tool_results[0].startswith("FAILURE: ") and ABSENCE_CODE in tool_results[0]):
+                    self.violations.append(f"the retry conversation's check did not report the proven absence again: {tool_results[0][:400]!r}")
+            calls = ([("recompile", {}), ("read_file", {"filepath": "pom.xml"})]
+                     + [("apply_patch", {"filepath": "pom.xml", "edits": edits}) for edits in patches] + [("recompile", {})])
+            return calls + ([("run_app", {})] if "run_app" in tools else [])
+        if self.s1_pom_first and pom_unit and self.s1_gives_up and self.s1_conversations == 1:
+            calls = [("write_file", {"filepath": "pom.xml", "content": GF_S1_POM_301FB574.read_text(encoding="utf-8")}), ("recompile", {})]
+            tool_results = [m.get("content") or "" for m in messages if m.get("role") == "tool"]
+            if len(tool_results) == 2 and self.s1_reported < self.s1_conversations:
+                self.s1_reported = self.s1_conversations
+                self.s1_absence_reports.append(tool_results[1])
+            return calls
+        if self.s1_pom_first and "pom.xml" in creatable and not self.s1_gives_up:
+            # 0.0.47: live Run 3's s1 opening - its POM and a build check - then (on the check's report) 3d3244e0's trajectory, which rewrites the POM.
+            calls = [("write_file", {"filepath": "pom.xml", "content": GF_S1_POM_301FB574.read_text(encoding="utf-8")}), ("recompile", {})] + calls
+            tool_results = [m.get("content") or "" for m in messages if m.get("role") == "tool"]
+            if len(tool_results) == 2 and tool_results[1] not in self.s1_absence_reports:
+                self.s1_absence_reports.append(tool_results[1])
+                if not (tool_results[1].startswith("FAILURE: ") and ABSENCE_CODE in tool_results[1] and "com.sleepycat:je:jar:7.4.5" in tool_results[1]
+                        and "org.apache.qpid:qpid-broker:9.2.1 -> org.apache.qpid:qpid-bdbstore:9.2.1 -> com.sleepycat:je:7.4.5" in tool_results[1]):
+                    self.violations.append(f"the in-conversation check did not report the proven absence of Run 3's s1 POM: {tool_results[1][:400]!r}")
         if XML in creatable:
             calls += [("apply_patch", {"filepath": XML, "edits": [{"search": igfs_block((GF / "as_generated" / XML).read_text(encoding="utf-8")),
                                                                    "replace": ""}]}), ("recompile", {})]
@@ -362,6 +407,10 @@ def main() -> int:
     parser.add_argument("--fail-first", action="store_true", help="symptom task: conversation 1 ends without the fix (the retry stage)")
     parser.add_argument("--pipeline", action="store_true", help="symptom task only: developer_mode pipeline (the kit's symptom-pipeline.yaml)")
     parser.add_argument("--developer-replay", default=None, help="sealed Developer answers to replay (tests/fixtures/adaptive_m1/*.json)")
+    parser.add_argument("--s1-gives-up", action="store_true",
+                        help="with the s1 POM: that conversation stops after its build check reports the absence; the unit's next conversation repairs")
+    parser.add_argument("--s1-pom-first", action="store_true",
+                        help="greenfield task only: the pom.xml unit first writes live Run 3's sealed s1 POM (je 7.4.5 absent from the approved registries)")
     args = parser.parse_args()
     task = TASKS[args.task]
     if args.pipeline:
@@ -386,6 +435,11 @@ def main() -> int:
     replay = json.loads(Path(args.developer_replay).read_text(encoding="utf-8"))["turns"] if args.developer_replay else None
     model = Model(out, broken, replay, args.task, pipeline=args.pipeline)
     model.fail_first = args.fail_first
+    assert not args.s1_pom_first or args.task == "greenfield", "--s1-pom-first is the greenfield task's Run 3 opening"
+    model.s1_pom_first = args.s1_pom_first or args.s1_gives_up
+    model.s1_gives_up = args.s1_gives_up
+    if args.s1_gives_up:
+        task = {**task, "conversations": task["conversations"] + 1}   # the POM unit's retry conversation
     if args.fail_first:
         task = {**task, "conversations": 2}
     httpd = serve(model)
@@ -484,6 +538,38 @@ def main() -> int:
     return 0 if summary["verdict"] == "PASS" else 1
 
 
+def _small_patches(a, b, limit=5000):
+    """The repair of a POM as apply_patch calls a model would send: one edit per differing hunk (with the fewest leading context lines that make its
+    SEARCH unique in the text as edited so far), grouped under the tool-argument limit (MEASURED: one whole-region edit was refused, > 8192 chars)."""
+    text, edits = "".join(a), []
+    ops = [o for o in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if o[0] != "equal"]
+    shift = 0                                     # line offset of the text as edited so far vs a
+    current = list(a)
+    for _, i1, i2, j1, j2 in ops:
+        start = i1 + shift
+        for ctx in range(1, 12):
+            lo = max(0, start - ctx)
+            search = "".join(current[lo:start + (i2 - i1)])
+            if search and "".join(current).count(search) == 1:
+                break
+        else:
+            raise AssertionError(f"no unique SEARCH for hunk at line {i1}")
+        replace = "".join(current[lo:start]) + "".join(b[j1:j2])
+        edits.append({"search": search, "replace": replace})
+        current[start:start + (i2 - i1)] = b[j1:j2]
+        shift += (j2 - j1) - (i2 - i1)
+    assert "".join(current) == "".join(b) and text
+    groups, size = [[]], 0
+    for edit in edits:
+        n = len(json.dumps(edit))
+        if groups[-1] and size + n > limit:
+            groups.append([])
+            size = 0
+        groups[-1].append(edit)
+        size += n
+    return groups
+
+
 def _task_verdict(name, task, summary, out, project, changed, before_files, staged_by_path, applied_by_path, model, exit_code, result,
                   closed, reviews) -> int:
     """Checkpoint C tasks: the expected files with the expected bytes, identity staged == applied per file, the expected number of adaptive
@@ -492,6 +578,9 @@ def _task_verdict(name, task, summary, out, project, changed, before_files, stag
         expected = {PROTOCOL: before_files[PROTOCOL].decode("utf-8").replace(DEFECT, FIXED)}
     else:
         expected = {str(p.relative_to(GF / "files")): p.read_text(encoding="utf-8") for p in (GF / "files").rglob("*") if p.is_file()}
+        if model.s1_gives_up:
+            # the POM was repaired by apply_patch from Run 3's s1 POM, which has no final newline; apply_patch keeps that (write_file adds one)
+            expected["pom.xml"] = expected["pom.xml"].rstrip("\n")
     content_ok = sorted(changed) == sorted(expected) and all((project / p).read_text(encoding="utf-8") == expected[p] for p in expected)
     recovery_ok = True
     if name == "greenfield":
@@ -508,10 +597,16 @@ def _task_verdict(name, task, summary, out, project, changed, before_files, stag
             "owner_saw_evidence": bool(model.owner_recoveries) and all(GF_XML_RELATIVE in text for text in model.owner_recoveries),
             "owner_conversations": len(model.owner_recoveries),
         }
+        if model.s1_pom_first:
+            # 0.0.47: the s1 conversation saw the proven absence of its first POM in its own build check (never a stop), and no gate stopped on it.
+            recovery["s1_absence_reports"] = [text[:600] for text in model.s1_absence_reports]
+            recovery["environment_stops"] = re.findall(r"VERIFICATION_INFRASTRUCTURE_FAILURE[^\n]*", log)
         summary["recovery"] = recovery
         recovery_ok = (recovery["grounded"] and recovery["owners_reopened"] == ["s6"] and recovery["owner_recovery_passed"] == ["s6"]
                        and recovery["consumer_retry"] == ["s8"]
-                       and not recovery["refused"] and recovery["owner_saw_evidence"] and recovery["owner_conversations"] == 1)
+                       and not recovery["refused"] and recovery["owner_saw_evidence"] and recovery["owner_conversations"] == 1
+                       and (not model.s1_pom_first or (len(recovery["s1_absence_reports"]) == (2 if model.s1_gives_up else 1)
+                                                       and not recovery["environment_stops"])))
     identity_ok = bool(applied_by_path) and all(staged_by_path.get(p) == sha for p, sha in applied_by_path.items())
     oracle = subprocess.run(["bash", str(task["oracle"]), str(project)], capture_output=True, text=True, timeout=1800)
     (out / "oracle.log").write_text(oracle.stdout + oracle.stderr, encoding="utf-8")

@@ -233,3 +233,76 @@ def test_the_candidate_gate_validator_carries_the_decision(tmp_path, label, cfg,
     ctx = _minimal_ctx(tmp_path, kernel=Kernel(config=cfg), migration_resolution=None)
     deps = SimpleNamespace(_ctx_toolchain_declaration_mutable=lambda _ctx: False)
     assert gate_orchestrator._new_candidate_validator(deps, ctx).dependency_lookup_allowed is expected, label
+
+
+# ---------------------------------------------------------------- ADAPTIVE-DEPENDENCY-CLOSURE-001: offered only when usable
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("label, cfg, expected", CASES, ids=IDS)
+async def test_the_lookup_tool_is_offered_only_when_the_egress_decision_allows_it(label, cfg, expected):
+    """MEASURED (run 301fb574 s1): offered under a policy that always refuses it, the model spent six calls on it."""
+    from unittest.mock import AsyncMock
+
+    from kriya.workflow.self_correction import run_self_correction_loop
+
+    llm = MagicMock()
+    llm.complete_with_tools = AsyncMock(return_value={"content": "done", "tool_calls": []})
+    validator = MagicMock(spec=PolymorphicValidator)
+    validator.dependency_lookup_allowed = dependency_lookup_decision(cfg).allowed
+    await run_self_correction_loop(llm=llm, worktree_path="/nonexistent", validator=validator, files_in_scope=[],
+                                   compile_error_output="err", active_code_context="")
+    kwargs = llm.complete_with_tools.call_args.kwargs
+    offered = {tool["function"]["name"] for tool in kwargs.get("tools") or llm.complete_with_tools.call_args.args[1]}
+    system = (kwargs.get("messages") or llm.complete_with_tools.call_args.args[0])[0]["content"]
+    assert ("resolve_missing_dependency" in offered) is expected, label
+    assert ("resolve_missing_dependency" in system) is expected, label
+
+
+# ---------------------------------------------------------------- ADAPTIVE-DEPENDENCY-CLOSURE-001: the conversation's build check
+
+_ABSENCE = {"verdict": "ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES", "coordinate": "com.sleepycat:je:jar:7.4.5", "gav": "com.sleepycat:je:7.4.5",
+            "repositories": ["https://repo.maven.apache.org/maven2"], "approved_hosts": ["repo.maven.apache.org"],
+            "ancestry": ["org.apache.qpid:qpid-broker:9.2.1", "org.apache.qpid:qpid-bdbstore:9.2.1", "com.sleepycat:je:7.4.5"]}
+
+
+@pytest.mark.parametrize("modified, compile_result, expected_scope, expected", [
+    ({"pom.xml": "<project/>"}, {"success": False, "output": "raw", "environment_reason_code": "MAVEN_COMPILE_RESOLUTION_UNVERIFIED",
+                                 "dependency_absence": _ABSENCE},
+     True, "FAILURE: DEPENDENCY RESOLUTION FAILED for pom.xml (MAVEN_ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES): the artifact com.sleepycat:je:jar:7.4.5"),
+    ({"pom.xml": "<project/>"}, {"success": False, "output": "raw", "environment_reason_code": "MAVEN_COMPILE_RESOLUTION_UNVERIFIED"},
+     True, "FAILURE: NOT CONFIRMED - you changed pom.xml"),
+    ({"pom.xml": "<project/>"}, {"success": True, "output": "Maven compilation succeeded."}, True, "SUCCESS: Maven compilation succeeded."),
+    ({"App.java": "class App {}"}, {"success": False, "output": "raw", "environment_reason_code": "MAVEN_COMPILE_RESOLUTION_UNVERIFIED",
+                                    "dependency_absence": _ABSENCE}, False, "FAILURE: raw"),
+])
+def test_the_conversations_check_resolves_the_gates_scopes_after_a_pom_change_and_words_a_proven_absence(modified, compile_result, expected_scope, expected):
+    from kriya.workflow.self_correction import _build_check
+
+    validator = MagicMock(spec=PolymorphicValidator)
+    validator.run_compile_check.return_value = compile_result
+    text = _build_check(validator, sorted(modified), target_test=None, descriptors=[p for p in sorted(modified) if p.endswith("pom.xml")])
+    assert text.startswith(expected)
+    assert validator.run_compile_check.call_args.kwargs.get("resolve_test_scope", False) is expected_scope
+    if "dependency_absence" in compile_result and expected_scope:
+        assert "org.apache.qpid:qpid-broker:9.2.1 -> org.apache.qpid:qpid-bdbstore:9.2.1" in text and "raw" not in text   # Kriya's words, not Maven's text
+
+
+def test_a_retry_conversation_checks_the_test_scope_of_the_pom_its_unit_wrote_earlier(tmp_path):
+    """MEASURED (rehearsal, s1 retry): keyed on the conversation's own writes, the retry's check of the unchanged absent-dependency POM said SUCCESS."""
+    from kriya.workflow.self_correction import _changed_build_descriptors
+
+    worktree, pristine = tmp_path / "wt", tmp_path / "ws"
+    (worktree / "m").mkdir(parents=True)
+    (pristine / "m").mkdir(parents=True)
+    (worktree / "pom.xml").write_text("<project>candidate</project>")          # greenfield: the unit created it in an earlier conversation
+    (worktree / "m" / "pom.xml").write_text("<project>same</project>")
+    (pristine / "m" / "pom.xml").write_text("<project>same</project>")          # brownfield module POM the candidate did not change
+    (worktree / "other.xml").write_text("<x/>")
+    validator = MagicMock(spec=PolymorphicValidator)
+    validator.original_workspace_path = str(pristine)
+    writable = ["pom.xml", "m/pom.xml", "other.xml"]
+    assert _changed_build_descriptors(str(worktree), validator, writable, {}) == ["pom.xml"]
+    assert _changed_build_descriptors(str(worktree), validator, writable, {"m/pom.xml": "x"}) == ["m/pom.xml", "pom.xml"]   # this conversation wrote it
+    assert _changed_build_descriptors(str(worktree), validator, ["other.xml"], {}) == []                                   # not the unit's to write
+    (worktree / "m" / "pom.xml").write_text("<project>changed</project>")
+    assert _changed_build_descriptors(str(worktree), validator, writable, {}) == ["m/pom.xml", "pom.xml"]

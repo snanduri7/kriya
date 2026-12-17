@@ -1043,6 +1043,224 @@ def maven_missing_artifact_signature(combined_output: str) -> Optional[str]:
     return next((g for g in m.groups() if g), None)
 
 
+# --- ADAPTIVE-DEPENDENCY-CLOSURE-001: definitive artifact absence from Maven Resolver's own cache records ------------------------------------------------------------------
+# MEASURED (real contained registry-scoped acquisition, Maven 3.9 of the pinned toolchain image, 2026-12-17, run 301fb574's s1 POM and three controls):
+#   not found         -> ``<a>-<v>.<ext>.lastUpdated`` holds ``<repo url>/.lastUpdated=<ms>`` and an EMPTY ``<repo url>/.error=`` per repository asked;
+#   transfer failure  -> the same key with the error text (``.error=Could not transfer artifact ... status code: 403``, a host outside the registry policy);
+#   timed out         -> no record at all;
+#   stale record      -> a record already in the layer is TRUSTED by Maven ("not reattempted") and is left untouched (its mtime precedes the acquisition).
+# The verdict is drawn from these records only (never from Maven's text, which echoes model-authored POM fields): every record of the missing coordinate must have
+# been written INSIDE this acquisition's window, by repositories on the approved registry hosts, with an empty error. Maven's text may only CONFIRM which coordinate
+# the offline retry still lacks; it can never establish absence.
+ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES = "ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES"
+MAVEN_ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES = "MAVEN_ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES"
+# Why a verdict was NOT drawn (closed table; logged and kept as evidence, the stop stays the environment stop it was).
+ABSENCE_INCONCLUSIVE_REASONS = frozenset({
+    "ACQUISITION_NOT_COMPLETED",      # not invoked, timed out, or no exit status
+    "NO_FRESH_RECORD",                # no not-found record written by this acquisition
+    "STALE_RECORD",                   # a record of the coordinate predates the acquisition (Maven trusted it without asking)
+    "TRANSFER_ERROR",                 # a repository answered with an error, not "not found" (network, authentication, policy refusal)
+    "UNAPPROVED_REPOSITORY",          # a repository outside the approved registry hosts was consulted
+    "UNCONFIRMED_COORDINATE",         # the offline retry does not name a coordinate the records prove absent
+    "MODEL_TEXT_UNTRUSTWORTHY",       # the candidate's POM set makes Maven's text unattributable
+    "REACTOR_COORDINATE",             # the coordinate is a module of the project's own reactor (built, never downloaded)
+})
+# Seconds of tolerance between the host clock (the window) and a record's own embedded timestamp (written by the container's JVM).
+_ABSENCE_EMBEDDED_CLOCK_TOLERANCE_SECONDS = 120.0
+_RESOLVER_RECORD_KEY_RE = re.compile(r"(https?://[^\s=]+?)/?\.(lastUpdated|error)$")
+
+
+def _parse_resolver_record(text: str) -> Dict[str, Dict[str, str]]:
+    """``{repository url: {"lastUpdated": ms, "error": text}}`` from one ``*.lastUpdated`` properties file (Java properties escaping of ``:``)."""
+    repositories: Dict[str, Dict[str, str]] = {}
+    for line in text.splitlines():
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _sep, value = line.partition("=")
+        key = key.replace("\\:", ":").replace("\\=", "=").strip()
+        match = _RESOLVER_RECORD_KEY_RE.search(key)
+        if match is None:
+            continue
+        repositories.setdefault(match.group(1).rstrip("/"), {})[match.group(2)] = value.replace("\\:", ":").strip()
+    return repositories
+
+
+def _record_coordinate(relpath: str) -> Optional[Tuple[str, str, str, str]]:
+    """``(groupId, artifactId, version, file)`` of a repository-layout record path ``g/r/o/u/p/artifact/version/<file>.lastUpdated``."""
+    parts = relpath.replace(os.sep, "/").split("/")
+    if len(parts) < 4 or not parts[-1].endswith(".lastUpdated"):
+        return None
+    artifact, version = parts[-3], parts[-2]
+    filename = parts[-1][: -len(".lastUpdated")]
+    if not filename.startswith(f"{artifact}-{version}"):
+        return None   # a metadata / plugin-prefix record, not an artifact file
+    return ".".join(parts[:-3]), artifact, version, filename
+
+
+def snapshot_maven_resolver_records(cache_dir: str, *, window_start: float, window_end: float) -> Dict[str, Any]:
+    """The Maven Resolver records of ``cache_dir`` taken right after a registry-scoped acquisition (``window_start``..``window_end``, host clock), BEFORE any
+    later offline run executes candidate code against the same writable layer. Pure data; ``maven_absence_verdict`` judges it."""
+    records: List[Dict[str, Any]] = []
+    for root, _dirs, files in os.walk(cache_dir):
+        for name in files:
+            if not name.endswith(".lastUpdated"):
+                continue
+            path = os.path.join(root, name)
+            relpath = os.path.relpath(path, cache_dir)
+            coordinate = _record_coordinate(relpath)
+            if coordinate is None:
+                continue
+            try:
+                mtime = os.path.getmtime(path)
+                with open(path, "r", encoding="utf-8", errors="replace") as handle:
+                    repositories = _parse_resolver_record(handle.read(64 * 1024))
+            except OSError:
+                continue
+            records.append({"relpath": relpath.replace(os.sep, "/"), "group": coordinate[0], "artifact": coordinate[1], "version": coordinate[2],
+                            "file": coordinate[3], "mtime": mtime, "repositories": repositories})
+    return {"window": [window_start, window_end], "records": sorted(records, key=lambda r: r["relpath"])}
+
+
+def _coordinate_gav(coordinate: str) -> Optional[Tuple[str, str, str]]:
+    """``g:a:v`` of a Maven coordinate as Maven prints it: ``g:a:v``, ``g:a:ext:v`` or ``g:a:ext:classifier:v``."""
+    parts = coordinate.strip().split(":")
+    if len(parts) < 3 or not all(parts):
+        return None
+    return parts[0], parts[1], parts[-1]
+
+
+def _host(url: str) -> str:
+    return url.split("://", 1)[-1].split("/", 1)[0].split("@")[-1].split(":")[0].lower()
+
+
+def maven_absence_verdict(snapshot: Optional[Mapping[str, Any]], acquisition: Optional[Mapping[str, Any]], offline_output: str, *,
+                          approved_hosts: Sequence[str], model_text_untrustworthy: Optional[str] = None) -> Dict[str, Any]:
+    """``{"verdict": ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES, "coordinates": [...], "records": [...]}`` when the acquisition proved the coordinate the offline
+    retry still lacks does not exist in any approved registry; otherwise ``{"verdict": "INCONCLUSIVE", "reason": <ABSENCE_INCONCLUSIVE_REASONS>}``."""
+
+    def inconclusive(reason: str, detail: str = "") -> Dict[str, Any]:
+        return {"verdict": "INCONCLUSIVE", "reason": reason, "detail": detail}
+
+    if (not isinstance(acquisition, Mapping) or acquisition.get("invoked") is not True or acquisition.get("timeout")
+            or not isinstance(acquisition.get("returncode"), int) or not isinstance(snapshot, Mapping)):
+        return inconclusive("ACQUISITION_NOT_COMPLETED")
+    if model_text_untrustworthy is not None:
+        return inconclusive("MODEL_TEXT_UNTRUSTWORTHY", model_text_untrustworthy)
+    named = maven_missing_artifact_signature(offline_output)
+    named_gav = _coordinate_gav(named) if named else None
+    if named_gav is None:
+        return inconclusive("UNCONFIRMED_COORDINATE", "the offline retry names no parsable coordinate")
+    start, end = (float(snapshot["window"][0]), float(snapshot["window"][1]))
+    own = [r for r in snapshot.get("records", ()) if (r["group"], r["artifact"], r["version"]) == named_gav]
+    if not own:
+        return inconclusive("NO_FRESH_RECORD", f"no resolver record for {':'.join(named_gav)}")
+    approved = {host.lower() for host in approved_hosts}
+    for record in own:
+        if not (start - 1.0 <= record["mtime"] <= end + 1.0):
+            return inconclusive("STALE_RECORD", record["relpath"])
+        if not record["repositories"]:
+            return inconclusive("NO_FRESH_RECORD", record["relpath"])
+        for url, fields in record["repositories"].items():
+            if _host(url) not in approved:
+                return inconclusive("UNAPPROVED_REPOSITORY", url)
+            if "error" not in fields or fields["error"] != "":
+                return inconclusive("TRANSFER_ERROR", f"{url}: {fields.get('error', '<no error field>')[:300]}")
+            try:
+                stamped = int(fields.get("lastUpdated", "")) / 1000.0
+            except ValueError:
+                return inconclusive("STALE_RECORD", f"{record['relpath']}: no timestamp")
+            if not (start - _ABSENCE_EMBEDDED_CLOCK_TOLERANCE_SECONDS <= stamped <= end + _ABSENCE_EMBEDDED_CLOCK_TOLERANCE_SECONDS):
+                return inconclusive("STALE_RECORD", f"{record['relpath']}: stamped outside the acquisition window")
+    return {"verdict": ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES, "coordinate": named, "gav": ":".join(named_gav),
+            "repositories": sorted({url for r in own for url in r["repositories"]}),
+            "records": [{"relpath": r["relpath"], "repositories": r["repositories"]} for r in own]}
+
+
+def dependency_absence_message(absence: Dict[str, Any], descriptors: List[str], approved_hosts: Sequence[str] = ()) -> str:
+    """The Developer's feedback for a candidate-owned absence: Kriya's own words from the typed verdict (never Maven's text, which echoes POM fields)."""
+    ancestry = absence.get("ancestry")
+    via = (f"It is required through: {' -> '.join(ancestry)} (proved by the downloaded POMs).\n" if ancestry
+           else "Which declared dependency requires it is not proved by the downloaded POMs; check the dependencies this change added.\n")
+    hosts = ", ".join(sorted(approved_hosts)) or "the approved registries"
+    return (f"DEPENDENCY RESOLUTION FAILED for {', '.join(descriptors)} ({MAVEN_ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES}): the artifact "
+            f"{absence.get('coordinate')} does not exist in the approved registries ({', '.join(absence.get('repositories') or ())} answered \"not found\"). "
+            f"The build can download only from: {hosts}.\n{via}"
+            "Change the POM so the build no longer needs it: depend on narrower artifacts that do not pull it in, exclude it (<exclusions>) if the code "
+            "does not use it, or use a version that exists in the approved registry. Adding another <repository> does not help: only the approved "
+            "registries are reachable.")
+
+
+def _pom_dependencies(path: str, *, root: bool) -> Optional[List[Tuple[str, str]]]:
+    """``(groupId, artifactId)`` of the ``<dependencies>`` a POM declares (never ``<dependencyManagement>``); a non-root POM's test / provided / optional
+    entries are not transitive and are left out. None when the file does not parse."""
+    try:
+        project = ET.parse(path).getroot()
+    except (ET.ParseError, OSError):
+        return None
+    found: List[Tuple[str, str]] = []
+    for child in project:
+        if _local_name(child.tag) != "dependencies":
+            continue
+        for dependency in child:
+            if _local_name(dependency.tag) != "dependency":
+                continue
+            fields = {_local_name(f.tag): (f.text or "").strip() for f in dependency}
+            if not root and (fields.get("scope") in ("test", "provided") or fields.get("optional") == "true"):
+                continue
+            if fields.get("groupId") and fields.get("artifactId"):
+                found.append((fields["groupId"], fields["artifactId"]))
+    return found
+
+
+def maven_absence_ancestry(cache_dir: str, project_pom: str, gav: str) -> Optional[List[str]]:
+    """The one shortest chain ``direct dependency -> ... -> gav`` that the cached POMs PROVE (each edge: the cached POM of the parent declares the child), or
+    None when the metadata does not prove exactly one: a node cached in more than one version, a POM that does not parse, no chain, or two shortest chains."""
+    group, artifact, version = gav.split(":")
+    direct = _pom_dependencies(project_pom, root=True)
+    if not direct:
+        return None
+
+    def cached(node: Tuple[str, str]) -> Optional[Tuple[str, str]]:
+        base = os.path.join(cache_dir, *node[0].split("."), node[1])
+        try:
+            versions = [v for v in os.listdir(base) if os.path.isfile(os.path.join(base, v, f"{node[1]}-{v}.pom"))]
+        except OSError:
+            return None
+        if len(versions) != 1:
+            return None
+        return versions[0], os.path.join(base, versions[0], f"{node[1]}-{versions[0]}.pom")
+
+    target = (group, artifact)
+    frontier: List[List[Tuple[str, str]]] = [[d] for d in dict.fromkeys(direct)]
+    seen = set(dict.fromkeys(direct))
+    for _depth in range(8):
+        complete = [path for path in frontier if path[-1] == target]
+        if complete:
+            if len(complete) != 1 or len(complete[0]) < 2:
+                return None
+            labels = []
+            for node in complete[0][:-1]:
+                entry = cached(node)
+                if entry is None:
+                    return None
+                labels.append(f"{node[0]}:{node[1]}:{entry[0]}")
+            return labels + [gav]
+        following: List[List[Tuple[str, str]]] = []
+        for path in frontier:
+            entry = cached(path[-1])
+            if entry is None:
+                continue
+            children = _pom_dependencies(entry[1], root=False) or []
+            for child in children:
+                if child == target or child not in seen:
+                    following.append(path + [child])
+        seen.update(path[-1] for path in following)
+        frontier = following
+        if not frontier:
+            return None
+    return None
+
+
 def _classify_maven_offline_failure(result: ProcessResult) -> Optional[OfflineFailureKind]:
     if result.returncode == 0 and not result.timeout:
         return None

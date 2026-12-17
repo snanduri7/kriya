@@ -384,3 +384,171 @@ def test_a_zero_test_acquisition_whose_retry_runs_and_fails_tests_is_never_acqui
     run the comparator owns."""
     _, result = _acquire_then_retry(tmp_path, _ACQUISITION_EXITED_1, _RUN4_S1_RETRY_STDOUT)
     assert "acquisition_incomplete" not in result and "MAVEN_ACQUISITION_INCOMPLETE:" not in result["stderr"]
+
+
+# --- ADAPTIVE-DEPENDENCY-CLOSURE-001: definitive absence from Maven Resolver's own records (shapes MEASURED, real contained acquisition, 2026-12-17) -------------
+import os  # noqa: E402 - kept with the section it serves
+import time  # noqa: E402
+
+from kriya.tools.dependency_execution import (  # noqa: E402
+    ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES,
+    maven_absence_ancestry,
+    maven_absence_verdict,
+    snapshot_maven_resolver_records,
+)
+
+_JE_OFFLINE = (
+    "[ERROR] Failed to execute goal on project spring-ignite-qpid: Could not resolve dependencies for project com.example:spring-ignite-qpid:jar:1.0-SNAPSHOT\n"
+    "[ERROR] dependency: com.sleepycat:je:jar:7.4.5 (runtime)\n"
+    "[ERROR] \tCannot access central (https://repo.maven.apache.org/maven2) in offline mode and the artifact com.sleepycat:je:jar:7.4.5 has not been "
+    "downloaded from it before.\n")
+_CENTRAL = "https\\://repo.maven.apache.org/maven2/"
+_APPROVED = ["repo.maven.apache.org"]
+_COMPLETED = {"invoked": True, "timeout": False, "returncode": 1}
+
+
+def _record(cache, name, body):
+    directory = os.path.join(cache, "com", "sleepycat", "je", "7.4.5")
+    os.makedirs(directory, exist_ok=True)
+    with open(os.path.join(directory, name), "w", encoding="utf-8") as handle:
+        handle.write("#NOTE: This is a Maven Resolver internal implementation file, its format can be changed without prior notice.\n" + body)
+
+
+def _not_found(stamp_ms):   # case A, measured: an empty error per repository asked
+    return f"{_CENTRAL}.lastUpdated={stamp_ms}\n{_CENTRAL}.error=\n"
+
+
+def _snapshot_around(cache, write):
+    start = time.time()
+    write()
+    return snapshot_maven_resolver_records(cache, window_start=start, window_end=time.time())
+
+
+def test_a_fresh_not_found_record_of_the_named_coordinate_is_definitive_absence(tmp_path):
+    cache = str(tmp_path)
+    now = int(time.time() * 1000)
+    snapshot = _snapshot_around(cache, lambda: (_record(cache, "je-7.4.5.pom.lastUpdated", _not_found(now)),
+                                                _record(cache, "je-7.4.5.jar.lastUpdated", _not_found(now))))
+    verdict = maven_absence_verdict(snapshot, _COMPLETED, _JE_OFFLINE, approved_hosts=_APPROVED)
+    assert verdict["verdict"] == ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES
+    assert verdict["coordinate"] == "com.sleepycat:je:jar:7.4.5" and verdict["repositories"] == ["https://repo.maven.apache.org/maven2"]
+
+
+@pytest.mark.parametrize("case, acquisition, body, approved, output, reason", [
+    # case B, measured: a repository outside the registry policy answered 403 through the proxy
+    ("transfer", _COMPLETED, f"{_CENTRAL}.lastUpdated={{now}}\n{_CENTRAL}.error=\n"
+     "https\\://download.oracle.com/maven/.lastUpdated={now}\nhttps\\://download.oracle.com/maven/.error=Could not transfer artifact com.sleepycat\\:je\\:pom\\:7.4.5 "
+     "from/to oracle.releases (https\\://download.oracle.com/maven)\\: status code\\: 403, reason phrase\\: Forbidden (403)\n",
+     _APPROVED + ["download.oracle.com"], _JE_OFFLINE, "TRANSFER_ERROR"),
+    ("unapproved", _COMPLETED, "https\\://repo.example.org/m2/.lastUpdated={now}\nhttps\\://repo.example.org/m2/.error=\n", _APPROVED, _JE_OFFLINE,
+     "UNAPPROVED_REPOSITORY"),
+    ("timed-out", {"invoked": True, "timeout": True, "returncode": -1}, f"{_CENTRAL}.lastUpdated={{now}}\n{_CENTRAL}.error=\n", _APPROVED, _JE_OFFLINE,
+     "ACQUISITION_NOT_COMPLETED"),
+    ("not-invoked", {"invoked": False}, f"{_CENTRAL}.lastUpdated={{now}}\n{_CENTRAL}.error=\n", _APPROVED, _JE_OFFLINE, "ACQUISITION_NOT_COMPLETED"),
+    ("other-coordinate", _COMPLETED, f"{_CENTRAL}.lastUpdated={{now}}\n{_CENTRAL}.error=\n", _APPROVED, _MISSING_DEP_STDERR, "NO_FRESH_RECORD"),
+    ("unnamed", _COMPLETED, f"{_CENTRAL}.lastUpdated={{now}}\n{_CENTRAL}.error=\n", _APPROVED, "[ERROR] BUILD FAILURE\n", "UNCONFIRMED_COORDINATE"),
+    ("embedded-stamp-stale", _COMPLETED, f"{_CENTRAL}.lastUpdated=1000\n{_CENTRAL}.error=\n", _APPROVED, _JE_OFFLINE, "STALE_RECORD"),
+])
+def test_anything_short_of_a_fresh_approved_not_found_keeps_the_environment_stop(tmp_path, case, acquisition, body, approved, output, reason):
+    cache = str(tmp_path)
+    now = int(time.time() * 1000)
+    snapshot = _snapshot_around(cache, lambda: _record(cache, "je-7.4.5.jar.lastUpdated", body.format(now=now)))
+    verdict = maven_absence_verdict(snapshot, acquisition, output, approved_hosts=approved)
+    assert verdict == {"verdict": "INCONCLUSIVE", "reason": reason, "detail": verdict["detail"]}, case
+
+
+def test_a_record_already_in_the_layer_before_the_acquisition_never_establishes_absence(tmp_path):
+    """Case D, measured: Maven trusted a planted not-found record and never asked; its mtime precedes the acquisition window."""
+    cache = str(tmp_path)
+    _record(cache, "je-7.4.5.pom.lastUpdated", _not_found(int(time.time() * 1000)))
+    time.sleep(1.2)
+    now = int(time.time() * 1000)
+    snapshot = _snapshot_around(cache, lambda: _record(cache, "je-7.4.5.jar.lastUpdated", _not_found(now)))
+    assert maven_absence_verdict(snapshot, _COMPLETED, _JE_OFFLINE, approved_hosts=_APPROVED)["reason"] == "STALE_RECORD"
+
+
+def test_model_text_that_maven_cannot_be_trusted_to_have_written_never_confirms_a_coordinate(tmp_path):
+    cache = str(tmp_path)
+    now = int(time.time() * 1000)
+    snapshot = _snapshot_around(cache, lambda: _record(cache, "je-7.4.5.jar.lastUpdated", _not_found(now)))
+    verdict = maven_absence_verdict(snapshot, _COMPLETED, _JE_OFFLINE, approved_hosts=_APPROVED, model_text_untrustworthy="packaging holds a line break")
+    assert verdict["reason"] == "MODEL_TEXT_UNTRUSTWORTHY"
+
+
+def _cached_pom(cache, group, artifact, version, dependencies):
+    directory = os.path.join(cache, *group.split("."), artifact, version)
+    os.makedirs(directory, exist_ok=True)
+    deps = "".join(f"<dependency><groupId>{g}</groupId><artifactId>{a}</artifactId>{extra}</dependency>" for g, a, extra in dependencies)
+    with open(os.path.join(directory, f"{artifact}-{version}.pom"), "w", encoding="utf-8") as handle:
+        handle.write(f"<project xmlns='http://maven.apache.org/POM/4.0.0'><dependencies>{deps}</dependencies></project>")
+
+
+def test_the_ancestry_is_reported_only_when_the_cached_poms_prove_one_chain(tmp_path):
+    cache, project = str(tmp_path / "m2"), tmp_path / "pom.xml"
+    project.write_text("<project><dependencies><dependency><groupId>org.apache.qpid</groupId><artifactId>qpid-broker</artifactId></dependency>"
+                       "<dependency><groupId>org.apache.ignite</groupId><artifactId>ignite-core</artifactId></dependency></dependencies></project>")
+    _cached_pom(cache, "org.apache.qpid", "qpid-broker", "9.2.1", [("org.apache.qpid", "qpid-bdbstore", "<scope>runtime</scope>")])
+    _cached_pom(cache, "org.apache.qpid", "qpid-bdbstore", "9.2.1", [("com.sleepycat", "je", ""), ("org.junit", "junit", "<scope>test</scope>")])
+    _cached_pom(cache, "org.apache.ignite", "ignite-core", "2.18.0", [])
+    assert maven_absence_ancestry(cache, str(project), "com.sleepycat:je:7.4.5") == [
+        "org.apache.qpid:qpid-broker:9.2.1", "org.apache.qpid:qpid-bdbstore:9.2.1", "com.sleepycat:je:7.4.5"]
+    # a second shortest chain: not proven which one
+    _cached_pom(cache, "org.apache.ignite", "ignite-core", "2.18.0", [("org.apache.qpid", "qpid-bdbstore", "")])
+    assert maven_absence_ancestry(cache, str(project), "com.sleepycat:je:7.4.5") is None
+    # an intermediate cached in two versions: not proven
+    _cached_pom(cache, "org.apache.ignite", "ignite-core", "2.18.0", [])
+    _cached_pom(cache, "org.apache.qpid", "qpid-bdbstore", "9.2.0", [("com.sleepycat", "je", "")])
+    assert maven_absence_ancestry(cache, str(project), "com.sleepycat:je:7.4.5") is None
+
+
+def _absence_runner(validator, *, plant_before: bool):
+    """Offline runs name je both times; the registry-scoped acquisition writes the measured not-found records into the scope's real layer
+    (``plant_before``: the record is already in the layer before the acquisition starts - the stale case)."""
+    cache = validator._maven_cache_dir()  # pylint: disable=protected-access
+    if plant_before:
+        _record(cache, "je-7.4.5.jar.lastUpdated", _not_found(int(time.time() * 1000)))
+        time.sleep(1.2)
+
+    def run(argv, **kwargs):
+        if kwargs.get("network") == NetworkAuthority.DEPENDENCY_REGISTRY_ONLY:
+            if not plant_before:
+                _record(cache, "je-7.4.5.jar.lastUpdated", _not_found(int(time.time() * 1000)))
+            return {"returncode": 1, "stdout": "[ERROR] Could not find artifact com.sleepycat:je:jar:7.4.5 in central", "stderr": ""}
+        return {"returncode": 1, "stdout": "", "stderr": _JE_OFFLINE}
+    return run
+
+
+@pytest.mark.parametrize("goals", [["test"], ["clean", "compile"]])
+def test_the_acquisition_owner_attaches_the_verdict_beside_the_unchanged_no_verdict_marker(tmp_path, goals):
+    validator = _contained_validator(tmp_path)
+    with patch.object(validator, "_run_cmd_with_timeout", side_effect=_absence_runner(validator, plant_before=False)):
+        result = validator._run_maven_cmd(goals, cwd=str(tmp_path), timeout=120)
+    assert result["acquisition_incomplete"] is True                        # every existing consumer still sees the no-verdict fact
+    assert result["dependency_absence"]["verdict"] == ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES
+    assert result["dependency_absence"]["coordinate"] == "com.sleepycat:je:jar:7.4.5"
+    assert validator._validation_result(False, "", result)["dependency_absence"] == result["dependency_absence"]   # transported to the gate result
+
+
+def test_the_acquisition_owner_draws_no_verdict_from_a_record_that_predates_its_acquisition(tmp_path):
+    validator = _contained_validator(tmp_path)
+    with patch.object(validator, "_run_cmd_with_timeout", side_effect=_absence_runner(validator, plant_before=True)):
+        result = validator._run_maven_cmd(["test"], cwd=str(tmp_path), timeout=120)
+    assert result["acquisition_incomplete"] is True and "dependency_absence" not in result
+
+
+def test_a_coordinate_of_the_projects_own_reactor_is_never_absent_from_a_registry(tmp_path):
+    validator = _contained_validator(tmp_path)
+    (tmp_path / "pom.xml").write_text("<project><groupId>com.sleepycat</groupId><artifactId>je</artifactId><version>7.4.5</version></project>")
+    with patch.object(validator, "_run_cmd_with_timeout", side_effect=_absence_runner(validator, plant_before=False)):
+        result = validator._run_maven_cmd(["test"], cwd=str(tmp_path), timeout=120)
+    assert result["acquisition_incomplete"] is True and "dependency_absence" not in result
+
+
+def test_the_compile_check_resolves_the_test_scope_only_when_asked(tmp_path):
+    validator = _contained_validator(tmp_path)
+    seen = []
+    with patch.object(validator, "_run_maven_cmd", side_effect=lambda goals, **k: seen.append(goals) or {"returncode": 1, "stdout": "", "stderr": "x"}):
+        validator.run_compile_check(["pom.xml"])
+        validator.run_compile_check(["pom.xml"], resolve_test_scope=True)
+        validator.run_compile_check(["pom.xml"])
+    assert [goals[1] for goals in seen] == ["compile", "test-compile", "compile"]

@@ -38,13 +38,18 @@ import logging
 import os
 import time
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import Any, Awaitable, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 from kriya.core.llm import LLMClient
 from kriya.policy.errors import PolicyDeniedError
 from kriya.policy.filesystem import AuthorizedFileWriter
 from kriya.tools.resolver import resolve_maven_class
-from kriya.tools.validate import PolymorphicValidator, get_pom_dependencies
+from kriya.tools.validate import (
+    ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES,
+    PolymorphicValidator,
+    dependency_absence_message,
+    get_pom_dependencies,
+)
 from kriya.workflow import adaptive_developer as _adaptive
 from kriya.workflow.context_budget import conversation_tokens
 from kriya.workflow.edit_safety import (
@@ -65,7 +70,7 @@ from kriya.workflow.semantic_region_authority import (
 
 logger = logging.getLogger(__name__)
 
-def _repair_system_prompt(failure_label: str, validation_tool_name: str) -> str:
+def _repair_system_prompt(failure_label: str, validation_tool_name: str, lookup_offered: bool = True) -> str:
     return (
     f"You are helping fix a {failure_label} in a sandboxed project workspace. "
     "You have a SMALL set of tools - use them to diagnose and fix the failure, "
@@ -77,9 +82,9 @@ def _repair_system_prompt(failure_label: str, validation_tool_name: str) -> str:
     "- You can only read/patch files already listed as being in the sandbox - "
     "you cannot create new files here.\n"
     "- Never guess a class's package, constructor, or method signature, and "
-    "never invent a dependency coordinate from memory - use inspect_class, "
-    "list_dependencies, and resolve_missing_dependency to check the REAL "
-    "ground truth first.\n"
+    "never invent a dependency coordinate from memory - use inspect_class"
+    + (", list_dependencies, and resolve_missing_dependency" if lookup_offered else " and list_dependencies")
+    + " to check the REAL ground truth first.\n"
     f"- After applying a patch, call {validation_tool_name} to check whether it actually "
     f"fixed the failure. Do not assume a patch worked without {validation_tool_name}.\n"
     f"- If {validation_tool_name} succeeds, stop calling tools and reply with a short plain-"
@@ -597,7 +602,8 @@ def _dispatch_tool_call(
                     "whether a class resolves.")
         return (
             f"{where}, and its real shape could not be resolved from the project's dependencies (is it declared and does the "
-            "project's classpath actually resolve? try list_dependencies or resolve_missing_dependency)."
+            "project's classpath actually resolve? try list_dependencies"
+            + (" or resolve_missing_dependency)." if getattr(validator, "dependency_lookup_allowed", False) else ").")
         )
 
     if name == "resolve_missing_dependency":
@@ -763,12 +769,8 @@ def _dispatch_tool_call(
         )
 
     if name == validation_tool_name:
-        result = (
-            validator.run_tests(target_test=target_test)
-            if target_test else validator.run_compile_check(_check_list(files_in_scope, check_files, modified_files))
-        )
-        output = result.get("output", "")
-        return f"SUCCESS: {output}" if result.get("success") else f"FAILURE: {output}"
+        return _build_check(validator, _check_list(files_in_scope, check_files, modified_files), target_test=target_test,
+                            descriptors=_changed_build_descriptors(worktree_path, validator, writable_files, modified_files))
 
     if name == "write_file" and creatable_files:
         return _write_new_file(args, worktree_path, validator, set(creatable_files), writable_files, modified_files, read_files,
@@ -784,6 +786,56 @@ def _dispatch_tool_call(
         return f"{'SUCCESS' if result.get('success') else 'FAILURE'}: {line}\n{output}"
 
     return f"ERROR: unknown tool '{name}'."
+
+
+def _changed_build_descriptors(worktree_path: str, validator: Any, writable_files: Iterable[str], modified_files: Dict[str, str]) -> List[str]:
+    """ADAPTIVE-DEPENDENCY-CLOSURE-001: the Maven build descriptors (``pom.xml``) of THIS candidate - the ones this conversation wrote, and the ones the unit may
+    write whose bytes differ from the pristine workspace (or that it does not have): an earlier conversation or attempt of the unit wrote them. MEASURED
+    (rehearsal 20261217 16:01, s1 retry): keyed on this conversation's writes only, a retry's check of the unchanged absent-dependency POM said SUCCESS
+    (compile scope) while the gate rejected it again."""
+    found = {path for path in modified_files if os.path.basename(path) == "pom.xml"}
+    pristine = getattr(validator, "original_workspace_path", None)
+    for path in writable_files:
+        if os.path.basename(path) != "pom.xml" or path in found:
+            continue
+        current = os.path.join(worktree_path, path)
+        if not os.path.isfile(current):
+            continue
+        original = os.path.join(pristine, path) if isinstance(pristine, str) else None
+        try:
+            changed = original is None or not os.path.isfile(original) or file_raw_digest(current) != file_raw_digest(original)
+        except OSError:
+            changed = True
+        if changed:
+            found.add(path)
+    return sorted(found)
+
+
+def _build_check(validator: PolymorphicValidator, files: List[str], *, target_test: Optional[str], descriptors: Sequence[str]) -> str:
+    """The conversation's build check (recompile / retest of one test), as the tool result string.
+
+    ADAPTIVE-DEPENDENCY-CLOSURE-001 (MEASURED, run 301fb574 s1: ``recompile`` said "Maven compilation succeeded" for a POM whose runtime-scope dependency exists
+    in no approved registry; the test gate then stopped the run): when this conversation changed a build descriptor, the check resolves the scopes the later
+    test and run gates need (``test-compile``), and a coordinate the acquisition PROVED absent is reported in Kriya's own words as a failure of the POM the
+    conversation's candidate wrote (``descriptors``, _changed_build_descriptors). A check that could not resolve them for another reason is never reported as
+    success."""
+    if target_test:
+        result = validator.run_tests(target_test=target_test)
+        output = result.get("output", "")
+        return f"SUCCESS: {output}" if result.get("success") else f"FAILURE: {output}"
+    descriptors = list(descriptors)
+    result = validator.run_compile_check(files, resolve_test_scope=True) if descriptors else validator.run_compile_check(files)
+    output = result.get("output", "")
+    if result.get("success"):
+        return f"SUCCESS: {output}"
+    absence = result.get("dependency_absence")
+    if descriptors and isinstance(absence, dict) and absence.get("verdict") == ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES:
+        return "FAILURE: " + dependency_absence_message(absence, descriptors, absence.get("approved_hosts") or ())
+    if descriptors and result.get("environment_reason_code"):
+        return (f"FAILURE: NOT CONFIRMED - you changed {', '.join(descriptors)}, so this check also resolves the dependencies the tests and the application "
+                f"need; that resolution returned no verdict ({result['environment_reason_code']}). This is not a verdict on your code, but the build is not "
+                f"confirmed either.\n{output}")
+    return f"FAILURE: {output}"
 
 
 def _check_list(files_in_scope: List[str], check_files: Optional[List[str]], modified_files: Dict[str, str]) -> List[str]:
@@ -950,9 +1002,12 @@ async def run_self_correction_loop(
         failure_label = "runtime verification failure (likely a build-layout or classpath problem, not application logic)"
     else:
         failure_label = "compile failure"
+    # ADAPTIVE-DEPENDENCY-CLOSURE-001 (MEASURED, run 301fb574: six turns spent on a lookup the egress policy always refuses): the external dependency
+    # lookup is offered only when the egress authority allows it.
+    lookup_offered = bool(getattr(validator, "dependency_lookup_allowed", False))
     tools = [
         READ_FILE_TOOL, LIST_FILES_TOOL, APPLY_PATCH_TOOL,
-        LIST_DEPENDENCIES_TOOL, INSPECT_CLASS_TOOL, RESOLVE_MISSING_DEPENDENCY_TOOL,
+        LIST_DEPENDENCIES_TOOL, INSPECT_CLASS_TOOL, *([RESOLVE_MISSING_DEPENDENCY_TOOL] if lookup_offered else []),
         _validation_tool(
             validation_tool_name,
             "Re-run only the failing targeted test after a patch."
@@ -999,7 +1054,7 @@ async def run_self_correction_loop(
         ]
     else:
         messages = [
-            {"role": "system", "content": _repair_system_prompt(failure_label, validation_tool_name)},
+            {"role": "system", "content": _repair_system_prompt(failure_label, validation_tool_name, lookup_offered)},
             {
                 "role": "user",
                 "content": (
@@ -1018,12 +1073,8 @@ async def run_self_correction_loop(
     checked_output = ""
 
     def _validate() -> str:
-        result = (
-            validator.run_tests(target_test=target_test)
-            if target_test else validator.run_compile_check(_check_list(files_in_scope, check_files, modified_files))
-        )
-        output = result.get("output", "")
-        return f"SUCCESS: {output}" if result.get("success") else f"FAILURE: {output}"
+        return _build_check(validator, _check_list(files_in_scope, check_files, modified_files), target_test=target_test,
+                            descriptors=_changed_build_descriptors(worktree_path, validator, writable_file_set, modified_files))
 
     def _ended(resolved: bool, final_output: str, incident: Optional[Dict[str, str]] = None) -> SelfCorrectionResult:
         return SelfCorrectionResult(

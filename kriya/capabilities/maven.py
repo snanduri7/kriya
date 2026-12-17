@@ -131,9 +131,13 @@ class MavenBuildAdapter(BuildAdapter):
                     built_scope = f"the whole reactor (the owning modules were not resolved: {unresolved_ownership})"
                 else:
                     built_scope = ""
+                # ADAPTIVE-DEPENDENCY-CLOSURE-001: ``compile_resolves_test_scope`` (the Developer's in-conversation check after it changed a build descriptor) runs
+                # the lifecycle to ``test-compile``, which resolves the TEST scope (compile + runtime + provided + test) the later test and run gates need, in this
+                # one reactor-aware invocation; the classification below is the compile gate's, unchanged.
+                compile_goal = "test-compile" if getattr(v, "compile_resolves_test_scope", False) is True else "compile"
                 res = v._run_maven_cmd(
                     [
-                        "clean", "compile",
+                        "clean", compile_goal,
                         "-Dmaven.compiler.showWarnings=true",
                         "-Dmaven.compiler.compilerArgument=-Xlint:rawtypes,unchecked",
                         *selection,

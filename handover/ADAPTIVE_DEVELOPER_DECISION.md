@@ -423,3 +423,62 @@ Proof (MEASURED, model-free, dev tree):
   guards (cycle count 60->61, import-direction allowlist for fallback_decision/outcome/self_correction/workflow_controller, patch-point table
   for attempt._dependency_graph_db_path/_enter_developer_model, fallback_decision in a cycle); test_lifecycle_smoke_commits_exactly_the_
   verified_bytes[enforce] (closer runs). Registry: ADAPTIVE-BRANCH-GUARD-REDS-001.
+
+### 12.6 0.0.47: repairable dependency failures (owner GO "KRIYA 0.0.47: REPAIRABLE DEPENDENCY FAILURES", 2026-12-17; ADAPTIVE-DEPENDENCY-CLOSURE-001)
+
+Live results that led here (MEASURED, 2026-12-17): Run 1 pipeline 20261217T140632-5595f69a and Run 2 adaptive 20261217T135646-e5daad1f
+(0.0.45, build 69e3e07) both SUCCESS + kit oracle PASS (verified; adaptive 508 s vs pipeline 1355 s, no fallback). Run 3 greenfield adaptive
+20261217T143158-301fb574 (0.0.46, 8ffb8ad) FAILURE at s1/9, NOT_COMMITTED, oracle FAIL (truthful, no false success): s1's model wrote
+`org.apache.qpid:qpid-broker:9.2.1`, whose runtime closure (qpid-bdbstore) needs `com.sleepycat:je:7.4.5` - absent from Maven Central (404;
+Qpid's parent declares Oracle's repository, disabled by default). `recompile` (`clean compile`, compile scope) said "Maven compilation
+succeeded"; the full-set `mvn test` (runtime scope) failed offline, its registry-scoped acquisition completed (containment OK) and still lacked
+je; Kriya stopped `MAVEN_TEST_ACQUISITION_INCOMPLETE` -> verification_infrastructure_failure, "nothing about the candidate was observed" -
+false: the candidate's own POM was unresolvable from the approved registries. The acquisition's own Maven output was not kept (log: "exited 1").
+`resolve_missing_dependency` was offered and refused by the egress policy six times. Classification: Kriya defect (wrong owner + an
+in-conversation check weaker than the gates); the model's artifact choice is model behaviour.
+
+Prerequisite (MEASURED, real contained registry-scoped acquisition of the sealed s1 POM and three controls, Maven 3.9 of the pinned image):
+A not found -> `je-7.4.5.{pom,jar}.lastUpdated` with `<central url>/.lastUpdated=<ms>` and an EMPTY `.error=`, written inside the acquisition;
+B a repository outside the policy -> `.error=Could not transfer ... 403 Forbidden`; C timed out -> no record; D a planted not-found record ->
+trusted by Maven, never rewritten (mtime before the acquisition). The records support an absence verdict; Maven's text never does.
+
+The change (one owner per decision):
+1. `dependency_execution`: `snapshot_maven_resolver_records` (taken right after the acquisition, before any offline run executes candidate
+   code against the writable layer) and `maven_absence_verdict` -> `ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES` only when the acquisition
+   completed and every record of the coordinate the offline retry names was written inside the acquisition window (host mtime; embedded
+   stamp within a clock tolerance), by approved registry hosts, with an empty error; otherwise a closed INCONCLUSIVE reason (not completed,
+   no fresh record, stale, transfer error, unapproved repository, unconfirmed coordinate, model text untrustworthy, reactor coordinate).
+   `maven_absence_ancestry`: the one shortest chain the cached POMs prove (none when two chains or two cached versions).
+2. `validate._run_maven_cmd_in_scope` (the canonical acquisition owner for compile, test and runtime): the verdict is taken once for every
+   completed post-acquisition retry that still lacks a coordinate (also the "not materially identical" branch, which returned it unmarked)
+   and travels as `dependency_absence` BESIDE the unchanged acquisition-incomplete marker; `_validation_result` transports it; the
+   acquisition's Maven `[ERROR]` lines go to the run log; the seed skips the second acquisition of a goal set proven absent.
+3. `gate_orchestrator._stop_on_environment_gate_result` (the one environment-stop choke point of every gate): a no-verdict result with a
+   definitive absence becomes the existing repairable `pom_semantic_validation` (reason `MAVEN_ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES`,
+   file pom.xml, Kriya's own message with the proven ancestry) only when this unit wrote the POM and the baseline cannot be the
+   unresolvable one (no pristine build descriptor, or a COMPLETED baseline verdict this run); anything else stays the environment stop.
+4. `self_correction._build_check`: when the candidate changed a build descriptor (this conversation's write, or a POM the unit may write that
+   differs from the pristine workspace - an earlier conversation's), `recompile` runs `clean test-compile` (TEST scope, reactor-aware, one
+   invocation) and words a proven absence as a failure; a check that resolved nothing is "FAILURE: NOT CONFIRMED", never success.
+   `resolve_missing_dependency` is offered only when the egress decision allows it.
+No egress widened; no repository added; no new subprocess or outbound client.
+
+Proof (MEASURED, model-free; real contained acquisition and real gates; dev tree before the 0.0.47 build):
+- Contained acquisition of the sealed s1 POM after the change (scratch measurement, cases A-F): A absence verdict with ancestry
+  `qpid-broker:9.2.1 -> qpid-bdbstore:9.2.1 -> je:7.4.5`; B (repository outside the policy, 403), C (timeout) and D (planted pre-existing
+  record) no verdict; E (3d3244e0's POM) rc 0; F `run_compile_check(resolve_test_scope=True)` on the s1 POM: failure carrying the verdict.
+- Greenfield rehearsal `--s1-pom-first` (s1 opens with Run 3's sealed POM, sha256 ad4d8412..., then 3d3244e0's trajectory): PASS - the s1
+  `recompile` reported MAVEN_ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES with the proven ancestry, the correction compiled, s6 owner recovery
+  and the s8 consumer retry as in 12.5, terminal SUCCESS, oracle PASS, 10 conversations, 0 violations.
+- Greenfield rehearsal `--s1-gives-up` (s1's first conversation keeps the bad POM until its turn budget ends; the unit's retry repairs it with
+  apply_patch): r1 FOUND A PRODUCT DEFECT - the retry conversation's check ran compile scope only (keyed on its own writes) and said
+  SUCCESS on the unchanged bad POM; fixed (`_changed_build_descriptors`, test added); r2-r4 harness defects (conversation counting; one
+  whole-region patch over the 8 KiB tool-argument limit; the expected POM's final newline); r5 every criterion met once the final-newline
+  expectation was corrected (rescored from its sealed summary): both s1 conversations saw the absence in their own check, no environment
+  stop, s6/s8 recovery, SUCCESS, staged == applied, final change_approval, 11 conversations, oracle PASS.
+- Focused tests: 14 verdict/owner tests (tests/test_validate_maven_acquisition.py), 11 choke-point tests (tests/test_gate_orchestrator.py),
+  6+5 build-check / tool-offer tests (tests/test_b2_dependency_lookup_authority.py); 8 negative controls run in a scratch copy, all killed (no
+  window, error ignored, no baseline proof, not this unit's POM, no test scope, lookup always offered, reactor guard off, verdict only on the
+  identical branch). Adjacent 21 files: 1044 passed, 11 red all pre-existing at ed13921 (ADAPTIVE-BRANCH-PREEXISTING-REDS-002).
+Unproven: live model behaviour (whether the model repairs the POM from the report); a baseline that is itself unresolvable is covered by
+focused tests only.

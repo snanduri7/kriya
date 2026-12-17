@@ -56,9 +56,12 @@ from kriya.policy.filesystem import AuthorizedFileWriter, WriteScopeMode
 from kriya.repository.project_view import BEFORE_CONTEXT_MAX_CHARS, render_before_context
 from kriya.repository.snapshot import display_text
 from kriya.tools.validate import (
+    ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES,
+    MAVEN_ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES,
     MAVEN_FORMATTER_APPLIED,
     MAVEN_FORMATTER_STAGING_REFUSED,
     MAVEN_VALIDATE_NO_VERDICT_CODES,
+    dependency_absence_message,
     execution_evidence,
 )
 from kriya.workflow.acceptance import output_confirms_nonzero_test_execution, subtask_owns_test_obligation
@@ -2086,6 +2089,9 @@ def _stop_on_environment_gate_result(state: RunState, result: Any, gate: str) ->
     code = result.get("environment_reason_code") if isinstance(result, dict) else None
     if not code:
         return
+    owned = candidate_owned_dependency_absence(state, result)
+    if owned is not None:
+        _raise_dependency_absence(state, result, gate, owned)
     output = str(result.get("output") or "")
     what = "returned no trustworthy verdict" if code in MAVEN_VALIDATE_NO_VERDICT_CODES else "could not start"   # a Maven that started vs one that did not
     failure = Failure(
@@ -2094,6 +2100,46 @@ def _stop_on_environment_gate_result(state: RunState, result: Any, gate: str) ->
                  f"({code}); nothing about the candidate was observed, so this is not a code failure.\n{output}"),
         raw_output=output, source="orchestrator", attempt=state.attempt_number,
         diagnostics={"reason_code": code, "gate": gate, "gradle_distribution": result.get("gradle_distribution")},
+    )
+    state.record_gate_outcome(failure.to_gate_outcome())
+    raise QualityGateFailure(failure)
+
+
+def _baseline_completed(baseline: Any) -> bool:
+    outcome = getattr(baseline, "outcome", None)
+    return getattr(baseline, "status", None) == "captured" and getattr(outcome, "execution_status", None) == "completed"
+
+
+def candidate_owned_dependency_absence(state: RunState, result: Any) -> Optional[List[str]]:
+    """ADAPTIVE-DEPENDENCY-CLOSURE-001: the build descriptors THIS work unit wrote when the validator's typed ``dependency_absence`` (resolver records of a
+    completed registry-scoped acquisition: the coordinate exists in none of the approved registries) is the candidate's own defect; None keeps the environment stop.
+
+    The candidate owns it only when (1) the verdict is the definitive one, (2) the unit itself wrote a ``pom.xml`` (an earlier unit's or the baseline's descriptor
+    is not this unit's to repair), and (3) the baseline cannot have been the unresolvable one: the pristine workspace had no build descriptor at all, or this
+    run captured a COMPLETED baseline verdict (Maven resolved the baseline's dependencies and ran). A validator with no distinct pristine workspace cannot show (3)."""
+    absence = result.get("dependency_absence") if isinstance(result, dict) else None
+    if not isinstance(absence, dict) or absence.get("verdict") != ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES:
+        return None
+    written = sorted(path for path in (getattr(state, "all_files_written", None) or ()) if os.path.basename(path) == "pom.xml")
+    if not written:
+        return None
+    base = absence.get("base_build_descriptors")
+    if base is None:
+        return None
+    if base and not any(_baseline_completed(b) for b in (getattr(state, "validation_baseline_full_regression", None),
+                                                          getattr(state, "validation_baseline_targeted", None))):
+        return None
+    return written
+
+
+def _raise_dependency_absence(state: RunState, result: Dict[str, Any], gate: str, descriptors: List[str]) -> None:
+    absence = result["dependency_absence"]
+    failure = Failure(
+        type="pom_semantic_validation", message=dependency_absence_message(absence, descriptors, absence.get("approved_hosts") or ()),
+        raw_output=str(result.get("output") or ""), source="orchestrator",
+        file_locations=[FileLocation(filepath=path) for path in descriptors], likely_files=list(descriptors), attempt=state.attempt_number,
+        diagnostics={"reason_code": MAVEN_ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES, "gate": gate, "dependency_absence": absence,
+                     "superseded_environment_reason_code": result.get("environment_reason_code")},
     )
     state.record_gate_outcome(failure.to_gate_outcome())
     raise QualityGateFailure(failure)

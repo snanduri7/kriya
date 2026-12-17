@@ -69,6 +69,25 @@ from kriya.tools.dependency_cache import (
     staging_directory,
     sweep_legacy_seeds,
 )
+from kriya.tools.dependency_execution import (
+    ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES,
+    MAVEN_INVOCATION_FAILED,
+    PYTHON_ENVIRONMENT_UNAVAILABLE,
+    MavenFormatterCorrection,
+    OfflineFailureKind,
+    classify_maven_offline_failure_text,
+    classify_maven_validate_failure,
+    log_acquisition_outcome,
+    maven_absence_ancestry,
+    maven_absence_verdict,
+    maven_missing_artifact_signature,
+    maven_model_text_assessment,
+    maven_verification_argv,
+    snapshot_maven_resolver_records,
+)
+from kriya.tools.dependency_execution import (
+    MAVEN_ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES as MAVEN_ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES,  # re-exported: the gate orchestrator routes it
+)
 from kriya.tools.dependency_execution import (  # re-exported for the gate orchestrator's formatter staging (MAVEN-SPOTLESS-FORMATTER-CORRECTION-001)
     MAVEN_FORMATTER_APPLIED as MAVEN_FORMATTER_APPLIED,
 )
@@ -79,19 +98,10 @@ from kriya.tools.dependency_execution import (
     MAVEN_GATE_VERIFICATION_PROPERTIES as MAVEN_GATE_VERIFICATION_PROPERTIES,  # re-exported: the baseline identity binds them (MAVEN-GATE-FORMATTER-APPLY-MODE-001)
 )
 from kriya.tools.dependency_execution import (
-    MAVEN_INVOCATION_FAILED,
-    PYTHON_ENVIRONMENT_UNAVAILABLE,
-    MavenFormatterCorrection,
-    OfflineFailureKind,
-    classify_maven_offline_failure_text,
-    classify_maven_validate_failure,
-    log_acquisition_outcome,
-    maven_missing_artifact_signature,
-    maven_model_text_assessment,
-    maven_verification_argv,
+    MAVEN_VALIDATE_NO_VERDICT_CODES as MAVEN_VALIDATE_NO_VERDICT_CODES,  # re-exported: the gate words these codes (kriya/workflow imports this module, not dependency_execution)
 )
 from kriya.tools.dependency_execution import (
-    MAVEN_VALIDATE_NO_VERDICT_CODES as MAVEN_VALIDATE_NO_VERDICT_CODES,  # re-exported: the gate words these codes (kriya/workflow imports this module, not dependency_execution)
+    dependency_absence_message as dependency_absence_message,  # re-exported: the gate orchestrator and the Developer's check word the verdict
 )
 from kriya.tools.gate_view import (
     GATE_VIEW_PATH_CONFUSION,
@@ -362,6 +372,36 @@ def _pyproject_dependencies(pyproject_path: str) -> List[str]:
     if not isinstance(dependencies, list):
         return []
     return [dep for dep in dependencies if isinstance(dep, str) and dep.strip()]
+
+
+def _reactor_coordinates(root: str) -> Set[str]:
+    """``groupId:artifactId`` of every POM in the project tree (a module's groupId may be inherited from its ``<parent>``)."""
+    found: Set[str] = set()
+    for directory, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in (KRIYA_DIRECTORY_NAME, ".git", "target", "node_modules")]
+        if "pom.xml" not in files:
+            continue
+        try:
+            project = ET.parse(os.path.join(directory, "pom.xml")).getroot()
+        except (ET.ParseError, OSError):
+            continue
+        fields = {child.tag.rsplit("}", 1)[-1]: child for child in project}
+        parent = {child.tag.rsplit("}", 1)[-1]: (child.text or "").strip() for child in fields["parent"]} if "parent" in fields else {}
+        group = (fields["groupId"].text or "").strip() if "groupId" in fields else parent.get("groupId", "")
+        artifact = (fields["artifactId"].text or "").strip() if "artifactId" in fields else ""
+        if group and artifact:
+            found.add(f"{group}:{artifact}")
+    return found
+
+
+def _log_acquisition_errors(goal_desc: str, result: Mapping[str, Any]) -> None:
+    """ADAPTIVE-DEPENDENCY-CLOSURE-001 (MEASURED, run 301fb574: the run log said only "exited 1"): a failed acquisition's own Maven ``[ERROR]`` lines go to the
+    run log, so a stop names what the registry actually answered. Evidence only."""
+    if result.get("returncode") in (0, None):
+        return
+    lines = [line for line in (str(result.get("stdout") or "") + "\n" + str(result.get("stderr") or "")).splitlines() if line.startswith("[ERROR]")]
+    if lines:
+        logger.warning("Acquisition (maven, goal=%r) Maven errors:\n%s", goal_desc, "\n".join(lines[:12])[:3000])
 
 
 def acquisition_evidence(argv: Sequence[str], result: Optional[Mapping[str, Any]], *,
@@ -1665,13 +1705,25 @@ class PolymorphicValidator:
                         "target_started": result.get("target_started"), **({} if acquire else {"missing_dependency": missing})})
                     if result.get("target_started") is False or result.get("timeout"):
                         raise SeedIntegrityError(f"mvn {' '.join(goals)} {'timed out' if result.get('timeout') else 'did not start'}")
-                    return {"missing": missing}
+                    return {"missing": missing, "output": result.get("stdout", "") + result.get("stderr", ""), "returncode": result.get("returncode")}
 
                 incomplete = []
-                for goals in self._SEED_GOAL_SETS:
-                    run(self._seed_goal_argv(goals), acquire=True)
-                for goals in self._SEED_GOAL_SETS:
-                    if run(self._seed_goal_argv(goals), acquire=False)["missing"]:
+                window_start = time.time()
+                initial = [run(self._seed_goal_argv(goals), acquire=True) for goals in self._SEED_GOAL_SETS]
+                # ADAPTIVE-DEPENDENCY-CLOSURE-001: the records the initial acquisitions left, before any offline probe; a goal set whose probe still lacks a
+                # coordinate these records PROVE absent from the approved registries is excluded at once - a second acquisition of it cannot succeed.
+                initial_records = snapshot_maven_resolver_records(cache, window_start=window_start, window_end=time.time())
+                hosts = list(self.autonomy_cfg.acquisition_registry_hosts)
+                for goals, acquired in zip(self._SEED_GOAL_SETS, initial, strict=True):
+                    probe = run(self._seed_goal_argv(goals), acquire=False)
+                    if probe["missing"]:
+                        absence = maven_absence_verdict(initial_records, {"invoked": True, "timeout": False, "returncode": acquired["returncode"]},
+                                                        probe["output"], approved_hosts=hosts,
+                                                        model_text_untrustworthy=maven_model_text_assessment(export).text_untrustworthy)
+                        if absence["verdict"] == ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES:
+                            record.setdefault("absent_from_approved_registries", []).append(absence["coordinate"])
+                            incomplete.append(" ".join(goals))
+                            continue
                         run(self._seed_goal_argv(goals), acquire=True)
                         if run(self._seed_goal_argv(goals), acquire=False)["missing"]:
                             incomplete.append(" ".join(goals))
@@ -1964,6 +2016,10 @@ class PolymorphicValidator:
                     result[key] = command_result[key]
             if command_result.get("acquisition_incomplete") is True:
                 result["acquisition_incomplete"] = True  # JVM-TEST-PHASE-001: typed transport of the acquisition-incomplete marker
+            if isinstance(command_result.get("dependency_absence"), dict):
+                # ADAPTIVE-DEPENDENCY-CLOSURE-001: the acquisition owner's typed absence verdict travels beside the (unchanged) no-verdict code; only the
+                # gate orchestrator's ownership decision may turn it into a candidate failure.
+                result["dependency_absence"] = command_result["dependency_absence"]
             diagnostic = command_result.get("infrastructure_diagnostic")
             if result.get("environment_reason_code") is None and command_result.get("target_started") is False:
                 # R-13 (VERIFICATION-ENVIRONMENT-VERDICT): the verification tool NEVER STARTED - the containment owner's typed fact, not an exit status and not text. Nothing
@@ -2209,7 +2265,18 @@ class PolymorphicValidator:
         # goals. Only the acquisition argv changes - ``_offline_attempt`` still runs the caller's exact ``goals``.
         surefire_prepared = None if tooling_only else self._surefire_acquisition_goals(goals)
 
+        resolver_snapshot: Dict[str, Any] = {}
+
         def _acquire_for_this_goal() -> Dict[str, Any]:
+            # ADAPTIVE-DEPENDENCY-CLOSURE-001: the acquisition's host-clock window, and the resolver records it left, taken BEFORE the offline retry runs
+            # candidate code against the same writable layer (a record written later can never count as this acquisition's evidence).
+            window_start = time.time()
+            try:
+                return _acquire_phase()
+            finally:
+                resolver_snapshot.update(snapshot_maven_resolver_records(cache_dir, window_start=window_start, window_end=time.time()))
+
+        def _acquire_phase() -> Dict[str, Any]:
             if tooling_only:
                 # R3 / owner decision (Option A): the runtime session's layer is fresh and ephemeral, so the project's own dependencies are resolved into IT
                 # here (never inherited from a compile/test gate or a persistent cache): the named plugins first, then ``dependency:resolve`` of the project.
@@ -2247,8 +2314,14 @@ class PolymorphicValidator:
                 logger.warning(f"Maven acquisition (goal={goal_desc!r}) failed to invoke: {e}")
                 return acquisition_evidence(argv, None, reason=f"failed to invoke: {type(e).__name__}: {e}")
             log_acquisition_outcome("maven", goal_desc, returncode=result["returncode"], timed_out=result.get("timeout", False))
+            _log_acquisition_errors(goal_desc, result)
             # GRADLE-ACQUISITION-EVIDENCE-001: the phase's record travels with the offline result, never as its verdict.
             return acquisition_evidence(argv, result)
+
+        def _judged(marked: Dict[str, Any], output: str) -> Dict[str, Any]:
+            """ADAPTIVE-DEPENDENCY-CLOSURE-001: an acquisition-incomplete result plus, when the resolver records prove it, the typed absence verdict. The
+            no-verdict marker is kept: the absence is evidence beside it, and only the gate orchestrator's ownership decision may act on it."""
+            return self._with_dependency_absence(marked, resolver_snapshot, marked.get("acquisition_evidence"), output, cwd, cache_dir)
 
         first = _offline_attempt()
         if offline_only:
@@ -2298,6 +2371,13 @@ class PolymorphicValidator:
             logger.warning("mvn %s still reports a missing dependency/plugin after its bounded acquisition timed out - acquisition-incomplete.",
                            " ".join(goals))
             return self._acquisition_incomplete(second, goals, "its one bounded, network-enabled acquisition timed out before fetching it")
+        # ADAPTIVE-DEPENDENCY-CLOSURE-001: a COMPLETED acquisition whose retry still lacks a coordinate the resolver records prove absent from every approved
+        # registry is that verdict, whichever branch below would have classified it (the empty-layer first run and the retry name different coordinates by
+        # construction, so the "not materially identical" branch used to return it as an unmarked failure).
+        judged = _judged(self._acquisition_incomplete(
+            second, goals, "the coordinate it lacks does not exist in the approved registries"), second_output)
+        if "dependency_absence" in judged:
+            return judged
         if surefire_prepared is not None:
             # MAVEN-TEST-ACQUISITION-NO-TESTS-001: the coordinate comparison below assumes the acquisition ran the SAME goals as the retry. The
             # zero-test acquisition did not (no test executed), so a retry that still lacks anything - typically a Surefire provider the
@@ -2497,6 +2577,7 @@ class PolymorphicValidator:
             self._owned_trees.discard(empty)
             remove_ephemeral_cache(empty)  # never raises and never changes the outcome decided above
         log_acquisition_outcome("maven", desc, returncode=result["returncode"], timed_out=result.get("timeout", False))
+        _log_acquisition_errors(desc, result)
         return acquisition_evidence(argv, result)
 
     # The floor of the bound on the dependency-resolution phase of a runtime acquisition (a cold resolution of a real project's dependencies outlasts a
@@ -2524,7 +2605,56 @@ class PolymorphicValidator:
             logger.warning(f"Maven runtime dependency acquisition ({desc}) failed to invoke: {e}")
             return acquisition_evidence(argv, None, reason=f"failed to invoke: {type(e).__name__}: {e}")
         log_acquisition_outcome("maven", desc, returncode=result["returncode"], timed_out=result.get("timeout", False))
+        _log_acquisition_errors(desc, result)
         return acquisition_evidence(argv, result)
+
+    def _with_dependency_absence(self, marked: Dict[str, Any], snapshot: Mapping[str, Any], acquisition: Any, offline_output: str, cwd: str,
+                                 cache_dir: str) -> Dict[str, Any]:
+        """ADAPTIVE-DEPENDENCY-CLOSURE-001: ``marked`` (an acquisition-incomplete result) with ``dependency_absence`` when the resolver records of the
+        completed registry-scoped acquisition prove that the coordinate the offline retry still lacks exists in none of the approved registries. Ownership is
+        NOT decided here: the record names the pristine workspace's build descriptors so the gate orchestrator can tell a candidate-introduced POM from a
+        baseline that was already unresolvable."""
+        phases = [acquisition]
+        if isinstance(acquisition, Mapping) and isinstance(acquisition.get("dependency_resolution"), Mapping):
+            phases.append(acquisition["dependency_resolution"])   # runtime: the plugin phase AND the project dependency phase must both have completed
+        incomplete_phase = next((p for p in phases if not (isinstance(p, Mapping) and p.get("invoked") is True and not p.get("timeout")
+                                                        and isinstance(p.get("returncode"), int))), None)
+        hosts = list(self.autonomy_cfg.acquisition_registry_hosts)
+        mirror = getattr(self.autonomy_cfg, "acquisition_registry_mirror", None)
+        if mirror:
+            hosts.append(str(mirror).split("://", 1)[-1].split("/", 1)[0].split(":")[0])
+        verdict = maven_absence_verdict(
+            snapshot if snapshot else None, phases[-1] if incomplete_phase is None else incomplete_phase, offline_output, approved_hosts=hosts,
+            model_text_untrustworthy=maven_model_text_assessment(cwd).text_untrustworthy)
+        if verdict["verdict"] == ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES and verdict["gav"].rsplit(":", 1)[0] in _reactor_coordinates(cwd):
+            # A module of the project's own reactor is never "absent from a registry": it is built, not downloaded (a selection without -am, an uninstalled sibling).
+            verdict = {"verdict": "INCONCLUSIVE", "reason": "REACTOR_COORDINATE", "detail": verdict["gav"]}
+        if verdict["verdict"] != ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES:
+            logger.info("Dependency absence not established (%s%s): the acquisition-incomplete stop stands.", verdict["reason"],
+                        f": {verdict['detail']}" if verdict.get("detail") else "")
+            return marked
+        project_pom = os.path.join(cwd, "pom.xml")
+        verdict["ancestry"] = maven_absence_ancestry(cache_dir, project_pom, verdict["gav"]) if os.path.isfile(project_pom) else None
+        verdict["base_build_descriptors"] = self._base_build_descriptors()
+        verdict["approved_hosts"] = sorted(set(hosts))
+        logger.warning("%s: %s (repositories %s; via %s).", ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES, verdict["coordinate"],
+                       ", ".join(verdict["repositories"]), " -> ".join(verdict["ancestry"]) if verdict["ancestry"] else "ancestry not proven by cached POMs")
+        result = dict(marked)
+        result["dependency_absence"] = verdict
+        return result
+
+    def _base_build_descriptors(self) -> Optional[List[str]]:
+        """The Maven build descriptors (``pom.xml``) of the PRISTINE workspace (``original_workspace_path``), relative paths; None when this validator has no
+        distinct pristine workspace (a replay copy is its own original): ownership then cannot be shown and the stop stays an environment stop."""
+        base = self.original_workspace_path
+        if base is None or os.path.realpath(base) == os.path.realpath(self.workspace_path) or not os.path.isdir(base):
+            return None
+        found: List[str] = []
+        for root, dirs, files in os.walk(base):
+            dirs[:] = [d for d in dirs if d not in (KRIYA_DIRECTORY_NAME, ".git", "target", "node_modules")]
+            if "pom.xml" in files:
+                found.append(os.path.relpath(os.path.join(root, "pom.xml"), base).replace(os.sep, "/"))
+        return sorted(found)
 
     def _acquisition_incomplete(self, result: Dict[str, Any], goals: List[str], why: str) -> Dict[str, Any]:
         """``result`` marked as a dependency-acquisition gap (the
@@ -2672,19 +2802,24 @@ class PolymorphicValidator:
             return None
 
     @_verification_gate("compile")
-    def run_compile_check(self, files: List[str], *, deadline: Optional[float] = None, whole_build: bool = False) -> Dict[str, Any]:
+    def run_compile_check(self, files: List[str], *, deadline: Optional[float] = None, whole_build: bool = False,
+                          resolve_test_scope: bool = False) -> Dict[str, Any]:
         """Runs language-specific compilation check on changed files.
 
         ``deadline`` (D3): the run's root generation deadline, when the check
         runs as a runtime-verification prerequisite; the Maven compile is then
         bounded by what remains of it. The ordinary compile gate passes none.
         ``whole_build`` (MAVEN-COMPILE-GATE-SCOPE-001): build every module of a Maven reactor instead of the modules owning ``files``; only the
-        runtime prerequisite asks for it (the deadline cannot tell it apart: a run without a generation budget has none)."""
+        runtime prerequisite asks for it (the deadline cannot tell it apart: a run without a generation budget has none).
+        ``resolve_test_scope`` (ADAPTIVE-DEPENDENCY-CLOSURE-001, Maven): the build runs to ``test-compile`` so the dependency scopes the test and run gates need are
+        resolved by this check too; asked for by the Developer's in-conversation check after it changed a build descriptor, never by the compile gate."""
         self.compile_whole_build = whole_build is True
+        self.compile_resolves_test_scope = resolve_test_scope is True
         try:
             return self._run_compile_check(files, deadline=deadline)
         finally:
             self.compile_whole_build = False
+            self.compile_resolves_test_scope = False
 
     def _run_compile_check(self, files: List[str], *, deadline: Optional[float]) -> Dict[str, Any]:
         if not files:

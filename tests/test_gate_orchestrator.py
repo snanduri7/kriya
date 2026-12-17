@@ -1434,3 +1434,73 @@ def test_the_gates_log_through_the_attempt_modules_logger(tmp_path, caplog):
                   ctx_overrides=dict(goal=JVM_GOAL, established_files=[]))
     gate_records = [r for r in caplog.records if r.getMessage().startswith("Quality Gates:")]
     assert gate_records and {r.name for r in gate_records} == {"kriya.workflow.attempt"}
+
+
+# --- ADAPTIVE-DEPENDENCY-CLOSURE-001: who owns a proven dependency absence (the one environment-stop choke point) -----------------------------------------------
+_ABSENT = {"verdict": "ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES", "coordinate": "com.sleepycat:je:jar:7.4.5", "gav": "com.sleepycat:je:7.4.5",
+           "repositories": ["https://repo.maven.apache.org/maven2"], "records": [], "approved_hosts": ["repo.maven.apache.org"],
+           "ancestry": ["org.apache.qpid:qpid-broker:9.2.1", "org.apache.qpid:qpid-bdbstore:9.2.1", "com.sleepycat:je:7.4.5"],
+           "base_build_descriptors": []}
+
+
+def _absence_gate_result(**absence):
+    return {"success": False, "output": "[ERROR] dependency: com.sleepycat:je:jar:7.4.5 (runtime)", "acquisition_incomplete": True,
+            "environment_reason_code": "MAVEN_TEST_ACQUISITION_INCOMPLETE", "dependency_absence": {**_ABSENT, **absence}}
+
+
+def _baseline(execution_status):
+    return dataclasses.make_dataclass("B", ["status", "outcome"])("captured", dataclasses.make_dataclass("O", ["execution_status"])(execution_status))
+
+
+@pytest.mark.parametrize("gate", ["compile", "test", "regression_test", "runtime"])
+def test_a_proven_absence_in_a_pom_this_unit_created_is_a_repairable_pom_failure_on_every_gate(gate):
+    from kriya.workflow.gate_orchestrator import _stop_on_environment_gate_result
+    state = GenerationState()
+    state.all_files_written = {"pom.xml", "src/main/java/com/example/App.java"}
+    with pytest.raises(QualityGateFailure) as raised:
+        _stop_on_environment_gate_result(state, _absence_gate_result(), gate)
+    failure = raised.value.failure
+    assert failure.type == "pom_semantic_validation"
+    assert failure.diagnostics["reason_code"] == "MAVEN_ARTIFACT_ABSENT_FROM_APPROVED_REGISTRIES"
+    assert failure.diagnostics["superseded_environment_reason_code"] == "MAVEN_TEST_ACQUISITION_INCOMPLETE" and failure.diagnostics["gate"] == gate
+    assert [loc.filepath for loc in failure.file_locations] == ["pom.xml"] and failure.likely_files == ["pom.xml"]
+    assert "com.sleepycat:je:jar:7.4.5 does not exist in the approved registries" in failure.message
+    assert "org.apache.qpid:qpid-broker:9.2.1 -> org.apache.qpid:qpid-bdbstore:9.2.1 -> com.sleepycat:je:7.4.5" in failure.message
+    assert "repo.maven.apache.org" in failure.message and state.gate_outcomes[-1]["type"] == "pom_semantic_validation"
+
+
+@pytest.mark.parametrize("case, written, absence, baselines", [
+    ("descriptor-not-this-units", {"src/main/java/com/example/App.java"}, {}, ()),
+    ("no-distinct-pristine-workspace", {"pom.xml"}, {"base_build_descriptors": None}, ()),
+    ("baseline-pom-without-baseline-verdict", {"pom.xml"}, {"base_build_descriptors": ["pom.xml"]}, ()),
+    ("baseline-pom-whose-baseline-gave-no-verdict", {"pom.xml"}, {"base_build_descriptors": ["pom.xml"]}, ("environment_failure",)),
+    ("inconclusive-verdict", {"pom.xml"}, {"verdict": "INCONCLUSIVE"}, ()),
+])
+def test_an_absence_the_candidate_cannot_be_shown_to_own_stays_the_environment_stop(case, written, absence, baselines):
+    from kriya.workflow.gate_orchestrator import _stop_on_environment_gate_result
+    state = GenerationState()
+    state.all_files_written = set(written)
+    if baselines:
+        state.validation_baseline_full_regression = _baseline(baselines[0])
+    with pytest.raises(QualityGateFailure) as raised:
+        _stop_on_environment_gate_result(state, _absence_gate_result(**absence), "test")
+    assert raised.value.failure.type == "verification_infrastructure_failure", case
+
+
+def test_a_changed_brownfield_pom_owns_the_absence_once_the_baseline_resolved_and_ran():
+    from kriya.workflow.gate_orchestrator import _stop_on_environment_gate_result
+    state = GenerationState()
+    state.all_files_written = {"pom.xml"}
+    state.validation_baseline_full_regression = _baseline("completed")
+    with pytest.raises(QualityGateFailure) as raised:
+        _stop_on_environment_gate_result(state, _absence_gate_result(base_build_descriptors=["pom.xml"]), "test")
+    assert raised.value.failure.type == "pom_semantic_validation"
+
+
+def test_a_gate_result_without_a_no_verdict_code_is_never_turned_into_a_dependency_failure():
+    from kriya.workflow.gate_orchestrator import _stop_on_environment_gate_result
+    state = GenerationState()
+    state.all_files_written = {"pom.xml"}
+    result = _absence_gate_result()
+    result.pop("environment_reason_code")
+    assert _stop_on_environment_gate_result(state, result, "test") is None   # the gate goes on with its own classification
