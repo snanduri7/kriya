@@ -482,3 +482,7 @@ Proof (MEASURED, model-free; real contained acquisition and real gates; dev tree
   identical branch). Adjacent 21 files: 1044 passed, 11 red all pre-existing at ed13921 (ADAPTIVE-BRANCH-PREEXISTING-REDS-002).
 Unproven: live model behaviour (whether the model repairs the POM from the report); a baseline that is itself unresolvable is covered by
 focused tests only.
+- BUNDLED 0.0.47 (installed ~/Applications/Kriya-0.0.47.app, backend fe67ef3 / tree c3cabab4aa58, pin 27cc92d), both PASS:
+  `--s1-pom-first` 20261217T170026-a5effa2a (277 s, 10 conversations) and `--s1-gives-up` 20261217T170519-e3f8aba6 (599 s, 11
+  conversations): the absence reported in-conversation (once / in both s1 conversations), no environment stop, s6/s8 recovery, SUCCESS,
+  staged == applied, final change_approval, kit oracle PASS, 0 violations. Kit ~/kriya-desktop-0.0.47-candidate, target ~/delete/16/test.
