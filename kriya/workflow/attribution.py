@@ -169,6 +169,7 @@ from kriya.workflow.failure_grounding import (
     _files_by_basename,
     extract_error_source_locations,
     extract_implicated_files,
+    ground_runtime_configuration_value,
     ground_runtime_resource_failure,
     resolve_failing_test_files,
 )
@@ -489,6 +490,23 @@ def _attribute_from_locator(
             )
         if resource is not None and resource.ambiguous:
             logger.info("Runtime resource reference is ambiguous, not grounded: %s", list(resource.ambiguous))
+        else:
+            # ADAPTIVE-OWNER-RECOVERY-001: the exception quotes a value one candidate configuration file declares (below the named-resource
+            # evidence above, which keeps precedence; an ambiguous resource reference is never overridden by a value match).
+            configured = ground_runtime_configuration_value(raw_text, known_files, workspace_root)
+            if configured is not None and configured.files:
+                return AttributionResult(
+                    tier="locator", files=list(configured.files), confidence="high",
+                    reasoning=(
+                        "The runtime exception quotes a value the candidate configuration file declares: "
+                        f"{', '.join(configured.values)}"
+                        + (f" (loaded by {', '.join(configured.loader_files)}, kept as context, not a repair target)."
+                           if configured.loader_files else ".")
+                    ),
+                )
+            if configured is not None and configured.ambiguous:
+                logger.info("Runtime configuration value is not uniquely declared, not grounded: %s in %s",
+                            list(configured.values), list(configured.ambiguous))
     located_basenames = {b for b, _ in extract_error_source_locations(raw_text)}
     if located_basenames:
         locator_files = [f for f in known_files if os.path.basename(f) in located_basenames]
@@ -499,6 +517,14 @@ def _attribute_from_locator(
                 reasoning="Precise file:line locator found in the failure output.",
             )
     return None
+
+
+def deterministic_locator_attribution(
+    failure: Failure, known_files: List[str], workspace_root: Optional[str],
+) -> Optional[AttributionResult]:
+    """The locator tier alone (named resource, quoted configuration value, file:line), for a caller that must act only on deterministic
+    evidence and never consults a model (ADAPTIVE-OWNER-RECOVERY-001: an unresolved adaptive conversation's last real failure)."""
+    return _attribute_from_locator(failure, known_files, workspace_root)
 
 
 _STACK_FRAME_RE = re.compile(

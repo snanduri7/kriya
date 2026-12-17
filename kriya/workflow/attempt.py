@@ -65,6 +65,7 @@ from kriya.workflow import (
     spec_compliance,
 )
 from kriya.workflow.attribution import (
+    deterministic_locator_attribution,
     extract_self_diagnosed_files,
     find_edits_ignoring_own_diagnosis,
     find_edits_ignoring_reported_line,
@@ -119,6 +120,7 @@ from kriya.workflow.failure import Failure, FileLocation, QualityGateFailure
 from kriya.workflow.failure_grounding import (
     _capture_failed_content,
     build_static_rule_failure,
+    grounded_evidence_excerpt,
 )
 
 # E6 re-exports (tests/architecture/test_facades.py PARTIAL_FACADES): moved to fallback_decision / generation_service,
@@ -2694,7 +2696,61 @@ def _adaptive_deps() -> adaptive_developer.AdaptiveDeps:
         tracked_files=lambda worktree: git_read_lines(worktree, "ls-files"), read_allowed=read_allowed,
         planned_creates=lambda ctx: planned_new_artifact_paths(ctx.structured_plan, ctx.current_subtask_id),
         model_kwargs=_adaptive_model_kwargs, tool_capable=tool_capable, extra_tools=_adaptive_extra_tools,
+        ground_failure=_ground_adaptive_failure,
     )
+
+
+def _adaptive_final_failure(result: Any, tools: adaptive_developer.AdaptiveTools) -> Optional[Failure]:
+    """ADAPTIVE-OWNER-RECOVERY-001: the real failure of the unresolved conversation's FINAL bytes, or None. The final build check (the
+    loop's check of exactly the final bytes) when it failed; else the last application run when it failed on exactly the final bytes
+    (no write since: its recorded write revisions equal the conversation's). A passing run, a run superseded by a later write, or no run
+    at all gives nothing - never an earlier failure of other bytes."""
+    if any(incident.get("final_check") == "FAILURE" for incident in result.incidents):
+        output = result.final_compile_output or ""
+        return Failure(type="compile", message=output.splitlines()[0] if output else "build check failed", raw_output=output,
+                       source="developer.adaptive", authority="deterministic")
+    run = tools.executions.get("run_app")
+    if run and run.get("failure") is not None and dict(run.get("written") or {}) == dict(result.written_revisions):
+        return run["failure"]
+    return None
+
+
+def _ground_adaptive_failure(
+    state: GenerationState, ctx: "AttemptContext", result: Any, tools: adaptive_developer.AdaptiveTools,
+) -> List[str]:
+    """ADAPTIVE-OWNER-RECOVERY-001: canonical deterministic attribution (the locator tier: named resource, quoted configuration value,
+    file:line) of the unresolved conversation's real final failure. Its existing files outside the unit's write scope become the unit's
+    grounded plan-scope conflict (the shape retry_strategy records for a grounded locator, tier "locator"); the conversation's own
+    attempted writes are never consulted. Returns those files, or [] when nothing is grounded outside the scope."""
+    failure = _adaptive_final_failure(result, tools)
+    if failure is None:
+        return []
+    known = sorted(set(state.all_files_written) | set(ctx.established_files or ()))
+    attribution = deterministic_locator_attribution(failure, known, ctx.worktree_path)
+    if attribution is None:
+        return []
+    allowed = set() if ctx.write_scope_mode == WriteScopeMode.DENY_ALL else set(ctx.allowed_write_relpaths)
+    if ctx.write_scope_mode == WriteScopeMode.UNRESTRICTED:
+        allowed = set(ctx.architect_files)
+    outside = sorted(path for path in attribution.files
+                     if path not in allowed and os.path.isfile(os.path.join(ctx.worktree_path, path)))
+    if not outside:
+        return []
+    state.plan_scope_conflict = {
+        "classification": "PLAN_SCOPE_DEFECT",
+        "reason_code": "PLAN_SCOPE_REVISION_REQUIRED",
+        "failure_type": failure.type,
+        "reason": attribution.reasoning,
+        "required_files": outside,
+        "allowed_files": sorted(allowed),
+        "attribution_tier": attribution.tier,
+        "grounded_owner_files": [],
+        "raw_evidence": grounded_evidence_excerpt(failure.raw_output or failure.message or "", outside),
+        "grounded_evidence_basis": "adaptive_final_bytes",
+    }
+    logger.warning("ADAPTIVE_FAILURE_GROUNDED_OUTSIDE_SCOPE unit=%s tier=%s files=%s - %s", ctx.current_subtask_id, attribution.tier,
+                   outside, attribution.reasoning)
+    return outside
 
 
 def _adaptive_model_kwargs(state: GenerationState, ctx: "AttemptContext") -> Dict[str, Any]:
@@ -2778,6 +2834,9 @@ def _adaptive_extra_tools(state: GenerationState, ctx: "AttemptContext", validat
             candidate_transaction.bind_self_correction_writes(
                 state, ctx, SimpleNamespace(written_revisions=dict(written), resolved=False), adaptive_developer.ADAPTIVE_BINDING_GATE)
             before, events_before = list(state.gate_outcomes), len(state.run_events)
+            # ADAPTIVE-OWNER-RECOVERY-001: this run's real failure (or None) and the exact write revisions it executed.
+            executed: Dict[str, Any] = {"failure": None, "written": dict(written)}
+            tools.executions["run_app"] = executed
             try:
                 await gate_orchestrator.run_runtime_verification_gate(_gate_deps(), state, ctx, validator, "")
                 passed = next((o for o in state.gate_outcomes[len(before):]
@@ -2797,6 +2856,7 @@ def _adaptive_extra_tools(state: GenerationState, ctx: "AttemptContext", validat
                 if state.run_verification_declined:      # the review declined: the gate raises for a REQUIRED check, nothing ran
                     text = f"NOT RUN: the runtime command was not approved, so nothing was executed ({failure.failure.message})."
                 else:
+                    executed["failure"] = failure.failure
                     text = f"FAILURE: {failure.failure.message}\n" + _tail(failure.failure.raw_output)
             finally:
                 if len(state.gate_outcomes) != len(before):
@@ -2805,7 +2865,8 @@ def _adaptive_extra_tools(state: GenerationState, ctx: "AttemptContext", validat
 
         schemas.append(_RUN_APP_TOOL)
         handlers["run_app"] = run_app
-    return adaptive_developer.AdaptiveTools(schemas=schemas, handlers=handlers)
+    tools = adaptive_developer.AdaptiveTools(schemas=schemas, handlers=handlers)
+    return tools
 
 
 _RUN_APP_TOOL: Dict[str, Any] = {

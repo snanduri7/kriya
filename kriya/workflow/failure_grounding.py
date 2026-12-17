@@ -6,6 +6,9 @@ import os
 import re
 from dataclasses import dataclass
 from typing import Any, Collection, Dict, Iterable, List, Optional, Tuple
+from xml.etree import ElementTree
+
+import yaml
 
 from kriya.workflow.failure import Failure, FileLocation
 from kriya.workflow.generation_manifest import FileRole, classify_file_role
@@ -696,6 +699,144 @@ def ground_runtime_resource_failure(
     resolved = () if ambiguous else tuple(dict.fromkeys(files[0] for _ref, _status, files in chosen))
     loaders = tuple(sorted(set().union(*(_candidate_frame_files(s, known) for s in segments)) - set(resolved)))
     return ResourceGrounding(resolved, tuple(ref for ref, _s, _f in chosen), ambiguous, loaders)
+
+
+# ADAPTIVE-OWNER-RECOVERY-001 (owner GO 0.0.46, 2026-12-17; MEASURED on live 20261214T092035-3d3244e0 s8): the runtime exception quoted a
+# configured VALUE, not a resource name ("class org.apache.ignite.IgniteCheckedException: Work directory path must be absolute:
+# #system['user.dir']/ignite-work"); the only candidate frame was the Java line that loads the configuration, so the stack locator grounded
+# the loader. The value is data of exactly one candidate configuration file. Supported formats, each read format-aware with what Kriya already
+# depends on (comments never count): XML (ElementTree: attribute values and element text), Java .properties (key=value lines) and YAML
+# (safe_load scalars). Anything else grounds nothing.
+_CONFIGURATION_VALUE_SUFFIXES = (".xml", ".properties", ".yaml", ".yml")
+# A value is matched only when it is not a bare word or number (those occur everywhere) and has some length.
+_CONFIGURATION_VALUE_MIN_CHARS = 8
+_BARE_TOKEN = re.compile(r"[A-Za-z0-9_]+")
+# What may surround a quoted value in an exception message (the value itself is matched exactly; these only delimit it).
+_VALUE_OPENERS = frozenset(" \t\"'[(<=:")
+_VALUE_CLOSERS = frozenset(" \t\"'])>,;:")
+
+
+@dataclass(frozen=True)
+class ConfigurationValueGrounding:
+    """The candidate configuration file whose own value the deepest exception that quotes one failed on. ``files`` is empty when the
+    match is not unique (``ambiguous`` names every file holding a matched value) or when a non-configuration candidate also holds it."""
+
+    files: Tuple[str, ...]
+    values: Tuple[str, ...]
+    ambiguous: Tuple[str, ...]
+    loader_files: Tuple[str, ...]
+
+
+def _configuration_values(path: str, text: str) -> List[str]:
+    """The values a configuration file declares, read by its format (comments excluded); an unreadable or malformed file has none."""
+    values: List[str] = []
+    lower = path.lower()
+    try:
+        if lower.endswith(".xml"):
+            for element in ElementTree.fromstring(text).iter():
+                values.extend(element.attrib.values())
+                if element.text and element.text.strip():
+                    values.append(element.text.strip())
+        elif lower.endswith(".properties"):
+            for line in text.splitlines():
+                stripped = line.strip()
+                if not stripped or stripped[0] in "#!":
+                    continue
+                match = re.match(r"[^=:\s]+\s*[=:\s]\s*(.*)$", stripped)
+                if match and match.group(1).strip():
+                    values.append(match.group(1).strip())
+        elif lower.endswith((".yaml", ".yml")):
+            pending: List[Any] = list(yaml.safe_load_all(text))
+            while pending:
+                item = pending.pop()
+                if isinstance(item, dict):
+                    pending.extend(item.values())
+                elif isinstance(item, list):
+                    pending.extend(item)
+                elif isinstance(item, str) and item.strip():
+                    values.append(item.strip())
+    except Exception:    # noqa: BLE001 - a malformed file declares no value we can match exactly; grounding stays closed
+        return []
+    return [value for value in values
+            if len(value) >= _CONFIGURATION_VALUE_MIN_CHARS and not _BARE_TOKEN.fullmatch(value) and "\n" not in value]
+
+
+def _exception_messages(segment: str) -> List[str]:
+    """The exception header messages of one segment of the chain (each header line and the message lines under it, frames excluded)."""
+    lines = segment.split("\n")
+    messages: List[str] = []
+    for index, line in enumerate(lines):
+        if not _EXCEPTION_HEADER_LINE.match(line):
+            continue
+        block = [line]
+        for following in lines[index + 1:index + 1 + _EXCEPTION_MESSAGE_LINES]:
+            if _STACK_FRAME_LINE.match(following) or _EXCEPTION_HEADER_LINE.match(following):
+                break
+            block.append(following)
+        messages.append("\n".join(block))
+    return messages
+
+
+def _quotes_value(message: str, value: str) -> bool:
+    """``value`` occurs in ``message`` exactly and delimited (never as a fragment of a longer token)."""
+    start = message.find(value)
+    while start >= 0:
+        end = start + len(value)
+        before = message[start - 1] if start > 0 else " "
+        after = message[end] if end < len(message) else " "
+        if after == "." and (end + 1 >= len(message) or message[end + 1] in " \t\n"):
+            after = " "          # a sentence's full stop after the value
+        if after == "\n":
+            after = " "
+        if before in _VALUE_OPENERS and after in _VALUE_CLOSERS:
+            return True
+        start = message.find(value, start + 1)
+    return False
+
+
+def ground_runtime_configuration_value(
+    error_text: str, known_files: Iterable[str], workspace_root: Optional[str],
+) -> Optional[ConfigurationValueGrounding]:
+    """The candidate configuration file a runtime exception failed on, when the exception quotes one of that file's own declared values.
+
+    Under the same frame precedence as ``ground_runtime_resource_failure``: the deepest exception whose message quotes a configuration
+    value decides, and when that exception has a candidate frame of its own (the candidate code threw it) the stack evidence stands and
+    this returns None. The value must be declared by exactly one candidate configuration file (read by its format, comments excluded) and
+    occur in no other candidate file at all (a Java constant holding the same text is a competing source): otherwise nothing is grounded.
+    Only the current bytes are read; no file name is ever guessed from the message wording."""
+    if not workspace_root:
+        return None
+    known = list(dict.fromkeys(known_files))
+    contents: Dict[str, str] = {}
+    for path in known:
+        try:
+            with open(os.path.join(workspace_root, path), "r", encoding="utf-8", errors="replace") as fh:
+                contents[path] = fh.read()
+        except OSError:
+            continue
+    declared = {path: _configuration_values(path, text) for path, text in contents.items()
+                if path.lower().endswith(_CONFIGURATION_VALUE_SUFFIXES) and classify_file_role(path) is FileRole.CONFIG}
+    if not any(declared.values()):
+        return None
+    segments = _exception_segments(error_text)
+    for depth in range(len(segments) - 1, -1, -1):
+        messages = _exception_messages(segments[depth])
+        quoted = sorted({value for values in declared.values() for value in values
+                         if any(_quotes_value(message, value) for message in messages)})
+        if not quoted:
+            continue
+        own_frames = _candidate_frame_files(segments[depth], known)
+        enclosing = _candidate_frame_files(segments[depth - 1], known) if depth > 0 else set()
+        if own_frames - enclosing:
+            return None
+        loaders = tuple(sorted(set().union(*(_candidate_frame_files(s, known) for s in segments))))
+        holders = sorted(path for path, values in declared.items() if set(values) & set(quoted))
+        competing = sorted(path for path, text in contents.items()
+                           if path not in declared and any(value in text for value in quoted))
+        if len(holders) != 1 or competing:
+            return ConfigurationValueGrounding((), tuple(quoted), tuple(holders + competing), loaders)
+        return ConfigurationValueGrounding((holders[0],), tuple(quoted), (), tuple(f for f in loaders if f != holders[0]))
+    return None
 
 
 # D5b: a stack frame line, and an exception header line (the message a frame

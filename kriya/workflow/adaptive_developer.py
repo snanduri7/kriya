@@ -25,7 +25,7 @@ reason. Attempt budgets stay with the retry owner; a fresh attempt is a fresh co
 """
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
 
 DEVELOPER_MODE_ADAPTIVE = "adaptive"
@@ -89,6 +89,9 @@ class AdaptiveTools:
 
     schemas: List[Dict[str, Any]]
     handlers: Dict[str, Callable[[Dict[str, Any], Dict[str, str]], Awaitable[str]]]
+    # ADAPTIVE-OWNER-RECOVERY-001: the conversation's last real application run, as its tool recorded it ("run_app": {"failure": the gate's
+    # Failure or None, "written": the conversation's write revisions the run executed}); read by ``ground_failure`` when it ends unresolved.
+    executions: Dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -111,6 +114,10 @@ class AdaptiveDeps:
     model_kwargs: Callable[[Any, Any], Dict[str, Any]]
     tool_capable: Callable[[Any, Optional[str]], bool]
     extra_tools: Callable[[Any, Any, Any], AdaptiveTools]
+    # ADAPTIVE-OWNER-RECOVERY-001: canonical deterministic attribution of the unresolved conversation's last real failure of its final bytes
+    # (the final build check, else the last application run); the grounded files outside the unit's write scope, recorded as the unit's
+    # grounded plan-scope conflict - or [] (nothing grounded outside the scope: the conversation's own outcome stands).
+    ground_failure: Callable[[Any, Any, Any, AdaptiveTools], List[str]]
 
 
 def refusal_before_conversation(ctx: Any) -> Optional[AdaptiveRefusal]:
@@ -169,6 +176,10 @@ def task_text(ctx: Any, state: Any) -> str:
     """The unit's task as the pipeline Developer receives it - goal, plan, design, the skills' decisions - plus, on a fresh
     attempt, the last real failure (the retry owner's evidence, never a guess)."""
     sections = [f"Goal:\n{_bounded(ctx.goal)}", f"Plan for this unit:\n{_bounded(ctx.plan)}"]
+    if ctx.recovery_contract_block:
+        # ADAPTIVE-OWNER-RECOVERY-001: why this unit runs again (a later unit's grounded failure in this unit's file, or the pending
+        # re-verification after an owner's repair) - the governing instruction of this conversation, first, as the pipeline gives it.
+        sections.insert(0, f"Why this unit is running again (Kriya's recovery requirement):\n{_bounded(ctx.recovery_contract_block)}")
     if ctx.design:
         sections.append(f"Design:\n{_bounded(ctx.design)}")
     if ctx.skills_prompt:
@@ -254,6 +265,13 @@ async def run_adaptive_generation(deps: AdaptiveDeps, state: Any, ctx: Any, reco
         if any(incident.get("type") == INCIDENT_RUN_DEADLINE for incident in incidents):
             raise AdaptiveOutcome("time_budget_exhausted", "the run's generation deadline passed during the adaptive conversation",
                                   result.final_compile_output)
+        grounded = deps.ground_failure(state, ctx, result, tools)
+        if grounded:
+            # The failure of the final bytes is deterministically grounded in another unit's existing file: the unit stops with a grounded
+            # plan-scope conflict for its owner's recovery (kriya/workflow/enforce_loop.py). A model's attempted write never grounds this.
+            raise AdaptiveOutcome("plan_scope_conflict", (
+                "PLAN_SCOPE_DEFECT: the real failure of this unit's final bytes is grounded in file(s) outside its planned write scope: "
+                + ", ".join(grounded[:10])), (getattr(state, "plan_scope_conflict", None) or {}).get("raw_evidence") or result.final_compile_output)
         if result.scope_conflict_files:
             deps.record_scope_conflict(state, ctx, result, ADAPTIVE_BINDING_GATE)
             raise AdaptiveOutcome("plan_scope_conflict", (

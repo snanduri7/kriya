@@ -30,13 +30,14 @@ from test_brownfield_fix_1c95b257 import (
     live_configuration,
     unexpected_log_records,
 )
+from test_d5_runtime_resource_grounding import GF_MAIN, GF_XML, LIVE_S8_FILES, _s8_workspace
 
 from kriya.config.authority import classify_field, value_gated_field_classification
 from kriya.config.config import AppConfig
 from kriya.core.llm import LLMClient
 from kriya.core.model_runtime import _native_messages
 from kriya.policy.approval import PlanReviewDecision, RuntimeCommandDecision, TypedApprovalCallback
-from kriya.workflow import adaptive_developer
+from kriya.workflow import adaptive_developer, enforce_loop
 from kriya.workflow.self_correction import _to_openai_tool_call_dicts
 
 FIX = Path(__file__).parent / "fixtures" / "brownfield_fix_1c95b257"
@@ -573,3 +574,101 @@ def test_a_later_unit_reads_the_files_earlier_units_of_the_run_created_but_write
     scope = adaptive_developer.adaptive_scope(deps, ctx, SimpleNamespace(all_files_written=[]))
     assert scope.readable == ["src/Protocol.java", "src/ignite-config.xml"]   # the authorized reader still refuses secret.env
     assert scope.writable == [] and scope.creatable == ("src/Main.java",)
+
+
+# ---------------------------------------------------------------- ADAPTIVE-OWNER-RECOVERY-001 (owner GO 0.0.46, 2026-12-17)
+
+def _owner_recovery_case(tmp_path, *, run_failure=True, written_at_run=None, final_written=None, final_check="SUCCESS",
+                         scope_conflict_files=(), allowed=(GF_MAIN,)):
+    """s8 of live 3d3244e0 at the end of its unresolved conversation: its run_app result, the conversation's writes, its final check."""
+    from kriya.policy.filesystem import WriteScopeMode
+    from kriya.workflow.failure import Failure
+
+    root = _s8_workspace(tmp_path)
+    failure = Failure(type="run_verification", message="RUNTIME VERIFICATION FAILURE",
+                      raw_output=(Path(__file__).parent / "fixtures" / "d5_runtime_resource" / "live_3d3244e0_s8_workdir.txt").read_text(),
+                      authority="deterministic")
+    written = {GF_MAIN: "rev-main"}
+    tools = adaptive_developer.AdaptiveTools(schemas=[], handlers={})
+    tools.executions["run_app"] = {"failure": failure if run_failure else None, "written": dict(written_at_run or written)}
+    result = SimpleNamespace(incidents=[{"final_check": final_check}], final_compile_output="BUILD OK",
+                             written_revisions=dict(final_written or written), scope_conflict_files=list(scope_conflict_files))
+    state = SimpleNamespace(all_files_written=[GF_MAIN], plan_scope_conflict=None)
+    ctx = SimpleNamespace(established_files=[p for p in LIVE_S8_FILES if p != GF_MAIN], worktree_path=str(root),
+                          write_scope_mode=WriteScopeMode.ALLOWLIST, allowed_write_relpaths=list(allowed), architect_files=[GF_MAIN],
+                          current_subtask_id="s8")
+    return state, ctx, result, tools
+
+
+def test_the_unresolved_conversations_real_runtime_failure_grounds_the_earlier_units_file(tmp_path):
+    from kriya.workflow.attempt import _ground_adaptive_failure
+
+    state, ctx, result, tools = _owner_recovery_case(tmp_path, scope_conflict_files=[GF_XML])
+    assert _ground_adaptive_failure(state, ctx, result, tools) == [GF_XML]
+    conflict = state.plan_scope_conflict
+    assert (conflict["attribution_tier"], conflict["grounded_evidence_basis"], conflict["required_files"], conflict["failure_type"]) == (
+        "locator", "adaptive_final_bytes", [GF_XML], "run_verification")
+    assert "#system['user.dir']/ignite-work" in conflict["raw_evidence"]
+    assert enforce_loop.adaptive_owner_recovery_refusal(conflict) is None
+
+
+@pytest.mark.parametrize("case", ["model_request_only", "stale_run", "passing_run", "own_file"])
+def test_a_model_request_a_stale_or_passing_run_or_an_in_scope_target_grants_no_owner_recovery(tmp_path, case):
+    """The model's attempted write of the XML never grounds it; a run superseded by a later write, a passing run, and a grounded file the
+    unit may itself write give nothing either."""
+    from kriya.workflow.attempt import _ground_adaptive_failure
+
+    kwargs = {"scope_conflict_files": [GF_XML]}
+    if case == "model_request_only":
+        kwargs["run_failure"] = False
+    elif case == "stale_run":
+        kwargs["final_written"] = {GF_MAIN: "rev-main-later"}
+    elif case == "passing_run":
+        kwargs["run_failure"] = False
+        kwargs["scope_conflict_files"] = []
+    elif case == "own_file":
+        kwargs["allowed"] = (GF_MAIN, GF_XML)
+    state, ctx, result, tools = _owner_recovery_case(tmp_path, **kwargs)
+    assert _ground_adaptive_failure(state, ctx, result, tools) == []
+    assert state.plan_scope_conflict is None
+
+
+def _conflict(**overrides):
+    return {"classification": "PLAN_SCOPE_DEFECT", "required_files": [GF_XML], "attribution_tier": "locator",
+            "grounded_evidence_basis": "adaptive_final_bytes", **overrides}
+
+
+def _exec_plan(owner="s6", artifact=GF_XML, action="must_change"):
+    from kriya.workflow.recovery_plan import RecoveryAction
+
+    participant = SimpleNamespace(artifact=artifact, recovery_action=RecoveryAction(action))
+    return SimpleNamespace(groups=(SimpleNamespace(owner_subtask_id=owner, participants=(participant,)),))
+
+
+ORDER = ["s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8"]
+DONE = {sid: "completed" for sid in ORDER[:7]}
+
+
+@pytest.mark.parametrize(("conflict", "plan", "states", "expected"), [
+    (_conflict(), _exec_plan(), DONE, None),
+    (_conflict(attribution_tier="self_correction", grounded_evidence_basis=None), _exec_plan(), DONE, "ADAPTIVE_OWNER_RECOVERY_UNGROUNDED"),
+    (_conflict(attribution_tier="architectural_owner"), _exec_plan(), DONE, "ADAPTIVE_OWNER_RECOVERY_UNGROUNDED"),
+    (_conflict(grounded_evidence_basis=None), _exec_plan(), DONE, "ADAPTIVE_OWNER_RECOVERY_UNGROUNDED"),
+    ({}, _exec_plan(), DONE, "ADAPTIVE_OWNER_RECOVERY_UNGROUNDED"),
+    (_conflict(), _exec_plan(), {**DONE, "s6": "needs_review"}, "ADAPTIVE_OWNER_RECOVERY_OWNER_NOT_EARLIER_COMPLETED"),
+    (_conflict(), _exec_plan(owner="s8"), DONE, "ADAPTIVE_OWNER_RECOVERY_OWNER_NOT_EARLIER_COMPLETED"),
+    (_conflict(), _exec_plan(owner="s9"), DONE, "ADAPTIVE_OWNER_RECOVERY_OWNER_NOT_EARLIER_COMPLETED"),
+    (_conflict(), _exec_plan(artifact="src/main/resources/applicationContext.xml"), DONE, "ADAPTIVE_OWNER_RECOVERY_SCOPE_NOT_GROUNDED"),
+    (_conflict(), _exec_plan(action="may_change"), DONE, None),       # the canonical decision-participant route, for the grounded file only
+    (_conflict(), _exec_plan(action="verify"), DONE, "ADAPTIVE_OWNER_RECOVERY_SCOPE_NOT_GROUNDED"),
+])
+def test_only_a_grounded_conflict_reopens_only_its_completed_earlier_owner_for_only_the_grounded_file(conflict, plan, states, expected):
+    assert enforce_loop.adaptive_owner_recovery_refusal(conflict, plan, "s8", ORDER, states) == expected
+
+
+def test_a_reopened_units_conversation_is_given_the_recovery_evidence_first():
+    ctx = SimpleNamespace(goal="G", plan="P", design="", skills_prompt="", recovery_contract_block="MUST FIX: the relative workDirectory")
+    text = adaptive_developer.task_text(ctx, SimpleNamespace(error_context=""))
+    assert text.startswith("Why this unit is running again") and "MUST FIX: the relative workDirectory" in text
+    assert "Why this unit" not in adaptive_developer.task_text(SimpleNamespace(**{**vars(ctx), "recovery_contract_block": ""}),
+                                                               SimpleNamespace(error_context=""))

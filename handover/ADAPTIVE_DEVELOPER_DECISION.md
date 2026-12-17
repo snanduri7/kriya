@@ -361,7 +361,9 @@ The first greenfield rehearsal replayed 3d3244e0's REPAIRED final bytes, a path 
    s8 "Files you may read: (empty)"), and its patch of s6's file got the untrue answer "not a file in this attempt's sandbox".
 2. Design limit, OPEN: s8's application run fails on s6's relative workDirectory; adaptive mode has no owner recovery (Checkpoint A, 10:
    one recovery owner) so s8 stops PLAN_SCOPE_INSUFFICIENT (required_files [ignite-config.xml]) and the run ends FAILURE (no false
-   success). The pipeline repaired the same defect through its owner-recovery path. Run 3 is NO-GO until this is decided.
+   success). [CORRECTED 2026-12-17, see 12.5: the pipeline did NOT repair it through grounded owner recovery - its sealed records show
+   the scope came from the model's PLAN_SCOPE_REVISION_REQUIRED request and the edit from the owner-recovery self-correction shortcut; s6
+   was never reopened.] Run 3 is NO-GO until this is decided.
 Proposal (for the owner, not implemented): enable the existing grounded plan-scope revision and owner-recovery loops for adaptive units
 (enforce_loop `pipeline_recovery_off` -> convergence only for those two loops; final repair, verification-owner reopen, convergence and the
 gate micro-loops stay off), pass ctx.recovery_contract_block into adaptive_developer.task_text so a reopened unit's conversation receives the
@@ -369,3 +371,55 @@ evidence, and prove it by the trajectory replay (s6 reopened with s8's failure, 
 negative control (an unowned, ungrounded file still stops).
 Adaptive retry stage rehearsed on the bundled backend (20261217T122124-9d111abc): attempt 2 skips qwen3.6 (ADAPTIVE_MODEL_NOT_TOOL_CAPABLE,
 measured with and without the runtime probe), fresh conversation on qwen4, SUCCESS, oracle PASS.
+
+### 12.5 0.0.46: deterministic configuration grounding and adaptive owner recovery (owner GO "KRIYA 0.0.46", 2026-12-17; ADAPTIVE-OWNER-RECOVERY-001)
+
+Corrected evidence (MEASURED, sealed records of live pipeline 20261214T092035-3d3244e0): s8 attempt 1 diagnosis = locator
+MainApplication.java:46 (seq 452); the conflict naming ignite-config.xml came from the Developer's own out-of-plan block (seq 453,
+PLAN_SCOPE_REVISION_REQUIRED); the XML was then edited by `_attempt_owner_recovery_self_correction` (seq 461/506, two tool-less model calls,
+no s6 unit.opened, plan fingerprint unchanged). That repair was model-requested, not grounded.
+
+The change (one owner per decision, nothing new decides authority):
+1. `failure_grounding.ground_runtime_configuration_value` (called by `attribution._attribute_from_locator` after the named-resource
+   grounding, which keeps precedence; run_verification only): the deepest exception whose message quotes a value declared by a candidate
+   configuration file (XML attribute/text via ElementTree, .properties key=value, YAML scalars; comments never count; values of >= 8 chars
+   that are not a bare word) grounds that file - only when exactly one configuration file declares it, no other candidate file contains it,
+   and the exception has no candidate frame of its own (the D5 frame precedence). Anything else: ungrounded.
+2. Adaptive attempt (`attempt._ground_adaptive_failure`, via `AdaptiveDeps.ground_failure`): when the conversation ends unresolved, the
+   real failure of its FINAL bytes (the final build check when it failed, else the last `run_app` failure whose executed write revisions
+   equal the conversation's final ones) goes through the locator tier; grounded existing files outside the unit's scope become its
+   plan-scope conflict (tier locator, `grounded_evidence_basis: adaptive_final_bytes`). The model's attempted out-of-scope write never
+   grounds anything (it keeps tier self_correction and stops PLAN_SCOPE_INSUFFICIENT).
+3. `enforce_loop`: for an adaptive unit the owner-recovery loop runs only for that grounded basis (`adaptive_owner_recovery_refusal`);
+   the canonical recovery plan is narrowed to the groups holding only grounded files (`adaptive_grounded_recovery_plan`: decision
+   co-participants are never reopened); every kept owner must be a COMPLETED unit ordered before the failed one; MUST_CHANGE or the
+   canonical decision-participant MAY_CHANGE route (RECOVERY-SHARED-DECISION-PARTICIPANTS-CANNOT-MAY-CHANGE-001) - the reopened owner runs
+   its own adaptive conversation (`task_text` puts the recovery block first), never the self-correction shortcut; the consumer is re-verified
+   by a fresh conversation (no verifier replay). Plan-scope revision, convergence, final repair and verification-owner reopen stay off.
+   Root cause found in rehearsal: `repair_mode: convergence` beside `developer_mode: adaptive` (the greenfield kit) zeroed the owner loop;
+   an adaptive unit never enters convergence, so the loop bound is `convergence_mode and not adaptive_mode`.
+Reading taken: the GO named `execution_role="owner_recovery"`; the canonical owner classifies s6's file as a participant of the recorded
+decision `ignite-java17:spring-xml-startup-mechanism`, so it is reopened through the canonical MAY_CHANGE route
+(`may_change_owner_recovery`, same approved file scope, change not presumed) rather than overriding that owner ruling.
+
+Proof (MEASURED, model-free, dev tree):
+- Greenfield trajectory replay of 3d3244e0 (`scripts/adaptive_m1_rehearsal.py --task greenfield`), launch 20261217T132052-acfcc66f: PASS -
+  ADAPTIVE_FAILURE_GROUNDED_OUTSIDE_SCOPE unit=s8 files=[ignite-config.xml] (configuration value), ADAPTIVE_OWNER_RECOVERY_NARROWED kept
+  group.s6 dropped s5 applicationContext.xml, s6 reopened once (its conversation saw the failure evidence, changed only its file, gates
+  passed, s8 invalidated), CONSUMER_RETRY s8 run_app SUCCESS, OWNER_RECOVERY_COMPLETED passed=True, terminal SUCCESS, final change_approval,
+  staged == applied per file, the 9 files equal live's final bytes, kit oracle PASS. 10 adaptive conversations, 0 violations.
+- Symptom adaptive 20261217T132516-678cd080 PASS, symptom pipeline 20261217T132802-44feb757 PASS, fail-first retry 20261217T133031-3eb9b8d3
+  PASS (no grounding fired: the symptom's failure grounds inside the unit's scope).
+- Earlier rehearsal runs of this change (r1-r5) are kept as evidence: r1 the convergence-mode loop bound (product defect, fixed), r2/r3 the
+  guard refusing the canonical MAY_CHANGE route and then the decision co-participant (fixed by narrowing), r4/r5 harness defects (a
+  fragment SEARCH; an unconditional scripted patch after a passing run).
+- Focused tests: tests/test_d5_runtime_resource_grounding.py (live 3d3244e0 value; second config / Java constant / comment-only / fragment /
+  non-runtime negatives; candidate-frame precedence; properties and YAML), tests/test_adaptive_developer_m1.py (grounding of the final
+  failure; model-request-only / stale run / passing run / in-scope negatives; the refusal table: ungrounded, architectural_owner, owner not
+  completed / later / self / unknown, co-participant, VERIFY; recovery block first). Stale revision: the reopened owner writes through the
+  same loop writer as tests/test_agentic_core_negative_controls.py::test_2 (refused against a stale revision). Permitted scope:
+  tests/test_owner_recovery_permitted_scope_001.py green. 279 attribution tests green.
+- Pre-existing reds at 279b872 (identical with and without this change, MEASURED in a clean worktree): the 22 kernel goldens; 5 architecture
+  guards (cycle count 60->61, import-direction allowlist for fallback_decision/outcome/self_correction/workflow_controller, patch-point table
+  for attempt._dependency_graph_db_path/_enter_developer_model, fallback_decision in a cycle); test_lifecycle_smoke_commits_exactly_the_
+  verified_bytes[enforce] (closer runs). Registry: ADAPTIVE-BRANCH-GUARD-REDS-001.

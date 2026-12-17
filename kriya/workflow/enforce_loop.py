@@ -4018,12 +4018,14 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                     break
             else:
                 if pipeline_recovery_off:
-                    # The loop above ran no revision at all (convergence or adaptive mode): no bound was hit and no owner recovery follows.
-                    if scope_conflict:
+                    # The loop above ran no revision at all (convergence or adaptive mode): no bound was hit. Convergence mode reopens no
+                    # owner; adaptive mode reopens one only for a deterministically grounded conflict (ADAPTIVE-OWNER-RECOVERY-001, below).
+                    if scope_conflict and (not adaptive_mode or adaptive_owner_recovery_refusal(scope_conflict) is not None):
                         deps.logger.error(
-                            "PLAN_SCOPE_INSUFFICIENT subtask=%s required_files=%s - %s mode revises no plan and reopens no owner; the unit "
-                            "stops with the scope conflict.", subtask.id, sorted(set(scope_conflict.get("required_files", []))),
-                            "adaptive" if adaptive_mode else "convergence")
+                            "PLAN_SCOPE_INSUFFICIENT subtask=%s required_files=%s - %s mode revises no plan and reopens no owner %s; the "
+                            "unit stops with the scope conflict.", subtask.id, sorted(set(scope_conflict.get("required_files", []))),
+                            "adaptive" if adaptive_mode else "convergence",
+                            f"({adaptive_owner_recovery_refusal(scope_conflict)})" if adaptive_mode else "")
                 elif (
                     scope_conflict.get("classification") == "PLAN_SCOPE_DEFECT"
                     and grounded_scope_files
@@ -4057,7 +4059,13 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
             # verification unit, was followed by a consumer rerun that failed DIFFERENTLY. This unit's local state only: never
             # persisted, never a stage state, and consumed by the verification-owner episode that follows.
             changed_failure_owners: set = set()
-            for _owner_recovery_cycle in range(0 if pipeline_recovery_off else deps._MAX_PLAN_SCOPE_REVISION_ATTEMPTS):
+            # ADAPTIVE-OWNER-RECOVERY-001 (owner GO 0.0.46): an adaptive unit's deterministically grounded conflict in an earlier unit's file
+            # reopens that owner here, through the same recovery plan, budgets, invalidation and consumer retry; convergence mode reopens none.
+            # An adaptive unit never enters the convergence loop (above), so ``repair_mode: convergence`` beside ``developer_mode: adaptive``
+            # (the 0.0.45/0.0.46 greenfield kit) must not take this owner away from it either.
+            for _owner_recovery_cycle in range(0 if convergence_mode and not adaptive_mode else deps._MAX_PLAN_SCOPE_REVISION_ATTEMPTS):
+                if adaptive_mode and adaptive_owner_recovery_refusal(scope_conflict) is not None:
+                    break                   # ungrounded (a model's attempted write, a self-diagnosis) or empty: the unit's stop stands
                 # General Obligation-Centric Recovery Execution (2026-08-30):
                 # generalizes MA8.1's owner-recovery loop from exactly-one-
                 # owner to N independently, unambiguously resolved owners -
@@ -4079,6 +4087,20 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                     plan_generation=recovery_plan_generation_by_subtask.get(subtask.id, 0),
                     recovery_generation_by_key=recovery_generation_by_key,
                 )
+                if adaptive_mode and exec_plan is not None:
+                    exec_plan, dropped_groups = adaptive_grounded_recovery_plan(exec_plan, scope_conflict)
+                    if dropped_groups:
+                        deps.logger.info(
+                            "ADAPTIVE_OWNER_RECOVERY_NARROWED subtask=%s kept=%s dropped=%s - only the owner of a grounded file is reopened; "
+                            "the decision's co-participants are not.", subtask.id, list(exec_plan.group_order), dropped_groups)
+                adaptive_refusal = (
+                    adaptive_owner_recovery_refusal(scope_conflict, exec_plan, subtask.id, order, approved_stage_states)
+                    if adaptive_mode and exec_plan is not None else None
+                )
+                if adaptive_refusal is not None:
+                    deps.logger.warning("ADAPTIVE_OWNER_RECOVERY_REFUSED subtask=%s reason=%s required_files=%s - no owner is reopened.",
+                                        subtask.id, adaptive_refusal, sorted(set(scope_conflict.get("required_files", []))))
+                    break
                 if exec_plan is None:
                     # build_recovery_execution_plan already logged
                     # SCOPE_RECOVERY_OWNER_UNRESOLVED or
@@ -4517,7 +4539,8 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                     # R4 verification parity: the self-correction result carries no verification evidence, so an
                     # owner that declares verification goes straight to the governed owner recovery (never
                     # self-corrected first and then re-invoked over already-mutated bytes to obtain the evidence).
-                    if _self_correction_kernel is not None and not owner.verification:
+                    # ADAPTIVE-OWNER-RECOVERY-001: an adaptive owner corrects in its own reopened conversation, never this shortcut.
+                    if _self_correction_kernel is not None and not owner.verification and not adaptive_mode:
                         owner_result = await deps._attempt_owner_recovery_self_correction(
                             kernel=_self_correction_kernel,
                             developer_llm=deps.workflow_engine.developer.llm,
@@ -4730,7 +4753,8 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
                         # generated again, as before.
                         pending_context = DEPENDENT_VERIFICATION_PENDING_CONTEXT.format(owners=owners_repaired)
                         previous_dependent_failure = _dependent_failure_identity(call_result)
-                        replay_handle, replay_refusal = _replayable_handle(subtask)
+                        # ADAPTIVE-DEVELOPER-001: an adaptive consumer is re-verified by a fresh conversation, never a carried-verifier replay.
+                        replay_handle, replay_refusal = (None, None) if adaptive_mode else _replayable_handle(subtask)
                         if replay_refusal is not None:
                             deps.logger.info(
                                 "VERIFIER_REPLAY_REFUSED subtask=%s reason=%s - the consumer is generated again.",
@@ -6399,6 +6423,67 @@ def recovery_progress_files(owner: Subtask, must_change_files: Sequence[str], ma
         return []
     may_change = {getattr(p, "artifact", None) for p in may_change_participants}
     return sorted(set(must_change_files) | {pf.path for pf in owner.planned_files if pf.path not in may_change})
+
+
+ADAPTIVE_OWNER_RECOVERY_UNGROUNDED = "ADAPTIVE_OWNER_RECOVERY_UNGROUNDED"
+ADAPTIVE_OWNER_RECOVERY_OWNER_NOT_EARLIER_COMPLETED = "ADAPTIVE_OWNER_RECOVERY_OWNER_NOT_EARLIER_COMPLETED"
+ADAPTIVE_OWNER_RECOVERY_SCOPE_NOT_GROUNDED = "ADAPTIVE_OWNER_RECOVERY_SCOPE_NOT_GROUNDED"
+# The deterministic tiers an adaptive unit's conflict may carry (kriya/workflow/attribution.py DETERMINISTIC_ATTRIBUTION_TIERS without
+# "architectural_owner": that tier is a writer's denial of a write the model attempted, not evidence of where the failure is).
+_ADAPTIVE_GROUNDED_TIERS = frozenset({"locator", "authoritative_deterministic"})
+
+
+def adaptive_grounded_recovery_plan(exec_plan: Any, scope_conflict: Mapping[str, Any]) -> Tuple[Any, Dict[str, List[str]]]:
+    """ADAPTIVE-OWNER-RECOVERY-001: the canonical recovery plan narrowed to the groups whose every participant is a grounded file. The
+    canonical owner widens a grounded decision participant over the decision's co-participants (each MAY_CHANGE under its own owner); an
+    adaptive run reopens only the owner of the grounded file. Never widens; returns the plan unchanged when nothing is dropped, and the
+    dropped groups (owner -> artifacts) for the log."""
+    grounded = set(scope_conflict.get("required_files") or ())
+    kept = tuple(group for group in exec_plan.groups if all(p.artifact in grounded for p in group.participants))
+    dropped = {group.owner_subtask_id: sorted(p.artifact for p in group.participants) for group in exec_plan.groups if group not in kept}
+    if not dropped:
+        return exec_plan, {}
+    kept_ids = {group.group_id for group in kept}
+    order = tuple(group_id for group_id in exec_plan.group_order if group_id in kept_ids)
+    narrowed = dataclasses.replace(
+        exec_plan, groups=kept, group_order=order, active_group_id=order[0] if order else None, completed_group_ids=())
+    return narrowed, dropped
+
+
+def adaptive_owner_recovery_refusal(
+    scope_conflict: Optional[Mapping[str, Any]], exec_plan: Any = None, failed_subtask_id: str = "",
+    order: Sequence[str] = (), stage_states: Optional[Mapping[str, str]] = None,
+) -> Optional[str]:
+    """ADAPTIVE-OWNER-RECOVERY-001 (owner GO 0.0.46, 2026-12-17): why an adaptive unit's scope conflict may NOT reopen an owner, or None.
+
+    Allowed only when the conflict is the one an adaptive attempt records from canonical deterministic attribution of the real failure of
+    its final bytes (attempt._ground_adaptive_failure: basis ``adaptive_final_bytes``, a deterministic tier) - never from a model's attempted
+    write (tier "self_correction") or a writer's denial of one. With the recovery plan built by the canonical owner resolution: every group
+    is reopened only for grounded files - MUST_CHANGE, or MAY_CHANGE when the canonical owner classifies a grounded file as a participant of
+    a recorded integration decision (RECOVERY-SHARED-DECISION-PARTICIPANTS-CANNOT-MAY-CHANGE-001; its co-participants are never added) -
+    and its owner is a COMPLETED unit ordered BEFORE the failed one. A VERIFY-only or ungrounded participant, or anything else: a typed
+    refusal, and the unit's PLAN_SCOPE_INSUFFICIENT stop stands."""
+    conflict = dict(scope_conflict or {})
+    if (not conflict or conflict.get("classification") != "PLAN_SCOPE_DEFECT"
+            or conflict.get("grounded_evidence_basis") != "adaptive_final_bytes"
+            or conflict.get("attribution_tier") not in _ADAPTIVE_GROUNDED_TIERS or not conflict.get("required_files")):
+        return ADAPTIVE_OWNER_RECOVERY_UNGROUNDED
+    if exec_plan is None:
+        return None
+    if not exec_plan.groups:
+        return ADAPTIVE_OWNER_RECOVERY_SCOPE_NOT_GROUNDED      # no group reopens a grounded file (all were co-participants)
+    grounded = set(conflict.get("required_files") or ())
+    states = dict(stage_states or {})
+    order = list(order)
+    for group in exec_plan.groups:
+        owner_id = group.owner_subtask_id
+        if (owner_id == failed_subtask_id or owner_id not in order or failed_subtask_id not in order
+                or order.index(owner_id) >= order.index(failed_subtask_id) or states.get(owner_id) != "completed"):
+            return ADAPTIVE_OWNER_RECOVERY_OWNER_NOT_EARLIER_COMPLETED
+        for participant in group.participants:
+            if participant.artifact not in grounded or getattr(participant.recovery_action, "value", None) not in ("must_change", "may_change"):
+                return ADAPTIVE_OWNER_RECOVERY_SCOPE_NOT_GROUNDED
+    return None
 
 
 def owner_recovery_permitted_scope(owner: Subtask, approved_plan: Any) -> List[str]:
