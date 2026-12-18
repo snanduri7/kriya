@@ -325,7 +325,7 @@ PLANNED_ENTRYPOINT_AUTHORITY = (
     "The approved plan assigns the application's entry point to this one file. Any build or run configuration that names a main "
     "class, module or script must name exactly this one, and the file must declare exactly it; do not invent another name."
 )
-_JAVA_MAIN_SOURCE_ROOT = "src/main/java/"
+_JAVA_MAIN_SOURCE_DIRECTORY = "src/main/java/"
 
 
 def planned_entrypoint_for(plan: EngineeringPlan, subtask: Subtask) -> Optional[Dict[str, Any]]:
@@ -355,8 +355,8 @@ def planned_entrypoint_for(plan: EngineeringPlan, subtask: Subtask) -> Optional[
         return None
     fact: Dict[str, Any] = {"file": path, "planned_by": owner_ids[0], "authority": PLANNED_ENTRYPOINT_AUTHORITY}
     normalized = path.replace("\\", "/")
-    if normalized.endswith(".java") and _JAVA_MAIN_SOURCE_ROOT in normalized:
-        relative = normalized.split(_JAVA_MAIN_SOURCE_ROOT, 1)[1][:-len(".java")]
+    if normalized.endswith(".java") and _JAVA_MAIN_SOURCE_DIRECTORY in normalized:
+        relative = normalized.split(_JAVA_MAIN_SOURCE_DIRECTORY, 1)[1][:-len(".java")]
         if re.fullmatch(r"[A-Za-z_$][\w$]*(/[A-Za-z_$][\w$]*)*", relative):
             fact["java_main_class"] = relative.replace("/", ".")
     return fact
