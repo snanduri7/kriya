@@ -922,18 +922,36 @@ def test_the_validator_has_exactly_these_verification_gate_entries():
         "contained_maven_build": "RUNTIME_VERIFICATION_GATE"}  # D2 S4: the contained `mvn package` a finite command's artifact needs, inside the preparation's session
 
 
+# Validator methods that are not a decorated gate but refuse, before anything spawns, unless a verification scope is open (the
+# expression their refusing `if` starts with). Each spawns only in a Kriya-owned copy, never the worktree:
+RUNTIME_SCOPED_ENTRIES = {
+    # MAVEN-SPOTLESS-FORMATTER-CORRECTION-001 (dab9230): formats a proven COPY of the convicting gate's bound tree, only from inside that gate.
+    "format_bound_copy_offline": "self._gate is None or view is None or binding is None",
+    # R3 / SO-1R (d04766c): the scope's ephemeral dependency directory; outside a gate, a verification session or an authority run it is a
+    # typed refusal. Its first Maven use builds the sealed seed in an export of the committed base under the state root's dependency-seeds.
+    "_dependency_cache_dir": "self._gate_caches is None",
+}
+
+
 def test_every_validator_method_that_can_start_a_process_is_reachable_only_through_a_gate():
     """No alternate shared-worktree execution path inside the seam: a method that spawns (or hands the validator to a build adapter, which spawns) is either a
     gate or is called ONLY by gated methods; the one exception is `_run_gradle_cmd`, which the Gradle adapter calls from its own compile/test methods (checked
     below), and those are only ever invoked from gated validator methods."""
     methods, _calls, callers, seeds, gate_name = _validator_model()
 
+    import ast as _ast
+
     def gated(name, seen=()):
-        if gate_name(methods[name]):
+        if gate_name(methods[name]) or name in RUNTIME_SCOPED_ENTRIES:
             return True
         parents = callers[name] - set(seen) - {name}
         return bool(parents) and all(gated(parent, (*seen, name)) for parent in parents)
 
+    # A runtime-scoped entry is not decorated, but its body refuses before anything spawns unless a verification scope is open (the
+    # refusal condition named here must stay in its body, so removing the check fails this test).
+    for name, condition in RUNTIME_SCOPED_ENTRIES.items():
+        refusing = [node for node in _ast.walk(methods[name]) if isinstance(node, _ast.If) and _ast.unparse(node.test).startswith(condition)]
+        assert refusing, f"{name} no longer refuses outside a verification scope ({condition})"
     # `_run_cmd_with_timeout` is the spawn primitive itself: what matters is that each of its callers is a gate or called only by gates
     ungated = sorted(name for name in seeds - {"_run_cmd_with_timeout"} if not gated(name))
     assert ungated == ["_run_gradle_cmd"]
@@ -958,7 +976,12 @@ def test_no_module_outside_the_validator_runs_a_gate_command_against_the_worktre
     pattern = re.compile(r"\._run_cmd_with_timeout\(|\._run_maven_cmd\(|\._run_gradle_cmd\(")
     outside = sorted(str(path.relative_to(root.parent)) for path in root.rglob("*.py")
                      if "kriya/tools/validate.py" not in str(path) and "kriya/capabilities/" not in str(path) and pattern.search(path.read_text()))
-    assert outside == ["kriya/workflow/authority_bundle.py"]  # runs in a Kriya-made export (X5 residual), never the worktree
+    assert outside == [
+        "kriya/workflow/authority_bundle.py",   # runs in a Kriya-made export (X5 residual), never the worktree
+        # MR-2 step D (b7c152a): the contained `mvn package` of the upstream in a git-less export of its committed base plus the overlay,
+        # declared by its creator (declare_execution_copy) and checked to be exactly the base tree first; never the worktree
+        "kriya/workflow/mr_promotion.py",
+    ]
 
 
 def _recorded_cwds(monkeypatch, real_environment=False):
@@ -1017,8 +1040,17 @@ def test_the_java_gate_entries_execute_in_a_view_and_never_in_the_worktree(tmp_p
         except Exception:  # pylint: disable=broad-except
             pass
     assert cwds, "nothing was spawned"
+    from kriya.tools.dependency_cache import seeds_directory
+
+    # SO-1R (d04766c): the one other place a Java gate's process may run is the sealed dependency seed's build, in an export of the
+    # committed base inside a private staging directory under the state root's dependency-seeds (dependency_cache.staging_directory).
+    seed_staging = os.path.join(os.path.realpath(seeds_directory(_state_root())), ".staging-")
+    gated_cwds = [cwd for cwd in cwds if os.path.realpath(cwd).startswith(os.path.realpath(_views()) + os.sep)]
+    assert gated_cwds, cwds
     for cwd in cwds:
-        assert os.path.realpath(cwd).startswith(os.path.realpath(_views()) + os.sep), cwd
+        real = os.path.realpath(cwd)
+        assert not (real + os.sep).startswith(os.path.realpath(str(root)) + os.sep), cwd     # never the worktree
+        assert real.startswith(os.path.realpath(_views()) + os.sep) or real.startswith(seed_staging), cwd
 
 
 # --- cleanup: every way out of a gate removes the view, and a failed removal never rewrites the gate's truth -------------------------------
