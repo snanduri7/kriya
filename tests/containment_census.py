@@ -147,6 +147,12 @@ FILE_RULES: Dict[str, Tuple[str, str]] = {'tests/architecture/test_containment_d
  'tests/test_w33_bound_membership_guards.py': ('S', 'M'),
  'tests/test_slice_f_gate_path.py': ('S', 'M'),
  'tests/test_w216a_compile_text_guard.py': ('S', 'M'),
+ # Final certification 2026-12-18: the W2-16a siblings (gates scripted; Maven/model text attribution, mode-independent) and R13's refused-launch verdict
+ # consult the canonical decision through PolymorphicValidator; MEASURED: every test passes and only the census tripwire failed at teardown.
+ 'tests/test_w216a_model_text_guard.py': ('S', 'M'),
+ 'tests/test_w216a_maven_model_echo.py': ('S', 'M'),
+ 'tests/test_w216a_model_version_echo.py': ('S', 'M'),
+ 'tests/test_r13_environment_verdict.py': ('N', 'C'),  # asserts the real refused-launch verdict: no stand-in
  'tests/test_generation_service.py': ('S', 'M'),
  'tests/test_goal_design_dedup_001.py': ('S', 'M'),
  'tests/test_gr0_negative_model_authority.py': ('S', 'M'),
