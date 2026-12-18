@@ -91,14 +91,16 @@ def test_segmentation_negative_and_boundary_controls(goal, expected):
 
 
 # ---------------------------------------------------------------- 2. entry policy through the real controller
-async def _controller_run(tmp_path, policy):
+async def _controller_run(tmp_path, policy, **legacy_kwargs):
     from kriya.workflow import workflow_controller as wc
     from kriya.workflow.plan_schema import ChangeKind
     from kriya.workflow.triage import EngineeringRoute, ExecutionWeight, ImpactVector, RiskClass
     (tmp_path / "README.md").write_text("project\n")
     cfg = AppConfig()
     cfg.autonomy.spec_compliance_enabled = True
-    # As the recorded desktop run: production's offline knowledge policy and the bundled Skills (its KnowledgeGuard cleared).
+    # As the recorded desktop run: production's offline knowledge policy and the bundled Skills. Since KNOWLEDGE-GUARD-NOVELTY-001 (afb3f6e,
+    # 2026-12-12) "Spring Framework 5.3.29" is a coordinate no bundled Skill covers, so the guard clears only with the operator's acknowledgement
+    # (knowledge_risk_confirmed, as `-y` / the permissive knowledge policy pass it); without it the strict stop below is the valid refusal.
     cfg.knowledge.offline_mode = True
     cfg.paths.skills = str(Path(__file__).resolve().parent.parent / "skills")
     cfg.autonomy.requirement_unknown_policy = policy
@@ -111,7 +113,7 @@ async def _controller_run(tmp_path, policy):
     we.planner.run = AsyncMock(side_effect=RuntimeError("PLANNER_BOUNDARY_REACHED"))  # model-free: stop at the first Planner call
     we.acceptance = None
     try:
-        result = await wc.WorkflowController(we).execute(RECORDED_GOAL, str(tmp_path), migration_mode="enforce")
+        result = await wc.WorkflowController(we).execute(RECORDED_GOAL, str(tmp_path), migration_mode="enforce", **legacy_kwargs)
     except RuntimeError as error:
         assert str(error) == "PLANNER_BOUNDARY_REACHED"
         result = None
@@ -127,8 +129,21 @@ def test_production_seals_run_unverified_accepts_block_and_refuses_record():
 
 @pytest.mark.usefixtures("bound_workspace")
 @pytest.mark.asyncio
-async def test_run_unverified_admits_the_recorded_goal_and_reaches_the_planner(tmp_path):
+async def test_without_the_acknowledgement_the_strict_knowledge_guard_stops_the_recorded_goal_before_the_planner(tmp_path):
+    """The valid refusal the two runs below acknowledge: no plan review is offered, so the uncovered Spring coordinate stops the run before
+    the Planner (a structural gap: offline, the release date is unknown and no bundled Skill covers it), whatever the requirement policy."""
     we, result = await _controller_run(tmp_path, "run_unverified")
+    legacy = result.legacy_result
+    assert legacy["status"] == "knowledge_gap" and we.planner.run.await_count == 0
+    assert [(g["library"], g["version"], g["release_date"], g["risk_level"]) for g in legacy["gap_report"]["gaps"]] == [
+        ("org.springframework:spring-context", "5.3.29", None, "MEDIUM")]
+    assert "No verified skill file" in legacy["gap_report"]["gaps"][0]["reason"]
+
+
+@pytest.mark.usefixtures("bound_workspace")
+@pytest.mark.asyncio
+async def test_run_unverified_admits_the_recorded_goal_and_reaches_the_planner(tmp_path):
+    we, result = await _controller_run(tmp_path, "run_unverified", knowledge_risk_confirmed=True)
     assert we.planner.run.await_count == 1, getattr(result, "legacy_result", None)
     assert "Protocol" in str(we.planner.run.await_args)  # the operator's goal reached the Planner
 
@@ -136,7 +151,7 @@ async def test_run_unverified_admits_the_recorded_goal_and_reaches_the_planner(t
 @pytest.mark.usefixtures("bound_workspace")
 @pytest.mark.asyncio
 async def test_explicit_block_still_refuses_the_recorded_goal_before_the_planner(tmp_path):
-    we, result = await _controller_run(tmp_path, "block")
+    we, result = await _controller_run(tmp_path, "block", knowledge_risk_confirmed=True)
     legacy = result.legacy_result
     assert legacy["failure_category"] == "verification_authority_required"
     assert legacy["reason_codes"] == [VERIFICATION_AUTHORITY_REQUIRED] and legacy["quality_gates_passed"] is False
