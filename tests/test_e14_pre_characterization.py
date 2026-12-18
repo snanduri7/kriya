@@ -307,7 +307,8 @@ PATH_TABLE: Dict[str, tuple] = {
                                              [("approval_required", "approval_required")]),
     # 87980c7 APPROVAL-CONSOLIDATION-001 (kernel golden re-attributed in d8d67a0): the per-unit approval is gone, so the unit's own row is a
     # success; the person refuses the COMPLETE change at the terminal, which the dict reports as human_rejected; the run's row and the
-    # RunRecord stay failed.
+    # RunRecord stay failed. W3-6 allows exactly this: "a more specific category set where the failure was decided ... is kept"
+    # (workflow_controller enforce trace; its own control pins workspace_commit_failed the same way, test_w36_terminal_result_truth).
     "enforce_approval_refused": ("run_record", "human_rejected", False, "failed", None, "run_record",
                                  [("success", None), ("failed", "failed")]),
     # design-stage stops (OI-40) and the stage-4 prelude. W3-6: the dict now carries the category its trace row records (it was MISSING); quality_gates_passed stays
