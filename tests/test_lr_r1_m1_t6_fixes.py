@@ -312,28 +312,33 @@ def test_d_a_failed_tool_subtask_is_the_terminal_condition(tmp_path, monkeypatch
 
 # -- E: refused-before-dispatch and no-model-call semantics -----------------------------------
 
-def test_e_a_call_refused_before_dispatch_is_not_a_missing_response(tmp_path, monkeypatch):
+def test_e_a_large_file_under_a_small_output_budget_is_dispatched_not_refused(tmp_path, monkeypatch):
+    """T6-SCENARIO-PREMISES-SUPERSEDED-001 (family 2): EDIT-FIRST-ALTERNATIVES-001 (2bae24f) offers the anchored edit beside the whole file, so
+    this large-file / small-output-budget request fits and is DISPATCHED (MEASURED 2026-12-18: no producer of a pre-dispatch refusal remains on
+    this path, patch-capable or not, also after an anchor miss). The real path now proves that; the explain contract for a refused call keeps
+    its own positive and negative proof in test_t6_family2_a_call_refused_before_dispatch_is_not_a_missing_response_synthetic."""
     from _t6_harness import RENAME_GOAL, output_budget_config, rename_responder
 
     observed = direct_run(tmp_path, monkeypatch, rename_responder, {"calc.py": __import__("_t6_harness").BIG_CALC},
                           goal=RENAME_GOAL, cfg=output_budget_config(patch_capable=False))
     first = observed.attempt(1)
     [request] = first["Q1"]["items"]
-    assert request["dispatched"] is False and request["refusal_type"] == "OutputBudgetUnsatisfiableError"
-    assert first["Q3"] == {"status": "NOT_APPLICABLE",
-                           "reason": "provider_not_dispatched: OutputBudgetUnsatisfiableError"}
+    assert request["dispatched"] is True and request.get("refusal_type") is None
+    assert first["Q3"]["status"] == "RECORDED" and not first["Q3"].get("not_dispatched")
+    assert (observed.workspace / "calc.py").read_text().count("def plus0(a, b):") == 1
 
 
-def test_e_an_undispatched_call_beside_a_dispatched_one_is_listed_as_such(tmp_path, monkeypatch):
+def test_e_a_patch_capable_profile_sends_one_dispatched_call_and_lists_nothing_undispatched(tmp_path, monkeypatch):
+    """T6-SCENARIO-PREMISES-SUPERSEDED-001 (family 2): EDIT-FIRST-ALTERNATIVES-001 (2bae24f) offers the anchored edit beside the whole file, so
+    this large-file / small-output-budget request fits and is DISPATCHED (MEASURED 2026-12-18: no producer of a pre-dispatch refusal remains on
+    this path, patch-capable or not, also after an anchor miss). The real path now proves that; the explain contract for a refused call keeps
+    its own positive and negative proof in test_t6_family2_a_call_refused_before_dispatch_is_not_a_missing_response_synthetic."""
     from _t6_harness import BIG_CALC, RENAME_GOAL, output_budget_config, rename_responder
 
     observed = direct_run(tmp_path, monkeypatch, rename_responder, {"calc.py": BIG_CALC},
                           goal=RENAME_GOAL, cfg=output_budget_config(patch_capable=True))
     q3 = observed.attempt(1)["Q3"]
-    assert q3["status"] == "RECORDED" and len(q3["items"]) == 1
-    [refused] = q3["not_dispatched"]
-    assert refused["refusal_type"] == "OutputBudgetUnsatisfiableError"
-    assert refused["call_seq"] != q3["items"][0]["call_seq"]
+    assert q3["status"] == "RECORDED" and len(q3["items"]) == 1 and not q3.get("not_dispatched") and "missing_responses" not in q3
 
 
 def test_e_a_dispatched_call_without_its_response_is_missing_evidence(tmp_path, monkeypatch):
@@ -385,29 +390,21 @@ def test_e_an_attempt_that_made_no_model_call_is_not_applicable(tmp_path, monkey
 
 # -- F: authority is per call, including a within-attempt protocol fallback -------------------
 
-def test_f_a_protocol_fallback_call_has_its_own_authority_snapshot(tmp_path, monkeypatch):
+def test_f_the_dispatched_large_file_call_keeps_one_snapshot_without_a_fallback_transition(tmp_path, monkeypatch):
+    """T6-SCENARIO-PREMISES-SUPERSEDED-001 (family 2): EDIT-FIRST-ALTERNATIVES-001 (2bae24f) offers the anchored edit beside the whole file, so
+    this large-file / small-output-budget request fits and is DISPATCHED (MEASURED 2026-12-18: no producer of a pre-dispatch refusal remains on
+    this path, patch-capable or not, also after an anchor miss). The real path now proves that; the explain contract for a refused call keeps
+    its own positive and negative proof in test_t6_family2_a_call_refused_before_dispatch_is_not_a_missing_response_synthetic.
+    The per-call snapshot of a transition keeps its own proof in test_f_a_transition_names_only_operations_that_changed."""
     from _t6_harness import BIG_CALC, RENAME_GOAL, output_budget_config, rename_responder
 
     observed = direct_run(tmp_path, monkeypatch, rename_responder, {"calc.py": BIG_CALC},
                           goal=RENAME_GOAL, cfg=output_budget_config(patch_capable=True))
-    calls = [item for item in observed.attempt(1)["Q1"]["items"] if item["role"] == "developer"]
-    assert len(calls) == 2
-    refused, patched = calls
-    assert refused["dispatched"] is False and refused["refusal_type"] == "OutputBudgetUnsatisfiableError"
-    assert patched["dispatched"] is True
-    # Each call carries the authority it was actually given.
-    assert refused["requested_operations"] == {"calc.py": "repair_with_full_file"}
-    assert patched["requested_operations"] == {"calc.py": "repair_with_patch"}
-    assert refused["authority_snapshot_seq"] != patched["authority_snapshot_seq"]
-    snapshots = {r["seq"]: r for r in observed.of("authority.snapshot")}
-    second = snapshots[patched["authority_snapshot_seq"]]["payload"]
-    assert second["transition"] == {"reason": "output_budget_protocol_fallback",
-                                    "previous_snapshot_seq": refused["authority_snapshot_seq"],
-                                    "changed": {"calc.py": "repair_with_patch"}}
-    assert snapshots[patched["authority_snapshot_seq"]]["seq"] < next(
-        r["seq"] for r in observed.of("model.request") if r["call_seq"] == patched["call_seq"])
-    # Q2 shows both snapshots.
-    assert len(observed.attempt(1)["Q2"]["items"]) == 2
+    [call] = [item for item in observed.attempt(1)["Q1"]["items"] if item["role"] == "developer"]
+    assert call["dispatched"] is True
+    [snapshot] = observed.of("authority.snapshot")
+    assert call["authority_snapshot_seq"] == snapshot["seq"] and "transition" not in snapshot["payload"]
+    assert [item.get("transition") for item in observed.attempt(1)["Q2"]["items"]] == [None]
 
 
 def test_f_a_call_without_a_transition_keeps_one_snapshot(tmp_path, monkeypatch):
@@ -454,18 +451,21 @@ def test_f_a_transition_names_only_operations_that_changed(tmp_path, monkeypatch
 
 # -- G1: the recorded plan-scope conflict in Q6 and Q9 ----------------------------------------
 
-def test_g1_the_recorded_plan_scope_conflict_is_explained(tmp_path, monkeypatch):
-    from _t6_harness import conflict_attempt, scope_enforce
+def test_g1_an_unproductive_unit_records_no_plan_scope_conflict(tmp_path, monkeypatch):
+    """T6-SCENARIO-PREMISES-SUPERSEDED-001 (family 3): MISDIRECTION-HEADER-EVIDENCE-001 / MISDIRECTION-RECOVERY-OWNER-001 (ed3fc84) removed the
+    misdirected-edit route to a plan-scope conflict and its controller reopen. On this real path (MEASURED 2026-12-18) s1 completes and s2,
+    whose scripted edit is never valid in its allowlisted file, stops on no_progress (REPEATED_ACTION, VERIFICATION_UNRESOLVED): no conflict,
+    no controller terminal event. The explain contracts keep their own proofs: test_t6_family3_a_recorded_plan_scope_conflict_is_explained_synthetic
+    (Q6/Q9 conflict), test_h_the_latest_controller_terminal_event_wins and test_h_the_deciding_subtask_* (controller precedence)."""
+    from _t6_harness import scope_enforce
 
     observed = scope_enforce(tmp_path, monkeypatch)
-    expected = {"reason_code": "PLAN_SCOPE_REVISION_REQUIRED", "required_files": ["app/lib.py"]}
-    attempt = conflict_attempt(observed)
-    recorded = next(r for r in observed.of("recovery.decision", unit_id="s2", attempt_number=attempt["attempt"]))
-    assert recorded["payload"]["plan_scope_conflict"] == expected               # what the recorder holds
-    [decision] = attempt["answers"]["Q6"]["items"]
-    assert decision["plan_scope_conflict"] == expected and decision["retry"] is False
-    conflicts = observed.explained["Q9"]["plan_scope_conflicts"]
-    assert conflicts == [{"seq": recorded["seq"], "unit_id": "s2", "attempt": attempt["attempt"], **expected}]
+    s2 = [a for a in observed.attempts() if a["unit_id"] == "s2"]
+    assert s2 and all(item.get("plan_scope_conflict") is None for a in s2 for item in a["answers"]["Q6"].get("items") or [])
+    assert not [r for r in observed.of("recovery.decision", unit_id="s2") if r["payload"].get("plan_scope_conflict")]
+    assert observed.explained["Q9"]["plan_scope_conflicts"] == []
+    [last] = s2[-1]["answers"]["Q6"]["items"]
+    assert last["retry"] is False and last["progress_classification"] == "REPEATED_ACTION"
 
 
 def test_g1_runs_without_a_conflict_list_none(tmp_path, monkeypatch):
@@ -479,18 +479,23 @@ def test_g1_runs_without_a_conflict_list_none(tmp_path, monkeypatch):
 # -- G2: the recorded authorized write scope in Q2 --------------------------------------------
 
 def test_g2_the_recorded_authorized_write_scope_is_explained(tmp_path, monkeypatch):
-    from _t6_harness import conflict_attempt, scope_enforce
+    """The allowlisted unit's recorded write scope is what Q2 shows, attempt by attempt (re-premised from the removed conflict attempt to
+    s2's own attempts - T6-SCENARIO-PREMISES-SUPERSEDED-001 (family 3))."""
+    from _t6_harness import scope_enforce
 
     observed = scope_enforce(tmp_path, monkeypatch)
-    attempt = conflict_attempt(observed)
-    recorded = [r for r in observed.of("authority.snapshot", unit_id="s2", attempt_number=attempt["attempt"])]
-    shown = attempt["answers"]["Q2"]["items"]
-    assert len(shown) == len(recorded) >= 1
-    for item, snapshot in zip(shown, recorded, strict=True):
-        # Exactly the snapshot's own value - never the plan or the targets.
-        assert item["authorized_write_scope"] == snapshot["payload"]["authorized_write_scope"] == ["app/config.py"]
-        assert item["write_scope_mode"] == "allowlist"
-        assert {t["path"]: t["in_write_scope"] for t in item["targets"]} == {"app/config.py": True}
+    s2 = [a for a in observed.attempts() if a["unit_id"] == "s2"]
+    assert s2
+    for attempt in s2:
+        recorded = [r for r in observed.of("authority.snapshot", unit_id="s2", attempt_number=attempt["attempt"])]
+        shown = attempt["answers"]["Q2"]["items"]
+        assert len(shown) == len(recorded) >= 1
+        for item, snapshot in zip(shown, recorded, strict=True):
+            # Exactly the snapshot's own value - never the plan or the targets.
+            assert item["authorized_write_scope"] == snapshot["payload"]["authorized_write_scope"] == ["app/config.py"]
+            assert item["write_scope_mode"] == "allowlist"
+    first = s2[0]["answers"]["Q2"]["items"][0]
+    assert {t["path"]: t["in_write_scope"] for t in first["targets"]} == {"app/config.py": True}
 
 
 def test_g2_an_unrestricted_scope_is_shown_as_recorded(tmp_path, monkeypatch):
@@ -530,13 +535,18 @@ def test_g3_a_deadline_cut_call_has_no_model_answer(tmp_path, monkeypatch):
     assert observed.attempt(1)["Q4"] == {"status": "NOT_APPLICABLE", "reason": "no_model_answer: InferenceDeadlineError"}
 
 
-def test_g3_a_call_refused_before_dispatch_has_no_model_answer(tmp_path, monkeypatch):
+def test_g3_the_dispatched_large_file_call_has_its_model_answer(tmp_path, monkeypatch):
+    """T6-SCENARIO-PREMISES-SUPERSEDED-001 (family 2): EDIT-FIRST-ALTERNATIVES-001 (2bae24f) offers the anchored edit beside the whole file, so
+    this large-file / small-output-budget request fits and is DISPATCHED (MEASURED 2026-12-18: no producer of a pre-dispatch refusal remains on
+    this path, patch-capable or not, also after an anchor miss). The real path now proves that; the explain contract for a refused call keeps
+    its own positive and negative proof in test_t6_family2_a_call_refused_before_dispatch_is_not_a_missing_response_synthetic.
+    Q4 of a refused call keeps its own proof in test_t6_family2_a_call_refused_before_dispatch_is_not_a_missing_response_synthetic."""
     from _t6_harness import BIG_CALC, RENAME_GOAL, output_budget_config, rename_responder
 
     observed = direct_run(tmp_path, monkeypatch, rename_responder, {"calc.py": BIG_CALC},
                           goal=RENAME_GOAL, cfg=output_budget_config(patch_capable=False))
-    assert observed.attempt(1)["Q4"] == {"status": "NOT_APPLICABLE",
-                                         "reason": "no_model_answer: OutputBudgetUnsatisfiableError"}
+    q4 = observed.attempt(1)["Q4"]
+    assert q4.get("status") == "RECORDED" and not str(q4.get("reason", "")).startswith("no_model_answer"), q4
 
 
 def _synthetic_q4(tmp_path, monkeypatch, run_id, calls):
@@ -592,23 +602,21 @@ def test_g3_an_answer_that_was_returned_is_never_no_model_answer(tmp_path, monke
 
 # -- H: Q9's terminal cause follows terminal controller evidence ------------------------------
 
-def test_h_a_controller_terminal_decision_outranks_a_later_successful_unit(tmp_path, monkeypatch):
-    """Units close s1 PASS, s2 FAIL (plan-scope conflict), s1 PASS (owner
-    recovery); the controller then ends the run needs_review /
-    PLAN_SCOPE_REVISION_REQUIRED. That decision is the terminal cause."""
+def test_h_an_unproductive_last_unit_is_the_terminal_cause_after_a_successful_unit(tmp_path, monkeypatch):
+    """T6-SCENARIO-PREMISES-SUPERSEDED-001 (family 3): MISDIRECTION-HEADER-EVIDENCE-001 / MISDIRECTION-RECOVERY-OWNER-001 (ed3fc84) removed the
+    misdirected-edit route to a plan-scope conflict and its controller reopen. On this real path (MEASURED 2026-12-18) s1 completes and s2,
+    whose scripted edit is never valid in its allowlisted file, stops on no_progress (REPEATED_ACTION, VERIFICATION_UNRESOLVED): no conflict,
+    no controller terminal event. The explain contracts keep their own proofs: test_t6_family3_a_recorded_plan_scope_conflict_is_explained_synthetic
+    (Q6/Q9 conflict), test_h_the_latest_controller_terminal_event_wins and test_h_the_deciding_subtask_* (controller precedence)."""
     from _t6_harness import scope_enforce
 
     observed = scope_enforce(tmp_path, monkeypatch)
     q9 = observed.explained["Q9"]
-    assert [(u["unit_id"], u["quality_gates_passed"]) for u in q9["units"]] == [
-        ("s1", True), ("s2", False), ("s1", True)]                   # the rerun stays visible in history
-    cause = q9["terminal_cause"]
-    assert cause["source"] == "controller_terminal_event" and cause["kind"] == "planning.failed"
-    assert cause["reason_codes"] == ["PLAN_SCOPE_REVISION_REQUIRED"]
-    deciding = cause["deciding_subtask"]
-    assert deciding["subtask_id"] == "s2" and deciding["status"] == "needs_review"
-    assert "app/lib.py" in deciding["error"]                         # the out-of-scope file
-    assert q9["plan_scope_conflicts"][0]["required_files"] == ["app/lib.py"]
+    assert [(u["unit_id"], u["quality_gates_passed"]) for u in q9["units"]] == [("s1", True), ("s2", False)]
+    assert q9["terminal_cause"] == {"failure_category": "no_progress", "quality_gates_passed": False, "unit_outcome": "RETURNED"}
+    by_id = {r.subtask_id: r for r in observed.result.subtask_results}
+    assert by_id["s1"].status.value == "completed" and by_id["s2"].status.value == "failed"
+    assert "VERIFICATION_UNRESOLVED" in by_id["s2"].reason_codes
 
 
 def _shop_integration_plan():
@@ -814,6 +822,9 @@ def test_t6_family2_a_call_refused_before_dispatch_is_not_a_missing_response_syn
     q3 = _synthetic_attempt(tmp_path / "b", monkeypatch, "run-both", refused_then_dispatched)["attempts"][0]["answers"]["Q3"]
     assert q3["status"] == "RECORDED" and len(q3["items"]) == 1 and "missing_responses" not in q3, q3
     assert [r["refusal_type"] for r in q3["not_dispatched"]] == ["OutputBudgetUnsatisfiableError"]
+    # Q4 of an attempt whose only Developer call was refused before dispatch: no model answer, named by the refusal (was test_g3's live case)
+    q4 = _synthetic_attempt(tmp_path / "c", monkeypatch, "run-refused-q4", refused)["attempts"][0]["answers"]["Q4"]
+    assert q4 == {"status": "NOT_APPLICABLE", "reason": "no_model_answer: OutputBudgetUnsatisfiableError"}
 
 
 def test_t6_family3_a_recorded_plan_scope_conflict_is_explained_synthetic(tmp_path, monkeypatch):

@@ -602,9 +602,12 @@ def main() -> int:
             if frame.get("type") != "review":
                 continue
             host.review_frame = frame
-            result = host.decide("approve")
-            reviews.append({"kind": frame["kind"], "review_id": frame["review_id"], "accepted": result.get("accepted"), "code": result.get("code")})
-            print(f"review {frame['kind']} -> approve: {result.get('code')}", flush=True)
+            # --live: the OWNER decides every review (the person's acceptance is never scripted); otherwise the kit approves
+            decision = _live_decision(project, launch_id, frame, out / "authority") if args.live else "approve"
+            result = host.decide(decision)
+            reviews.append({"kind": frame["kind"], "review_id": frame["review_id"], "decision": decision, "accepted": result.get("accepted"),
+                            "code": result.get("code")})
+            print(f"review {frame['kind']} -> {decision}: {result.get('code')}", flush=True)
         generate.wait(timeout=max(1, args.timeout - (time.time() - started)))
     host.close()
     elapsed = round(time.time() - started, 1)
@@ -739,6 +742,51 @@ def _seal_authority(out: Path, project: Path, goal: str, *, fail: bool) -> dict:
             "requirements": [r.id for r in requirements.requirements], "marker": marker}
 
 
+def _live_decision(project: Path, launch_id: str, frame: dict, authority_home: Path) -> str:
+    """--live: show the person what the review asks - the proved diff (KUP change_approval.review) or the proved commands (KUP
+    runtime_command.review), the same reads the desktop renders - and read their decision from the terminal (approve / reject)."""
+    operation = {"change_approval": "change_approval.review", "runtime_command": "runtime_command.review"}.get(frame["kind"])
+    print(f"\n===== REVIEW {frame['kind']} ({frame['review_id']}) =====", flush=True)
+    if operation is not None:
+        code = ("import json, sys\n"
+                "from kriya.config import AppConfig\n"
+                "from kriya.kup.cli_ops import run_kup_operation\n"
+                "r = run_kup_operation(AppConfig(), {'operation': sys.argv[1], 'workspace': sys.argv[2], 'launch_id': sys.argv[3], "
+                "'review_id': sys.argv[4]})\n"
+                "print(json.dumps(r, default=str))\n")
+        env = {**os.environ, "KRIYA_AUTHORITY_HOME": str(authority_home)}
+        env.pop("PYTHONPATH", None)
+        shown = subprocess.run([str(ROOT / ".venv" / "bin" / "python"), "-c", code, operation, str(project), launch_id, frame["review_id"]],
+                               cwd=project, env=env, capture_output=True, text=True)
+        try:
+            data = (json.loads(shown.stdout or "{}") or {}).get("data") or {}
+        except ValueError:
+            data = {}
+        if not data:
+            print(f"(the review could not be shown: {shown.stdout[-400:]}{shown.stderr[-400:]}) - reject unless you inspected it otherwise")
+        for key in ("reason", "review_summary", "policy_note"):
+            if data.get(key):
+                print(f"{key}: {data[key]}")
+        for command in data.get("commands") or []:
+            print("COMMAND:", json.dumps(command, default=str))
+        for entry in data.get("files") or []:
+            print(f"--- {entry.get('path')} ({(entry.get('diff') or {}).get('change_type', entry.get('change_type', ''))})")
+            for hunk in (entry.get("diff") or entry).get("hunks") or []:
+                print(hunk.get("header", ""))
+                for line in hunk.get("lines") or []:
+                    print({"add": "+", "remove": "-", "note": "\\"}.get(line.get("kind"), " ") + str(line.get("text")))
+    else:
+        print(json.dumps({k: v for k, v in frame.items() if k != "capability"}, default=str))
+    while True:
+        print(f"Decide {frame['kind']}: type approve or reject > ", end="", flush=True)
+        answer = sys.stdin.readline()
+        if not answer:
+            print("\n(no input: reject)")
+            return "reject"
+        if answer.strip().lower() in ("approve", "reject"):
+            return answer.strip().lower()
+
+
 def _kup_approve(project: Path, authority_home: Path) -> subprocess.CompletedProcess:
     """The desktop's in-app approval (approveConfiguration): KUP configuration.approval_status, then configuration.approve by the reviewed
     fingerprint, in a child process with the run's authority home (the same operations the desktop backend runs)."""
@@ -809,13 +857,21 @@ def _authority_verdict(mode, sealed, summary, out, project, model, exit_code, re
         # nothing is applied and nothing covered is accepted; in both, no hidden byte reached any model request.
         facts["identity_same"] = all(staged_by_path.get(p) == sha for p, sha in applied_by_path.items())
         succeeded = exit_code == 0 and result.get("status") == "success" and closed.get("terminal_status") == "SUCCESS"
-        facts["live_outcome"] = "SUCCESS_SEALED_PASS" if succeeded else "NOT_SUCCESS_NOTHING_APPLIED"
+        rejected = [r["kind"] for r in summary["reviews"] if r.get("decision") == "reject"]
+        facts["owner_rejected"] = rejected
+        facts["live_outcome"] = ("SUCCESS_SEALED_PASS" if succeeded else
+                                 "OWNER_REJECTED_NOTHING_APPLIED" if rejected else "NOT_SUCCESS_NOTHING_APPLIED")
         ok = (confidential and facts["kup_approved"] and facts["bound_digest_seen"] and not facts["refusals"]
               and ((succeeded and facts["authority_passed_seen"] and facts["authority_closed"] == sorted(AUTHORITY_COVERS)
                     and not facts["covered_unresolved"] and truth.get("status") == "RESOLVED_WITH_OPERATOR_ACCEPTANCE"
                     and truth.get("verified") == 0 and facts["identity_same"] and oracle.returncode == 0)
-                   or (not succeeded and not facts["workspace_changes"] and not facts["authority_closed"]
-                       and set(facts["covered_unresolved"]) == set(AUTHORITY_COVERS))))
+                   # the sealed check refused (or could not be reached): nothing applied, nothing it covers accepted
+                   or (not succeeded and not rejected and not facts["workspace_changes"] and not facts["authority_closed"]
+                       and set(facts["covered_unresolved"]) == set(AUTHORITY_COVERS))
+                   # the owner rejected a review: nothing applied, nobody accepted anything for the person (the sealed check may have
+                   # passed REQ-1/REQ-3 before the final approval; that is operator acceptance of the check, never VERIFIED)
+                   or (not succeeded and rejected and not facts["workspace_changes"] and not facts["person_accepted"]
+                       and truth.get("verified") == 0)))
     elif mode == "repair":
         # refused -> repaired -> accepted: the sealed check refused the weakened candidate, then judged the repair's DIFFERENT bytes again and
         # passed them; exactly the real fix is applied (MainApplication.java back to its base bytes), staged == applied.

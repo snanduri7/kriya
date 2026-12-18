@@ -114,8 +114,9 @@ def _rename_drive(engine_factory, workspace):
 
 
 DIRECT_SCENARIOS = {
-    # PRD-016: a refused full-file request, then an anchored patch in the same attempt.
-    "output_budget_fallback": dict(make=lambda: _t6_harness.rename_responder, configure=_output_budget_configure,
+    # PRD-016 path: a large file under a small output budget. Since EDIT-FIRST-ALTERNATIVES-001 the anchored edit is offered first and the
+    # request is dispatched (no pre-dispatch refusal, no protocol fallback: T6-SCENARIO-PREMISES-SUPERSEDED-001, MEASURED 2026-12-18).
+    "output_budget_edit_first": dict(make=lambda: _t6_harness.rename_responder, configure=_output_budget_configure,
                                    drive=_rename_drive, files={"calc.py": _t6_harness.BIG_CALC}),
     "fallback_refused": dict(make=_always_wrong, configure=_fallback_refused),
     "fallback_substituted": dict(make=_always_wrong, configure=_fallback_substituted),
@@ -137,10 +138,10 @@ def test_direct_paths_are_unchanged_by_the_recorder(tmp_path, monkeypatch, scena
         assert "fallback.decision" in kinds
     if scenario == "resume":
         assert len(runs) == 2
-    if scenario == "output_budget_fallback":
+    if scenario == "output_budget_edit_first":
         transitions = [r for run in runs for r in reader.open_run(full_state, run).records()
                        if r["kind"] == "authority.snapshot" and "transition" in r["payload"]]
-        assert transitions, "the fallback must have run"
+        assert not transitions, "edit-first: the request fits, no protocol fallback"
 
 
 # -- enforce scenarios through the real controller ---------------------------------------------

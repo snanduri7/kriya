@@ -287,10 +287,3 @@ def scope_enforce(tmp_path, monkeypatch):
     cfg = chaos_config()
     cfg.llm.capabilities.preferred_edit_protocol = "small_native_tools"   # the repair asks for a patch
     return enforce_run(tmp_path, monkeypatch, scope_responder, SCOPE_FILES, SCOPE_GOAL, [scope_plan] * 6, cfg=cfg)
-
-
-def conflict_attempt(observed):
-    """The s2 attempt whose failure was the misdirected edit."""
-    [attempt] = [a for a in observed.attempts() if a["unit_id"] == "s2"
-                 and any(d["type"] == "misdirected_edit" for d in a["answers"]["Q5"].get("diagnoses") or [])]
-    return attempt

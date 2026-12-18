@@ -843,3 +843,32 @@ Commits (local, not pushed): f7cc754, 73cfaef, 24edaed, f9538a3, 854ff87, 7d4a35
 - Release limitation, explicit: a desktop run cannot be resumed (DESKTOP-RESUME-UNSUPPORTED-001, P2 OPEN, fails closed).
   - A `--launch-id` run refuses `--resume`, and the cockpit's "Run again" starts a new run.
   - Out of the current implementation scope by owner ruling. It is listed as a known limitation of this release candidate.
+
+**Live kit: the person's decisions are never scripted** (found in review before any live run).
+- Problem: `--live` first auto-approved every review, as the scripted kits do. That would have recorded the person's acceptance of
+  REQ-2/4/5 that nobody gave.
+- Fix: in `--live`, each review shows what the desktop shows, through the same KUP reads, and the owner answers approve or reject at the
+  terminal. The reads are `change_approval.review` (the proved diff) and `runtime_command.review` (the proved commands).
+- New outcome-neutral branch, OWNER_REJECTED_NOTHING_APPLIED: nothing applied, nobody accepted anything for the person, verified 0. The
+  sealed check may have closed REQ-1/REQ-3 before the final approval; that is operator acceptance of the check, never VERIFIED.
+- Rehearsed model-free with answers piped in (approve the runtime command, reject the change): kit PASS, OWNER_REJECTED_NOTHING_APPLIED,
+  0 marker hits.
+- Carried, unchanged: RESULT-REFUSED-REQUIREMENT-OUTCOME-PENDING-001 (P3). The registry requires an owner decision on the result-truth
+  contract first. On a refused live run, "pending" for REQ-1/REQ-3 means the sealed check refused the candidate (Q9 names it).
+
+**T6-SCENARIO-PREMISES-SUPERSEDED-001: CLOSED.**
+- The 10 remaining reds are the 9 T6 tests plus equivalence[output_budget_fallback], which has the same root. Each is re-premised on its
+  own real path to the current contract, MEASURED first.
+- Family 2 (EDIT-FIRST): the large file under a 1024-token ceiling is dispatched in one call, with or without patch capability and also
+  after an anchor miss. No pre-dispatch refusal and no fallback transition is produced any more.
+- Family 3 (misdirection route removed): s2 stops on no_progress. There is no plan-scope conflict and no controller event.
+- The superseded explain branches keep their synthetic proofs; a Q4 refused-call case was added. Dispositions per test are in the
+  registry row.
+- Negative control: reverting EDIT-FIRST in a scratch copy fails all 6 family-2 rewrites.
+- Family-3 rewrites assert the measured current behaviour. No mutant reintroduces the removed route cheaply, so they have no mutant
+  proof (stated, not hidden).
+
+**Final certification status, honest.** FULL-SUITE-PREEXISTING-REDS-D3B2B7B-001 (P2 OPEN) still lists about 40 pre-existing red families.
+Their first-wrong-decision tracing is not done (CERTIFICATION-MECHANICAL-CLEANUP unless a trace finds a product defect). Under the standing
+rule that all such cleanup is resolved before FINAL certification, this candidate can be product-certified (no red outside the known
+ledger) but not FINAL-certified until those families are traced.

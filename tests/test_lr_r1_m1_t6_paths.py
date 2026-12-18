@@ -140,20 +140,21 @@ def test_t6_investigation_turns(tmp_path, monkeypatch):
 
 # 3. output-budget lower-protocol retry ----------------------------------------------------------
 
-def test_t6_output_budget_retry(tmp_path, monkeypatch):
+def test_t6_output_budget_edit_first(tmp_path, monkeypatch):
+    """T6-SCENARIO-PREMISES-SUPERSEDED-001 (family 2): since EDIT-FIRST-ALTERNATIVES-001 (2bae24f) the large file under a 1024-token output
+    ceiling is asked with the anchored edit offered first, so ONE dispatched call answers it - no pre-dispatch refusal, no protocol-fallback
+    transition (MEASURED 2026-12-18). The refused-call explain contract: test_lr_r1_m1_t6_fixes.py::
+    test_t6_family2_a_call_refused_before_dispatch_is_not_a_missing_response_synthetic."""
     observed = direct_run(tmp_path, monkeypatch, rename_responder, {"calc.py": BIG_CALC}, goal=RENAME_GOAL,
                           cfg=output_budget_config(patch_capable=True))
     answers = observed.attempt(1)
-    record("output-budget retry", answers, observed.explained)
-    refused, patched = [i for i in answers["Q1"]["items"] if i["role"] == "developer"]
-    assert (refused["dispatched"], refused["refusal_type"]) == (False, "OutputBudgetUnsatisfiableError")
-    assert refused["requested_operations"] == {"calc.py": "repair_with_full_file"}
-    assert patched["dispatched"] is True and patched["requested_operations"] == {"calc.py": "repair_with_patch"}
-    assert refused["authority_snapshot_seq"] != patched["authority_snapshot_seq"]
-    assert [t["transition"]["reason"] for t in answers["Q2"]["items"] if t.get("transition")] == [
-        "output_budget_protocol_fallback"]
-    assert [i["refusal_type"] for i in answers["Q3"]["not_dispatched"]] == ["OutputBudgetUnsatisfiableError"]
-    assert observed.explained["Q9"]["terminal_cause"]["quality_gates_passed"] is True
+    record("output-budget edit-first", answers, observed.explained)
+    [call] = [i for i in answers["Q1"]["items"] if i["role"] == "developer"]
+    assert (call["dispatched"], call.get("refusal_type")) == (True, None)
+    assert [t["transition"]["reason"] for t in answers["Q2"]["items"] if t.get("transition")] == []
+    assert not answers["Q3"].get("not_dispatched")
+    assert observed.explained["Q9"]["units"][-1]["quality_gates_passed"] is True
+    assert (observed.workspace / "calc.py").read_text().count("def plus0(a, b):") == 1
 
 
 # 4. REPEATED_VECTOR ----------------------------------------------------------------------------
@@ -202,25 +203,24 @@ def test_t6_repeated_vector(tmp_path, monkeypatch):
 
 # 5. plan-scope conflict -------------------------------------------------------------------------
 
-def test_t6_plan_scope_conflict(tmp_path, monkeypatch):
-    from _t6_harness import conflict_attempt, scope_enforce
+def test_t6_scope_unit_without_progress(tmp_path, monkeypatch):
+    """T6-SCENARIO-PREMISES-SUPERSEDED-001 (family 3): MISDIRECTION-HEADER-EVIDENCE-001 / MISDIRECTION-RECOVERY-OWNER-001 (ed3fc84) removed
+    the misdirected-edit route to PLAN_SCOPE_REVISION_REQUIRED and its controller reopen. On this real path (MEASURED 2026-12-18) s2 keeps
+    its allowlist, makes no effective change and stops on no_progress; nothing is listed as a plan-scope conflict. The conflict's explain
+    contract: test_lr_r1_m1_t6_fixes.py::test_t6_family3_a_recorded_plan_scope_conflict_is_explained_synthetic."""
+    from _t6_harness import scope_enforce
 
     observed = scope_enforce(tmp_path, monkeypatch)
     by_id = {r.subtask_id: r for r in observed.result.subtask_results}
-    assert "PLAN_SCOPE_REVISION_REQUIRED" in by_id["s2"].reason_codes
-    answers = conflict_attempt(observed)["answers"]
-    record("plan-scope conflict", answers, observed.explained)
-    [diagnosis] = [d for d in answers["Q5"]["diagnoses"] if d["type"] == "misdirected_edit"]
-    assert "app/lib.py" in diagnosis["likely_files"]                                # the grounded target
-    assert answers["Q2"]["items"][-1]["authorized_write_scope"] == ["app/config.py"]  # the authorized scope
-    [decision] = answers["Q6"]["items"]
-    assert decision["retry"] is False
-    assert decision["plan_scope_conflict"]["reason_code"] == "PLAN_SCOPE_REVISION_REQUIRED"   # the conflict
-    assert decision["plan_scope_conflict"]["required_files"] == ["app/lib.py"]
-    cause = observed.explained["Q9"]["terminal_cause"]                     # the controller's decision (H)
-    assert cause["source"] == "controller_terminal_event" and cause["reason_codes"] == ["PLAN_SCOPE_REVISION_REQUIRED"]
-    assert cause["deciding_subtask"]["subtask_id"] == "s2"
-    assert observed.explained["Q9"]["plan_scope_conflicts"][0]["required_files"] == ["app/lib.py"]
+    assert by_id["s1"].status.value == "completed"
+    assert by_id["s2"].status.value == "failed" and "PLAN_SCOPE_REVISION_REQUIRED" not in by_id["s2"].reason_codes
+    s2 = [a for a in observed.attempts() if a["unit_id"] == "s2"]
+    record("scope unit without progress", s2[-1]["answers"], observed.explained)
+    assert all(item["authorized_write_scope"] == ["app/config.py"] for a in s2 for item in a["answers"]["Q2"]["items"])
+    [decision] = s2[-1]["answers"]["Q6"]["items"]
+    assert decision["retry"] is False and decision.get("plan_scope_conflict") is None
+    assert observed.explained["Q9"]["terminal_cause"]["failure_category"] == "no_progress"
+    assert observed.explained["Q9"]["plan_scope_conflicts"] == []
 
 
 # 6. Planner repair ------------------------------------------------------------------------------
