@@ -685,14 +685,16 @@ def test_h_a_requirement_truth_never_explains_another_terminal_status_or_replace
     """Negative controls: a FAILURE run carrying a truth is still the guarded NOT_RECORDED (the truth is the cause only where the
     result contract makes it so), and an APPLIED_REQUIREMENTS_OPEN run whose close recorded no truth (an older store) stays
     NOT_RECORDED rather than inventing one."""
+    # close_run records the truth for APPLIED_REQUIREMENTS_OPEN only, so the FAILURE close carrying one is written directly (a store written
+    # another way): the explain-side status check, not the emission, must refuse it.
     failed = _synthetic_q9(tmp_path, monkeypatch, "run-failed", _passing_unit, "FAILURE",
-                           requirement_truth=_OPEN_TRUTH)["terminal_cause"]
+                           closed_payload={"terminal_status": "FAILURE", "requirement_truth": _OPEN_TRUTH})["terminal_cause"]
     assert failed["status"] == "NOT_RECORDED" and "requirement_truth" not in str(failed.get("source")), failed
     older = _synthetic_q9(tmp_path / "older", monkeypatch, "run-older", _passing_unit, "APPLIED_REQUIREMENTS_OPEN")["terminal_cause"]
     assert older["status"] == "NOT_RECORDED" and older["last_unit"]["quality_gates_passed"] is True, older
 
 
-def _synthetic_q9(tmp_path, monkeypatch, run_id, build, terminal_status, requirement_truth=None):
+def _synthetic_q9(tmp_path, monkeypatch, run_id, build, terminal_status, requirement_truth=None, closed_payload=None):
     from _strict_doubles import strict_config
 
     from kriya.core.attempt_evidence import scope
@@ -715,7 +717,11 @@ def _synthetic_q9(tmp_path, monkeypatch, run_id, build, terminal_status, require
     with scope.run_scope(context):
         scope.ensure_store(cfg)
         build(cfg, scope)
-        scope.close_run(context, lambda: run_record)
+        if closed_payload is None:
+            scope.close_run(context, lambda: run_record)
+        else:
+            scope.emit("run.closed", closed_payload)
+            scope._RUN.get().writer.seal("run.closed")  # pylint: disable=protected-access
     return explain_run(str(tmp_path / "state"), run_id)["Q9"]
 
 
@@ -762,3 +768,4 @@ def test_h_the_deciding_subtask_is_the_last_one_that_did_not_complete(tmp_path, 
         _controller_event(scope, "planning.failed", ["PLAN_SCOPE_REVISION_REQUIRED"])
     cause = _synthetic_q9(tmp_path, monkeypatch, "run-deciding", build, "FAILURE")["terminal_cause"]
     assert cause["deciding_subtask"]["subtask_id"] == "s2" and cause["deciding_subtask"]["status"] == "needs_review"
+
