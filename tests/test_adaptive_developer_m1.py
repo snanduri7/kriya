@@ -338,7 +338,7 @@ def _ctx(config, **fields):
 
 
 def test_each_typed_refusal_happens_before_any_model_request():
-    from tests._strict_doubles import strict_config
+    from _strict_doubles import strict_config
     capable = strict_config(llm={"capabilities": {"native_tool_calls": True}})
     assert adaptive_developer.refusal_before_conversation(_ctx(capable)) is None
     cases = {

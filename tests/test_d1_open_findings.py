@@ -109,7 +109,11 @@ async def test_the_open_finding_is_typed_state_not_prose(tmp_path):
     assert finding.files == (TEST_FILE,)
     assert finding.source == "quality_gate"
     assert "vacuous_test_assertion" in finding.evidence
-    assert state.last_failure.type == "operation_contract"                   # the attempt-local delivery error is separate
+    # the attempt-local delivery error is separate: since 06b494e (REPAIR-DELIVERY-FEEDBACK-001) it is feedback beside the open finding,
+    # never the unresolved failure (settle_active_failure), and it is recorded as a refused repair
+    assert state.last_failure.type == "static_rule_violation"
+    assert state.latest_attempt_feedback.type == "operation_contract"
+    assert [r["type"] for r in state.refused_repairs] == ["operation_contract"]
 
 
 @pytest.mark.asyncio

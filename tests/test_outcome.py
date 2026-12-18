@@ -274,13 +274,17 @@ def test_the_completed_result_fields_on_a_failed_and_a_passed_run():
     last = Failure(type="compile", source="validator", message="m" * 3000, raw_output="o" * 5000, attempt=2)
     failed = _state(environment_failure="TOOLCHAIN_MISSING: x", last_failure=last, no_progress_reason="R",
                     completion_kind="VERIFIED_NO_CHANGE", identical_rewrites={"b.py", "a.py"},
-                    all_files_written=["a.py"])
+                    all_files_written=["a.py"], refused_repairs=[{"reason_code": "EDIT_REFUSED"}])
+    # terminal_diagnostics is conditional by design (REPAIR-DELIVERY-FEEDBACK-001, 06b494e): present on a failed run with open findings or
+    # refused repairs, as the golden scenario has; this failed state carries one refused repair so the full key set is exercised.
     result = _completed(failed, _deps(), failure_category="environment_failure",
                         failure_report_dicts=[{"failure_type": "compile"}], unresolved_skill_gap_names=["y", "x", "y"])
     assert sorted(result) == _builder_keys("legacy_gates_exhausted", without=REQUIREMENT_KEYS)
     assert "final_review_refusal" not in result and "ownership_findings" not in result
     assert result["environment_failure"] == "TOOLCHAIN_MISSING: x" and result["no_progress_reason"] == "R"
     assert result["completion_kind"] is None and result["unchanged_files"] == []
+    assert result["terminal_diagnostics"] == {"open_findings": [], "refused_repairs": [{"reason_code": "EDIT_REFUSED"}],
+                                              "stop": "TOOLCHAIN_MISSING: x"}
     assert result["last_failure"] == {"type": "compile", "message": "m" * 2000, "raw_output": "o" * 4000}
     assert result["failure_report"] == [{"failure_type": "compile"}]
     assert result["unresolved_skill_gaps"] == ["x", "y"] and result["skill_staleness_warnings"] is None
@@ -288,8 +292,10 @@ def test_the_completed_result_fields_on_a_failed_and_a_passed_run():
     assert (result["plan"], result["design"], result["review"], result["run_id"], result["files"]) == (
         "the plan", "the design", "the review", "r1", ["a.py"])
     passed = _state(environment_failure="ignored on success", last_failure=last, no_progress_reason="R",
-                    completion_kind="VERIFIED_NO_CHANGE", identical_rewrites={"b.py", "a.py"})
+                    completion_kind="VERIFIED_NO_CHANGE", identical_rewrites={"b.py", "a.py"},
+                    refused_repairs=[{"reason_code": "EDIT_REFUSED"}])
     result = _completed(passed, _deps(), quality_passed=True, failure_category=None)
+    assert "terminal_diagnostics" not in result  # reporting for a run that did not pass only
     assert (result["quality_gates_passed"], result["environment_failure"], result["no_progress_reason"],
             result["last_failure"], result["completion_kind"], result["unchanged_files"]) == (
         True, None, None, None, "VERIFIED_NO_CHANGE", ["a.py", "b.py"])

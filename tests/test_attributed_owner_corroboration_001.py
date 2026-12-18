@@ -110,8 +110,8 @@ def test_an_uncorroborated_or_ineligible_name_selects_nobody(candidate, files, e
     assert expected in far.ATTRIBUTED_OWNER_REASON_CODES
 
 
-def test_a_link_leaving_the_candidate_is_not_a_candidate_file(candidate, tmp_path_factory):
-    outside = tmp_path_factory.mktemp("outside") / "ignite-config.xml"
+def test_a_link_leaving_the_candidate_is_not_a_candidate_file(candidate, scratch_dir):
+    outside = scratch_dir("outside") / "ignite-config.xml"
     outside.write_text("<beans/>")
     os.remove(candidate / XML)
     os.symlink(outside, candidate / XML)

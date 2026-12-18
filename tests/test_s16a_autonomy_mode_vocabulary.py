@@ -168,9 +168,12 @@ def test_every_valid_value_is_accepted_programmatically(mode):
 def test_project_setup_profile_is_unchanged():
     from kriya.application import project_init
 
-    assert project_init._AUTONOMY == {"mode": HITL, "web_lookup_enabled": False, "web_lookup_auto_approve": False, "run_verification_enabled": True,
-                                      "self_correction_loop_enabled": False, "generation_time_budget_seconds": 900}
-    assert project_init.recommended_profile()["autonomy"]["mode"] == HITL
+    # Since 3a9f158 (DESKTOP-PROJECT-SETUP-UNQUALIFIED-PROFILE-001) Setup writes the packaged qualified profile, not an _AUTONOMY dict; its
+    # self-correction and time budget changed by later owner GOs (CONVERGENCE-LOOP-001, the run deadline). What S16a pins stays: the mode
+    # is the vocabulary's HITL value and no web lookup is enabled or auto-approved, run verification on.
+    autonomy = project_init.recommended_profile()["autonomy"]
+    assert {key: autonomy[key] for key in ("mode", "web_lookup_enabled", "web_lookup_auto_approve", "run_verification_enabled")} == {
+        "mode": HITL, "web_lookup_enabled": False, "web_lookup_auto_approve": False, "run_verification_enabled": True}
 
 
 def test_the_consumers_decide_the_same_for_each_valid_value():

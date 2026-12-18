@@ -33,7 +33,10 @@ DATA_PARAMETERS = frozenset({"ctx", "workspace", "requested", "parent", "name", 
                              # snapshot operations' bounded scalars
                              "snapshot_id", "snapshot", "verify", "keep",
                              # run.log (the Kriya Log): the byte offset a page cursor names - a bounded integer
-                             "offset"})
+                             "offset",
+                             # DESKTOP-CONFIG-001 configuration.update: a digest string, typed field edits (JSON), a whole document (text) and a
+                             # flag; they cross KUP as data (kriya/kup/serve.py allowlist: base_digest, changes_json, document, validate_only)
+                             "base_digest", "changes", "text", "validate_only"})
 
 
 @pytest.fixture(params=sorted(IMPLEMENTATIONS))

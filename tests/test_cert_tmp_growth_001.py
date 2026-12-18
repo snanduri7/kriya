@@ -430,6 +430,7 @@ def test_only_module_and_session_scoped_fixtures_call_mktemp_directly_everything
         'test_harness_state_pathname_reuse_001.py:"reuse-validity"',
         'test_harness_state_pathname_reuse_001.py:"reuse-validity"',
         'test_prd034_python_wheels.py:"venv"',                                     # module-scoped fresh_venv
+        'test_repair_delivery_feedback_001.py:"live7"',                            # module-scoped live7_s6 (one replayed trajectory, many asserts)
     ]), callers
 
 

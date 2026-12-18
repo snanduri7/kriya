@@ -394,10 +394,11 @@ def test_the_packaged_profile_admits_the_targeted_retry_live_0_0_27_was_refused(
     import time
     import types
 
+    from _strict_doubles import strict_kernel
+
     from kriya.workflow.attempt import _ensure_generation_time_budget
     from kriya.workflow.failure import QualityGateFailure
     from kriya.workflow.state import GenerationState
-    from tests._strict_doubles import strict_kernel
 
     config = project_init_ops._effective(recommended_profile())
     autonomy = config.autonomy

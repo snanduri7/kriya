@@ -305,8 +305,11 @@ PATH_TABLE: Dict[str, tuple] = {
                                 [("human_rejected", "human_rejected")]),
     "legacy_approval_required_no_callback": ("engine", "approval_required", False, MISSING, None, "run_record",
                                              [("approval_required", "approval_required")]),
-    "enforce_approval_refused": ("run_record", "failed", False, "failed", None, "run_record",
-                                 [("human_rejected", "human_rejected"), ("failed", "failed")]),
+    # 87980c7 APPROVAL-CONSOLIDATION-001 (kernel golden re-attributed in d8d67a0): the per-unit approval is gone, so the unit's own row is a
+    # success; the person refuses the COMPLETE change at the terminal, which the dict reports as human_rejected; the run's row and the
+    # RunRecord stay failed.
+    "enforce_approval_refused": ("run_record", "human_rejected", False, "failed", None, "run_record",
+                                 [("success", None), ("failed", "failed")]),
     # design-stage stops (OI-40) and the stage-4 prelude. W3-6: the dict now carries the category its trace row records (it was MISSING); quality_gates_passed stays
     # MISSING on the design-stage stops by the W3-5 stage-stop contract.
     "legacy_knowledge_gap": ("trace_row", "knowledge_gap", MISSING, "knowledge_gap", None, "run_record",
