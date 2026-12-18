@@ -352,16 +352,44 @@ def _call_names(node):
     return [getattr(call.func, "attr", getattr(call.func, "id", "")) for call in ast.walk(node) if isinstance(call, ast.Call)]
 
 
+def _provenance_changes(function, method):
+    return [call for call in ast.walk(function) if isinstance(call, ast.Call) and getattr(call.func, "attr", "") == method
+            and ast.unparse(call.func.value) == "state.all_files_written"]
+
+
 def test_the_write_provenance_hooks_sit_next_to_every_change_of_all_files_written():
+    """EVERY function of the one maintainer that adds to / discards from the write provenance mirrors each change into the scoped sandbox's
+    membership (final certification 2026-12-18: the guard read only the first such function, so bind_self_correction_writes - AGENTIC-CORE D3,
+    0e430dc - added without the mirror and nothing failed)."""
     tree = _tree("kriya/workflow/candidate_transaction.py")
-    function = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)
-                    and any(isinstance(call, ast.Call) and getattr(call.func, "attr", "") == "add"
-                            and ast.unparse(call.func.value) == "state.all_files_written" for call in ast.walk(node)))
-    names = _call_names(function)
-    assert names.count("record_candidate_write") == 1 and names.count("discard_candidate_write") == 2
-    discards = [call for call in ast.walk(function) if isinstance(call, ast.Call) and getattr(call.func, "attr", "") == "discard"
-                and ast.unparse(call.func.value) == "state.all_files_written"]
-    assert len(discards) == 2
+    functions = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)
+                 and (_provenance_changes(node, "add") or _provenance_changes(node, "discard"))]
+    assert sorted(node.name for node in functions) == ["_commit_staged_writes", "bind_self_correction_writes"]   # a new maintainer is a reviewed change
+    for node in functions:
+        names = _call_names(node)
+        assert names.count("record_candidate_write") == len(_provenance_changes(node, "add")), node.name
+        assert names.count("discard_candidate_write") == len(_provenance_changes(node, "discard")), node.name
+
+
+def test_a_file_only_the_self_correction_loop_wrote_is_a_member_of_the_scoped_sandbox(world):
+    """The behaviour the hook protects: in a scoped snapshot sandbox, a NEW file the self-correction loop created and the unit bound into its
+    candidate is a declared member (locators, compile attribution and runtime grounding see it), exactly like a file the Developer wrote."""
+    from types import SimpleNamespace
+
+    from kriya.repository.snapshot import raw_digest
+    from kriya.workflow.candidate_transaction import bind_self_correction_writes
+    from kriya.workflow.state import GenerationState
+
+    sandbox = create_git_worktree(str(world / "proj"))
+    _put(sandbox, "src/main/java/com/acme/Fix.java", "class Fix {}\n")
+    assert "src/main/java/com/acme/Fix.java" not in candidate_member_files(sandbox)       # on disk is not membership
+    state = GenerationState()
+    state.attempt_number = 1
+    result = SimpleNamespace(written_revisions={"src/main/java/com/acme/Fix.java": raw_digest(b"class Fix {}\n")}, resolved=True)
+    bind_self_correction_writes(state, SimpleNamespace(worktree_path=sandbox, workspace_path=str(world / "proj")), result, "compile")
+    assert "src/main/java/com/acme/Fix.java" in state.all_files_written
+    declared, _untracked = candidate_member_declaration(sandbox)
+    assert "src/main/java/com/acme/Fix.java" in declared and "src/main/java/com/acme/Fix.java" in candidate_member_files(sandbox)
 
 
 @pytest.mark.parametrize("relative, tolerates", [("kriya/workflow/development_loop.py", "create_git_worktree"), ("kriya/workflow/enforce_loop.py", "create_git_worktree"),

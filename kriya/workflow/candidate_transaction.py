@@ -270,6 +270,7 @@ def bind_self_correction_writes(state: RunState, ctx: AttemptCtx, result: Any, g
         if relpath not in state.all_files_written:
             _capture_original(state, ctx, relpath)
             state.all_files_written.add(relpath)
+            record_candidate_write(ctx.worktree_path, relpath)   # W3-3 C2: a file only the loop wrote is a member of a scoped sandbox too
             joined.append(relpath)
         before[relpath] = state.candidate_digests.get(relpath)
         state.candidate_digests[relpath] = revision
