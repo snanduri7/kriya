@@ -4249,10 +4249,6 @@ async def test_run_attempt_runtime_verification_fails_closed_with_no_approval_ca
     attempt_ctx's own defaults are exactly the vulnerable shape:
     approval_callback=None, autonomy.mode="human-in-the-loop" (both real
     AppConfig defaults, not test-specific overrides)."""
-    state = GenerationState()
-    state.attempt_number = 0
-    state.all_files_written = set()
-
     developer = developer_double()
     developer.run_generation = AsyncMock(
         side_effect=AssertionError("Developer must never be called for this verification-only shape"),
@@ -4269,20 +4265,35 @@ async def test_run_attempt_runtime_verification_fails_closed_with_no_approval_ca
     # default to an auto-approving callback (most tests aren't about this
     # gate itself); THIS test is specifically about the no-callback path,
     # so it must not silently inherit that default.
-    ctx = _runtime_verifier_ctx(
-        tmp_path, developer=developer, run_verifier=run_verifier, approval_callback=None,
-    )
-    assert ctx.approval_callback is None
-    assert ctx.kernel.config.autonomy.mode == "human-in-the-loop"
+    # Both modes: an OPTIONAL check is declined and skipped; a REQUIRED one (the helper's default) is the typed
+    # REQUIRED_RUNTIME_VERIFICATION_DECLINED refusal - never a pass (_raise_if_required_runtime_verification_declined). In neither
+    # does the unapproved command execute or get graded.
+    from kriya.workflow.failure import QualityGateFailure
 
-    with patch(
-        "kriya.tools.validate.PolymorphicValidator.run_app_sequence",
-        side_effect=AssertionError("An unapproved runtime command must never actually execute"),
-    ):
-        await run_attempt(state, ctx)  # must not raise - runtime verification is optional here
+    for required in (False, True):
+        state = GenerationState()
+        state.attempt_number = 0
+        state.all_files_written = set()
+        ctx = _runtime_verifier_ctx(
+            tmp_path, developer=developer, run_verifier=run_verifier, approval_callback=None,
+            runtime_verification_required=required,
+        )
+        assert ctx.approval_callback is None
+        assert ctx.kernel.config.autonomy.mode == "human-in-the-loop"
 
-    assert state.run_verification_declined is True
-    assert not run_verifier.grade.called
+        with patch(
+            "kriya.tools.validate.PolymorphicValidator.run_app_sequence",
+            side_effect=AssertionError("An unapproved runtime command must never actually execute"),
+        ):
+            if required:
+                with pytest.raises(QualityGateFailure) as refused:
+                    await run_attempt(state, ctx)
+                assert refused.value.failure.message.startswith("REQUIRED_RUNTIME_VERIFICATION_DECLINED")
+            else:
+                await run_attempt(state, ctx)  # optional: declined and skipped, no failure
+
+        assert state.run_verification_declined is True
+        assert not run_verifier.grade.called
 
 
 @pytest.mark.asyncio
@@ -10649,8 +10660,10 @@ async def test_semantic_grade_cannot_override_failed_required_sequence_step(tmp_
             ],
         },
     ):
+        # The goal REQUIRES runtime behaviour (acceptance.goal_requires_runtime_behavior): since 7370d76 (S6) an OPTIONAL check that fails is
+        # advisory evidence and never fails the run, so the invariant is pinned where it applies - a required check.
         result = await we.run_generation_workflow(
-            goal="Execute both operations and display the resulting value.",
+            goal="The program must print the resulting value after both operations run.",
             workspace_path=str(tmp_path),
         )
     assert result["quality_gates_passed"] is False
