@@ -464,7 +464,9 @@ def test_run_structured_enforce_uses_persist_control_state_closure_everywhere():
     # state after its answer; 16 -> 18 (0401d22, ENFORCE-RECOVERY-CONVERGENCE-001): the invalidation of completed dependents and the dependent
     # reverification result. All four go through the closure (raw stays 1, asserted above); the count was not updated with either commit (git blame of
     # the 18 call sites, 2026-11-13: e162d52 x7, 245e94d x4, 4a875a2 x2, ff7a458 x1, 0690600 x2, 0401d22 x2).
-    assert persist_calls == 18, persist_calls
+    # 18 -> 20 (2026-11-26): the final-gate owner reopens save through the same closure - the sealed-authority reopen (d6806d3) and the
+    # final-regression reopen (729afa5); raw stays 1 (git blame of the 20 call sites, 2026-12-18: the 18 above + d6806d3 x1 + 729afa5 x1).
+    assert persist_calls == 20, persist_calls
 
 
 # ---------------------------------------------------------------------------

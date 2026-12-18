@@ -36,6 +36,10 @@ def _serve(requests: List[Tuple[str, Dict[str, Any]]], cwd: str) -> Tuple[List[D
     preamble = textwrap.dedent(f"""
         import kriya.kup.execution as _execution
         _execution.tool_visibility = lambda: [dict(t) for t in {writes.TOOLS!r}]
+        # the same model-server stand-in the in-process B3 scenario applies (test_application_write_services.scenario, d18354f): tests
+        # never probe a model server, and the child must answer the scenario the goldens were taken in
+        import kriya.qualification.service as _qualification
+        _qualification.assess_with_probe = lambda cfg, workspace_root=None: ({{}}, {{"QUALIFIED"}}, [])
     """)
     code = preamble + "\nfrom kriya.cli import main\nmain(['kup-stdio'])\n"
     env = {**os.environ, "PYTHONPATH": ROOT}
