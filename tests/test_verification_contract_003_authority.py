@@ -565,6 +565,59 @@ def test_15_generate_binds_the_approved_configuration_authority_and_refuses_befo
     assert len(bound) == 1, bound  # the conflict is refused before anything binds
 
 
+def test_15b_the_desktop_approval_of_the_section_is_what_generate_binds(tmp_path, monkeypatch):
+    """Priority 2 (decision 12.13): the desktop's in-app approval (KUP configuration.approval_status -> configuration.approve by the reviewed
+    fingerprint, the path approveConfiguration takes) of a kriya.yaml carrying verification_authority is the approval generate needs: before it
+    the load refuses on the section's two fields; after it the ONE binder receives the configured manifest and digest. A changed digest is a
+    stale review (nothing written) and an unapproved load again."""
+    import yaml
+
+    import kriya.cli as cli
+    from kriya.config import AppConfig
+    from kriya.kup import policy
+    from kriya.kup.cli_ops import run_kup_operation
+
+    ws, base = _workspace(tmp_path)
+    reqs = derive_requirements(GOAL)
+    manifest = _bundle_dir(tmp_path, reqs, base) / "manifest.json"
+    digest = hashlib.sha256(manifest.read_bytes()).hexdigest()
+    monkeypatch.setenv("KRIYA_AUTHORITY_HOME", str(tmp_path / "_authority_home"))
+    monkeypatch.delenv("KRIYA_TRUST_FILE", raising=False)
+    monkeypatch.chdir(ws)
+    (ws / "kriya.yaml").write_text(yaml.safe_dump({"verification_authority": {"manifest": str(manifest), "sha256": digest}}))
+
+    def kup(operation, **fields):
+        return run_kup_operation(AppConfig(), {"operation": operation, "workspace": str(ws), **fields})
+
+    code, out = _generate([])
+    assert code == 1 and "verification_authority.manifest" in out and "verification_authority.sha256" in out, out   # unapproved: refused
+    status = kup("configuration.approval_status")["data"]
+    assert status["status"] == "required" and status["can_approve"] is True, status
+    assert {f["field"] if isinstance(f, dict) else f for f in status["protected_fields"]} >= {
+        "verification_authority.manifest", "verification_authority.sha256"}, status
+    approved = kup("configuration.approve", fingerprint=status["fingerprint"])
+    assert approved.get("error") is None, approved
+    assert kup("configuration.approval_status")["data"]["status"] == "approved"
+
+    bound = []
+
+    def stop_at_the_binder(cfg, authority_path, requirement_goal, workspace, contract=None, *, expected_sha256=None, clarifications=()):
+        bound.append((authority_path, expected_sha256, os.path.realpath(workspace)))
+        raise ab.AuthorityBundleError("TEST_STOP_AT_BINDER", "stopped where the bundle would bind")
+
+    monkeypatch.setattr(cli, "_bind_verification_authority", stop_at_the_binder)
+    code, out = _generate([])
+    assert code == 1 and "TEST_STOP_AT_BINDER" in out, out
+    assert bound == [(str(manifest), digest, os.path.realpath(ws))], bound
+
+    # negative control: the reviewed fingerprint no longer names the configuration once the digest changes - nothing is approved, and the load refuses
+    (ws / "kriya.yaml").write_text(yaml.safe_dump({"verification_authority": {"manifest": str(manifest), "sha256": "0" * 64}}))
+    stale = kup("configuration.approve", fingerprint=status["fingerprint"])
+    assert stale["error"]["code"] == policy.APPROVAL_STALE, stale
+    code, out = _generate([])
+    assert code == 1 and "verification_authority.sha256" in out and len(bound) == 1, out
+
+
 # ---------------------------------------------------------------- TERMINAL-UNKNOWN-ORACLE-DISPATCH-001 (owner mandate 2026-11-25)
 # B1 replay11 (2026-11-25, MEASURED): the terminal judge's answer carried no requirement_verdicts, every requirement was recorded
 # UNKNOWN / MODEL_RETURNED_NO_VERDICT, the sealed-oracle closer dispatched only UNVERIFIED/PENDING, and the run stopped

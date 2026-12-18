@@ -658,3 +658,40 @@ segmentation, and generates the manifest with authority_template(). The kit conf
 approved in-app (approval_status -> approve). Then one pinned owner rehearsal command. Blocker for the contained prepare phase (junit
 acquisition through the registry-scoped proxy): the docker host still carries stale acquisition proxies (Priority 3), unless a verify-only
 manifest runs from a sealed seed.
+
+### 12.14 Production closure (owner GO "CONTINUE KRIYA PRODUCTION CLOSURE", 2026-12-18)
+
+Commits (local, not pushed): f7cc754, 73cfaef, 24edaed, and the commit carrying this section.
+- Docker (MEASURED): after the owner removed the four kriya-acq-proxy containers, the blocked real-Docker tier (r3 poisoning, containment_oci,
+  finite_launch; -n 0) ran 100 passed / 4 red. All six r3 tests are green (ADAPTIVE-BRANCH-PREEXISTING-REDS-002 CLOSED). Three reds are the
+  four networks kriya-acq-net-<same ids>, which are still on the daemon (the assertion text names them). One finite-launch red saw a fresh
+  proxy while a second pytest session of mine was running; it passed alone. BLOCKER (owner): remove those four networks, then rerun the
+  four tests alone (CONTAINER-ACQ-PROXY-LEFT-RUNNING-ORIGIN-UNKNOWN-001).
+- Verification authority (Priority 2) - determination: the configuration-authority and evidence-binding invariants are established
+  model-free. A desktop approval rehearsal adds nothing for them. test_15b: the in-app path (KUP configuration.approval_status ->
+  configuration.approve by the reviewed fingerprint) of a verification_authority section is what `generate` binds: ONE binder, the configured
+  manifest and digest. A changed digest is APPROVAL_STALE (nothing written) and refused at load. Together with test_13/14/15 and
+  test_config_service:257 (all green), these prove value binding, digest binding, the single source and the KUP==CLI approval identity.
+  The --launch-id entry reaches the same selection (TRACED; the launch resolution was MEASURED in m1-rehearsal-4).
+  Contract, as reported: a sealed-oracle PASS is HUMAN_ACCEPTED, so the best truth is RESOLVED_WITH_OPERATOR_ACCEPTANCE (never VERIFIED
+  without a new closer, which is excluded). One verdict covers every covered requirement, so the bundle's verify runs only
+  OracleProtocolTest and covers only its frame/encode/decode requirements; the rest stay OPEN. Still unproven: the bundle's own contained
+  execution on the kit (prepare/acquire through the registry-scoped proxy). That is the owner's pinned rehearsal, after the network
+  cleanup, using scripts/adaptive_m1_rehearsal.py's approve-without---config pattern.
+- Closure inventory:
+  - EXPLAIN-Q9 CLOSED (f7cc754): run.closed carries the record's requirement truth for an APPLIED_REQUIREMENTS_OPEN run only; 14 kernel
+    goldens carry exactly that delta, and the two kept forms carry it too, with the pinned pair recomputed from the real payload.
+  - AUTHORITY-CONFIG-SOURCE-BINDING-001 CLOSED (f7cc754 + 24edaed): source binding is the documented contract. The refusal now names it.
+    The desktop blocker keeps its own text, and the in-app Approve covers the launch's resolution.
+  - Desktop resume: registered as DESKTOP-RESUME-UNSUPPORTED-001, P2 OPEN. It is a future capability needing owner approval; it fails
+    closed.
+- REDS: inventory pin 97 -> 102 (per-commit attribution); gate double signature; branch-added layout-tripwire offender
+  (scripts/adaptive_m1_rehearsal.py now uses the evidence reader).
+  Config contract goldens: 4 passed.
+  - environment_homes: the probe's __init__-free validator lacked SO-1R seeding state. With the double given "no seed", the form is
+    byte-identical to its golden, including the relative-KRIYA_STATE_DIR StateDirectoryError (MEASURED: no fail-open).
+  - resolution_forms / kup_config_forms: only app digests and config fingerprints, from seven added AppConfig defaults (3621f6c, 2156132
+    x2, 77d350f, c755179, f11a399, d18354f); no default changed or removed (MEASURED by dump diff a6fa956 vs HEAD).
+  - T6 11 -> 9: family 2 (EDIT-FIRST) and family 3 (plan-scope producer) are test-only and remain CERTIFICATION-MECHANICAL-CLEANUP.
+- Own regression caught before handover: f7cc754 first emitted the truth on every run.closed (54 kernel goldens). It is narrowed to the one
+  status Q9 reads.
