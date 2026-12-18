@@ -18,6 +18,13 @@
 
 - **Full-suite log:** `~/kriya-desktop-0.0.45-candidate/evidence-p2-authority-20261218/candidate-15cf14c/full_suite_15cf14c.log`.
 - **Baseline ledger:** `handover/evidence/final-cert-589ef74/reds_589ef74.txt`, as checked in on `924e10e`.
+- **Totals check (no tests silently dropped), MEASURED:**
+  - 589ef74 collected 24272 tests: 43 failed, 24221 passed, 8 skipped, plus 103 teardown errors on tests that passed.
+  - 15cf14c collected 24278 tests: 24268 passed, 10 skipped. The extra 6 are the tests this branch added.
+  - The 2 extra skips are environment skips: `test_demo_v2_state_root_001.py:208` and `:219`. They skip with "the kit needs this checkout's
+    .venv and ui/node_modules", and the cert worktree has no `ui/node_modules`.
+  - The branch changes nothing those tests read (`demo-v2/`, the walkthrough kit, `scripts/`, `ui/`). They were not run at 15cf14c.
+  - The other 8 skips are the same environment skips as at 589ef74, for example the certification Maven repository not being provisioned.
 - **How the comparison was made:**
   - The renamed tests were compared under their successor IDs. These are the file_template negative control and the k3 edit-first test.
   - The `w33_u1` parametrization was compared by function name.
@@ -108,7 +115,7 @@ Model-free and run sequentially. The evidence is in `…/evidence-p2-authority-2
 | live-approve | PASS / SUCCESS_SEALED_PASS |
 | live-reject | PASS / OWNER_REJECTED_NOTHING_APPLIED |
 
-All five cases had 0 hidden-marker hits and 0 leftover containers.
+All five cases had 0 hidden-marker hits and left 0 kit-owned containers. The two pre-existing non-kit containers, `kriya-linux-ctr` and `kriya-searxng-demo`, are not Kriya run resources.
 
 ## Finding: the acquisition proxy is orphaned on SIGKILL
 
@@ -124,6 +131,17 @@ All five cases had 0 hidden-marker hits and 0 leftover containers.
 
 - `LIVE_AUTHORITY_RUN.md` pins `589ef74` in the `Kriya-implementation` worktree.
 - The folder `LIVE-589ef74` does not exist, so **no live evidence exists**.
-- The candidate has changed. Binding the live run to it is the owner's choice of one of two options. Both keep the kit's revision and clean-tree checks.
-  - **(a) Merge:** merge `cert/final-blockers` into `feature/adaptive-developer`, then regenerate the kit pin to the merged SHA.
-  - **(b) Retarget:** point the kit at the `Kriya-cert-blockers` worktree at `15cf14c`.
+- **The binding was regenerated through the kit's own mechanism:** `~/kriya-desktop-0.0.45-candidate/LIVE_AUTHORITY_RUN_15cf14c.md`.
+  - It is the same command with the same checks:
+    - revision ancestry;
+    - no `kriya/scripts/tests/plugins/skills` diff from `15cf14c`;
+    - clean tree;
+    - the model is served;
+    - the output directory does not exist yet;
+    - no `kriya-acq` residue.
+  - It targets the `Kriya-cert-blockers` worktree, and its evidence goes to `LIVE-15cf14c`.
+  - Its preflight checks passed when run alone. The launch line was NOT executed.
+- **The 589ef74 pin is kept unchanged.**
+- **A live run at 589ef74 would not certify 15cf14c.** 15cf14c changes the product on the live path:
+  - `8a7dd5d` changes scoped-sandbox membership;
+  - `f0c1b06` changes the model listing and option path.
