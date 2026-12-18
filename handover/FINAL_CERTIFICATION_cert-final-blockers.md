@@ -145,3 +145,16 @@ All five cases had 0 hidden-marker hits and left 0 kit-owned containers. The two
 - **A live run at 589ef74 would not certify 15cf14c.** 15cf14c changes the product on the live path:
   - `8a7dd5d` changes scoped-sandbox membership;
   - `f0c1b06` changes the model listing and option path.
+
+## Live run LIVE-15cf14c (2026-12-18): review expired unanswered; no verdict
+
+- **Outcome:** none of the three pinned outcomes. Nothing was applied and no requirement was accepted. The independent oracle never ran, so there is no live evidence of model behaviour at 15cf14c.
+- **What happened (MEASURED from `generate.log`, the console log and the launch record):**
+  - the KUP approval was accepted and the sealed oracle was bound; subtask s1 completed; for s2 the model proposed a change to `Protocol.java`;
+  - the `runtime_command` review `ra-35581b0ed1cfdac13e44d04c` was requested at 15:26:29Z (20:56:29 IST) and expired, unanswered, at 16:26:29Z, exactly `APPROVAL_WAIT_SECONDS = 3600` later (`kriya/control/launch_approval.py:67`);
+  - the launch record holds `pending_approval.status = EXPIRED`, `decision.source = timeout`; s2 stopped with `REQUIRED_RUNTIME_VERIFICATION_DECLINED` and Kriya exited cleanly;
+  - the owner's `approve` arrived about 7.5 h later; the kit had kept waiting and died with `BrokenPipeError` before its verdict step (no `summary.json`).
+- **First wrong decision:** none by Kriya; it failed closed as designed. The pinned instructions did not warn about the 3600 s window.
+- **Findings registered:** LIVE-KIT-HOST-WAITS-AFTER-KRIYA-EXIT-001 (P3, kit) and RESULT-APPROVAL-EXPIRY-REPORTED-AS-DECLINED-001 (P2, result wording). Neither changes executable bytes at this checkpoint (owner decision 5).
+- **Evidence (kept unchanged):** `~/kriya-desktop-0.0.45-candidate/evidence-p2-authority-20261218/LIVE-15cf14c` and `LIVE-15cf14c.console.txt`.
+- **Next:** owner-launched R2 at the same executable revision 15cf14c, output `LIVE-15cf14c-r2`, instructions `~/kriya-desktop-0.0.45-candidate/LIVE_AUTHORITY_RUN_15cf14c_r2.md` (adds the 3600 s warning; command otherwise unchanged). The merge stays gated on an R2 success (owner decision 2).
