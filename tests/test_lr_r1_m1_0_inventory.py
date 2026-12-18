@@ -184,5 +184,10 @@ def test_inventory_counts_the_design_relies_on():
     # or the failure that starts a verifier's one regeneration). That commit did not update this pin; MEASURED 2026-11-15: 99 on main (3eded93) as well.
     # S6 (7370d76, owner ruling 17): the three sites that recorded a graded application-check failure became the one exit
     # runtime_verification._fail_graded_runtime_check (which records only for a REQUIRED check): 99 -> 97. MEASURED 2026-11-18: 99 at 63c04ba, 97 at 7370d76.
-    assert records == 97, records
+    # 2026-12-18 (LR-R1-M1-INVENTORY-PIN-STALE-001 re-measured, per-commit site delta on the eight files): 97 -> 102, each an intended
+    # typed record of its own fix, none updated this pin: ccefcf5 +1 (gate_orchestrator: Java entrypoint identity), 0e430dc +1 and 52e0ad7 -1
+    # (candidate_transaction: AGENTIC-CORE D3 self-correction binding, then RETRY-CONTINUITY-001), d8ccd06 +1 (development_loop:
+    # EARLY-REQUIREMENT-ACCEPTANCE-001), 87980c7 +1 (development_loop: VERIFIER-AS-DEVELOPMENT-ARTIFACT-001), 2156132 +1 (attempt: the adaptive
+    # conversation, M1 Checkpoint A), fe67ef3 +1 (gate_orchestrator: ADAPTIVE-DEPENDENCY-CLOSURE-001).
+    assert records == 102, records
     assert os.path.exists(ROOT / "kriya/workflow/context_budget.py")

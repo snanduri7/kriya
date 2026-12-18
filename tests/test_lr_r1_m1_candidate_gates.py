@@ -159,7 +159,7 @@ class _NoGateRoot:
     def _leave_gate_scope(self, _name, _ephemeral):
         return None
 
-    def _close_gate_scope(self, _view):
+    def _close_gate_scope(self, _view, _name=""):   # PolymorphicValidator._close_gate_scope(view, name="") (validate.py)
         return None
 
 

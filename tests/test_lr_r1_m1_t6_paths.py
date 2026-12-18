@@ -225,6 +225,7 @@ def test_t6_plan_scope_conflict(tmp_path, monkeypatch):
 
 # 6. Planner repair ------------------------------------------------------------------------------
 
+@pytest.mark.usefixtures("keep_planned_units")   # T6 family 1: two planned units (s2 depends on s1), which 7681820 merges
 def test_t6_planner_repair(tmp_path, monkeypatch):
     import test_enforce_verified_no_change as shape
 

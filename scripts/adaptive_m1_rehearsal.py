@@ -558,8 +558,13 @@ def main() -> int:
         result = json.loads(log_text[log_text.rindex("\n{\n") + 1:])   # the launch's final JSON document (log lines precede it)
     except ValueError:
         result = {}
-    evidence = Path.home() / ".kriya" / "state" / "attempt-evidence" / launch_id / "records.jsonl"
-    records = [json.loads(line) for line in evidence.read_text(encoding="utf-8").splitlines()] if evidence.exists() else []
+    # The run's records through the evidence reader (the store layout is the reader's: test_lr_r1_m1_layout_tripwire).
+    sys.path.insert(0, str(ROOT))
+    from kriya.core.attempt_evidence import reader as evidence_reader
+
+    state_dir = str(Path.home() / ".kriya" / "state")
+    evidence = os.path.join(evidence_reader.store_directory(state_dir), launch_id)
+    records = list(evidence_reader.open_run(state_dir, launch_id).records()) if launch_id in evidence_reader.list_runs(state_dir) else []
     staged = [r["payload"].get("after_digest") for r in records if r["kind"] == "candidate.change"]
     staged_by_path = {}
     for r in records:
