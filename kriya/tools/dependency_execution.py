@@ -577,7 +577,7 @@ def _module_paths_are_candidate_owned(project: str, module_paths: Sequence[str],
             if not _plain_relative_path(path):
                 return False
             rel = os.path.normpath(os.path.join(module_rel, *path.split("/")))
-            if os.path.isabs(rel) or rel == os.pardir or rel.startswith(os.pardir + os.sep) or rel not in written or rel not in gate_files:
+            if os.path.isabs(rel) or rel.split(os.sep, 1)[0] == os.pardir or rel not in written or rel not in gate_files:
                 return False
             built, original = os.path.join(root, rel), os.path.join(baseline, rel)
             if not _is_unaliased_regular_file(built):
@@ -781,7 +781,7 @@ def maven_module_build_dirs(root: str) -> Tuple[str, ...]:
         return ()
     real_root = os.path.realpath(root)
     dirs = sorted({os.path.normpath(os.path.join(os.path.relpath(path, real_root), "target")) for paths in modules.values() for path in paths})
-    return tuple(path for path in dirs if not (path == os.pardir or path.startswith(os.pardir + os.sep)))
+    return tuple(path for path in dirs if path.split(os.sep, 1)[0] != os.pardir)   # relative paths: no component leaves the root
 
 
 def formatter_tree_changes(before: Mapping[str, Optional[str]], after: Mapping[str, Optional[str]], authorized: Sequence[str],
@@ -798,7 +798,7 @@ def formatter_tree_changes(before: Mapping[str, Optional[str]], after: Mapping[s
         if old == new:
             continue
         if old is None:
-            in_build_dir = any(path.startswith(root + os.sep) for root in creation_roots)
+            in_build_dir = any(path.split(os.sep)[:len(root.split(os.sep))] == root.split(os.sep) and path != root for root in creation_roots)
             if not (in_build_dir and isinstance(new, str) and not new.startswith("link:") and new != "dir"):
                 violations.append(f"created {path}")
             continue

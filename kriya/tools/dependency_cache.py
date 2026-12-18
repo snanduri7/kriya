@@ -195,7 +195,7 @@ def maven_build_definition(root: str) -> Optional[Dict[str, Optional[str]]]:
     for directory, dirnames, filenames in os.walk(root):
         relative_dir = os.path.relpath(directory, root)
         dirnames[:] = sorted(name for name in dirnames if name not in _BUILD_DEFINITION_SKIP_DIRS)
-        under_mvn = relative_dir == ".mvn" or relative_dir.startswith(".mvn" + os.sep)
+        under_mvn = relative_dir.split(os.sep, 1)[0] == ".mvn"   # a relative walk path: its first component (no containment question)
         if under_mvn and any(os.path.islink(os.path.join(directory, name)) for name in dirnames):
             return None
         for name in sorted(filenames):

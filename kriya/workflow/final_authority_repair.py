@@ -21,6 +21,7 @@ import json
 import os
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
+from kriya.platform.filesystem_semantics import PathRelation, path_relation
 from kriya.workflow.plan_schema import EngineeringPlan, ExecutionMethod, FileAction, Subtask
 
 FINAL_AUTHORITY_REPAIR_INELIGIBLE = "FINAL_AUTHORITY_REPAIR_INELIGIBLE"        # the gate failed for something a code repair cannot answer
@@ -124,7 +125,7 @@ def _canonical_candidate_file(path: Any, candidate_root: str) -> bool:
         return False
     root = os.path.realpath(candidate_root)
     target = os.path.realpath(os.path.join(root, path))
-    return target.startswith(root + os.sep) and os.path.isfile(target)
+    return path_relation(root, target) is PathRelation.WITHIN and os.path.isfile(target)   # a regular file is never the root itself
 
 
 def corroborated_owner(plan: EngineeringPlan, files: Sequence[Any], eligible_ids: Iterable[str],

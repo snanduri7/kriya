@@ -28,6 +28,7 @@ from typing import Any, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple
 
 from kriya.config import mr_approval
 from kriya.control.persistence import load_accepted_candidate, load_prepared_candidate, save_protected_artifact_binding
+from kriya.platform.filesystem_semantics import PathRelation, path_relation
 from kriya.tools.protected_artifacts import binding_document, load_protected_artifacts, verify_store
 from kriya.workflow import mr_prepare, mr_promotion
 from kriya.workflow.mr_promotion import MR_PROMOTION_OUTPUT_INVALID
@@ -142,7 +143,7 @@ def parse_manifest(document: Any) -> Manifest:
     if upstream.name == downstream.name or upstream.root == downstream.root:
         raise _refuse(MR_MANIFEST_INVALID, "the two repositories must be distinct")
     for a, b in ((upstream.root, downstream.root), (downstream.root, upstream.root)):
-        if os.path.commonpath([a, b]) == a:
+        if path_relation(a, b) is not PathRelation.OUTSIDE:   # inside, or undecidable: never independent
             raise _refuse(MR_MANIFEST_INVALID, f"{b} lies inside {a}: the repositories must be independent")
     if upstream.publishes is None or upstream.depends_on is not None or downstream.depends_on != upstream.name or downstream.publishes is not None:
         raise _refuse(MR_MANIFEST_INVALID, "the upstream publishes one artifact and the downstream depends_on the upstream")
@@ -234,7 +235,7 @@ class MRCoordinator:
                 jar, pom = self.builder.build(root=spec.root, base_commit=spec.base_commit, overlay=overlay, publication=publication, out_dir=out_dir)
                 for produced in (jar, pom):
                     real = os.path.realpath(produced)
-                    if os.path.commonpath([real, os.path.realpath(out_dir)]) != os.path.realpath(out_dir) or os.path.islink(produced) or not os.path.isfile(real):
+                    if path_relation(out_dir, real) is not PathRelation.WITHIN or os.path.islink(produced) or not os.path.isfile(real):
                         raise _refuse(MR_PROMOTION_OUTPUT_INVALID, f"the builder returned {produced!r}, not a regular file inside its output directory")
                 if os.path.isdir(store):
                     shutil.rmtree(store)      # an earlier promotion of the same subject is rebuilt, never trusted

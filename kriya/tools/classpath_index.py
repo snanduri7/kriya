@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from kriya.config.environment import KRIYA_DIRECTORY_NAME
+from kriya.platform.filesystem_semantics import PathIdentity, PathRelation, path_identity, path_relation
 from kriya.tools.containment_oci import CONTAINER_WORKSPACE_MOUNT
 
 # Pinned (an unpinned ``dependency:list`` resolves the plugin version from registry metadata, which the offline attempt cannot read). MEASURED
@@ -86,7 +87,8 @@ def _host_path(container_path: str, container_root: str, cache_dir: str) -> Opti
         return None
     candidate = os.path.realpath(os.path.join(cache_dir, container_path[len(root):]))
     base = os.path.realpath(cache_dir)
-    return candidate if candidate.startswith(base + os.sep) else None
+    inside = path_relation(base, candidate) is PathRelation.WITHIN and path_identity(base, candidate) is not PathIdentity.SAME
+    return candidate if inside else None
 
 
 def build_class_index(listings: Sequence[str], *, cache_dir: str, container_root: str, bound_descriptors: Dict[str, str]) -> ClassIndex:
@@ -265,7 +267,7 @@ def compile_classpath_note(index: ClassIndex, compiler_output: str, worktree_pat
         if not path.startswith(prefix):
             return None
         full = os.path.realpath(os.path.join(root, path[len(prefix):]))
-        if not full.startswith(root + os.sep) or not os.path.isfile(full):
+        if path_relation(root, full) is not PathRelation.WITHIN or not os.path.isfile(full):   # a regular file is never the root itself
             return None
         try:
             with open(full, encoding="utf-8", errors="replace") as handle:

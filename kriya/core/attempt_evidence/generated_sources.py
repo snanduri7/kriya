@@ -30,6 +30,8 @@ import threading
 from dataclasses import dataclass, field
 from typing import Dict, Iterator, Optional, Sequence, Tuple
 
+from kriya.platform.filesystem_semantics import PathRelation, path_relation
+
 # Generated-source directories below a registered toolchain output root (``target`` for Maven, ``build`` for Gradle).
 _GENERATED_DIRECTORIES = ("generated-sources", "generated")
 MAX_FILES = 4000
@@ -90,9 +92,7 @@ def current_snapshot() -> Optional[GeneratedSourceSnapshot]:
 
 
 def _within(root: str, path: str) -> bool:
-    real_root = os.path.realpath(root)
-    real = os.path.realpath(path)
-    return real == real_root or real.startswith(real_root + os.sep)
+    return path_relation(root, path) is PathRelation.WITHIN   # the root itself or beneath it, by filesystem identity
 
 
 def collect_generated_sources(view_root: str, output_roots: Sequence[str], gate: str) -> GeneratedSourceSnapshot:

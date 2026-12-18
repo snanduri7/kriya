@@ -316,6 +316,7 @@ def field_effect(path: str) -> Dict[str, str]:
 
 
 def _skills_view(cfg, workspace: str) -> Dict[str, Any]:
+    from kriya.platform.filesystem_semantics import PathRelation, path_relation
     from kriya.skills.skill import SkillEngine
 
     available: List[Dict[str, Any]] = []
@@ -326,7 +327,8 @@ def _skills_view(cfg, workspace: str) -> Dict[str, Any]:
         install = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
         for key, skill in sorted(engine._skills.items()):  # noqa: SLF001 - the loaded set, keyed as the engine resolves names
             source = skill.source_path or ""
-            scope = "workspace" if source.startswith(os.path.realpath(workspace) + os.sep) else ("installation" if source.startswith(install + os.sep) else "configured")
+            scope = ("workspace" if source and path_relation(workspace, source) is PathRelation.WITHIN
+                     else "installation" if source and path_relation(install, source) is PathRelation.WITHIN else "configured")
             available.append({"id": key, "name": skill.name, "description": (skill.description or "")[:200], "scope": scope, "enabled": True})
         for key in sorted(engine.disabled_found):
             available.append({"id": key, "name": key, "description": "", "scope": "disabled", "enabled": False})
