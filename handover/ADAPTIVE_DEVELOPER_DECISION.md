@@ -618,7 +618,13 @@ Unproven: whether qwen4 uses the note/lookup and then repairs its own line-130 e
   BEHAVIOR/GENERAL; the model verifier was off. TRACED: REQ-26 ("ProtocolParserTest passes") binds no named test because
   named_existing_tests only accepts tests already in the base tree (greenfield: none). The runtime-stdout grammar only matches whole
   "It prints X when executed." statements. Widening it is rejected: a `[RESULT] PASS` literal would "verify" broker delivery and
-  shutdown claims. TRACED: a desktop run CAN bind a sealed authority today through the operator-approved config section
-  `verification_authority` (manifest + sha256; cli._verification_authority_selection); only the argv flag is absent from desktop
-  launches. Proposal (owner ruling pending): turn the kit's oracle into a sealed authority manifest covering the goal's runtime/test
-  requirements, approved in the kit config. No Kriya code change is needed.
+  shutdown claims. TRACED: the desktop's --launch-id path (_launched_generate -> _generate_impl) reaches
+  cli._verification_authority_selection with the folder's configuration, so an operator-approved config section
+  `verification_authority` (manifest + sha256, a SEC-009 security-authority field) binds a sealed authority on a desktop run; only the
+  argv flag is absent from desktop launches. The desktop has an in-app configuration approval (approveConfiguration, by configuration
+  fingerprint; TRACED to the cockpit). That it covers this section end to end is INFERRED and must be rehearsed before any live run.
+  Proposal (owner ruling pending): turn the kit's oracle into a sealed authority manifest covering the goal's runtime/test requirements,
+  approved in the kit config. Expected to need no Kriya code (INFERRED until rehearsed).
+- Follow-up gates (2026-12-18): the state_machine tier found one own regression of 7f9a38d (FallbackDeps field name; fixed f6582be).
+  The rest are pre-existing at fca5ac6 (22 kernel goldens, candidate_verification_binding x2, e13 x1): ADAPTIVE-BRANCH-PREEXISTING-REDS-004.
+  7f9a38d's first mutant ran in the real worktree (reverted at once); it was rerun in a verified scratch copy (killed).
