@@ -100,11 +100,11 @@ def test_4_a_verification_that_never_passes_never_yields_accepted_or_applied_suc
         assert (workspace / rel).read_text() == text
 
 
-# The enforce terminal gate runs the requirement closers only under autonomy.spec_compliance_enabled
-# (terminal_gate_service._requirement_gap, TRACED), which this harness and the B1 configuration leave off: the closer
-# sequence is asserted on the direct path only; the enforce case proves the controller route, one unit, the bind and bytes.
-@pytest.mark.parametrize("enforce, expect_closers", [(False, True), (True, False)], ids=["direct", "enforce"])
-def test_lifecycle_smoke_commits_exactly_the_verified_bytes(tmp_path, enforce, expect_closers):
+# The deterministic requirement closers judge every final candidate on both paths: only the model verifier depends on
+# autonomy.spec_compliance_enabled (terminal_gate_service._requirement_gap, TRACED; c3b8b42 RUN4-TERMINAL-AUTHORITY-SKIPPED-001
+# removed the condition that skipped the closers on the enforce terminal gate when the verifier was off).
+@pytest.mark.parametrize("enforce", [False, True], ids=["direct", "enforce"])
+def test_lifecycle_smoke_commits_exactly_the_verified_bytes(tmp_path, enforce):
     """The Core configuration (SO-4 repair turns 2, repair loop on), on the direct path and through the CLI's route
     into the enforce controller with ONE planned unit (the shape a production-profile B1 runs). Generate -> compile red -> the loop
     reads, patches and recompiles green in the SAME attempt (no Developer retry) -> targeted tests -> the shared
@@ -133,5 +133,5 @@ def test_lifecycle_smoke_commits_exactly_the_verified_bytes(tmp_path, enforce, e
     assert gate_bytes and {rel: (workspace / rel).read_bytes() for rel in BASE} == gate_bytes[-1]
     assert any(e.kind == "candidate.self_correction_bound" for e in events)
     assert sum(e.kind == "attempt.started" for e in events) == 1                 # one unit, one attempt
-    assert bool(closer_runs) is expect_closers, closer_runs
-    assert not closer_runs or set(CLOSER_SEQUENCE) <= set(closer_runs[-1]), closer_runs
+    assert closer_runs, "the requirement closers never ran on the final candidate"
+    assert set(CLOSER_SEQUENCE) <= set(closer_runs[-1]), closer_runs
