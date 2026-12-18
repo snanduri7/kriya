@@ -303,8 +303,11 @@ class TestTargetReachability:
         assert prep.member_hints == {"engine.py": ["outer_extractor.walk_calls"]}
         # Excluded from the general package - never shown at two fidelities.
         assert prep.retry_package.target_projections == ()
-        assert "member_exact" in prep.member_hint_rendered or prep.member_hint_rendered != ""
-        assert state.known_target_context_items["engine.py"].member_id == "outer_extractor.walk_calls"
+        assert "walk_calls" in prep.member_hint_rendered
+        # RETRY-SLICE-WHOLE-OWNER-001 (1732ff9): a grounded target whose complete source fits the window is shown WHOLE on retry
+        # (exact, tier full); member-exact escalation is for a target that does not fit. MEASURED: this module fits even a 4096 window.
+        item = state.known_target_context_items["engine.py"]
+        assert (item.tier, item.is_exact, item.member_id, item.revision) == ("full", True, None, content_revision(content))
 
     def test_F_large_target_remains_budget_constrained(self, tmp_path):
         """The fix widens REACHABILITY only, never the budget/truncation
@@ -439,7 +442,11 @@ class TestMemberEscalation:
             model_identity="primary-model",
         )
         assert prep.member_hints == {"engine.py": ["outer_extractor.walk_calls"]}
-        assert state.known_target_context_items["engine.py"].member_id == "outer_extractor.walk_calls"
+        # RETRY-SLICE-WHOLE-OWNER-001 (1732ff9): a grounded target whose complete source fits the window is shown WHOLE on retry
+        # (exact, tier full); member-exact escalation is for a target that does not fit. MEASURED: this module fits even a 4096 window.
+        # The unrelated add_node record does not survive as the final authority: the whole current file replaces it.
+        item = state.known_target_context_items["engine.py"]
+        assert (item.tier, item.is_exact, item.member_id, item.revision) == ("full", True, None, content_revision(content))
 
 
 # ---------------------------------------------------------------------------
@@ -488,8 +495,10 @@ class TestCentralizedPreparation:
         state.known_target_context_items["engine.py"] = _skeleton_context_item(content_revision(content))
         state.budgets.anchor_failure_counts["engine.py"] = 1
         state.last_failure = _anchored_edit_failure()
+        # 16384: this 70 KB module does not fit it, so the member stays a member-exact slice (RETRY-SLICE-WHOLE-OWNER-001, 1732ff9:
+        # at 32768 it fits and is shown whole - MEASURED).
         _prepare_retry_context(
-            state, ctx, target_files=["engine.py"], prompt_window=32768,
+            state, ctx, target_files=["engine.py"], prompt_window=16384,
             model_identity="primary-model",
         )
         assert state.known_target_context_items["engine.py"].member_id == "outer_extractor.walk_calls"
@@ -848,9 +857,10 @@ class TestG1DeterministicReplay:
         assert hints == {"engine.py": ["outer_extractor.walk_calls"]}
 
         # The NEXT retry's own centralized preparation renders that member
-        # exact and records it as such.
+        # exact and records it as such - on a window the module does not fit (16384; at 32768 it fits and is shown whole,
+        # RETRY-SLICE-WHOLE-OWNER-001, 1732ff9 - MEASURED).
         prep = _prepare_retry_context(
-            state, ctx, target_files=["engine.py"], prompt_window=32768,
+            state, ctx, target_files=["engine.py"], prompt_window=16384,
             model_identity="primary-model",
         )
         assert prep.member_hints == {"engine.py": ["outer_extractor.walk_calls"]}
