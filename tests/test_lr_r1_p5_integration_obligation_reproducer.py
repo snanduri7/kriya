@@ -28,6 +28,7 @@ producer is still VIOLATED.
 """
 import logging
 
+import pytest
 import test_enforce_verified_no_change as harness
 
 from kriya.workflow.obligations import (
@@ -132,6 +133,8 @@ def test_a_verification_only_consumer_is_judged_on_the_provider_artifact_and_its
     assert record.evidence["consumer_evidence"]["verification"] == ["tool:test"]
 
 
+# T6 family 1: the obligation is judged at the boundary BETWEEN planned units (consumer s2), which 7681820 merges by default
+@pytest.mark.usefixtures("keep_planned_units")
 def test_end_to_end_a_verified_no_change_consumer_satisfies_the_integration_obligation(tmp_path, monkeypatch, caplog):
     """The valuechain B r2 shape through the real enforce controller: s1
     changes the service, s2 (planned against the controller, which already

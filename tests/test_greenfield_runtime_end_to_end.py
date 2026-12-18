@@ -147,13 +147,18 @@ def test_reject_is_the_explicit_refusal_nothing_executes_and_the_run_does_not_cl
 
 def test_CHARACTERISATION_gap_c_the_structured_plan_leaves_the_same_requirement_ledger_pending(tmp_path):
     """Pair of tests/test_greenfield_direct_plan_runtime.py::test_CHARACTERISATION_gap_c_*: the SAME evidence (executed, graded PASS, run success) on the structured plan leaves the same
-    pending / NOT_YET_VERIFIED ledger and no requirements_verified. MEASURED 2026-10-15; the brief's premise that this shape closes the ledger is refuted."""
+    requirements open and no requirements_verified (MEASURED 2026-10-15; re-measured 2026-12-18: open as UNVERIFIED anchored to the candidate since
+    c3b8b42, where the direct plan leaves them pending - both never closed). The brief's premise that this shape closes the ledger is refuted."""
     run, _person, _canonical, _executed_at = _go(tmp_path)
     # S6 (C-02): the run with this pending ledger no longer ends "success" - it is applied, its technical gates passed, and it says so
     assert run.result.legacy_result["status"] == "applied_requirements_open" and application_outcome(run.gate_outcomes)["status"] == STATUS_EXECUTED
     requirements = run.result.legacy_result["requirements"]
-    assert requirements["outcomes"] == {"REQ-1": "pending", "REQ-2": "pending"}
-    assert {v["reason_code"] for v in requirements["verdicts"].values()} == {"NOT_YET_VERIFIED"}
+    # c3b8b42 (MR-2, 2026-11-26): with the model verifier off, the enforce terminal gate anchors each requirement to the final candidate
+    # as UNVERIFIED / MODEL_VERIFIER_DISABLED (requirement_anchoring._anchor_requirements_without_verifier) instead of leaving it pending.
+    # The gap-C finding is unchanged: the same evidence closes nothing - no deterministic evidence, no requirements_verified, the run open.
+    assert requirements["outcomes"] == {"REQ-1": "unverified", "REQ-2": "unverified"}
+    assert {(v["reason_code"], v["source"]) for v in requirements["verdicts"].values()} == {
+        ("MODEL_VERIFIER_DISABLED", "workflow_controller.terminal_requirements")}
     assert requirements["evidence"] == {} and run.result.legacy_result.get("requirements_verified") is None
 
 

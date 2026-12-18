@@ -343,6 +343,8 @@ def test_p8_inverted_direct_applied_with_an_open_requirement_is_not_success(tmp_
     assert history_module._truth_of_events(json.loads(rows[0][1]))["status"] == "OPEN_REQUIREMENTS"
 
 
+# T6 family 1: the shop scenario scripts two planned units (s1 the service, s2 the controller NO CHANGE), which 7681820 merges by default
+@pytest.mark.usefixtures("keep_planned_units")
 def test_p8_inverted_enforce_a_real_plan_commit_with_an_open_requirement_ends_with_the_direct_words(tmp_path, monkeypatch):
     """Result control 5: the real enforce controller (real plan sandbox, terminal gates and workspace commit; only the model runtime
     and the plan parse are scripted) on a plain-wording goal. Same facts as the direct P8 - committed, a requirement open - same words."""
