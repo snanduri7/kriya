@@ -674,3 +674,29 @@ def test_cli_approval_gates_real_plugin_import_and_mcp_spawn(tmp_path):
 
     assert plugin_sentinel.exists(), "approved plugin must be imported"
     assert mcp_sentinel.exists(), "approved MCP server must be spawned (contained)"
+
+
+# --- AUTHORITY-CONFIG-SOURCE-BINDING-001: an approval binds each field's source, and the refusal says so -----
+
+def test_an_explicit_config_approval_does_not_cover_an_auto_discovering_run_and_the_refusal_names_why(tmp_path):
+    """m1-rehearsal-3, deterministic: the operator approved with `kriya --config kriya.yaml authority approve`; a desktop launch in the
+    same folder resolves the same file by auto-discovery (no --config). The approval record holds each field's source
+    (explicit_config_path_inside_workspace), so the auto-discovered run is refused - by the source, not the values or the workspace
+    (the same values approved without --config load). The refusal names the source and the fix."""
+    from click.testing import CliRunner
+
+    from kriya.cli import main
+
+    ws = tmp_path / "ws"
+    with _cwd(ws):
+        _write_yaml(ws / "kriya.yaml", {"mcp": {"srv": {"command": "/bin/sh"}}})
+        approved = CliRunner().invoke(main, ["--config", "kriya.yaml", "authority", "approve", "--confirm"])
+        assert approved.exit_code == 0, approved.output
+        load_config("kriya.yaml")                       # the approval covers the resolution it was granted for
+        with pytest.raises(ConfigAuthorityError) as refused:
+            load_config()                               # the desktop launch's resolution: auto-discovered
+        message = str(refused.value)
+        assert "source=auto_discovered_cwd" in message, message
+        assert "an approval granted with --config does not cover a run that auto-discovers the same file" in message, message
+        _approve()                                      # control: the same values approved the way the run resolves them
+        assert load_config().mcp["srv"].command == "/bin/sh"
