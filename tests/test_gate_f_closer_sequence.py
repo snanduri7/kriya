@@ -159,12 +159,55 @@ def test_no_closures_is_an_empty_call_so_a_site_can_skip_a_group_without_a_close
 _SITES = ("kriya/workflow/development_loop.py", "kriya/workflow/terminal_gate_service.py")
 
 
+def _direct_closer_calls(source):
+    """(enclosing function, ledger argument) of every ``to_thread(<closer>, autonomy, ledger, ...)`` in ``source``."""
+    import ast
+
+    found = []
+    for function in ast.walk(ast.parse(source)):
+        if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for call in ast.walk(function):
+            if (isinstance(call, ast.Call) and getattr(call.func, "attr", getattr(call.func, "id", None)) == "to_thread" and call.args
+                    and ast.unparse(call.args[0]).split(".")[-1].startswith("close_requirements_")):
+                found.append((function.name, ast.unparse(call.args[2]) if len(call.args) > 2 else None, function))
+    return [(name, ledger, fn) for name, ledger, fn in found
+            if not any(other is not fn and fn in ast.walk(other) for _n, _l, other in found)]
+
+
+def _isolated_ledger_names(function):
+    import ast
+
+    return {target.id for node in ast.walk(function) if isinstance(node, ast.Assign) and ast.unparse(node.value) == "early.isolated_ledger()"
+            for target in node.targets if isinstance(target, ast.Name)}
+
+
 @pytest.mark.parametrize("site", _SITES)
 def test_neither_site_runs_a_requirement_closer_directly(site):
+    """The run's requirement ledger is closed only through the one sequence owner. The ONE direct closer call allowed is
+    EARLY-REQUIREMENT-ACCEPTANCE-001 (d8ccd06): run_early_requirement_acceptance judges the candidate against ``early.isolated_ledger()``,
+    a snapshot copy whose verdicts are development feedback only (test_early_requirement_acceptance_001: the real ledger is unchanged)."""
     source = (REPO / site).read_text(encoding="utf-8")
     assert "run_requirement_closers(" in source, site
-    assert not re.search(r"to_thread\(\s*(?:deps\.)?close_requirements_", source), (
-        f"{site} runs a closer outside the one sequence owner")
+    direct = _direct_closer_calls(source)
+    allowed = [(name, ledger) for name, ledger, function in direct
+               if site == "kriya/workflow/development_loop.py" and name == "run_early_requirement_acceptance"
+               and ledger in _isolated_ledger_names(function)]
+    assert [(name, ledger) for name, ledger, _function in direct] == allowed, f"{site} runs a closer outside the one sequence owner"
+    assert len(allowed) == (1 if site == "kriya/workflow/development_loop.py" else 0), allowed
+
+
+def test_the_direct_closer_check_itself_refuses_the_real_ledger_and_any_other_function():
+    real = ("async def run_early_requirement_acceptance(ctx, deps, run):\n    ledger = early.isolated_ledger()\n"
+            "    await asyncio.to_thread(deps.close_requirements_x, a, early.ledger, b)\n")
+    other = "async def f():\n    ledger = early.isolated_ledger()\n    await asyncio.to_thread(close_requirements_x, a, ledger)\n"
+    isolated = ("async def run_early_requirement_acceptance(ctx, deps, run):\n    ledger = early.isolated_ledger()\n"
+                "    await asyncio.to_thread(deps.close_requirements_x, a, ledger, b)\n")
+    assert [(n, led) for n, led, fn in _direct_closer_calls(real) if led not in _isolated_ledger_names(fn)] == [
+        ("run_early_requirement_acceptance", "early.ledger")]
+    assert [(n, led) for n, led, _fn in _direct_closer_calls(other)] == [("f", "ledger")]
+    assert [(n, led) for n, led, fn in _direct_closer_calls(isolated) if led in _isolated_ledger_names(fn)] == [
+        ("run_early_requirement_acceptance", "ledger")]
 
 
 @pytest.mark.parametrize("site", _SITES)
