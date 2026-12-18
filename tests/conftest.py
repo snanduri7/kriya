@@ -498,6 +498,9 @@ STATES_ITS_OWN_OUTCOME = frozenset({
     ("test_greenfield_runtime_end_to_end.py", "test_CHARACTERISATION_gap_c_the_structured_plan_leaves_the_same_requirement_ledger_pending"),
     # scripts REQ-1 as "missing" and compares an interrupted run with that ordinary requirements-gap failure
     ("test_enforce_exception_finalization.py", "test_an_interrupt_during_the_commit_that_the_journal_proves_rolled_back_is_a_failed_plan"),
+    # the same "missing" reference run (_ordinary_failed_run), compared with an unexpected terminal error / a BaseException before the commit
+    ("test_enforce_exception_finalization.py", "test_an_unexpected_terminal_error_persists_exactly_what_the_ordinary_failed_path_persists"),
+    ("test_enforce_exception_finalization.py", "test_a_base_exception_that_is_not_an_exception_before_the_commit_is_finalized_like_the_failed_path"),
     # its named-test requirement is closed by the REAL terminal gate through the contained command flow, which is what it measures
     ("test_midrun_workspace_mutations.py", "test_a_contained_terminal_gate_verifies_the_identity_the_run_first_bound_while_the_learning_stays_visible"),
 })
