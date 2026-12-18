@@ -38,7 +38,13 @@ async def test_only_the_reopened_owner_is_marked_dependent_verification_pending(
 
 
 def test_the_pending_roles_are_the_owner_reopens():
-    assert DEPENDENT_VERIFICATION_PENDING_ROLES == {"owner_recovery", "may_change_owner_recovery", "verification_owner_recovery"}
+    # d6806d3 / 729afa5 (2026-11-26): the final-gate owner reopens (sealed authority, final regression) are owner reopens too
+    from kriya.workflow.final_authority_repair import FINAL_AUTHORITY_RECOVERY_ROLE
+    from kriya.workflow.final_regression import FINAL_REGRESSION_RECOVERY_ROLE
+
+    assert DEPENDENT_VERIFICATION_PENDING_ROLES == {"owner_recovery", "may_change_owner_recovery", "verification_owner_recovery",
+                                                    FINAL_AUTHORITY_RECOVERY_ROLE, FINAL_REGRESSION_RECOVERY_ROLE}
+    assert {FINAL_AUTHORITY_RECOVERY_ROLE, FINAL_REGRESSION_RECOVERY_ROLE} == {"final_authority_recovery", "final_regression_recovery"}
 
 
 # ------------------------------------------------------------------------------------------------------------ the real controller and unit

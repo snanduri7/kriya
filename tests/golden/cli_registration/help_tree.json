@@ -342,6 +342,240 @@
    ],
    "short_help": null
   },
+  "clarify": {
+   "chain": false,
+   "commands": {
+    "answer": {
+     "deprecated": false,
+     "epilog": null,
+     "help": "Records the answers ONCE (the person's decisions; never a security approval). Then: kriya generate --continue-clarification RUN_ID.",
+     "hidden": false,
+     "name": "answer",
+     "params": [
+      {
+       "default": null,
+       "envvar": null,
+       "multiple": false,
+       "name": "run_id",
+       "nargs": 1,
+       "opts": [
+        "run_id"
+       ],
+       "param_type_name": "argument",
+       "required": true,
+       "secondary_opts": [],
+       "type": {
+        "name": "text",
+        "param_type": "String"
+       }
+      },
+      {
+       "count": false,
+       "default": null,
+       "envvar": null,
+       "flag_value": null,
+       "help": "JSON list of {question_id, option_id} or {question_id, text}; '-' reads stdin. Every question needs exactly one answer.",
+       "hidden": false,
+       "is_flag": false,
+       "multiple": false,
+       "name": "answers_path",
+       "nargs": 1,
+       "opts": [
+        "--answers"
+       ],
+       "param_type_name": "option",
+       "prompt": null,
+       "required": true,
+       "secondary_opts": [],
+       "type": {
+        "allow_dash": true,
+        "dir_okay": false,
+        "exists": false,
+        "file_okay": true,
+        "name": "file",
+        "param_type": "Path",
+        "readable": true,
+        "writable": false
+       }
+      },
+      {
+       "count": false,
+       "default": null,
+       "envvar": null,
+       "flag_value": null,
+       "help": "The workspace (default: the current directory).",
+       "hidden": false,
+       "is_flag": false,
+       "multiple": false,
+       "name": "workspace",
+       "nargs": 1,
+       "opts": [
+        "--workspace"
+       ],
+       "param_type_name": "option",
+       "prompt": null,
+       "required": false,
+       "secondary_opts": [],
+       "type": {
+        "name": "text",
+        "param_type": "String"
+       }
+      },
+      {
+       "count": false,
+       "default": false,
+       "envvar": null,
+       "flag_value": true,
+       "help": "Show this message and exit.",
+       "hidden": false,
+       "is_flag": true,
+       "multiple": false,
+       "name": "help",
+       "nargs": 1,
+       "opts": [
+        "--help"
+       ],
+       "param_type_name": "option",
+       "prompt": null,
+       "required": false,
+       "secondary_opts": [],
+       "type": {
+        "name": "boolean",
+        "param_type": "Bool"
+       }
+      }
+     ],
+     "short_help": null
+    },
+    "show": {
+     "deprecated": false,
+     "epilog": null,
+     "help": null,
+     "hidden": false,
+     "name": "show",
+     "params": [
+      {
+       "default": null,
+       "envvar": null,
+       "multiple": false,
+       "name": "run_id",
+       "nargs": 1,
+       "opts": [
+        "run_id"
+       ],
+       "param_type_name": "argument",
+       "required": true,
+       "secondary_opts": [],
+       "type": {
+        "name": "text",
+        "param_type": "String"
+       }
+      },
+      {
+       "count": false,
+       "default": null,
+       "envvar": null,
+       "flag_value": null,
+       "help": "The workspace (default: the current directory).",
+       "hidden": false,
+       "is_flag": false,
+       "multiple": false,
+       "name": "workspace",
+       "nargs": 1,
+       "opts": [
+        "--workspace"
+       ],
+       "param_type_name": "option",
+       "prompt": null,
+       "required": false,
+       "secondary_opts": [],
+       "type": {
+        "name": "text",
+        "param_type": "String"
+       }
+      },
+      {
+       "count": false,
+       "default": false,
+       "envvar": null,
+       "flag_value": true,
+       "help": "Print the question set (and submitted answers) as JSON.",
+       "hidden": false,
+       "is_flag": true,
+       "multiple": false,
+       "name": "json_output",
+       "nargs": 1,
+       "opts": [
+        "--json"
+       ],
+       "param_type_name": "option",
+       "prompt": null,
+       "required": false,
+       "secondary_opts": [],
+       "type": {
+        "name": "boolean",
+        "param_type": "Bool"
+       }
+      },
+      {
+       "count": false,
+       "default": false,
+       "envvar": null,
+       "flag_value": true,
+       "help": "Show this message and exit.",
+       "hidden": false,
+       "is_flag": true,
+       "multiple": false,
+       "name": "help",
+       "nargs": 1,
+       "opts": [
+        "--help"
+       ],
+       "param_type_name": "option",
+       "prompt": null,
+       "required": false,
+       "secondary_opts": [],
+       "type": {
+        "name": "boolean",
+        "param_type": "Bool"
+       }
+      }
+     ],
+     "short_help": null
+    }
+   },
+   "deprecated": false,
+   "epilog": null,
+   "help": "GOAL-CLARIFICATION-001: show and answer the questions of a run that stopped with GOAL_CLARIFICATION_REQUIRED.",
+   "hidden": false,
+   "name": "clarify",
+   "params": [
+    {
+     "count": false,
+     "default": false,
+     "envvar": null,
+     "flag_value": true,
+     "help": "Show this message and exit.",
+     "hidden": false,
+     "is_flag": true,
+     "multiple": false,
+     "name": "help",
+     "nargs": 1,
+     "opts": [
+      "--help"
+     ],
+     "param_type_name": "option",
+     "prompt": null,
+     "required": false,
+     "secondary_opts": [],
+     "type": {
+      "name": "boolean",
+      "param_type": "Bool"
+     }
+    }
+   ],
+   "short_help": null
+  },
   "completion": {
    "deprecated": false,
    "epilog": null,
@@ -1241,6 +1475,149 @@
      ],
      "short_help": null
     },
+    "log": {
+     "deprecated": false,
+     "epilog": null,
+     "help": "Read-only KUP: one bounded page of a run's real, redacted application log (<log dir>/runs/<run id>/kriya.log); the cockpit's Kriya Log.",
+     "hidden": false,
+     "name": "log",
+     "params": [
+      {
+       "default": null,
+       "envvar": null,
+       "multiple": false,
+       "name": "run_id",
+       "nargs": 1,
+       "opts": [
+        "run_id"
+       ],
+       "param_type_name": "argument",
+       "required": true,
+       "secondary_opts": [],
+       "type": {
+        "name": "text",
+        "param_type": "String"
+       }
+      },
+      {
+       "count": false,
+       "default": false,
+       "envvar": null,
+       "flag_value": true,
+       "help": null,
+       "hidden": false,
+       "is_flag": true,
+       "multiple": false,
+       "name": "json_output",
+       "nargs": 1,
+       "opts": [
+        "--json"
+       ],
+       "param_type_name": "option",
+       "prompt": null,
+       "required": false,
+       "secondary_opts": [],
+       "type": {
+        "name": "boolean",
+        "param_type": "Bool"
+       }
+      },
+      {
+       "count": false,
+       "default": null,
+       "envvar": null,
+       "flag_value": null,
+       "help": "With --json: wrap the result in a KUP envelope of this schema version (1). Run Cockpit v1.1.",
+       "hidden": false,
+       "is_flag": false,
+       "multiple": false,
+       "name": "kup_version",
+       "nargs": 1,
+       "opts": [
+        "--kup-version"
+       ],
+       "param_type_name": "option",
+       "prompt": null,
+       "required": false,
+       "secondary_opts": [],
+       "type": {
+        "name": "integer",
+        "param_type": "Int"
+       }
+      },
+      {
+       "count": false,
+       "default": null,
+       "envvar": null,
+       "flag_value": null,
+       "help": "Page size (default 200, maximum 500).",
+       "hidden": false,
+       "is_flag": false,
+       "multiple": false,
+       "name": "limit",
+       "nargs": 1,
+       "opts": [
+        "-n",
+        "--limit"
+       ],
+       "param_type_name": "option",
+       "prompt": null,
+       "required": false,
+       "secondary_opts": [],
+       "type": {
+        "name": "integer",
+        "param_type": "Int"
+       }
+      },
+      {
+       "count": false,
+       "default": null,
+       "envvar": null,
+       "flag_value": null,
+       "help": "The next_cursor of the previous page.",
+       "hidden": false,
+       "is_flag": false,
+       "multiple": false,
+       "name": "cursor",
+       "nargs": 1,
+       "opts": [
+        "--cursor"
+       ],
+       "param_type_name": "option",
+       "prompt": null,
+       "required": false,
+       "secondary_opts": [],
+       "type": {
+        "name": "text",
+        "param_type": "String"
+       }
+      },
+      {
+       "count": false,
+       "default": false,
+       "envvar": null,
+       "flag_value": true,
+       "help": "Show this message and exit.",
+       "hidden": false,
+       "is_flag": true,
+       "multiple": false,
+       "name": "help",
+       "nargs": 1,
+       "opts": [
+        "--help"
+       ],
+       "param_type_name": "option",
+       "prompt": null,
+       "required": false,
+       "secondary_opts": [],
+       "type": {
+        "name": "boolean",
+        "param_type": "Bool"
+       }
+      }
+     ],
+     "short_help": null
+    },
     "manifest": {
      "deprecated": false,
      "epilog": null,
@@ -1963,149 +2340,6 @@
       }
      ],
      "short_help": null
-    },
-    "log": {
-     "deprecated": false,
-     "epilog": null,
-     "help": "Read-only KUP: one bounded page of a run's real, redacted application log (<log dir>/runs/<run id>/kriya.log); the cockpit's Kriya Log.",
-     "hidden": false,
-     "name": "log",
-     "params": [
-      {
-       "default": null,
-       "envvar": null,
-       "multiple": false,
-       "name": "run_id",
-       "nargs": 1,
-       "opts": [
-        "run_id"
-       ],
-       "param_type_name": "argument",
-       "required": true,
-       "secondary_opts": [],
-       "type": {
-        "name": "text",
-        "param_type": "String"
-       }
-      },
-      {
-       "count": false,
-       "default": false,
-       "envvar": null,
-       "flag_value": true,
-       "help": null,
-       "hidden": false,
-       "is_flag": true,
-       "multiple": false,
-       "name": "json_output",
-       "nargs": 1,
-       "opts": [
-        "--json"
-       ],
-       "param_type_name": "option",
-       "prompt": null,
-       "required": false,
-       "secondary_opts": [],
-       "type": {
-        "name": "boolean",
-        "param_type": "Bool"
-       }
-      },
-      {
-       "count": false,
-       "default": null,
-       "envvar": null,
-       "flag_value": null,
-       "help": "With --json: wrap the result in a KUP envelope of this schema version (1). Run Cockpit v1.1.",
-       "hidden": false,
-       "is_flag": false,
-       "multiple": false,
-       "name": "kup_version",
-       "nargs": 1,
-       "opts": [
-        "--kup-version"
-       ],
-       "param_type_name": "option",
-       "prompt": null,
-       "required": false,
-       "secondary_opts": [],
-       "type": {
-        "name": "integer",
-        "param_type": "Int"
-       }
-      },
-      {
-       "count": false,
-       "default": null,
-       "envvar": null,
-       "flag_value": null,
-       "help": "Page size (default 200, maximum 500).",
-       "hidden": false,
-       "is_flag": false,
-       "multiple": false,
-       "name": "limit",
-       "nargs": 1,
-       "opts": [
-        "-n",
-        "--limit"
-       ],
-       "param_type_name": "option",
-       "prompt": null,
-       "required": false,
-       "secondary_opts": [],
-       "type": {
-        "name": "integer",
-        "param_type": "Int"
-       }
-      },
-      {
-       "count": false,
-       "default": null,
-       "envvar": null,
-       "flag_value": null,
-       "help": "The next_cursor of the previous page.",
-       "hidden": false,
-       "is_flag": false,
-       "multiple": false,
-       "name": "cursor",
-       "nargs": 1,
-       "opts": [
-        "--cursor"
-       ],
-       "param_type_name": "option",
-       "prompt": null,
-       "required": false,
-       "secondary_opts": [],
-       "type": {
-        "name": "text",
-        "param_type": "String"
-       }
-      },
-      {
-       "count": false,
-       "default": false,
-       "envvar": null,
-       "flag_value": true,
-       "help": "Show this message and exit.",
-       "hidden": false,
-       "is_flag": true,
-       "multiple": false,
-       "name": "help",
-       "nargs": 1,
-       "opts": [
-        "--help"
-       ],
-       "param_type_name": "option",
-       "prompt": null,
-       "required": false,
-       "secondary_opts": [],
-       "type": {
-        "name": "boolean",
-        "param_type": "Bool"
-       }
-      }
-     ],
-     "short_help": null
     }
    },
    "deprecated": false,
@@ -2668,6 +2902,104 @@
       "param_type": "Path",
       "readable": true,
       "writable": false
+     }
+    },
+    {
+     "count": false,
+     "default": null,
+     "envvar": null,
+     "flag_value": null,
+     "help": "MR-2: run this repository's part of a multi-repository change: prepare (verify, persist, never apply), preflight (model-free re-admission; READY_TO_APPLY) or apply (model-free replay, applies only under the global approval). Used by `kriya mr`.",
+     "hidden": false,
+     "is_flag": false,
+     "multiple": false,
+     "name": "mr_mode",
+     "nargs": 1,
+     "opts": [
+      "--mr-mode"
+     ],
+     "param_type_name": "option",
+     "prompt": null,
+     "required": false,
+     "secondary_opts": [],
+     "type": {
+      "case_sensitive": true,
+      "choices": [
+       "prepare",
+       "preflight",
+       "apply"
+      ],
+      "name": "choice",
+      "param_type": "Choice"
+     }
+    },
+    {
+     "count": false,
+     "default": null,
+     "envvar": null,
+     "flag_value": null,
+     "help": "MR-2 apply: the approved repository-set digest (`kriya mr approve`).",
+     "hidden": false,
+     "is_flag": false,
+     "multiple": false,
+     "name": "mr_set_digest",
+     "nargs": 1,
+     "opts": [
+      "--mr-set-digest"
+     ],
+     "param_type_name": "option",
+     "prompt": null,
+     "required": false,
+     "secondary_opts": [],
+     "type": {
+      "name": "text",
+      "param_type": "String"
+     }
+    },
+    {
+     "count": false,
+     "default": null,
+     "envvar": null,
+     "flag_value": null,
+     "help": "MR-2: one repository-relative path of this repository's operator-authorized write scope (the MR manifest's write_paths; repeatable). Plan validation refuses a plan that changes anything outside it. Set by `kriya mr`; requires --mr-mode.",
+     "hidden": false,
+     "is_flag": false,
+     "multiple": true,
+     "name": "mr_write_paths",
+     "nargs": 1,
+     "opts": [
+      "--mr-write-path"
+     ],
+     "param_type_name": "option",
+     "prompt": null,
+     "required": false,
+     "secondary_opts": [],
+     "type": {
+      "name": "text",
+      "param_type": "String"
+     }
+    },
+    {
+     "count": false,
+     "default": null,
+     "envvar": null,
+     "flag_value": null,
+     "help": "GOAL-CLARIFICATION-001: continue a run that stopped with GOAL_CLARIFICATION_REQUIRED, after its answers were submitted (`kriya clarify answer`). A NEW run: its goal is the stopped run's own (GOAL/--file are refused), its requirements are re-derived from the goal plus the answers (REQ-C<n>) before planning, and it records continues_from=RUN_ID.",
+     "hidden": false,
+     "is_flag": false,
+     "multiple": false,
+     "name": "continue_clarification",
+     "nargs": 1,
+     "opts": [
+      "--continue-clarification"
+     ],
+     "param_type_name": "option",
+     "prompt": null,
+     "required": false,
+     "secondary_opts": [],
+     "type": {
+      "name": "text",
+      "param_type": "String"
      }
     },
     {
@@ -4139,6 +4471,306 @@
    "help": "PRD-013/014: exact model runtime identity and protocol qualification.\nA model name is never a qualification: `qualify` runs the protocol cases\nagainst the exact served runtime and records the evidence outside the\nworkspace; `status` shows whether each production role's models are\ncurrently qualified.",
    "hidden": false,
    "name": "model",
+   "params": [
+    {
+     "count": false,
+     "default": false,
+     "envvar": null,
+     "flag_value": true,
+     "help": "Show this message and exit.",
+     "hidden": false,
+     "is_flag": true,
+     "multiple": false,
+     "name": "help",
+     "nargs": 1,
+     "opts": [
+      "--help"
+     ],
+     "param_type_name": "option",
+     "prompt": null,
+     "required": false,
+     "secondary_opts": [],
+     "type": {
+      "name": "boolean",
+      "param_type": "Bool"
+     }
+    }
+   ],
+   "short_help": null
+  },
+  "mr": {
+   "chain": false,
+   "commands": {
+    "apply": {
+     "deprecated": false,
+     "epilog": null,
+     "help": "Apply the approved set in MANIFEST's order through each repository's canonical writer; prints per-repository and global outcomes.",
+     "hidden": false,
+     "name": "apply",
+     "params": [
+      {
+       "default": null,
+       "envvar": null,
+       "multiple": false,
+       "name": "manifest",
+       "nargs": 1,
+       "opts": [
+        "manifest"
+       ],
+       "param_type_name": "argument",
+       "required": true,
+       "secondary_opts": [],
+       "type": {
+        "allow_dash": false,
+        "dir_okay": false,
+        "exists": true,
+        "file_okay": true,
+        "name": "file",
+        "param_type": "Path",
+        "readable": true,
+        "writable": false
+       }
+      },
+      {
+       "count": false,
+       "default": null,
+       "envvar": null,
+       "flag_value": null,
+       "help": "The set digest `kriya mr approve` recorded.",
+       "hidden": false,
+       "is_flag": false,
+       "multiple": false,
+       "name": "set_digest",
+       "nargs": 1,
+       "opts": [
+        "--set-digest"
+       ],
+       "param_type_name": "option",
+       "prompt": null,
+       "required": true,
+       "secondary_opts": [],
+       "type": {
+        "name": "text",
+        "param_type": "String"
+       }
+      },
+      {
+       "count": false,
+       "default": false,
+       "envvar": null,
+       "flag_value": true,
+       "help": "Show this message and exit.",
+       "hidden": false,
+       "is_flag": true,
+       "multiple": false,
+       "name": "help",
+       "nargs": 1,
+       "opts": [
+        "--help"
+       ],
+       "param_type_name": "option",
+       "prompt": null,
+       "required": false,
+       "secondary_opts": [],
+       "type": {
+        "name": "boolean",
+        "param_type": "Bool"
+       }
+      }
+     ],
+     "short_help": null
+    },
+    "approve": {
+     "deprecated": false,
+     "epilog": null,
+     "help": "Approve the COMPLETE ordered set of prepared repositories (application order = argument order). Interactive only: every change is\nshown, and the set is approved only after you type its digest prefix. Nothing is applied here.",
+     "hidden": false,
+     "name": "approve",
+     "params": [
+      {
+       "default": null,
+       "envvar": null,
+       "multiple": false,
+       "name": "repositories",
+       "nargs": -1,
+       "opts": [
+        "repositories"
+       ],
+       "param_type_name": "argument",
+       "required": true,
+       "secondary_opts": [],
+       "type": {
+        "allow_dash": false,
+        "dir_okay": true,
+        "exists": true,
+        "file_okay": false,
+        "name": "directory",
+        "param_type": "Path",
+        "readable": true,
+        "writable": false
+       }
+      },
+      {
+       "count": false,
+       "default": false,
+       "envvar": null,
+       "flag_value": true,
+       "help": "Show this message and exit.",
+       "hidden": false,
+       "is_flag": true,
+       "multiple": false,
+       "name": "help",
+       "nargs": 1,
+       "opts": [
+        "--help"
+       ],
+       "param_type_name": "option",
+       "prompt": null,
+       "required": false,
+       "secondary_opts": [],
+       "type": {
+        "name": "boolean",
+        "param_type": "Bool"
+       }
+      }
+     ],
+     "short_help": null
+    },
+    "prepare": {
+     "deprecated": false,
+     "epilog": null,
+     "help": "Prepare the multi-repository change in MANIFEST: upstream to READY_TO_APPLY, promote its exact candidate artifact, downstream to\nREADY_TO_APPLY against it. Writes no repository source. Ends with the set to approve (`kriya mr approve`).",
+     "hidden": false,
+     "name": "prepare",
+     "params": [
+      {
+       "default": null,
+       "envvar": null,
+       "multiple": false,
+       "name": "manifest",
+       "nargs": 1,
+       "opts": [
+        "manifest"
+       ],
+       "param_type_name": "argument",
+       "required": true,
+       "secondary_opts": [],
+       "type": {
+        "allow_dash": false,
+        "dir_okay": false,
+        "exists": true,
+        "file_okay": true,
+        "name": "file",
+        "param_type": "Path",
+        "readable": true,
+        "writable": false
+       }
+      },
+      {
+       "count": false,
+       "default": false,
+       "envvar": null,
+       "flag_value": true,
+       "help": "Show this message and exit.",
+       "hidden": false,
+       "is_flag": true,
+       "multiple": false,
+       "name": "help",
+       "nargs": 1,
+       "opts": [
+        "--help"
+       ],
+       "param_type_name": "option",
+       "prompt": null,
+       "required": false,
+       "secondary_opts": [],
+       "type": {
+        "name": "boolean",
+        "param_type": "Bool"
+       }
+      }
+     ],
+     "short_help": null
+    },
+    "status": {
+     "deprecated": false,
+     "epilog": null,
+     "help": "Show recorded multi-repository changes (no MR_ID: the list, most recent first) or one change: its global state, each repository's\nstate and phase results in application order, the set approval as the approval store verifies it, and the next steps the coordinator\nallows. Read-only: it approves, applies and changes nothing (the same projection the desktop cockpit shows).",
+     "hidden": false,
+     "name": "status",
+     "params": [
+      {
+       "default": null,
+       "envvar": null,
+       "multiple": false,
+       "name": "mr_id",
+       "nargs": 1,
+       "opts": [
+        "mr_id"
+       ],
+       "param_type_name": "argument",
+       "required": false,
+       "secondary_opts": [],
+       "type": {
+        "name": "text",
+        "param_type": "String"
+       }
+      },
+      {
+       "count": false,
+       "default": false,
+       "envvar": null,
+       "flag_value": true,
+       "help": "Print the backend projection as JSON (the KUP `mr.list` / `mr.status` data).",
+       "hidden": false,
+       "is_flag": true,
+       "multiple": false,
+       "name": "json_output",
+       "nargs": 1,
+       "opts": [
+        "--json"
+       ],
+       "param_type_name": "option",
+       "prompt": null,
+       "required": false,
+       "secondary_opts": [],
+       "type": {
+        "name": "boolean",
+        "param_type": "Bool"
+       }
+      },
+      {
+       "count": false,
+       "default": false,
+       "envvar": null,
+       "flag_value": true,
+       "help": "Show this message and exit.",
+       "hidden": false,
+       "is_flag": true,
+       "multiple": false,
+       "name": "help",
+       "nargs": 1,
+       "opts": [
+        "--help"
+       ],
+       "param_type_name": "option",
+       "prompt": null,
+       "required": false,
+       "secondary_opts": [],
+       "type": {
+        "name": "boolean",
+        "param_type": "Bool"
+       }
+      }
+     ],
+     "short_help": null
+    }
+   },
+   "deprecated": false,
+   "epilog": null,
+   "help": "MR-2: the ONE human approval of a multi-repository change (kriya/config/mr_approval.py).",
+   "hidden": false,
+   "name": "mr",
    "params": [
     {
      "count": false,
