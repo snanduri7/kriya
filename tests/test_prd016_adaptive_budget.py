@@ -21,7 +21,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from _per_request_window_runtime import PER_REQUEST_WINDOW_RUNTIME, per_request_window_runtime
-from _protocol_responses import as_requested
+from _protocol_responses import as_requested, sentinel
 from _provider_usage import plausible_prompt_tokens
 
 from kriya.config import AppConfig
@@ -512,9 +512,11 @@ def _developer_run(tmp_path, monkeypatch, *, max_output, protocol="small_native_
 
     async def request_once(client, model, system_prompt, user_prompt, temperature, max_tokens, *a, **k):
         requests.append({"system": system_prompt, "max_tokens": max_tokens})
-        body = as_requested(("FIX ANALYSIS: rename.\nSEARCH:\ndef add0(a, b):\nREPLACE:\ndef plus0(a, b):\n"
-                             if "MODE: REPAIR." in system_prompt else source.replace("def add0", "def plus0")),
-                            system_prompt, "calc.py")
+        # The scripted model answers in the shape the request offers: EDIT blocks when they are offered, else the whole file.
+        if '<<<KRIYA:EDIT path="calc.py">>>' in system_prompt:
+            body = as_requested("FIX ANALYSIS: rename.\nSEARCH:\ndef add0(a, b):\nREPLACE:\ndef plus0(a, b):\n", system_prompt, "calc.py")
+        else:
+            body = sentinel("calc.py", analysis="rename.", content=source.replace("def add0", "def plus0"))
         return {"content": body, "reasoning_chars": 0, "prompt_tokens": plausible_prompt_tokens(system_prompt, user_prompt), "completion_tokens": 5,
                 "finish_reason": "stop", "provider_metadata": {}}
 
@@ -535,6 +537,9 @@ def _developer_run(tmp_path, monkeypatch, *, max_output, protocol="small_native_
         existing_code_context=f"=== File: calc.py ===\n{source}", known_target_files=["calc.py"],
         operation_by_file={"calc.py": CodeOperation.REPAIR_WITH_FULL_FILE},
         default_operation=CodeOperation.REPAIR_WITH_FULL_FILE,
+        # A REPAIR of a recorded failure: since EDIT-FIRST-ALTERNATIVES-001 (2bae24f) a plain modification is offered the anchored edit
+        # first, so the PRD-016 full-file budget, its anchored fallback and its typed refusal are reached by a failure repair.
+        prior_error_context="calc.py:1: add0 must be named plus0", implicated_files=["calc.py"],
     ))
     return files, requests, state
 
@@ -544,7 +549,7 @@ def test_a_full_file_rewrite_is_budgeted_for_the_file_it_rewrites(tmp_path, monk
     # The grounded expectation (the file is ~2.8K tokens by the default
     # bound) enlarges max_tokens above the configured 1024.
     assert requests[0]["max_tokens"] > 1024
-    assert "MODE: REPAIR_WITH_FULL_FILE" in requests[0]["system"]
+    assert '<<<KRIYA:FILE path="calc.py">>>' in requests[0]["system"] and "<<<KRIYA:EDIT" not in requests[0]["system"]  # the whole file
     kinds = [e.kind for e in state.run_events]
     assert "model.budget_expansion" in kinds
     assert files and "plus0" in files[0]["content"]
@@ -554,7 +559,7 @@ def test_a_rewrite_that_cannot_fit_falls_back_to_an_anchored_patch(tmp_path, mon
     files, requests, state = _developer_run(tmp_path, monkeypatch, max_output=1024)
     # No full-file request was ever sent: the refusal came before inference,
     # and the one request made asks for a patch.
-    assert len(requests) == 1 and "MODE: REPAIR." in requests[0]["system"]
+    assert len(requests) == 1 and '<<<KRIYA:EDIT path="calc.py">>>' in requests[0]["system"]
     fallback = [e for e in state.run_events if e.kind == "model.output_budget_protocol_fallback"]
     assert fallback and fallback[0].details["file"] == "calc.py"
     assert fallback[0].details["reason_code"] == tb.OUTPUT_BUDGET_UNSATISFIABLE
