@@ -329,7 +329,8 @@ def test_transaction_characterization(tmp_path):
     parser3 = _classify(10, PARSER)
     assert (parser3["kind"], parser3["edit_engine"]) == ("edits", "APPLIED")
     protocol4 = _classify(11, PROTOCOL)
-    assert (protocol4["kind"], protocol4["edit_engine"]) == ("edits", "REFUSED INDENTATION_STYLE_MISMATCH")
+    # a2a1d85 FIRST-LINE-INDENT-TOLERANCE-001 (owner-approved): the live run's INDENTATION_STYLE_MISMATCH (recorded above) now applies
+    assert (protocol4["kind"], protocol4["edit_engine"]) == ("edits", "APPLIED")
     parser4 = _classify(12, PARSER)
     assert (parser4["kind"], parser4["edit_engine"]) == ("edits", "APPLIED")
     for patched in (parser3["patched"], parser4["patched"]):
@@ -359,9 +360,10 @@ def test_transaction_characterization(tmp_path):
         likely_files=[PROTOCOL], attempted_edits=[], diagnostics={"reason_code": "INVALID_EDIT_PROTOCOL"},
         attempt=3))
     assert ctx.asked == [PROTOCOL, PARSER] and (state.attempt_number, state.last_attempt_mode) == (4, "targeted")
-    assert failure.message == _logged_failure("targeted, full-set 1/4 + targeted 2/3: ")  # CHARACTERIZATION: flips in G4
-    assert (failure.type, failure.likely_files) == ("anchored_edit", [PROTOCOL])  # CHARACTERIZATION: flips in G4
-    assert failure.diagnostics == {"reason_code": "INDENTATION_STYLE_MISMATCH"}  # CHARACTERIZATION: flips in G4
+    # a2a1d85: the Protocol edit now applies, so attempt 4 is refused by the next check - the Developer's analysis names the parser while
+    # the edit targets Protocol (diagnosis_mismatch) - and the valid parser proposal is still never staged
+    assert failure.message.startswith(f"DIAGNOSIS MISMATCH in {PROTOCOL}: ")  # CHARACTERIZATION: flips in G4
+    assert (failure.type, failure.likely_files) == ("diagnosis_mismatch", [PROTOCOL])  # CHARACTERIZATION: flips in G4
     assert after == before  # CHARACTERIZATION: flips in G4 (the valid parser proposal is never staged)
     assert state.files_written == []  # CHARACTERIZATION: flips in G4
 
