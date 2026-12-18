@@ -1,0 +1,4 @@
+ERROR tests/test_w216a_model_version_echo.py::test_model_problem_wording_in_the_model_version_value_cannot_become_a_conviction[mvb_echo_child_module]
+ERROR tests/test_w216a_model_version_echo.py::test_model_problem_wording_in_the_model_version_value_cannot_become_a_conviction[mvb_echo_malformed_pom]
+43 failed, 24221 passed, 8 skipped, 15 warnings, 103 errors in 5184.96s (1:26:24)
+[full-suite] pytest exit 1; repository root gained no package artifacts
