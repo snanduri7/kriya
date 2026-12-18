@@ -272,6 +272,8 @@ def ensure_store(cfg: Any) -> None:
     emit("run.opened", _run_manifest(run.context))
 
 
+# == kriya.control.run_record.TERMINAL_STATUS_APPLIED_REQUIREMENTS_OPEN (EVIDENCE may not import control; pinned by test)
+_APPLIED_REQUIREMENTS_OPEN = "APPLIED_REQUIREMENTS_OPEN"
 SOURCE_CHECKOUT = "source_checkout"   # == kriya.control.source_identity.SOURCE_CHECKOUT (EVIDENCE may not import it; pinned by test)
 
 
@@ -316,17 +318,19 @@ def close_run(context: Any, load_record: Callable[[], Any]) -> None:
             return
         if run.status == STATUS_OPEN and run.writer is not None:
             run_record = load_record()
-            emit("run.closed", {
+            closed = {
                 "terminal_status": getattr(run_record, "terminal_status", None),
                 "lifecycle_state": getattr(run_record, "lifecycle_state", None),
                 "record_revision": getattr(run_record, "revision", None),
                 "commit_result": getattr(run_record, "commit_result", None),
-                # EXPLAIN-Q9-REQUIREMENTS-OPEN-CAUSE-001: the record's own requirement truth (already normalized: status, counts, and the
-                # bounded unresolved ids/outcomes, no requirement text), the fact that decides APPLIED_REQUIREMENTS_OPEN.
-                "requirement_truth": getattr(run_record, "requirement_truth", None),
                 "model_calls": run.calls,
                 "unit_invocations": dict(run.invocations),
-            })
+            }
+            if closed["terminal_status"] == _APPLIED_REQUIREMENTS_OPEN:
+                # EXPLAIN-Q9-REQUIREMENTS-OPEN-CAUSE-001: the record's own requirement truth (already normalized: status, counts, and the
+                # bounded unresolved ids/outcomes, no requirement text) is the fact that ended the run so; recorded for that status only.
+                closed["requirement_truth"] = getattr(run_record, "requirement_truth", None)
+            emit("run.closed", closed)
             run.writer.seal("run.closed")
             run.status = STATUS_CLOSED
     except Exception as error:  # observational: never alters the run

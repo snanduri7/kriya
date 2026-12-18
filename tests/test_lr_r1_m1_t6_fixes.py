@@ -672,8 +672,9 @@ def _passing_unit(cfg, scope):
 def test_h_the_recorded_requirement_truth_explains_an_applied_requirements_open_run(tmp_path, monkeypatch):
     from kriya.control.run_record import TERMINAL_STATUS_APPLIED_REQUIREMENTS_OPEN
     from kriya.core.attempt_evidence import explain
+    from kriya.core.attempt_evidence import scope as evidence_scope
 
-    assert explain._APPLIED_REQUIREMENTS_OPEN == TERMINAL_STATUS_APPLIED_REQUIREMENTS_OPEN
+    assert explain._APPLIED_REQUIREMENTS_OPEN == evidence_scope._APPLIED_REQUIREMENTS_OPEN == TERMINAL_STATUS_APPLIED_REQUIREMENTS_OPEN
     cause = _synthetic_q9(tmp_path, monkeypatch, "run-open", _passing_unit, "APPLIED_REQUIREMENTS_OPEN",
                           requirement_truth=_OPEN_TRUTH)["terminal_cause"]
     assert cause == {"source": "requirement_truth", **_OPEN_TRUTH,

@@ -6750,12 +6750,13 @@
     {
      "attempt": null,
      "kind": "run.closed",
-     "payload": "sha256:32783f28c4492e17",
+     "payload": "sha256:5c2548888d586c98",
      "payload_keys": [
       "commit_result",
       "lifecycle_state",
       "model_calls",
       "record_revision",
+      "requirement_truth",
       "terminal_status",
       "unit_invocations"
      ],

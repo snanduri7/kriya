@@ -770,7 +770,9 @@ def test_the_reviewer_established_context_goldens_differ_only_in_the_review_prom
 PRE_ENTRYPOINT_BASELINE_DIR = kg.GOLDEN_DIR.parent / "kernel_pre_entrypoint_baseline"
 ENTRYPOINT_BASELINE_KEPT = ("enforce_success_with_verification_unit", "enforce_verification_only_failed", "legacy_resume_after_failure")
 # The resumed run's one baseline replacement: its record revision and the two event digests that carry that revision.
-ENTRYPOINT_BASELINE_RESUME_DELTA = {"revision": (16, 17), "run.closed": ("sha256:32783f28c4492e17", "sha256:e596ab636f9a492c"),
+# EXPLAIN-Q9-REQUIREMENTS-OPEN-CAUSE-001 (2026-12-18): an APPLIED_REQUIREMENTS_OPEN run.closed also carries the record's requirement_truth; the kept
+# forms carry that identical delta (MEASURED from the scenario's own payload: without the key it digests to the earlier pair 32783f28.../e596ab63...).
+ENTRYPOINT_BASELINE_RESUME_DELTA = {"revision": (16, 17), "run.closed": ("sha256:5c2548888d586c98", "sha256:718f81b0068a0a6e"),
                                     "result.reconciled": ("sha256:d4e42ec567bac560", "sha256:d20299cbf36235fe")}
 
 
