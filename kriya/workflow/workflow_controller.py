@@ -130,7 +130,7 @@ from kriya.control.state import (
 )
 from kriya.core.attempt_evidence import scope as attempt_evidence_scope
 from kriya.core.llm import InferenceDeadlineError, model_calls_forbidden
-from kriya.core.token_budget import ContextBudgetUnsatisfiableError
+from kriya.core.provider_contract import ContextBudgetUnsatisfiableError
 from kriya.policy.filesystem import WriteScopeMode
 from kriya.repository.bound_tree import BoundTreeError
 from kriya.static_analysis.service import (

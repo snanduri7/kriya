@@ -2803,7 +2803,7 @@ class PolymorphicValidator:
         listings = []
         try:
             for current, dirs, files in os.walk(build_root):
-                dirs[:] = sorted(d for d in dirs if d not in (".git", ".kriya", "node_modules", "classes", "test-classes", "generated-sources"))
+                dirs[:] = sorted(d for d in dirs if d not in (".git", KRIYA_DIRECTORY_NAME, "node_modules", "classes", "test-classes", "generated-sources"))
                 if os.path.basename(current) == "target" and MAVEN_DEPENDENCY_LIST_FILE in files:
                     path = os.path.join(current, MAVEN_DEPENDENCY_LIST_FILE)
                     if os.path.islink(path) or os.path.getsize(path) > MAX_LISTING_BYTES:

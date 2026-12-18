@@ -295,7 +295,7 @@ def budget_refusal_result(error: Any, *, goal: str, workspace_path: str, run_id:
     escaped the enforce controller as a raw exception, so the run ended with no failure category and the desktop could only say "could not
     complete the requested change". The existing failed contract with the category the recovery coordinator already uses for the same
     refusal; nothing was sent to the model, no candidate exists, no retry."""
-    from kriya.core.token_budget import OUTPUT_BUDGET_UNSATISFIABLE
+    from kriya.core.provider_contract import OUTPUT_BUDGET_UNSATISFIABLE
 
     code = getattr(error, "reason_code", None) or "CONTEXT_BUDGET_UNSATISFIABLE"
     category = "output_budget_unsatisfiable" if code == OUTPUT_BUDGET_UNSATISFIABLE else "context_budget_unsatisfiable"

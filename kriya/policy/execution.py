@@ -74,8 +74,10 @@ from kriya.policy.model import (
     ActionType,
     MCPCapabilityProfileIdentity,
     MCPToolIdentity,
-    PolicyDecision,
     PolicyResult,
+)
+from kriya.policy.model import (
+    PolicyDecision as PolicyDecision,  # re-exported: the AUTHORITY public contract's decision type (policy.model is not public)
 )
 from kriya.policy.risk import ExecutionWeight, RiskClass
 

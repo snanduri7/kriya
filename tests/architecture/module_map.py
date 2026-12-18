@@ -128,7 +128,10 @@ MODULES: Dict[str, Module] = {
         owner_paths=("kriya/tools/", "kriya/capabilities/", "kriya/static_analysis/"),
         public=("kriya.tools.execution_port", "kriya.tools.process", "kriya.tools.containment",
                 "kriya.tools.validate", "kriya.capabilities.ports",
-                "kriya.tools.protected_artifacts"),  # MR-2 step D: the protected upstream artifact binding and its identity (read by the prepared record)
+                "kriya.tools.protected_artifacts",
+                # ADAPTIVE-DEPENDENCY-API-001: the read-only class index of the build's resolved classpath (a leaf: hashlib, zipfile,
+                # containment_oci's mount constant); KERNEL's self-correction reads its compile note
+                "kriya.tools.classpath_index"),  # MR-2 step D: the protected upstream artifact binding and its identity (read by the prepared record)
         layer=2),
     "TOOLBOX": Module(
         owner_paths=("kriya/toolbox/", "kriya/plugins/", "kriya/mcp/", "kriya/tools/tool.py", "kriya/tools/service.py",

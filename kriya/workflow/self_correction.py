@@ -871,7 +871,7 @@ def _write_new_file(args: Dict[str, Any], worktree_path: str, validator: Polymor
     """ADAPTIVE-DEVELOPER-002: create one file the validated plan has this unit create, through AuthorizedFileWriter, bound to the
     revision it had when the conversation last saw it (absent, or this conversation's own last write). Anything else is refused and
     nothing is written: an existing file is patched, never replaced; a path the plan does not create is not created."""
-    from kriya.policy.model import PolicyDecision
+    from kriya.policy.execution import PolicyDecision
 
     filepath, content = args.get("filepath"), args.get("content")
     if not isinstance(filepath, str) or not filepath:

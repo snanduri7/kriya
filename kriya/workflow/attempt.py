@@ -1176,6 +1176,14 @@ def _generation_deps() -> "generation_service.GenerationDeps":
     )
 
 
+def _declares_native_tools(config: Any, model: str) -> bool:
+    """The one check whether ``model`` declares native tool calls (its resolved capability profile): the adaptive Developer's entry
+    and the fallback selection both ask here."""
+    from kriya.core.model_capabilities import capabilities_for_model
+
+    return capabilities_for_model(config, model).native_tool_calls is True
+
+
 def _fallback_deps() -> "fallback_decision.FallbackDeps":
     """The moved fallback decisions' collaborators (kriya/workflow/fallback_decision.py), resolved through this
     module NOW (at call time), exactly as the bodies resolved them when they lived here."""
@@ -1186,6 +1194,7 @@ def _fallback_deps() -> "fallback_decision.FallbackDeps":
         _record_fallback_selection=_record_fallback_selection, _raise_fallback_incompatible=_raise_fallback_incompatible,
         load_fallback_model_incompatible=_load_fallback_model_incompatible,
         load_fallback_selection=_load_fallback_selection, load_fallback_incompatibilities=_load_fallback_incompatibilities,
+        declares_native_tools=_declares_native_tools,
     )
 
 
@@ -2681,11 +2690,9 @@ def _adaptive_deps() -> adaptive_developer.AdaptiveDeps:
         return AuthorizedFileReader(worktree).authorize(os.path.join(worktree, relpath)).decision is PolicyDecision.ALLOW
 
     def tool_capable(config: Any, model_override: Optional[str]) -> bool:
-        from kriya.core.model_capabilities import capabilities_for_model
-
         if not model_override:
             return config.llm.capabilities.native_tool_calls is True
-        return capabilities_for_model(config, model_override).native_tool_calls is True
+        return _declares_native_tools(config, model_override)
 
     return adaptive_developer.AdaptiveDeps(
         new_candidate_validator=_new_candidate_validator, resolve_candidate_toolchain=_resolve_candidate_toolchain,

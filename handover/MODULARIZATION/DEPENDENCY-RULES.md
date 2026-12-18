@@ -133,3 +133,11 @@ live in EVIDENCE as `core.attempt_evidence.generated_sources` (public): EXECUTIO
 (`control.run_coordinator`, the run scope) opens it, KERNEL (Developer context, investigation, self-correction) reads it - every edge in the
 matrix direction. KERNEL's structural parses go through the RETRIEVAL public contract `code_intel.service` (`parse_text`,
 `python_module_name` re-exported), never `code_intel.parsing` directly.
+
+Public-surface note (2026-12-18, ADAPTIVE-BRANCH-PREEXISTING-REDS-003, own regression of the adaptive-developer branch): EXECUTION's
+`tools.classpath_index` is public (a leaf: the read-only class index of the build's resolved classpath; KERNEL's self-correction reads its
+compile note). PROVIDER's pre-dispatch budget refusal names (`ContextBudgetUnsatisfiableError`, `OUTPUT_BUDGET_UNSATISFIABLE`) are
+re-exported by the public leaf `core.provider_contract`, and AUTHORITY's `PolicyDecision` by `policy.execution`, so KERNEL never imports
+`core.token_budget` or `policy.model` directly. A model's declared native tool calls are asked of one owner, `workflow.attempt`
+(`_declares_native_tools`, injected into `fallback_decision` through FallbackDeps), never imported inside `fallback_decision` (that
+function-local `core.model_capabilities` import put it in a 68-module cycle).

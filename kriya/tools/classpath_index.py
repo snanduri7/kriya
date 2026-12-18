@@ -15,6 +15,7 @@ import zipfile
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from kriya.config.environment import KRIYA_DIRECTORY_NAME
 from kriya.tools.containment_oci import CONTAINER_WORKSPACE_MOUNT
 
 # Pinned (an unpinned ``dependency:list`` resolves the plugin version from registry metadata, which the offline attempt cannot read). MEASURED
@@ -161,7 +162,7 @@ def build_descriptor_digests(root: str) -> Dict[str, str]:
     """sha256 of every ``pom.xml`` under ``root`` (build output and VCS directories skipped): the candidate dependency state a class index is bound to."""
     digests: Dict[str, str] = {}
     for current, dirs, files in os.walk(root):
-        dirs[:] = sorted(d for d in dirs if d not in ("target", ".git", ".kriya", "node_modules"))
+        dirs[:] = sorted(d for d in dirs if d not in ("target", ".git", KRIYA_DIRECTORY_NAME, "node_modules"))
         if "pom.xml" in files:
             path = os.path.join(current, "pom.xml")
             try:

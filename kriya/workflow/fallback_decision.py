@@ -48,6 +48,8 @@ class FallbackDeps:
     load_fallback_model_incompatible: Callable[[], str]
     load_fallback_selection: Callable[[], Tuple[Any, Any, Any]]
     load_fallback_incompatibilities: Callable[[], Any]
+    # ADAPTIVE-DEVELOPER: does this model declare native tool calls (attempt._declares_native_tools, the one owner of that check)
+    declares_native_tools: Callable[[Any, str], bool]
 
 
 def _fallback_rejection(profile: Any, reasons: List[str]) -> Dict[str, Any]:
@@ -170,7 +172,7 @@ def _select_developer_fallback(deps: FallbackDeps, state: RunState, ctx: Attempt
             state.incompatible_fallbacks[binding.model] = reasons
             newly_rejected.append(deps._fallback_rejection(profile, reasons))
             continue
-        if require_native_tools and not _declares_native_tools(ctx.kernel.config, binding.model):
+        if require_native_tools and not deps.declares_native_tools(ctx.kernel.config, binding.model):
             patch_rejected[binding.model] = deps._fallback_rejection(profile, [
                 f"{ADAPTIVE_MODEL_NOT_TOOL_CAPABLE}: the adaptive Developer works through native tool calls and {binding.model} does not "
                 "declare them (llm_chain capabilities.native_tool_calls)"])
@@ -214,12 +216,6 @@ def _select_developer_fallback(deps: FallbackDeps, state: RunState, ctx: Attempt
     if selected is None and not stays_on_primary:
         deps._raise_fallback_incompatible(state, requested.model, rejected)
     return selected
-
-
-def _declares_native_tools(config: Any, model: str) -> bool:
-    from kriya.core.model_capabilities import capabilities_for_model
-
-    return capabilities_for_model(config, model).native_tool_calls is True
 
 
 def _substitute_for_required_patch(deps: FallbackDeps, state: RunState, ctx: AttemptCtx, kwargs: Dict[str, Any],

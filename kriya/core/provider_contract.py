@@ -20,6 +20,11 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, Mapping, Optional, Tuple
 
+# The PROVIDER public contract for the pre-dispatch budget refusal (tests/architecture/module_map.py: core.token_budget is not
+# public); token_budget is a leaf, so this adds no import cycle.
+from kriya.core.token_budget import OUTPUT_BUDGET_UNSATISFIABLE as OUTPUT_BUDGET_UNSATISFIABLE
+from kriya.core.token_budget import ContextBudgetUnsatisfiableError as ContextBudgetUnsatisfiableError
+
 
 class Support(str, Enum):
     SUPPORTED = "supported"                    # sent per request, applied by the provider
