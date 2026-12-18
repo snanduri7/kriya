@@ -50,6 +50,8 @@ KINDS: Dict[Tuple[str, str], str] = {
     (A, 'grant_developer_attempt'): 'function',
     (A, '_ensure_generation_time_budget'): 'function',
     (A, '_enter_developer_model'): 'function',
+    (A, '_dependency_graph_db_path'): 'function',   # ADAPTIVE-DEVELOPER (a8ad0f0)
+    (A, 'find_unrequested_architectural_surfaces'): 'function',   # ENTRYPOINT-BASELINE-RUN-START-001
     (A, '_execute_managed_service_verification'): 'async function',
     (A, '_judge_candidate_suite'): 'function',
     (A, '_maybe_run_developer_investigation'): 'async function',
@@ -262,6 +264,10 @@ NOT_REACHED: Dict[Tuple[str, str], str] = {
     (A, "_run_coordinated_repair_generation"): "coordinated multi-file repair: the scripted plans have one file",
     (A, "_validate_and_convert_managed_service_contract"): "managed-service runtime verification (disabled)",
     (A, "apply_anchored_edits"): "anchored-edit Developer answers: the scripted Developer writes whole files",
+    (A, "_dependency_graph_db_path"): "the adaptive Developer's governed symbol search: the scripted runs use the legacy Developer "
+                                      "(tests/test_adaptive_developer_m1.py drives it through this patch point)",
+    (A, "find_unrequested_architectural_surfaces"): "the entrypoint baseline guard at run start: no scripted kernel run names an "
+                                                    "entrypoint (tests/test_entrypoint_baseline_run_start.py drives it through this patch point)",
     (A, "exact_window_reserve"): "edit-capability window for a large file: the scripted files are small",
     (A, "run_attempt"): "reached only through Best-of-N: its own call-through test below",
     (A, "run_managed_service_verification"): "managed-service runtime verification (disabled)",
@@ -534,7 +540,7 @@ def test_each_e11_loader_imports_at_call_time(loader, module, names):
 E12_METHODS: Dict[str, Tuple[str, str, str, str]] = {
     "_run_structured_shadow": ("shadow_mode", "ShadowMode.run", "async", "(self, goal: 'str', workspace_path: 'str', route: 'Any', run_id: 'str', control_context: 'WorkflowControlContext', control_state: 'ControlState') -> 'Tuple[Optional[EngineeringPlan], Tuple[SubtaskResult, ...], Tuple[Decision, ...], Optional[VerificationReport], List[str]]'"),
     "_write_enforce_trace": ("shadow_mode", "ShadowMode.write_enforce_trace", "def", "(self, run_id: 'str', goal: 'str', result: 'Dict[str, Any]', started_at: 'float') -> 'bool'"),
-    "_run_structured_enforce": ("enforce_loop", "EnforceLoop.run", "async", "(self, goal: 'str', workspace_path: 'str', route: 'Any', run_id: 'str', control_context: 'WorkflowControlContext', control_state: 'ControlState', legacy_kwargs: 'Dict[str, Any]') -> 'Tuple[Dict[str, Any], Optional[EngineeringPlan], Tuple[SubtaskResult, ...], Tuple[Decision, ...], Optional[VerificationReport], ControlState]'"),
+    "_run_structured_enforce": ("enforce_loop", "EnforceLoop.run", "async", "(self, goal: 'str', workspace_path: 'str', route: 'Any', run_id: 'str', control_context: 'WorkflowControlContext', control_state: 'ControlState', legacy_kwargs: 'Dict[str, Any]', *, knowledge_limitations: 'Sequence[Mapping[str, Any]]' = ()) -> 'Tuple[Dict[str, Any], Optional[EngineeringPlan], Tuple[SubtaskResult, ...], Tuple[Decision, ...], Optional[VerificationReport], ControlState]'"),  # afb3f6e: knowledge_limitations
 }
 E12_BUILDERS = {"_shadow_deps": ("shadow_mode", "ShadowDeps"), "_trace_deps": ("shadow_mode", "TraceDeps"),
                 "_enforce_deps": ("enforce_loop", "EnforceDeps")}
@@ -616,12 +622,13 @@ def test_the_moved_bodies_read_exactly_their_deps_fields(owner, deps):
     path = Path(importlib.import_module(f"kriya.workflow.{owner}").__file__)
     tree = ast.parse(path.read_text(encoding="utf-8"))
     used = set()
-    for cls in (n for n in tree.body if isinstance(n, ast.ClassDef) and not n.name.endswith("Deps")):
-        for fn in (m for m in cls.body if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef))):
-            annotation = fn.args.args[0].annotation
-            if annotation is not None and ast.unparse(annotation) == deps:
-                used |= {n.attr for n in ast.walk(fn) if isinstance(n, ast.Attribute)
-                         and isinstance(n.value, ast.Name) and n.value.id == "deps"}
+    functions = [m for cls in tree.body if isinstance(cls, ast.ClassDef) and not cls.name.endswith("Deps") for m in cls.body]
+    functions += list(tree.body)   # the module-level helpers a method hands its deps to (annotated with the Deps type)
+    for fn in (f for f in functions if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and f.args.args):
+        annotation = fn.args.args[0].annotation
+        if annotation is not None and ast.unparse(annotation).strip("'\"") == deps:
+            used |= {n.attr for n in ast.walk(fn) if isinstance(n, ast.Attribute)
+                     and isinstance(n.value, ast.Name) and n.value.id == "deps"}
     assert used == set(_e12_fields(owner, deps))
 
 

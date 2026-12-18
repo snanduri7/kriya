@@ -618,6 +618,10 @@ class _AttemptRun:
         self.ctx = self._ctx(goal=goal, required=required, approver=approver, **(ctx or {}))
         self.validator = PolymorphicValidator(self.worktree, original_workspace_path=self.workspace,
                                               autonomy_cfg=self.cfg.autonomy)
+        # The goldens characterize runtime verification, recorded before the SO-1R dependency seed existed; whether a case first builds a seed
+        # otherwise depended on the per-process PolymorphicValidator._failed_seed_keys an EARLIER test left (each ae_jar case failed alone and
+        # passed after another case had failed seeding the same key). Seeding has its own tests (test_greenfield_dependency_seed_001 & co.).
+        self.validator.dependency_seed_allowed = False
         if prepare is not None:
             prepare(self)
         self.before = _tree(self.worktree)

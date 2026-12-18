@@ -6188,7 +6188,7 @@ def terminal_requirement_acceptance_offer(gate_report: Any, legacy_kwargs: Mappi
     return tuple(gate_report.acceptable_requirements)
 
 
-def _accept_requirements_at_final_approval(deps: Any, gate_report: Any, approval: Any, requirements_to_accept: Sequence[Mapping[str, str]], *,
+def _accept_requirements_at_final_approval(deps: "EnforceDeps", gate_report: Any, approval: Any, requirements_to_accept: Sequence[Mapping[str, str]], *,
                                            obligation_ledger: Any, requirement_set: Any, autonomy: Any,
                                            verification_contract: Any) -> Tuple[Any, bool]:
     """After the final approval: record the person's acceptance (only for an approval a person actually granted for this exact subject), then
@@ -6227,7 +6227,7 @@ def plan_review_offered(legacy_kwargs: Mapping[str, Any], kernel_config: Any, wo
                 and asking_suppressed(workflow_engine, mr_prepare.mr_mode_of(legacy_kwargs)) is None)
 
 
-def _plan_knowledge_limitations(deps: Any, plan: EngineeringPlan, goal: str, run_clarifications: Any, workspace_path: str, kernel_config: Any,
+def _plan_knowledge_limitations(deps: "EnforceDeps", plan: EngineeringPlan, goal: str, run_clarifications: Any, workspace_path: str, kernel_config: Any,
                                 legacy_kwargs: Mapping[str, Any], goal_limitations: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]:
     """KNOWLEDGE-GUARD-NOVELTY-001: the plan's knowledge limitations, judged on each unit's own Stage 0 text (``build_subtask_goal_text``, as the
     unit is invoked; its position only numbers the header) by ``deps.plan_knowledge_limitations`` (the controller's collaborator)."""
