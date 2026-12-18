@@ -725,8 +725,32 @@ Commits (local, not pushed): f7cc754, 73cfaef, 24edaed, f9538a3, 854ff87, 7d4a35
     looked for the literal reason code AUTHORITY_FAILED, which the run never prints. The predicate was corrected to the refusal evidence,
     and the case was rerun once.
 - Closed by this kit: the --launch-id -> selection -> binder path that 12.14 left TRACED is now EXERCISED (MEASURED).
-- Unproven: live model behaviour only. The failing control's stop after repair is the scripted model's (its repair conversation changed
-  nothing).
+- CORRECTION (same day, after review): the line above that attributed the failing control's stop to the scripted model was wrong, and the
+  first two FAIL runs did NOT prove the negative case. Their repair attempt (attempt 2, fallback_targeted, on the kept candidate) stopped
+  on INCOMPLETE GENERATION, so the sealed check never judged the repair.
+  - Root cause, CONFIRMED by a probe of the decision's inputs on the real path (evidence .../prefix-probe): the adaptive answer listed
+    Protocol.java (already changed by attempt 1, in state.all_files_written) as NO CHANGE. spec_compliance._verified_no_change_proposal
+    then rejected the whole proposal.
+  - Product defect ADAPTIVE-REPAIR-CARRIED-WRITE-NO-CHANGE-001, fixed in 73aa5d0 (adaptive_developer.untouched_planned_files): regression
+    test, mutant killed, adaptive M1 file 37 passed.
+- The kit predicates were tightened, because the first ones accepted the defect.
+  - FAIL now requires: every attempt stops on the sealed check's refusal; no INCOMPLETE GENERATION; at least 2 refusals; nothing
+    authority-closed, offered or applied; accepted 0.
+  - PASS now requires: the authority closed exactly REQ-1/REQ-3 and the person accepted exactly REQ-2/4/5 at final approval
+    (TERMINAL_REQUIREMENT_ACCEPTANCE_RECORDED, "never reported as verified"). This answers why accepted is 5/5 while the bundle covers two.
+  - On the pre-fix FAIL evidence, the new predicate is False (negative control).
+- Post-fix kits, FAIL then PASS, sequential (MEASURED; evidence .../postfix):
+  - FAIL: 2 attempts, both REQUIREMENT ACCEPTANCE FAILURE (the repair was judged again); no INCOMPLETE GENERATION; accepted 0; nothing
+    offered or applied; FAILURE. Q9: last_recovery_decision failure_type=requirement_acceptance, stop_exhausted.
+  - PASS: SUCCESS; RESOLVED_WITH_OPERATOR_ACCEPTANCE (verified 0); authority_closed [REQ-1, REQ-3]; person_accepted [REQ-2, REQ-4,
+    REQ-5]; kit oracle PASS.
+  - Docker: 0 kriya-acq containers and networks afterwards.
+- Found, not blockers:
+  - RESULT-REFUSED-REQUIREMENT-OUTCOME-PENDING-001 (P3 OPEN): the final outcomes say 'pending', not refused, for the covered requirements.
+    Fail-closed; Q9 names the cause.
+  - The hidden oracle's printed lines reached the repair request, a live-path instance of AUTHORITY-OUTPUT-CONFIDENTIALITY-001 (P2 OPEN,
+    owner-ruled non-blocking, target: next backend build). This kit's oracle prints only public lines.
+- Unproven: live model behaviour only.
 - Unchanged: DESKTOP-RESUME-UNSUPPORTED-001 stays an unimplemented capability (P2 OPEN, fails closed; no resume work). The nine T6
   failures are kept for final certification, with their synthetic positive and negative explain proofs.
 - Two post-run kit edits, not rerun as whole rehearsals:

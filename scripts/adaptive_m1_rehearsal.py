@@ -723,6 +723,13 @@ def _authority_verdict(mode, sealed, summary, out, project, model, exit_code, re
         "authority_failed_seen": ("REQUIREMENT ACCEPTANCE FAILURE" in log and "operator's sealed acceptance check" in log
                                   and all(f"- {rid}:" in log for rid in AUTHORITY_COVERS) and "ORACLE FAIL [" in log),
         "accepted": truth.get("accepted"), "change_offered": [r["kind"] for r in summary["reviews"]][-1:] == ["change_approval"],
+        # which closer accepted what: the sealed authority (its own closure attempts) and the person at the final approval (never VERIFIED)
+        "authority_closed": sorted(a.get("requirement") for a in ((result.get("requirements") or {}).get("closure_attempts") or [])
+                                   if a.get("kind") == "external_acceptance_command" and a.get("closed")),
+        "person_accepted": sorted(set(re.findall(r"REQ-\d+", "".join(re.findall(r"TERMINAL_REQUIREMENT_ACCEPTANCE_RECORDED[^\n]*", log))))),
+        "acceptance_refusals": log.count("REQUIREMENT ACCEPTANCE FAILURE: "),
+        "attempt_failures": re.findall(r"OVERALL ATTEMPT - Attempt \d+: FAILED[^\n]*\n-+\n([^\n]*)", log),
+        "incomplete_generation": "INCOMPLETE GENERATION" in log,
         "workspace_changes": summary["workspace_changes"],
         "refusals": sorted(set(re.findall(r"AUTHORITY_(?:INVALID|DIGEST_MISMATCH|GOAL_MISMATCH|REQUIREMENT_SET_MISMATCH|BASE_MISMATCH|"
                                           r"TOOLCHAIN_MISMATCH|EXECUTION_UNAVAILABLE|PREPARE_FAILED|TIMEOUT|ASSETS_CHANGED|"
@@ -735,13 +742,18 @@ def _authority_verdict(mode, sealed, summary, out, project, model, exit_code, re
     if mode == "pass":
         ok = (facts["kup_approved"] and facts["bound_digest_seen"] and facts["authority_passed_seen"] and not facts["authority_failed_seen"]
               and not facts["refusals"] and not facts["covered_unresolved"] and truth.get("status") == "RESOLVED_WITH_OPERATOR_ACCEPTANCE"
+              and facts["authority_closed"] == sorted(AUTHORITY_COVERS)
+              and set(facts["person_accepted"]) == set(sealed["requirements"]) - set(AUTHORITY_COVERS)
               and exit_code == 0 and result.get("status") == "success" and closed.get("terminal_status") == "SUCCESS"
               and oracle.returncode == 0 and not model.violations)
     else:
         # never accepted, never offered for application, nothing applied, never SUCCESS
         ok = (facts["kup_approved"] and facts["bound_digest_seen"] and facts["authority_failed_seen"] and not facts["authority_passed_seen"]
               and set(facts["covered_unresolved"]) == set(AUTHORITY_COVERS) and facts["accepted"] == 0
-              and not facts["change_offered"] and not facts["workspace_changes"]
+              and not facts["change_offered"] and not facts["workspace_changes"] and not facts["authority_closed"]
+              # every attempt stopped on the sealed check's refusal of its candidate (the repair was judged again), never on another gate
+              and not facts["incomplete_generation"] and facts["acceptance_refusals"] >= 2
+              and facts["attempt_failures"] and all("REQUIREMENT ACCEPTANCE FAILURE" in f for f in facts["attempt_failures"])
               and closed.get("terminal_status") != "SUCCESS" and result.get("status") != "success" and exit_code != 0)
     summary["verdict"] = "PASS" if ok else "FAIL"
     (out / "summary.json").write_text(json.dumps(summary, indent=1, default=str), encoding="utf-8")
