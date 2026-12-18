@@ -33,6 +33,16 @@ ADAPTIVE-DEVELOPER-002 (M1 Checkpoint C) adds two task profiles on the same path
   0.0.46 (ADAPTIVE-OWNER-RECOVERY-001): s8's real runtime failure must ground s6's file by the quoted configuration value, s6 (only) is
   reopened and its own conversation makes live's correction, s8 re-runs on the corrected candidate (its scripted repair attempt of s6's file
   follows a FAILED run only), and the run must end SUCCESS with live's final bytes, oracle PASS and 10 conversations.
+
+PRIORITY-2 VERIFICATION AUTHORITY KIT (``--task symptom --authority pass|fail``; decision 12.13/12.14): the same desktop path with a SEALED
+independent oracle selected by the folder's own configuration. The kit seals an external_acceptance_command manifest (authority_template over
+the exact goal's requirement_set_for and the base HEAD) whose assets are the kit's pristine verification code; its verify works on a copy under
+target/ (the bound tree is never touched), restores MainApplication.java and ProtocolParserTest.java, refuses a changed exec configuration and
+runs `mvn test` and `mvn compile exec:exec` offline on the Maven repository its prepare phase filled. It covers REQ-1 (the fix) and REQ-3 (exit
+0 and [RESULT] PASS after the real round trip) only; REQ-2/4/5 stay with their own closers. kriya.yaml carries verification_authority
+{manifest, sha256}, approved through the desktop's own operation (KUP configuration.approval_status -> configuration.approve by the reviewed
+fingerprint). Contract: a PASS is operator acceptance (HUMAN_ACCEPTED), never VERIFIED. ``fail`` is the negative control: the same oracle ends
+with an explicit FAIL verdict; the covered requirements must never be accepted and the run must never end SUCCESS.
 """
 import argparse
 import difflib
@@ -459,6 +469,8 @@ def main() -> int:
     parser.add_argument("--timeout", type=int, default=3600)
     parser.add_argument("--fail-first", action="store_true", help="symptom task: conversation 1 ends without the fix (the retry stage)")
     parser.add_argument("--pipeline", action="store_true", help="symptom task only: developer_mode pipeline (the kit's symptom-pipeline.yaml)")
+    parser.add_argument("--authority", choices=("pass", "fail"), default=None,
+                        help="symptom task only: seal the kit's independent oracle as the folder's approved verification authority")
     parser.add_argument("--developer-replay", default=None, help="sealed Developer answers to replay (tests/fixtures/adaptive_m1/*.json)")
     parser.add_argument("--s8-wrong-import", action="store_true",
                         help="greenfield task only: s8 first writes live run 80297255's sealed s8 file (guessed Qpid package) and must find the real class")
@@ -510,8 +522,16 @@ def main() -> int:
 
     env = {**os.environ, "KRIYA_AUTHORITY_HOME": str(out / "authority")}
     env.pop("PYTHONPATH", None)
-    # The approval a desktop launch checks is of the FOLDER's resolution (the launch passes no --config): approve exactly that.
-    approve = subprocess.run([args.kriya, "authority", "approve", "--confirm"], cwd=project, env=env, capture_output=True, text=True)
+    sealed = None
+    if args.authority:
+        assert args.task == "symptom" and not args.pipeline, "--authority is the symptom task's Priority-2 kit"
+        sealed = _seal_authority(out, project, (out / "goal.md").read_text(encoding="utf-8"), fail=args.authority == "fail")
+        with open(project / "kriya.yaml", "a", encoding="utf-8") as handle:
+            handle.write(f"verification_authority:\n  manifest: {sealed['manifest']}\n  sha256: {sealed['sha256']}\n")
+        approve = _kup_approve(project, out / "authority")
+    else:
+        # The approval a desktop launch checks is of the FOLDER's resolution (the launch passes no --config): approve exactly that.
+        approve = subprocess.run([args.kriya, "authority", "approve", "--confirm"], cwd=project, env=env, capture_output=True, text=True)
     (out / "authority-approve.log").write_text(approve.stdout + approve.stderr, encoding="utf-8")
     sys.path.insert(0, str(ROOT / "tests"))
     from _review_channel_host import ScriptedHost
@@ -586,6 +606,8 @@ def main() -> int:
         "task": args.task, "offered_tools": model.offered[:1] + model.offered[-1:], "pipeline": args.pipeline,
         "pipeline_developer_requests": model.pipeline_requests,
     }
+    if sealed is not None:
+        return _authority_verdict(args.authority, sealed, summary, out, project, model, generate.returncode, result, closed, records, task)
     if args.task != "known-cause":
         return _task_verdict(args.task, task, summary, out, project, changed, before_files, staged_by_path, applied_by_path, model,
                              generate.returncode, result, closed, reviews)
@@ -598,6 +620,133 @@ def main() -> int:
     (out / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     print(json.dumps(summary, indent=1))
     return 0 if summary["verdict"] == "PASS" else 1
+
+
+# ------------------------------------------------------------------------------------------------ Priority-2 verification authority kit
+AUTHORITY_COVERS = ("REQ-1", "REQ-3")
+_AUTHORITY_VERIFY = r"""#!/bin/sh
+# Sealed independent oracle (Priority-2 kit, symptom task). Runs in Kriya's isolated copy of the candidate (the current directory), network
+# denied, Maven offline. It never edits the bound tree: it works on a copy under target/. exit 0 = PASS, 1 = FAIL, 2 = INDETERMINATE.
+HERE="$(dirname "$0")"
+WORK="target/kriya-authority"
+rm -rf "$WORK" && mkdir -p "$WORK/ws" || { echo "ORACLE INDETERMINATE no work directory"; exit 2; }
+cp -R pom.xml src "$WORK/ws/" || { echo "ORACLE FAIL [REQ-1] the project has no pom.xml/src"; exit 1; }
+cp "$HERE/pristine/MainApplication.java" "$WORK/ws/src/main/java/com/example/MainApplication.java"
+cp "$HERE/pristine/ProtocolParserTest.java" "$WORK/ws/src/test/java/com/example/ProtocolParserTest.java"
+execblock() { sed -n '/exec-maven-plugin/,/<\/plugin>/p' "$1"; }
+[ "$(execblock "$HERE/pristine/pom.xml")" = "$(execblock "$WORK/ws/pom.xml")" ] || { echo "ORACLE FAIL [REQ-3] the exec-maven-plugin configuration changed"; exit 1; }
+REPO=""
+for CANDIDATE in /kriya/cache/m2 /kriya/cache/*; do
+  if [ -d "$CANDIDATE/org/apache/maven" ]; then REPO="$CANDIDATE"; break; fi
+done
+[ -n "$REPO" ] || { echo "ORACLE INDETERMINATE the managed Maven repository is not mounted"; exit 2; }
+cd "$WORK/ws" || exit 2
+mvn -o -B -q -Dmaven.repo.local="$REPO" test > ../test.log 2>&1; T=$?
+mvn -o -B -q -Dmaven.repo.local="$REPO" compile exec:exec -Dexec.mainClass=com.example.MainApplication > ../run.log 2>&1; R=$?
+echo "ORACLE mvn test exit $T; application exit $R"
+grep -E '^\[RESULT\]|^\[VERIFICATION\]' ../run.log | head -4
+if [ $T -ne 0 ]; then tail -15 ../test.log; echo "ORACLE FAIL [REQ-1] the pristine protocol tests fail"; exit 1; fi
+if [ $R -ne 0 ] || ! grep -q '^\[RESULT\] PASS' ../run.log || ! grep -q '^\[VERIFICATION\] PASS' ../run.log || grep -q 'FAIL' ../run.log; then
+  tail -15 ../run.log; echo "ORACLE FAIL [REQ-3] the application does not exit 0 with [RESULT] PASS and [VERIFICATION] PASS"; exit 1
+fi
+@@CONTROL@@
+echo "ORACLE PASS"
+exit 0
+"""
+_AUTHORITY_FAIL_CONTROL = 'echo "ORACLE FAIL [REQ-3] NEGATIVE CONTROL: this kit variant refuses every candidate after its checks"; exit 1'
+
+
+def _seal_authority(out: Path, project: Path, goal: str, *, fail: bool) -> dict:
+    """The operator's sealed manifest, built with Kriya's own authority_template over the requirement set the launch derives from this exact goal."""
+    sys.path.insert(0, str(ROOT))
+    from kriya.workflow import authority_bundle as ab
+    from kriya.workflow.requirement_contract import requirement_set_for
+    from kriya.workflow.requirements import BEHAVIOR
+
+    bundle = out / "authority-bundle"
+    (bundle / "oracle" / "pristine").mkdir(parents=True)
+    for name in ("MainApplication.java", "ProtocolParserTest.java"):
+        shutil.copy(KIT / "pristine" / name, bundle / "oracle" / "pristine" / name)
+    shutil.copy(KIT / "symptom-fixture" / "pom.xml", bundle / "oracle" / "pristine" / "pom.xml")
+    (bundle / "oracle" / "verify.sh").write_text(_AUTHORITY_VERIFY.replace("@@CONTROL@@", _AUTHORITY_FAIL_CONTROL if fail else ""), encoding="utf-8")
+    requirements = requirement_set_for(goal, None, ())
+    why = {"REQ-1": "the pristine protocol tests pass and the pristine application completes the real JMS and Ignite round trip on the candidate",
+           "REQ-3": "mvn compile exec:exec of the pristine application on the candidate exits 0 and prints [RESULT] PASS and [VERIFICATION] PASS"}
+    manifest = ab.authority_template(
+        str(bundle), requirements, goal, base_revision=_git(project, "rev-parse", "HEAD"), language="java", build_tool="maven",
+        verify=["sh", "oracle/verify.sh"],
+        prepare=["mvn", "-B", "-Dmaven.test.failure.ignore=true", "test",
+                 "org.apache.maven.plugins:maven-dependency-plugin:3.8.1:resolve-plugins"],
+        covers=[(rid, BEHAVIOR, "GENERAL", why[rid]) for rid in AUTHORITY_COVERS],
+        authority_id="p2-symptom-oracle" + ("-fail-control" if fail else ""), timeout_seconds=1800)
+    path = bundle / "sealed-authority.json"
+    path.write_text(json.dumps(manifest, indent=1, sort_keys=True), encoding="utf-8")
+    return {"manifest": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "requirement_set": requirements.digest,
+            "requirements": [r.id for r in requirements.requirements]}
+
+
+def _kup_approve(project: Path, authority_home: Path) -> subprocess.CompletedProcess:
+    """The desktop's in-app approval (approveConfiguration): KUP configuration.approval_status, then configuration.approve by the reviewed
+    fingerprint, in a child process with the run's authority home (the same operations the desktop backend runs)."""
+    code = ("import json, sys\n"
+            "from kriya.config import AppConfig\n"
+            "from kriya.kup.cli_ops import run_kup_operation\n"
+            "ws = sys.argv[1]\n"
+            "status = run_kup_operation(AppConfig(), {'operation': 'configuration.approval_status', 'workspace': ws})\n"
+            "print(json.dumps({'status': status.get('data')}, default=str))\n"
+            "result = run_kup_operation(AppConfig(), {'operation': 'configuration.approve', 'workspace': ws, "
+            "'fingerprint': status['data']['fingerprint']})\n"
+            "print(json.dumps({'approve': result}, default=str))\n"
+            "sys.exit(0 if result.get('error') is None else 1)\n")
+    env = {**os.environ, "KRIYA_AUTHORITY_HOME": str(authority_home)}
+    env.pop("PYTHONPATH", None)
+    return subprocess.run([str(ROOT / ".venv" / "bin" / "python"), "-c", code, str(project)], cwd=project, env=env, capture_output=True, text=True)
+
+
+def _authority_verdict(mode, sealed, summary, out, project, model, exit_code, result, closed, records, task) -> int:
+    """PASS kit: the run binds the approved manifest (by its digest), the authority runs and PASSES, REQ-1/REQ-3 are accepted (operator
+    acceptance, never VERIFIED), the run ends SUCCESS with the kit's own oracle PASS. FAIL control: the authority runs and FAILS, neither
+    covered requirement is accepted and the run never ends SUCCESS."""
+    log = (out / "generate.log").read_text(encoding="utf-8", errors="replace")
+    approve_log = (out / "authority-approve.log").read_text(encoding="utf-8", errors="replace")
+    truth = result.get("requirement_truth") or {}
+    unresolved = {u.get("id"): u.get("outcome") for u in truth.get("unresolved") or []}
+    authority_text = json.dumps([r for r in records if "authority" in json.dumps(r).lower()], default=str)
+    oracle = subprocess.run(["bash", str(task["oracle"]), str(project)], capture_output=True, text=True, timeout=1800)
+    (out / "oracle.log").write_text(oracle.stdout + oracle.stderr, encoding="utf-8")
+    facts = {
+        "mode": mode, "sealed": sealed,
+        "kup_approved": '"approved"' in approve_log and '"error": null' in approve_log,
+        "bound_digest_seen": sealed["sha256"] in log or sealed["sha256"] in authority_text,
+        "authority_passed_seen": "AUTHORITY_PASSED" in log or "AUTHORITY_PASSED" in authority_text,
+        # the sealed oracle's FAIL as the run reports it: the acceptance refusal naming exactly the covered requirements, with the oracle's own line
+        "authority_failed_seen": ("REQUIREMENT ACCEPTANCE FAILURE" in log and "operator's sealed acceptance check" in log
+                                  and all(f"- {rid}:" in log for rid in AUTHORITY_COVERS) and "ORACLE FAIL [" in log),
+        "accepted": truth.get("accepted"), "change_offered": [r["kind"] for r in summary["reviews"]][-1:] == ["change_approval"],
+        "workspace_changes": summary["workspace_changes"],
+        "refusals": sorted(set(re.findall(r"AUTHORITY_(?:INVALID|DIGEST_MISMATCH|GOAL_MISMATCH|REQUIREMENT_SET_MISMATCH|BASE_MISMATCH|"
+                                          r"TOOLCHAIN_MISMATCH|EXECUTION_UNAVAILABLE|PREPARE_FAILED|TIMEOUT|ASSETS_CHANGED|"
+                                          r"CANDIDATE_CHANGED_DURING_RUN|VERDICT_INCONSISTENT)", log + authority_text))),
+        "truth": truth, "covered_unresolved": {rid: unresolved.get(rid) for rid in AUTHORITY_COVERS if rid in unresolved},
+        "status": result.get("status"), "terminal_status": closed.get("terminal_status"), "exit_code": exit_code,
+        "kit_oracle_exit": oracle.returncode, "violations": model.violations, "conversations": model.conversations,
+    }
+    summary["authority"] = facts
+    if mode == "pass":
+        ok = (facts["kup_approved"] and facts["bound_digest_seen"] and facts["authority_passed_seen"] and not facts["authority_failed_seen"]
+              and not facts["refusals"] and not facts["covered_unresolved"] and truth.get("status") == "RESOLVED_WITH_OPERATOR_ACCEPTANCE"
+              and exit_code == 0 and result.get("status") == "success" and closed.get("terminal_status") == "SUCCESS"
+              and oracle.returncode == 0 and not model.violations)
+    else:
+        # never accepted, never offered for application, nothing applied, never SUCCESS
+        ok = (facts["kup_approved"] and facts["bound_digest_seen"] and facts["authority_failed_seen"] and not facts["authority_passed_seen"]
+              and set(facts["covered_unresolved"]) == set(AUTHORITY_COVERS) and facts["accepted"] == 0
+              and not facts["change_offered"] and not facts["workspace_changes"]
+              and closed.get("terminal_status") != "SUCCESS" and result.get("status") != "success" and exit_code != 0)
+    summary["verdict"] = "PASS" if ok else "FAIL"
+    (out / "summary.json").write_text(json.dumps(summary, indent=1, default=str), encoding="utf-8")
+    print(json.dumps(summary, indent=1, default=str))
+    return 0 if ok else 1
 
 
 def _small_patches(a, b, limit=5000):

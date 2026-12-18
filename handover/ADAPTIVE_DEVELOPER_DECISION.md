@@ -697,3 +697,41 @@ Commits (local, not pushed): f7cc754, 73cfaef, 24edaed, f9538a3, 854ff87, 7d4a35
   - --launch-id -> verification-authority selection -> binder is TRACED, not executed by a test: the kit rehearsal must exercise it.
 - Own regression caught before handover: f7cc754 first emitted the truth on every run.closed (54 kernel goldens). It is narrowed to the one
   status Q9 reads.
+
+### 12.15 Production closure continued (owner GO from 6bccd9b, 2026-12-18) - Docker clean; Priority-2 kit PASS and failing-oracle control
+- Docker (MEASURED): the owner removed the four stale kriya-acq-net networks. The four previously failing tests then ran one by one, with no
+  other Docker session, and all passed (6.81 / 5.99 / 8.36 / 10.50 s). No kriya-acq container or network was left, then or after the kit
+  runs below. There is no remaining failure to attribute. The hard-kill path is still unmeasured (registry row unchanged in scope).
+- Priority-2 kit: `scripts/adaptive_m1_rehearsal.py --task symptom --authority pass|fail`. It uses the existing mechanism only: no new
+  closer, no new framework. The kit:
+  - seals an external_acceptance_command manifest with `authority_template`, over the exact goal's `requirement_set_for` and the base HEAD.
+    Its assets are the kit's pristine MainApplication/ProtocolParserTest/pom; its verify reruns the kit oracle's checks offline on a copy
+    under target/. It covers REQ-1 and REQ-3 only;
+  - writes `verification_authority {manifest, sha256}` into the folder's kriya.yaml;
+  - approves through the desktop's own operations (KUP configuration.approval_status -> configuration.approve by the reviewed
+    fingerprint);
+  - launches the real `kriya generate --launch-id ... --json`, with a scripted model and the scripted host on fd 3.
+- PASS (MEASURED; evidence ~/kriya-desktop-0.0.45-candidate/evidence-p2-authority-20261218/pass):
+  - the KUP approval was accepted, the launch bound the approved manifest by its digest, and the contained authority ran (prepare through
+    the registry-scoped proxy, verify offline) with AUTHORITY_PASSED;
+  - REQ-1/REQ-3 closed by external_acceptance_command; requirement truth RESOLVED_WITH_OPERATOR_ACCEPTANCE, verified 0, accepted 5/5
+    (never VERIFIED);
+  - run SUCCESS after change_approval, and the kit's own oracle passed on the applied project.
+- FAIL control (MEASURED; evidence .../fail): the same oracle, which ends with an explicit FAIL.
+  - The run reported "REQUIREMENT ACCEPTANCE FAILURE ... the operator's sealed acceptance check ... refused" for exactly REQ-1 and REQ-3.
+  - One final-authority repair attempt followed, and the run stopped FAILURE (exit 1).
+  - No change was offered for approval and nothing was applied. Truth OPEN_REQUIREMENTS, accepted 0, REQ-1/REQ-3 pending.
+  - The first FAIL run (kept: .../fail-run1-predicate-v1) showed the same product behaviour. Only my kit predicate failed it, because it
+    looked for the literal reason code AUTHORITY_FAILED, which the run never prints. The predicate was corrected to the refusal evidence,
+    and the case was rerun once.
+- Closed by this kit: the --launch-id -> selection -> binder path that 12.14 left TRACED is now EXERCISED (MEASURED).
+- Unproven: live model behaviour only. The failing control's stop after repair is the scripted model's (its repair conversation changed
+  nothing).
+- Unchanged: DESKTOP-RESUME-UNSUPPORTED-001 stays an unimplemented capability (P2 OPEN, fails closed; no resume work). The nine T6
+  failures are kept for final certification, with their synthetic positive and negative explain proofs.
+- Two post-run kit edits, not rerun as whole rehearsals:
+  - The sealed manifest is saved as sealed-authority.json, because the evidence-store layout tripwire (test_lr_r1_m1_layout_tripwire)
+    reserves the literal manifest.json. Only the file name changed: the bytes and the asset set are the same, and both variants bind
+    through load_authority_bundle with the expected digest (MEASURED).
+  - The PASS predicate now requires truth == RESOLVED_WITH_OPERATOR_ACCEPTANCE (it was != ALL_VERIFIED), and the recorded PASS summary meets
+    it.
