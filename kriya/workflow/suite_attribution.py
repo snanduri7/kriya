@@ -23,6 +23,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, List, Mapping, MutableMapping, Optional, Tuple
 
+from kriya.policy.egress import dependency_lookup_decision
 from kriya.workflow.checkpoint import compute_workspace_content_hash
 from kriya.workflow.final_regression import (
     _EVIDENCE_MAX_CHARS,
@@ -214,6 +215,7 @@ class FinalRegressionRunner:
         from kriya.tools.validate import PolymorphicValidator
 
         validator = PolymorphicValidator(self.candidate_path, original_workspace_path=self.workspace_path, autonomy_cfg=self.config.autonomy,
+                                         dependency_lookup_allowed=dependency_lookup_decision(self.config).allowed,
                                          toolchain_declaration_mutable=False)
         return validator.run_tests(regression_comparison=True)
 
@@ -223,6 +225,7 @@ class FinalRegressionRunner:
         from kriya.tools.validate import PolymorphicValidator
 
         validator = PolymorphicValidator(tree, original_workspace_path=self.workspace_path, autonomy_cfg=self.config.autonomy,
+                                         dependency_lookup_allowed=dependency_lookup_decision(self.config).allowed,
                                          toolchain_declaration_mutable=False)
         validator.seed_origin_workspace = self.workspace_path
         return validator
