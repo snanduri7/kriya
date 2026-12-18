@@ -60,6 +60,7 @@ RETAINED: Dict[str, str] = {
     "kriya/workflow/baseline_policy.py::baseline_environment_identity": "baseline identity field ('contained' / 'host'): a record; old baselines go STALE by design",
     "kriya/workflow/egress_authority.py::describe_run_egress": "egress report: a record of what the run was allowed",
     "kriya/workflow/resume_fingerprints.py::toolchain_fingerprint": "fingerprint of the contained toolchain image: identity, not execution",
+    "kriya/tools/validate.py::PolymorphicValidator._maven_seed": "refusal only: the base-derived dependency seed is built only when contained (not contained -> no seed, return None); never a host branch (TRACED 2026-12-18, validate.py _maven_seed guard)",
 }
 
 # trusted / hardened host infrastructure the owner excluded by name; none of these may ever appear in S8_CODE
