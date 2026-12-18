@@ -189,12 +189,17 @@ def contract_failures(monkeypatch):
 def _assert_untouched_and_never_committed(workspace, failures, developer_calls):
     assert Path(workspace, "calc.py").read_text() == CALC
     assert developer_calls, "the Developer was never asked - the scenario did not run"
+    # Since EDIT-FIRST-ALTERNATIVES-001 (2bae24f) the first request is the REPAIR alternatives contract (anchored edit first, whole file
+    # beside it, FIX ANALYSIS required), so the raw "[]" is refused by that protocol as MODEL_EDIT_PROTOCOL_INVALID before the raw-content
+    # reader runs; FILE_LIST_PROTOCOL_ANSWER_AS_CONTENT keeps its own proof above (the whole-file reader). Either way: typed, pre-write.
     typed = [
         f for f in failures
         if f.type == "operation_contract"
-        and (f.diagnostics or {}).get("reason_code") == FILE_LIST_PROTOCOL_ANSWER_AS_CONTENT
+        and (f.diagnostics or {}).get("reason_code") == "MODEL_EDIT_PROTOCOL_INVALID"
     ]
-    assert typed, [(f.type, f.diagnostics) for f in failures]
+    # every other recorded failure is the identical retry that is not re-sent (REPAIR_REQUEST_UNCHANGED, 1ecbe4a) - also pre-write
+    others = {(f.diagnostics or {}).get("reason_code") for f in failures if f not in typed}
+    assert typed and others <= {"REPAIR_REQUEST_UNCHANGED"}, [(f.type, f.diagnostics) for f in failures]
     records = scan_run_records(str(workspace)).records
     assert records
     for record in records:
@@ -213,7 +218,7 @@ def test_direct_generate_never_writes_an_empty_array_over_a_file(calc_workspace,
     ))
 
     assert not result["quality_gates_passed"]
-    assert "MODE: REPAIR_WITH_FULL_FILE" in developer_calls[0]
+    assert "MODE: REPAIR." in developer_calls[0] and "FIX ANALYSIS" in developer_calls[0]
     _assert_untouched_and_never_committed(calc_workspace, contract_failures, developer_calls)
 
 

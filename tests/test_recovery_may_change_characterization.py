@@ -221,11 +221,15 @@ def test_k2_the_same_answer_without_reopened_owner_is_refused_in_the_unit_and_re
     assert failures
 
 
-def test_k3_the_first_attempt_of_a_reopened_owner_on_an_existing_file_is_the_full_file_form(tmp_path):
+def test_k3_the_first_attempt_of_a_reopened_owner_on_an_existing_file_offers_the_anchored_edit_first(tmp_path):
+    """Characterization re-measured 2026-12-18: since EDIT-FIRST-ALTERNATIVES-001 (2bae24f) a modification whose capability authorizes
+    both operations, with no fix analysis, offers the anchored edit FIRST beside the whole file (and the no-change outcome); the whole
+    file is still offered, so nothing the reopened owner could answer before is refused."""
     _call, seen, _result = _reopen(tmp_path)
     first = seen["reopen_prompts"][0]
-    assert f'<<<KRIYA:FILE path="{SERVICE}">>>' in first  # the full-file outcome is requested
-    assert "<<<KRIYA:EDIT" not in first and "<<<KRIYA:NO_CHANGE" not in first  # and it is the only one offered
+    edit, whole = first.find(f'<<<KRIYA:EDIT path="{SERVICE}">>>'), first.find(f'<<<KRIYA:FILE path="{SERVICE}">>>')
+    assert 0 <= edit < whole  # both offered, the anchored edit first
+    assert f'<<<KRIYA:NO_CHANGE path="{SERVICE}">>>' in first
 
 
 def test_k4_an_off_target_write_with_passing_gates_is_committed_and_retained(tmp_path):

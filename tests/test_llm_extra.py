@@ -435,7 +435,10 @@ async def test_complete_with_tools_malformed_arguments_does_not_crash():
     mock_create = AsyncMock(return_value=_mock_tool_call_response(tool_calls=[raw_call]))
     with patch.object(llm.client.chat.completions, "create", new=mock_create):
         res = await llm.complete_with_tools([{"role": "user", "content": "fix it"}], [])
-        assert res["tool_calls"] == [{"id": "call_1", "name": "apply_patch", "arguments": {}}]
+        # QWEN-TOOL-ARGUMENTS-002 (ae2d56e): the malformed call is kept, with empty arguments and a truthful, actionable error
+        [call] = res["tool_calls"]
+        assert {k: call[k] for k in ("id", "name", "arguments")} == {"id": "call_1", "name": "apply_patch", "arguments": {}}
+        assert call["argument_error"].startswith("the tool call's arguments were not valid JSON") and "nothing was executed" in call["argument_error"]
 
 
 # =====================================================================
