@@ -740,11 +740,27 @@ Commits (local, not pushed): f7cc754, 73cfaef, 24edaed, f9538a3, 854ff87, 7d4a35
     (TERMINAL_REQUIREMENT_ACCEPTANCE_RECORDED, "never reported as verified"). This answers why accepted is 5/5 while the bundle covers two.
   - On the pre-fix FAIL evidence, the new predicate is False (negative control).
 - Post-fix kits, FAIL then PASS, sequential (MEASURED; evidence .../postfix):
-  - FAIL: 2 attempts, both REQUIREMENT ACCEPTANCE FAILURE (the repair was judged again); no INCOMPLETE GENERATION; accepted 0; nothing
-    offered or applied; FAILURE. Q9: last_recovery_decision failure_type=requirement_acceptance, stop_exhausted.
+  - FAIL: 2 attempts, both REQUIREMENT ACCEPTANCE FAILURE; no INCOMPLETE GENERATION; accepted 0; nothing offered or applied; FAILURE.
+    Q9: last_recovery_decision failure_type=requirement_acceptance, stop_exhausted.
+  - The oracle did NOT run a second time (MEASURED: attempt 2's quality gate passed at 12:42:08.108 and the attempt failed 15 ms
+    later; the oracle takes about 40 s). The scripted repair re-produced byte-identical bytes (same after_digest as attempt 1), so the
+    recorded refusal of that exact candidate was reused. That is evidence binding, not re-judgment.
+  - The re-judgment of DIFFERENT bytes is proven by the repair case below.
   - PASS: SUCCESS; RESOLVED_WITH_OPERATOR_ACCEPTANCE (verified 0); authority_closed [REQ-1, REQ-3]; person_accepted [REQ-2, REQ-4,
     REQ-5]; kit oracle PASS.
   - Docker: 0 kriya-acq containers and networks afterwards.
+- Refused -> repaired -> accepted (`--authority repair`; MEASURED; evidence .../postfix/repair). This path was unreachable before 73aa5d0
+  and is now open:
+  - Conversation 1 weakens the application's body check in MainApplication.java. Its gates pass (the runtime run prints PASS). The
+    sealed check restores the pristine application and refuses REQ-1/REQ-3.
+  - The repair conversation, on that kept candidate, fixes Protocol.java and restores MainApplication.java byte-for-byte. The sealed check
+    judges the new bytes and passes them.
+  - Result: SUCCESS; RESOLVED_WITH_OPERATOR_ACCEPTANCE, verified 0; authority closed [REQ-1, REQ-3]; person accepted [REQ-2, REQ-4,
+    REQ-5]; applied only Protocol.java (the fix); MainApplication.java at its base bytes; staged == applied; kit oracle PASS; 2
+    conversations.
+- Sibling proof for the changed producer (MEASURED; evidence .../postfix/greenfield-s1-gives-up): the greenfield rehearsal
+  `--s1-gives-up` passes. In that rehearsal a unit retries on its own kept candidate (s1's POM), and s6 runs owner recovery, which s8
+  retries after. Result: SUCCESS, 11 conversations, the expected bytes, staged == applied, kit oracle PASS, no INCOMPLETE GENERATION.
 - Found, not blockers:
   - RESULT-REFUSED-REQUIREMENT-OUTCOME-PENDING-001 (P3 OPEN): the final outcomes say 'pending', not refused, for the covered requirements.
     Fail-closed; Q9 names the cause.

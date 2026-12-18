@@ -75,6 +75,8 @@ REAL_OLLAMA = "http://localhost:11434"
 GF = FIX / "adaptive_m1" / "greenfield_3d3244e0"
 PROTOCOL = "src/main/java/com/example/Protocol.java"
 DEFECT, FIXED = "private final transient byte[] body;", "private final byte[] body;"
+BODY_CHECK = "if (!Arrays.equals(fromCache.getBody(), decoded.getBody())) {"
+BODY_CHECK_WEAKENED = "if (false && !Arrays.equals(fromCache.getBody(), decoded.getBody())) {"
 REVIEW_APPROVED = "VERDICT: APPROVED\nFINDINGS: No findings."
 
 
@@ -149,6 +151,7 @@ class Model:
         self.out, self.block, self.replay, self.task = out, igfs_block(broken_xml) if task == "known-cause" else "", replay, task
         self.pipeline, self.pipeline_requests = pipeline, 0
         self.fail_first = False
+        self.authority_repair = False
         self.offered = []
         self.developer_requests = 0
         self.log = open(out / "model-requests.jsonl", "a", encoding="utf-8")
@@ -270,6 +273,18 @@ class Model:
         tools = self.offered[-1] if self.offered else []
         first_user = next((m.get("content") or "" for m in messages if m.get("role") == "user"), "")
         if self.task == "symptom":
+            if self.authority_repair:
+                # --authority repair: conversation 1 makes the symptom disappear by weakening the application's own body check (its gates
+                # pass; the sealed oracle restores the pristine application and refuses); the repair conversation, on that kept candidate,
+                # fixes the real cause and restores MainApplication.java byte-for-byte.
+                if self.conversations == 1:
+                    return [("read_file", {"filepath": MAIN}),
+                            ("apply_patch", {"filepath": MAIN, "edits": [{"search": BODY_CHECK, "replace": BODY_CHECK_WEAKENED}]}),
+                            ("recompile", {})] + ([("run_app", {})] if "run_app" in tools else [])
+                return [("read_file", {"filepath": PROTOCOL}),
+                        ("apply_patch", {"filepath": PROTOCOL, "edits": [{"search": DEFECT, "replace": FIXED}]}),
+                        ("apply_patch", {"filepath": MAIN, "edits": [{"search": BODY_CHECK_WEAKENED, "replace": BODY_CHECK}]}),
+                        ("recompile", {})] + ([("run_app", {})] if "run_app" in tools else [])
             if self.fail_first and self.conversations == 1:   # --fail-first: conversation 1 looks around and stops without the fix
                 return [("run_app", {})] if "run_app" in tools else [("recompile", {})]
             calls = [("run_app", {})] if "run_app" in tools else []
@@ -469,7 +484,7 @@ def main() -> int:
     parser.add_argument("--timeout", type=int, default=3600)
     parser.add_argument("--fail-first", action="store_true", help="symptom task: conversation 1 ends without the fix (the retry stage)")
     parser.add_argument("--pipeline", action="store_true", help="symptom task only: developer_mode pipeline (the kit's symptom-pipeline.yaml)")
-    parser.add_argument("--authority", choices=("pass", "fail"), default=None,
+    parser.add_argument("--authority", choices=("pass", "fail", "repair"), default=None,
                         help="symptom task only: seal the kit's independent oracle as the folder's approved verification authority")
     parser.add_argument("--developer-replay", default=None, help="sealed Developer answers to replay (tests/fixtures/adaptive_m1/*.json)")
     parser.add_argument("--s8-wrong-import", action="store_true",
@@ -502,6 +517,7 @@ def main() -> int:
     replay = json.loads(Path(args.developer_replay).read_text(encoding="utf-8"))["turns"] if args.developer_replay else None
     model = Model(out, broken, replay, args.task, pipeline=args.pipeline)
     model.fail_first = args.fail_first
+    model.authority_repair = args.authority == "repair"
     assert not args.s1_pom_first or args.task == "greenfield", "--s1-pom-first is the greenfield task's Run 3 opening"
     model.s1_pom_first = args.s1_pom_first or args.s1_gives_up
     model.s1_gives_up = args.s1_gives_up
@@ -509,7 +525,7 @@ def main() -> int:
     model.s8_wrong_import = args.s8_wrong_import
     if args.s1_gives_up:
         task = {**task, "conversations": task["conversations"] + 1}   # the POM unit's retry conversation
-    if args.fail_first:
+    if args.fail_first or args.authority == "repair":
         task = {**task, "conversations": 2}
     httpd = serve(model)
     url = f"http://127.0.0.1:{httpd.server_port}"
@@ -526,6 +542,7 @@ def main() -> int:
     if args.authority:
         assert args.task == "symptom" and not args.pipeline, "--authority is the symptom task's Priority-2 kit"
         sealed = _seal_authority(out, project, (out / "goal.md").read_text(encoding="utf-8"), fail=args.authority == "fail")
+        sealed["source_main"] = hashlib.sha256((project / MAIN).read_bytes()).hexdigest()
         with open(project / "kriya.yaml", "a", encoding="utf-8") as handle:
             handle.write(f"verification_authority:\n  manifest: {sealed['manifest']}\n  sha256: {sealed['sha256']}\n")
         approve = _kup_approve(project, out / "authority")
@@ -607,7 +624,8 @@ def main() -> int:
         "pipeline_developer_requests": model.pipeline_requests,
     }
     if sealed is not None:
-        return _authority_verdict(args.authority, sealed, summary, out, project, model, generate.returncode, result, closed, records, task)
+        return _authority_verdict(args.authority, sealed, summary, out, project, model, generate.returncode, result, closed, records, task,
+                                  staged_by_path, applied_by_path)
     if args.task != "known-cause":
         return _task_verdict(args.task, task, summary, out, project, changed, before_files, staged_by_path, applied_by_path, model,
                              generate.returncode, result, closed, reviews)
@@ -703,7 +721,8 @@ def _kup_approve(project: Path, authority_home: Path) -> subprocess.CompletedPro
     return subprocess.run([str(ROOT / ".venv" / "bin" / "python"), "-c", code, str(project)], cwd=project, env=env, capture_output=True, text=True)
 
 
-def _authority_verdict(mode, sealed, summary, out, project, model, exit_code, result, closed, records, task) -> int:
+def _authority_verdict(mode, sealed, summary, out, project, model, exit_code, result, closed, records, task, staged_by_path,
+                       applied_by_path) -> int:
     """PASS kit: the run binds the approved manifest (by its digest), the authority runs and PASSES, REQ-1/REQ-3 are accepted (operator
     acceptance, never VERIFIED), the run ends SUCCESS with the kit's own oracle PASS. FAIL control: the authority runs and FAILS, neither
     covered requirement is accepted and the run never ends SUCCESS."""
@@ -739,7 +758,22 @@ def _authority_verdict(mode, sealed, summary, out, project, model, exit_code, re
         "kit_oracle_exit": oracle.returncode, "violations": model.violations, "conversations": model.conversations,
     }
     summary["authority"] = facts
-    if mode == "pass":
+    if mode == "repair":
+        # refused -> repaired -> accepted: the sealed check refused the weakened candidate, then judged the repair's DIFFERENT bytes again and
+        # passed them; exactly the real fix is applied (MainApplication.java back to its base bytes), staged == applied.
+        facts["main_unchanged"] = hashlib.sha256((project / MAIN).read_bytes()).hexdigest() == sealed["source_main"]
+        facts["protocol_is_the_fix"] = FIXED in (project / PROTOCOL).read_text(encoding="utf-8") and DEFECT not in (project / PROTOCOL).read_text(encoding="utf-8")
+        facts["identity_same"] = bool(applied_by_path) and all(staged_by_path.get(p) == sha for p, sha in applied_by_path.items())
+        ok = (facts["kup_approved"] and facts["bound_digest_seen"] and facts["acceptance_refusals"] >= 1
+              and facts["attempt_failures"] and all("REQUIREMENT ACCEPTANCE FAILURE" in f for f in facts["attempt_failures"])
+              and facts["authority_passed_seen"] and facts["authority_closed"] == sorted(AUTHORITY_COVERS)
+              and not facts["incomplete_generation"] and not facts["refusals"] and not facts["covered_unresolved"]
+              and truth.get("status") == "RESOLVED_WITH_OPERATOR_ACCEPTANCE" and truth.get("verified") == 0
+              and facts["workspace_changes"] == [PROTOCOL] and facts["main_unchanged"] and facts["protocol_is_the_fix"]
+              and facts["identity_same"] and exit_code == 0 and result.get("status") == "success"
+              and closed.get("terminal_status") == "SUCCESS" and oracle.returncode == 0 and model.conversations == 2
+              and not model.violations)
+    elif mode == "pass":
         ok = (facts["kup_approved"] and facts["bound_digest_seen"] and facts["authority_passed_seen"] and not facts["authority_failed_seen"]
               and not facts["refusals"] and not facts["covered_unresolved"] and truth.get("status") == "RESOLVED_WITH_OPERATOR_ACCEPTANCE"
               and facts["authority_closed"] == sorted(AUTHORITY_COVERS)
