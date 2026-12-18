@@ -295,7 +295,7 @@ def _enclosing_tries(function, call_name):
 
 SITES = [
     ("kriya/workflow/gate_orchestrator.py", "_run_executing_candidate_gates", "resolve_repository_locator_files"),
-    ("kriya/workflow/gate_orchestrator.py", "_run_executing_candidate_gates", "_build_python_runtime_grounding"),
+    ("kriya/workflow/gate_orchestrator.py", "run_runtime_verification_gate", "_build_python_runtime_grounding"),
     ("kriya/workflow/retry_strategy.py", "_record_attempt_failure", "resolve_repository_locator_files"),
     ("kriya/workflow/development_loop.py", "run_terminal_regression", "attribute_compile_regression"),
     ("kriya/workflow/runtime_verification.py", "_execute_runtime_verification_directly", "_build_python_runtime_grounding"),
@@ -436,7 +436,7 @@ def test_a_milestone_replay_capture_that_cannot_list_the_tree_records_unavailabl
 # =========================================================================== structural guards ====================================================================================
 
 @pytest.mark.parametrize("path, function, call", [
-    ("kriya/workflow/gate_orchestrator.py", "_run_executing_candidate_gates", "_build_python_runtime_grounding"),
+    ("kriya/workflow/gate_orchestrator.py", "run_runtime_verification_gate", "_build_python_runtime_grounding"),
     ("kriya/workflow/runtime_verification.py", "_execute_runtime_verification_directly", "_build_python_runtime_grounding"),
     ("kriya/workflow/milestones.py", "_capture_verification_commands", "_build_python_runtime_grounding"),
 ])
