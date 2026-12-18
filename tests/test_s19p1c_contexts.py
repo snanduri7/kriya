@@ -130,6 +130,8 @@ def _git_read_lines_calls():
             for node in ast.walk(function):
                 if isinstance(node, ast.Call) and getattr(node.func, "id", None) in names and len(node.args) > 1:
                     verb = node.args[1].value if isinstance(node.args[1], ast.Constant) else None
+                    if verb is not None and any(isinstance(arg, ast.Constant) and arg.value == "--textconv" for arg in node.args[2:]):
+                        verb += " --textconv"      # a literal --textconv makes any verb filter-capable
                     if verb is None and isinstance(node.args[1], ast.Starred) and (relpath, function.name) in _DYNAMIC_ARGV_VERBS:
                         verb = _argv_literal_verb(function, node.args[1].value.id)
                     yield relpath, function.name, verb, inspects

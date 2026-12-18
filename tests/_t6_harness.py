@@ -75,7 +75,8 @@ ENFORCE_PLANNER_WINDOW = 16384
 
 def enforce_run(tmp_path: Path, monkeypatch, responder: Callable, files: Mapping[str, str], goal: str,
                 plans: Sequence[Callable[[], Any]], *, cfg=None, tools: Mapping[str, Any] = (),
-                prepare_engine: Optional[Callable[[Any], None]] = None, read_evidence: bool = True) -> Observed:
+                prepare_engine: Optional[Callable[[Any], None]] = None, read_evidence: bool = True,
+                fit_planner_window: bool = True) -> Observed:
     from kriya.workflow.workflow_controller import WorkflowController
 
     state = tmp_path / "state"
@@ -83,7 +84,7 @@ def enforce_run(tmp_path: Path, monkeypatch, responder: Callable, files: Mapping
     monkeypatch.setenv(ENV_STATE_DIR, str(state))
     workspace = git_workspace(tmp_path, files)
     cfg = cfg or chaos_config()
-    if (cfg.llm.context_window or 0) < ENFORCE_PLANNER_WINDOW:
+    if fit_planner_window and (cfg.llm.context_window or 0) < ENFORCE_PLANNER_WINDOW:   # a test about a tight window passes False
         # The Planner is really called here: its request outgrew the chaos runtime's 8192 window at e885aba (PLANNER-REQUIREMENT-COVERAGE-001
         # example + rule; MEASURED 7239 prompt + 1024 output + 256 margin = 8519), so every run was refused CONTEXT_BUDGET_UNSATISFIABLE
         # before dispatch and never reached what its test proves. Production serves 65536 (the 0.0.48 kit); a larger caller window is kept.

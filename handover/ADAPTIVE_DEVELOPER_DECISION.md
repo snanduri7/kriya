@@ -639,21 +639,22 @@ FULL-SUITE-PREEXISTING-REDS-D3B2B7B-001 re-measured).
 Containment (TRACED): the three gate-view entries keep their scope/refusal conditions (36cf370 AST pins). The MR-2 export runs through the same
 `_run_maven_cmd` containment runner, using a validator built from the upstream's own approved configuration (ConfigService.resolve), inside
 dependency_cache_scope. The copy is a Kriya-made state-root copy, declared by its creator and refused unless it is exactly the base tree. No
-exclusion was widened. Open sub-point: when the upstream's own configuration does not require containment, MR-2 builds exactly as that
-upstream's own gates do (same validator policy); it does not add containment the upstream does not require.
+exclusion was widened. The build is always contained: `_run_cmd_with_timeout` has no host mode, and a missing profile or backend is a typed
+refusal (TRACED validate.py:1895-1899, S8-ORPHAN-HOST-CODE-001, test_s8_host_branches_are_gone). mr_coordinator's own containment checks now
+use path_relation (eb61bd6). Equivalently governed (TRACED).
 
-Verification authority (Priority 2) - STOP, product-policy decision required:
+Verification authority (Priority 2) - NOT YET BUILT (no policy stop; the GO's stop condition is not met):
 1. Desktop approval CAN establish the section's authority (TRACED): approveConfiguration -> KUP configuration.approve ->
    ConfigurationService.approve -> grant_local_approval (the CLI's function), on the configuration resolved the way a desktop launch resolves it.
-   The launch-resolution path passed in m1-rehearsal-4 (MEASURED, AUTHORITY-CONFIG-SOURCE-BINDING-001). It is not rehearsed end to end with a
-   verification_authority section.
-2. The bundle cannot make a requirement VERIFIED: external_acceptance_command is an OPERATOR_SUFFICIENCY method, so a PASS is HUMAN_ACCEPTED.
-   The best truth is RESOLVED_WITH_OPERATOR_ACCEPTANCE (TRACED, requirements.py:750 and requirement_truth). An intentional contract.
-3. One verdict applies to every covered (requirement, claim) (TRACED, authority_bundle.py:705). The 0.0.48 kit oracle has six independent
-   checks behind one exit code. PASS is genuine for each covered requirement only if `covers` lists just what a named check establishes. A FAIL
-   from any one check would record VIOLATED (run CONTRADICTED) for requirements whose own check passed.
-Proposal (no new abstraction): a sealed kit oracle that exits 0 only when every check passes and exits 3 (INDETERMINATE, closes nothing) on any
-failure. `covers` lists only the requirements a named check establishes, with that check in `why`; every other requirement stays OPEN. The
-owner rules whether HUMAN_ACCEPTED via a sealed oracle is the intended production outcome for greenfield, or whether VERIFIED requires a new closer.
-The rehearsal's prepare phase (registry-scoped acquisition for junit/qpid/ignite) also starts a scoped proxy while the three stale proxies are up
-(Priority 3 not yet done by the owner).
+   The launch-resolution path passed in m1-rehearsal-4 (MEASURED, AUTHORITY-CONFIG-SOURCE-BINDING-001).
+2. A limit to report, not a ruling: external_acceptance_command is operator sufficiency, so a PASS is HUMAN_ACCEPTED and the best truth is
+   RESOLVED_WITH_OPERATOR_ACCEPTANCE (TRACED, requirements.py:750). VERIFIED would need a new closer, which the GO excludes.
+3. One verdict applies to every covered (requirement, claim) (TRACED, authority_bundle.py:705). So the bundle's `verify` must run ONLY the checks
+   that establish its covered requirements: the kit's OracleProtocolTest for the frame/encode/decode requirements, not the whole six-check
+   oracle_greenfield.sh. `covers` lists exactly those requirements (one coherent group per bundle), so PASS and FAIL are both honest; every
+   other requirement stays OPEN.
+Next: a kit script that creates the rehearsal workspace and base commit, derives the RequirementSet from the exact launch goal through the real
+segmentation, and generates the manifest with authority_template(). The kit config adds a verification_authority {manifest, sha256} section,
+approved in-app (approval_status -> approve). Then one pinned owner rehearsal command. Blocker for the contained prepare phase (junit
+acquisition through the registry-scoped proxy): the docker host still carries stale acquisition proxies (Priority 3), unless a verify-only
+manifest runs from a sealed seed.
