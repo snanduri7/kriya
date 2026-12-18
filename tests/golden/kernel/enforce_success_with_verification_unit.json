@@ -184,7 +184,7 @@
     {
      "attempt": null,
      "content": {
-      "event": "sha256:b5d4be136ad32399"
+      "event": "sha256:91914ee0e268be46"
      },
      "event": "model.admission",
      "kind": "mirror.event",
@@ -584,128 +584,6 @@
     },
     {
      "attempt": 1,
-     "kind": "obligations.snapshot",
-     "payload": "sha256:1aa3017035b6de6c",
-     "payload_keys": [
-      "ledger_digest",
-      "ledger_revision",
-      "unresolved_terminal"
-     ],
-     "phase": "attempt",
-     "provenance": "OBSERVED",
-     "role": null,
-     "unit_kind": "structured"
-    },
-    {
-     "attempt": 1,
-     "kind": "attempt.closed",
-     "payload": "sha256:d3cbe7c23490c25c",
-     "payload_keys": [
-      "candidate_gates_passed",
-      "outcome"
-     ],
-     "phase": "attempt",
-     "provenance": "OBSERVED",
-     "role": null,
-     "unit_kind": "structured"
-    },
-    {
-     "attempt": 1,
-     "content": {
-      "event": "sha256:e50d666e42e7cc2a"
-     },
-     "event": "static_analysis.result",
-     "kind": "mirror.event",
-     "payload": "sha256:3df43d85ee152453",
-     "payload_keys": [
-      "attempt",
-      "authority",
-      "failure_type",
-      "kind",
-      "operation",
-      "source"
-     ],
-     "phase": "attempt",
-     "provenance": "MIRRORED",
-     "role": null,
-     "unit_kind": "structured"
-    },
-    {
-     "attempt": 1,
-     "kind": "prompt.sections",
-     "payload": "sha256:ef944a4c9d63349a",
-     "payload_keys": [
-      "builds",
-      "fitter",
-      "kept_chars",
-      "kept_digest",
-      "omitted",
-      "room_tokens",
-      "section",
-      "used_tokens"
-     ],
-     "phase": "attempt",
-     "provenance": "OBSERVED",
-     "role": null,
-     "unit_kind": "structured"
-    },
-    {
-     "attempt": 1,
-     "kind": "model.result",
-     "payload": "sha256:ab3ded7bcba1f115",
-     "payload_keys": [
-      "backend_error",
-      "backend_status",
-      "budget",
-      "completion_tokens",
-      "elapsed_seconds",
-      "finish_reason",
-      "inference_settings_digest",
-      "max_tokens",
-      "model",
-      "parser_status",
-      "prefix_reuse",
-      "prompt_tokens",
-      "prompt_tokens_reported",
-      "protocol",
-      "reasoning_chars",
-      "reasoning_present",
-      "reasoning_source",
-      "requested_model",
-      "runtime_fingerprint",
-      "runtime_fingerprint_exact",
-      "status",
-      "tokens_estimated",
-      "tool_calls"
-     ],
-     "phase": "attempt",
-     "provenance": "OBSERVED",
-     "role": "reviewer",
-     "unit_kind": "structured"
-    },
-    {
-     "attempt": 1,
-     "content": {
-      "event": "sha256:a854589a8f87845f"
-     },
-     "event": "approval.decision",
-     "kind": "mirror.event",
-     "payload": "sha256:3487eee98eba5099",
-     "payload_keys": [
-      "attempt",
-      "authority",
-      "failure_type",
-      "kind",
-      "operation",
-      "source"
-     ],
-     "phase": "attempt",
-     "provenance": "MIRRORED",
-     "role": null,
-     "unit_kind": "structured"
-    },
-    {
-     "attempt": 1,
      "content": {
       "outcome": "sha256:68564910c0901919"
      },
@@ -730,6 +608,54 @@
      "event": "candidate_gates.passed",
      "kind": "mirror.event",
      "payload": "sha256:ca0dbdcca166fb17",
+     "payload_keys": [
+      "attempt",
+      "authority",
+      "failure_type",
+      "kind",
+      "operation",
+      "source"
+     ],
+     "phase": "attempt",
+     "provenance": "MIRRORED",
+     "role": null,
+     "unit_kind": "structured"
+    },
+    {
+     "attempt": 1,
+     "kind": "obligations.snapshot",
+     "payload": "sha256:1aa3017035b6de6c",
+     "payload_keys": [
+      "ledger_digest",
+      "ledger_revision",
+      "unresolved_terminal"
+     ],
+     "phase": "attempt",
+     "provenance": "OBSERVED",
+     "role": null,
+     "unit_kind": "structured"
+    },
+    {
+     "attempt": 1,
+     "kind": "attempt.closed",
+     "payload": "sha256:ddc2cbdf30ec3760",
+     "payload_keys": [
+      "candidate_gates_passed",
+      "outcome"
+     ],
+     "phase": "attempt",
+     "provenance": "OBSERVED",
+     "role": null,
+     "unit_kind": "structured"
+    },
+    {
+     "attempt": 1,
+     "content": {
+      "event": "sha256:e50d666e42e7cc2a"
+     },
+     "event": "static_analysis.result",
+     "kind": "mirror.event",
+     "payload": "sha256:3df43d85ee152453",
      "payload_keys": [
       "attempt",
       "authority",
@@ -818,7 +744,7 @@
     {
      "attempt": null,
      "content": {
-      "event": "sha256:b34dcbd49bd5896a"
+      "event": "sha256:972814e0e949441f"
      },
      "event": "model.role_metrics",
      "kind": "mirror.event",
@@ -834,6 +760,59 @@
      "phase": null,
      "provenance": "MIRRORED",
      "role": null,
+     "unit_kind": "structured"
+    },
+    {
+     "attempt": null,
+     "kind": "prompt.sections",
+     "payload": "sha256:b691fbc1dd0a944f",
+     "payload_keys": [
+      "builds",
+      "fitter",
+      "kept_chars",
+      "kept_digest",
+      "omitted",
+      "room_tokens",
+      "section",
+      "used_tokens"
+     ],
+     "phase": null,
+     "provenance": "OBSERVED",
+     "role": null,
+     "unit_kind": "structured"
+    },
+    {
+     "attempt": null,
+     "kind": "model.result",
+     "payload": "sha256:823d384ed3ce7d69",
+     "payload_keys": [
+      "backend_error",
+      "backend_status",
+      "budget",
+      "completion_tokens",
+      "elapsed_seconds",
+      "finish_reason",
+      "inference_settings_digest",
+      "max_tokens",
+      "model",
+      "parser_status",
+      "prefix_reuse",
+      "prompt_tokens",
+      "prompt_tokens_reported",
+      "protocol",
+      "reasoning_chars",
+      "reasoning_present",
+      "reasoning_source",
+      "requested_model",
+      "runtime_fingerprint",
+      "runtime_fingerprint_exact",
+      "status",
+      "tokens_estimated",
+      "tool_calls"
+     ],
+     "phase": "review",
+     "provenance": "OBSERVED",
+     "role": "reviewer",
      "unit_kind": "structured"
     },
     {
@@ -917,7 +896,7 @@
     {
      "attempt": null,
      "content": {
-      "event": "sha256:8d0b8899f0c831f1"
+      "event": "sha256:cbf72fc0d21bd6e1"
      },
      "event": "evidence.attempt_store",
      "kind": "mirror.event",
@@ -980,7 +959,7 @@
     {
      "attempt": null,
      "content": {
-      "event": "sha256:b5d4be136ad32399"
+      "event": "sha256:91914ee0e268be46"
      },
      "event": "model.admission",
      "kind": "mirror.event",
@@ -1233,7 +1212,7 @@
     {
      "attempt": null,
      "content": {
-      "event": "sha256:5588d9aa43d177fa"
+      "event": "sha256:dfc3d087bc1d938a"
      },
      "event": "model.role_metrics",
      "kind": "mirror.event",
@@ -1508,7 +1487,7 @@
     {
      "attempt": null,
      "content": {
-      "event": "sha256:2184f3ff5c9d9363"
+      "event": "sha256:f628f952847a9352"
      },
      "event": "evidence.attempt_store",
      "kind": "mirror.event",
@@ -1552,7 +1531,7 @@
  "extra": {
   "approvals": [
    [
-    "s1",
+    "sv",
     [
      "shop/service.py"
     ]
@@ -1574,9 +1553,8 @@
    "context.edit_capability",
    "developer.prompt_composition",
    "generation.completed",
-   "static_analysis.result",
-   "approval.decision",
    "candidate_gates.passed",
+   "static_analysis.result",
    "terminal_regression.passed",
    "attempt.passed",
    "model.role_metrics",
@@ -2323,7 +2301,7 @@
     {
      "attempt": 0,
      "authority": "auxiliary",
-     "details": "sha256:51bdb5d331b48889",
+     "details": "sha256:ec04a28223941075",
      "kind": "model.admission",
      "source": "workflow.run_generation_workflow"
     },
@@ -2400,23 +2378,16 @@
     {
      "attempt": 1,
      "authority": "authoritative",
-     "details": "sha256:aad9ec87dc5e8cdf",
-     "kind": "static_analysis.result",
-     "source": "static_analysis_gate"
-    },
-    {
-     "attempt": 1,
-     "authority": "authoritative",
-     "details": "sha256:f61de9a5363040ee",
-     "kind": "approval.decision",
-     "source": "workflow.approval_gate"
-    },
-    {
-     "attempt": 1,
-     "authority": "authoritative",
      "details": "sha256:d96a1feadd9827f2",
      "kind": "candidate_gates.passed",
      "source": "workflow"
+    },
+    {
+     "attempt": 1,
+     "authority": "authoritative",
+     "details": "sha256:aad9ec87dc5e8cdf",
+     "kind": "static_analysis.result",
+     "source": "static_analysis_gate"
     },
     {
      "attempt": 1,
@@ -2435,7 +2406,7 @@
     {
      "attempt": 1,
      "authority": "auxiliary",
-     "details": "sha256:0cebe148fc1212fa",
+     "details": "sha256:2ba474e2404d41fd",
      "kind": "model.role_metrics",
      "source": "workflow"
     }
@@ -2455,7 +2426,7 @@
     {
      "attempt": 0,
      "authority": "auxiliary",
-     "details": "sha256:b397b1ddce33e96b",
+     "details": "sha256:0dbc737f2061aefa",
      "kind": "evidence.attempt_store",
      "source": "workflow.run_generation_workflow"
     },
@@ -2476,7 +2447,7 @@
     {
      "attempt": 0,
      "authority": "auxiliary",
-     "details": "sha256:51bdb5d331b48889",
+     "details": "sha256:ec04a28223941075",
      "kind": "model.admission",
      "source": "workflow.run_generation_workflow"
     },
@@ -2525,7 +2496,7 @@
     {
      "attempt": 1,
      "authority": "auxiliary",
-     "details": "sha256:1633902c6cbba5e7",
+     "details": "sha256:1cee271e707a722d",
      "kind": "model.role_metrics",
      "source": "workflow"
     }
@@ -2566,7 +2537,7 @@
     {
      "attempt": 0,
      "authority": "auxiliary",
-     "details": "sha256:952deadc01d024fe",
+     "details": "sha256:2137319b63d5f1e3",
      "kind": "evidence.attempt_store",
      "source": "workflow_controller.enforce"
     },
@@ -2631,7 +2602,7 @@
    "milestone_reuse": null,
    "model_admission": {
     "all_qualified": false,
-    "decision_digest": "5e11de83774bc55412b88465e7b9f5de49ce7ee88019f7dddbb6de455c4b940d",
+    "decision_digest": "0716fd5dedc0ca75f730495434b744031cd15ef48bcd775049e1c4f5c650ad98",
     "enforced": false,
     "policy_digest": null
    },

@@ -38,6 +38,7 @@ ONCE; 40 equal their earlier form exactly once each RunRecord's ``architectural_
 legacy_resume_after_failure additionally shows the resumed run's ONE baseline replacement (ADOPTED): its record revision +1 and the two event digests that
 carry it (run.closed, result.reconciled). The three files later delta tests chain through are kept in kernel_pre_entrypoint_baseline; the delta is pinned below.
 """
+import collections
 import contextlib
 import json
 import os
@@ -91,7 +92,8 @@ EXPECTED = {
     "legacy_approval_refused": ("WorkflowResult", False, "human_rejected", None, ["FAILURE"], True),
     "legacy_resume_after_failure": ("WorkflowResult", False, None, "applied_requirements_open", ["FAILURE", "FAILURE"], True),   # S6: committed, the scripted goal's requirement open
     "enforce_success_with_verification_unit": ("WorkflowResult", False, None, "applied_requirements_open", ["FAILURE"], True),   # S6: committed, the scripted goal's requirement open
-    "enforce_approval_refused": ("WorkflowResult", False, "failed", "failed", ["FAILURE"], True),
+    # APPROVAL-CONSOLIDATION-001 (87980c7): the person refuses the ONE complete-change approval after every gate ran: human_rejected
+    "enforce_approval_refused": ("WorkflowResult", False, "human_rejected", "failed", ["FAILURE"], True),
     "enforce_plan_invalid": ("WorkflowResult", False, "PLANNING_ERROR", "needs_review", ["FAILURE"], False),
     "enforce_verification_only_failed": ("WorkflowResult", False, "failed", "failed", ["FAILURE"], True),
     "milestone_chain_completed": ("dict", None, None, "success", ["SUCCESS"], False),
@@ -169,6 +171,34 @@ def _form(name: str, tmp_path: Path) -> str:
 
 def _golden(name: str) -> str:
     return (kg.GOLDEN_DIR / f"{name}.json").read_text(encoding="utf-8")
+
+
+# ADAPTIVE-BRANCH-PREEXISTING-REDS-004 (2026-12-18): three intended contracts of the adaptive-developer branch changed goldens their commits did
+# not re-record (bisected over git-archive exports of 06b494e..fca5ac6; HEAD's forms equal fca5ac6's):
+# - 2156132 (autonomy.developer_mode, autonomy.developer_adaptive_max_turns): ONE leaf family in 13 goldens, effective_config_fingerprint
+#   (MEASURED: each scenario's own configuration minus exactly those two fields fingerprints to the committed value); leaf-only edit;
+# - 87980c7 APPROVAL-CONSOLIDATION-001: in a consolidated enforce run the unit is not reviewed file by file and its gates are not held - the
+#   per-unit approval.decision is gone, every gate runs (gate.result, candidate_gates.passed, terminal_regression.passed, attempt.passed), and
+#   a refusal is the complete-change refusal (failure_category human_rejected);
+# - f11a399 MODEL-QUALIFICATION-ADVISORY-001: the model admission decision digest (the advisory policy in the decision). f11a399 applied it to
+#   the kept chain (kernel_pre_entrypoint_baseline) but not to the two enforce goldens 87980c7 had already moved, so the kept files below carry
+#   it (3 / 5 leaves: the admission event's digests and decision_digest) and the pinned delta is 2156132 + 87980c7 only.
+# The files these replaced are kept in PRE_ADAPTIVE_DEVELOPER_DIR; earlier delta tests chain through them; the delta is pinned below.
+PRE_ADAPTIVE_DEVELOPER_DIR = kg.GOLDEN_DIR.parent / "kernel_pre_adaptive_developer"
+ADAPTIVE_DEVELOPER_KEPT = ("enforce_approval_refused", "enforce_success_with_verification_unit", "legacy_resume_after_failure")
+
+# Per run-event row: (removed kinds, added kinds) of APPROVAL-CONSOLIDATION-001 - the held unit's approval.decision is gone and the gates it held
+# report (candidate_gates.passed now precedes static analysis, no longer released by the approval).
+ADAPTIVE_DEVELOPER_EVENT_DELTA = {
+    "enforce_approval_refused": ({0: ("approval.decision",)},
+                                 {0: ("candidate_gates.passed", "terminal_regression.passed", "attempt.passed"), 1: ("model.role_metrics",)}),
+    "enforce_success_with_verification_unit": ({0: ("approval.decision",)}, {}),
+}
+
+def _before_adaptive_developer(name: str) -> Path:
+    """The golden as it stood before the adaptive-developer branch's unrecorded contracts: the kept file, or the current one."""
+    kept = PRE_ADAPTIVE_DEVELOPER_DIR / f"{name}.json"
+    return kept if kept.is_file() else kg.GOLDEN_DIR / f"{name}.json"
 
 
 def _raw_payloads(kind: str) -> list:
@@ -525,7 +555,7 @@ def test_a_kept_pre_s6_golden_differs_from_the_current_one_only_where_s6_writes(
     exactly one ``result.reconciled``; every RunRecord gains the model admission reference (and its truth when one was evaluated)."""
     assert sorted(path.stem for path in PRE_S6_DIR.glob("*.json")) == sorted(S6_KEPT)
     before = json.loads((PRE_S6_DIR / f"{name}.json").read_text(encoding="utf-8"))
-    after = json.loads((kg.GOLDEN_DIR / f"{name}.json").read_text(encoding="utf-8"))
+    after = json.loads(_before_adaptive_developer(name).read_text(encoding="utf-8"))     # ... -> S6 -> adaptive-developer contracts -> current
     assert before != after and set(before) == set(after)
     for key in set(before) - {"evidence", "run_events", "result", "run_records", "extra"}:
         assert before[key] == after[key], key
@@ -754,7 +784,7 @@ def _before_entrypoint_baseline(name: str) -> Path:
 def test_the_entrypoint_baseline_goldens_differ_only_in_the_recorded_baseline(name, tmp_path):
     assert sorted(path.stem for path in PRE_ENTRYPOINT_BASELINE_DIR.glob("*.json")) == sorted(ENTRYPOINT_BASELINE_KEPT)
     before = json.loads((PRE_ENTRYPOINT_BASELINE_DIR / f"{name}.json").read_text(encoding="utf-8"))
-    after = json.loads(_golden(name))
+    after = json.loads(_before_adaptive_developer(name).read_text(encoding="utf-8"))   # ... -> entrypoint baseline -> adaptive-developer contracts -> current
     baselines = []
     for record in after["run_records"]:
         assert record["schema_version"] == 4
@@ -792,3 +822,31 @@ def test_the_entrypoint_baseline_goldens_differ_only_in_the_recorded_baseline(na
     # negative control: the kept form is not a second accepted golden - the kernel no longer produces it
     form = _form(name, tmp_path)
     assert form == _golden(name) and form != (PRE_ENTRYPOINT_BASELINE_DIR / f"{name}.json").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("name", ADAPTIVE_DEVELOPER_KEPT)
+def test_the_adaptive_developer_goldens_differ_only_by_their_contracts(name, tmp_path):
+    """The pinned delta of PRE_ADAPTIVE_DEVELOPER_DIR -> current: the config fingerprint (2156132) everywhere; for the enforce scenarios also
+    the APPROVAL-CONSOLIDATION-001 events (87980c7) and the advisory admission digest (f11a399). Nothing else of the run's shape moves."""
+    assert sorted(path.stem for path in PRE_ADAPTIVE_DEVELOPER_DIR.glob("*.json")) == sorted(ADAPTIVE_DEVELOPER_KEPT)
+    before = json.loads((PRE_ADAPTIVE_DEVELOPER_DIR / f"{name}.json").read_text(encoding="utf-8"))
+    after = json.loads(_golden(name))
+    assert before["_scenario"] == after["_scenario"]
+    if name == "legacy_resume_after_failure":
+        fingerprints = re.compile(r'"effective_config_fingerprint": "[0-9a-f]{64}"')
+        assert fingerprints.sub("FP", json.dumps(before)) == fingerprints.sub("FP", json.dumps(after))
+        assert json.dumps(before) != json.dumps(after)
+    else:
+        rows_before = [[e["kind"] for e in row["events"]] for row in before["run_events"]]
+        rows_after = [[e["kind"] for e in row["events"]] for row in after["run_events"]]
+        removed, added = ADAPTIVE_DEVELOPER_EVENT_DELTA[name]
+        assert len(rows_before) == len(rows_after)
+        for index, (row_before, row_after) in enumerate(zip(rows_before, rows_after, strict=True)):
+            expected = collections.Counter(row_before) - collections.Counter(removed.get(index, ())) + collections.Counter(added.get(index, ()))
+            assert collections.Counter(row_after) == expected, (name, index)
+        category = lambda form: form["result"]["legacy_result"]["values"].get("failure_category")  # noqa: E731 - local projection
+        assert (category(before), category(after)) == (("failed", "human_rejected") if name == "enforce_approval_refused" else (None, None))
+        assert [r["model_admission"] for r in before["run_records"]] == [r["model_admission"] for r in after["run_records"]]
+    # negative control: the kept form is not a second accepted golden - the kernel no longer produces it
+    form = _form(name, tmp_path)
+    assert form == _golden(name) and form != (PRE_ADAPTIVE_DEVELOPER_DIR / f"{name}.json").read_text(encoding="utf-8")

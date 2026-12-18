@@ -906,22 +906,22 @@ async def _scenario_requests(name, config, files, kwargs, answer):
 DEVELOPER_REQUEST_DIGESTS: Dict[str, List[str]] = {
     'create_legacy': ['0e60a4b795768fb4:f025486678761cca'],
     'create_rich_legacy': ['0e60a4b795768fb4:5b99df43f3ba4902'],
-    'create_rich_structured': ['cc46cd1f35d82753:66ee17a167a1de54'],
-    'create_structured': ['cc46cd1f35d82753:9e05ee1ec7453ef1'],
+    'create_rich_structured': ['baddb0f84928d1f5:66ee17a167a1de54'],
+    'create_structured': ['baddb0f84928d1f5:9e05ee1ec7453ef1'],
     'first_attempt_patch_legacy': ['0f9d15e75e160c21:52eeaac7154011fd'],
     'not_implicated_legacy': ['0e60a4b795768fb4:eb490c7e51286855'],
     'patch_only_legacy': ['4571cf2455edeac9:ad3f2fb4d88f9b1d'],
     'patch_only_structured': ['4a9c8489c8c0179b:f30a2e3f0e399e01'],
     'repair_full_no_failure_legacy': ['e56adf18557e36c4:73237869722b251b'],
-    'repair_full_no_failure_structured': ['f1ea42ad48a97231:f30a2e3f0e399e01'],
+    'repair_full_no_failure_structured': ['6a4c69f602630687:f30a2e3f0e399e01'],
     'retry_anchored_legacy': ['2fbf142e38f98e8c:5e8a2c253ad9ecf9'],
     # REPAIR-OUTCOME-ALTERNATIVES-001 (f4a1295): the only shape that offers EDIT and FILE together now numbers them as alternatives;
     # the system prompt diff 55cb45b80be86984 -> a64d8d8d65f3fd89 is exactly those 3 lines (measured at f4a1295^ vs 7681820).
-    'retry_anchored_structured': ['a64d8d8d65f3fd89:e0a4e171a56d6dda'],
+    'retry_anchored_structured': ['06fc53ee4e8deaee:e0a4e171a56d6dda'],
     'retry_current_content_legacy': ['2fbf142e38f98e8c:d25a0ebb468a7a27'],
     'retry_full_legacy': ['e83ed54ca16a44f5:b2f79ad7e3d4950c'],
     'siblings_legacy': ['0e60a4b795768fb4:04c7fc9da870ddb2', '0e60a4b795768fb4:e8af1374aaa762cd', '0e60a4b795768fb4:a6c6294f6b795010'],
-}  # sha256[:16] at 886a46d
+}  # sha256[:16] at 886a46d; the four *_structured system digests follow 06b494e's structured FILE note (EMPTY-FILE-CONTRACT-001, kriya_sentinel_v3; the system text differs only in that sentence, MEASURED 2026-12-18)
 
 
 @pytest.mark.asyncio

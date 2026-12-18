@@ -8363,7 +8363,7 @@
    "commit_transaction_id": null,
    "commits": [],
    "created_at": "<clock>",
-   "effective_config_fingerprint": "8ace98819ea95ba74c482880ab9143fd53212acb80879ffcd6291f9b5487b2be",
+   "effective_config_fingerprint": "1de1003126c2100b0ecb55eea72263c4586a478909ea7de711a056d8fa9f9be6",
    "execution_plan": {
     "commit_strategy": "incremental_work_unit",
     "fingerprint": "4e1f0d6216887b277a2ea6a9dd288f5ed4cbfdf950ea32d497f1042c2b806596",
@@ -8495,7 +8495,7 @@
     }
    ],
    "created_at": "<clock>",
-   "effective_config_fingerprint": "8ace98819ea95ba74c482880ab9143fd53212acb80879ffcd6291f9b5487b2be",
+   "effective_config_fingerprint": "1de1003126c2100b0ecb55eea72263c4586a478909ea7de711a056d8fa9f9be6",
    "execution_plan": {
     "commit_strategy": "incremental_work_unit",
     "fingerprint": "4e1f0d6216887b277a2ea6a9dd288f5ed4cbfdf950ea32d497f1042c2b806596",
