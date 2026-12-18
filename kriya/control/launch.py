@@ -315,7 +315,7 @@ class LaunchSession:
             self.note_approval_required("knowledge_gap_acknowledgement", "Kriya has no verified knowledge for these libraries, and this run had no plan review in which you "
                                         "could decide. Turn on 'Confirm plan before implementation' in Settings and start a new run (not a resume): the plan review lists "
                                         "each limitation and lets you Continue with Limitation or Cancel.",
-                                        {"libraries": [f"{g.get('library')} {g.get('version')}".strip() for g in gaps][:20]})
+                                        {"libraries": [_gap_label(g) for g in gaps][:20]})
         trace_id = self._trace_run_id
         message = error or _text(result.get("error"))
         self._transition(PHASE_ENDED, ended={
@@ -341,6 +341,12 @@ def _text(value: Any) -> Optional[str]:
 
 MEMBERSHIP_STOP_MAX_NAMES = 5
 MEMBERSHIP_STOP_MAX_NAME_LENGTH = 120
+
+
+def _gap_label(gap: Dict[str, Any]) -> str:
+    """A knowledge gap as the acknowledgement card names it: ``<library> <version>``, leaving out a part the gap does not carry (an unknown
+    version is absent, never the word ``None``). Display only: which gaps are listed is unchanged."""
+    return " ".join(str(part).strip() for part in (gap.get("library"), gap.get("version")) if part is not None and str(part).strip())
 
 
 def _membership_stop_field(result: Dict[str, Any]) -> Dict[str, Any]:
