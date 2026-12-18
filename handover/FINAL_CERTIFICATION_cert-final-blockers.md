@@ -158,3 +158,14 @@ All five cases had 0 hidden-marker hits and left 0 kit-owned containers. The two
 - **Findings registered:** LIVE-KIT-HOST-WAITS-AFTER-KRIYA-EXIT-001 (P3, kit) and RESULT-APPROVAL-EXPIRY-REPORTED-AS-DECLINED-001 (P2, result wording). Neither changes executable bytes at this checkpoint (owner decision 5).
 - **Evidence (kept unchanged):** `~/kriya-desktop-0.0.45-candidate/evidence-p2-authority-20261218/LIVE-15cf14c` and `LIVE-15cf14c.console.txt`.
 - **Next:** owner-launched R2 at the same executable revision 15cf14c, output `LIVE-15cf14c-r2`, instructions `~/kriya-desktop-0.0.45-candidate/LIVE_AUTHORITY_RUN_15cf14c_r2.md` (adds the 3600 s warning; command otherwise unchanged). The merge stays gated on an R2 success (owner decision 2).
+
+## Live run R2 (LIVE-15cf14c-r2, 2026-12-19): SUCCESS_SEALED_PASS, verdict PASS
+
+- **Revision:** executable 15cf14c (run from HEAD 0962e74, docs only after 15cf14c); launch `20261219T044959-9d74f867`, 687.5 s, `generate` exit 0.
+- **Reviews:** `runtime_command` ra-2ac5eaa771915e26127ff6ea and `change_approval` ra-28d2676488a6fec777fc363f, both approved by the owner in time and ACCEPTED.
+- **Independent oracle:** the sealed authority (manifest sha256 9633a49e...) passed the candidate (`authority_passed_seen`, 0 refusals); the kit's own oracle printed `[RESULT] PASS`, `[VERIFICATION] PASS` (exit 0).
+- **Requirement truth:** RESOLVED_WITH_OPERATOR_ACCEPTANCE, accepted 5/5, verified 0 (never VERIFIED); staged == applied (`identity_same`).
+- **Confidentiality:** 0 hidden-marker hits and 0 hidden-oracle-line hits in all 29 model requests.
+- **Applied change (MEASURED):** one line in `src/main/java/com/example/Protocol.java`, `private final transient byte[] body` -> `private final byte[] body` (the serialized body was dropped: the root cause). `MainApplication.java` is byte-identical to the pristine c08015a2... (no check weakened).
+- **Evidence:** `~/kriya-desktop-0.0.45-candidate/evidence-p2-authority-20261218/LIVE-15cf14c-r2` (summary.json, oracle.log, generate.log, model-requests.jsonl, launch record); attempt evidence `~/.kriya/state/attempt-evidence/20261219T044959-9d74f867`.
+- **Still open, not release-blocking:** CONTAINER-ACQ-PROXY-LEFT-RUNNING-ORIGIN-UNKNOWN-001 (P2), RESULT-APPROVAL-EXPIRY-REPORTED-AS-DECLINED-001 (P2), LIVE-KIT-HOST-WAITS-AFTER-KRIYA-EXIT-001 (P3), RESULT-REFUSED-REQUIREMENT-OUTCOME-PENDING-001 (carried); the two named environment skips of the 24268-pass suite.
