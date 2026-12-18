@@ -382,6 +382,10 @@ def _validator(world: World):
     validator.workspace_path = str(world.ws)
     validator._venv_install_cache = {}  # pylint: disable=protected-access  # the scope's bookkeeping (R3: the project venv's memo is cleared on scope entry)
     validator._venv_creation_error = None  # pylint: disable=protected-access
+    # SO-1R: a Maven head is seeded first (_maven_seed reads toolchain and execution state this __init__-free double lacks); this probe measures the
+    # state root the ephemeral head is created under, so the double has no seed - _maven_seed's own "None: the head starts empty" outcome (the seed's
+    # resolution is pinned in its own tests).
+    validator._maven_seed = lambda: None  # pylint: disable=protected-access
     return validator
 
 
