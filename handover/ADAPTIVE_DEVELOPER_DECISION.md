@@ -628,3 +628,32 @@ Unproven: whether qwen4 uses the note/lookup and then repairs its own line-130 e
 - Follow-up gates (2026-12-18): the state_machine tier found one own regression of 7f9a38d (FallbackDeps field name; fixed f6582be).
   The rest are pre-existing at fca5ac6 (22 kernel goldens, candidate_verification_binding x2, e13 x1): ADAPTIVE-BRANCH-PREEXISTING-REDS-004.
   7f9a38d's first mutant ran in the real worktree (reverted at once); it was rerun in a verified scratch copy (killed).
+
+### 12.13 Production-readiness continuation (owner GO, 2026-12-18) - REDS reconciled; verification authority STOPPED on a product-policy point
+
+Commits (local, not pushed): d8d67a0 (REDS-004 closed: state_machine tier 1841 passed), ccd9a62 (S19 git-read table, two stale expectations,
+five rows closed), 1f8c499 (ENFORCE-HARNESS-PLANNER-WINDOW-001: 52 masked enforce-path tests incl. S1 toolbox authority refusals reach their
+assertions again; 2 newly unmasked tests attributed to 87980c7), 43040b7 (_maven_seed RETAINED refusal reader; 62 representatives of
+FULL-SUITE-PREEXISTING-REDS-D3B2B7B-001 re-measured).
+
+Containment (TRACED): the three gate-view entries keep their scope/refusal conditions (36cf370 AST pins). The MR-2 export runs through the same
+`_run_maven_cmd` containment runner, using a validator built from the upstream's own approved configuration (ConfigService.resolve), inside
+dependency_cache_scope. The copy is a Kriya-made state-root copy, declared by its creator and refused unless it is exactly the base tree. No
+exclusion was widened. Open sub-point: when the upstream's own configuration does not require containment, MR-2 builds exactly as that
+upstream's own gates do (same validator policy); it does not add containment the upstream does not require.
+
+Verification authority (Priority 2) - STOP, product-policy decision required:
+1. Desktop approval CAN establish the section's authority (TRACED): approveConfiguration -> KUP configuration.approve ->
+   ConfigurationService.approve -> grant_local_approval (the CLI's function), on the configuration resolved the way a desktop launch resolves it.
+   The launch-resolution path passed in m1-rehearsal-4 (MEASURED, AUTHORITY-CONFIG-SOURCE-BINDING-001). It is not rehearsed end to end with a
+   verification_authority section.
+2. The bundle cannot make a requirement VERIFIED: external_acceptance_command is an OPERATOR_SUFFICIENCY method, so a PASS is HUMAN_ACCEPTED.
+   The best truth is RESOLVED_WITH_OPERATOR_ACCEPTANCE (TRACED, requirements.py:750 and requirement_truth). An intentional contract.
+3. One verdict applies to every covered (requirement, claim) (TRACED, authority_bundle.py:705). The 0.0.48 kit oracle has six independent
+   checks behind one exit code. PASS is genuine for each covered requirement only if `covers` lists just what a named check establishes. A FAIL
+   from any one check would record VIOLATED (run CONTRADICTED) for requirements whose own check passed.
+Proposal (no new abstraction): a sealed kit oracle that exits 0 only when every check passes and exits 3 (INDETERMINATE, closes nothing) on any
+failure. `covers` lists only the requirements a named check establishes, with that check in `why`; every other requirement stays OPEN. The
+owner rules whether HUMAN_ACCEPTED via a sealed oracle is the intended production outcome for greenfield, or whether VERIFIED requires a new closer.
+The rehearsal's prepare phase (registry-scoped acquisition for junit/qpid/ignite) also starts a scoped proxy while the three stale proxies are up
+(Priority 3 not yet done by the owner).
