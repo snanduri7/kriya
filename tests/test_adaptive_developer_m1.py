@@ -672,3 +672,42 @@ def test_a_reopened_units_conversation_is_given_the_recovery_evidence_first():
     assert text.startswith("Why this unit is running again") and "MUST FIX: the relative workDirectory" in text
     assert "Why this unit" not in adaptive_developer.task_text(SimpleNamespace(**{**vars(ctx), "recovery_contract_block": ""}),
                                                                SimpleNamespace(error_context=""))
+
+
+def test_a_repair_conversation_never_answers_a_file_the_candidate_already_changed_as_unchanged():
+    """ADAPTIVE-REPAIR-CARRIED-WRITE-NO-CHANGE-001 (MEASURED, Priority-2 kit FAIL control, 2026-12-18): attempt 1 fixed Protocol.java and
+    passed its gates; the sealed acceptance check refused it; the targeted repair conversation ran on that kept candidate and wrote nothing.
+    Its answer must name only the two files the candidate never changed - answering Protocol.java NO CHANGE contradicted the candidate, so
+    the no-change proposal was rejected whole and the run stopped INCOMPLETE GENERATION before the acceptance check judged the repair."""
+    from kriya.workflow import spec_compliance
+    from kriya.workflow.operations import CodeOperation, classify_result_operation
+
+    planned = [MAIN := "src/main/java/com/example/MainApplication.java", PROTO := "src/main/java/com/example/Protocol.java",
+               PARSER := "src/main/java/com/example/ProtocolParser.java"]
+    answered = adaptive_developer.untouched_planned_files(planned, written_now=set(), writable=planned, candidate_written={PROTO})
+    assert answered == [MAIN, PARSER]
+    # the same answer on a fresh attempt (nothing carried) and the conversation's own writes are unchanged behaviour
+    assert adaptive_developer.untouched_planned_files(planned, {PROTO}, planned, set()) == [MAIN, PARSER]
+    assert adaptive_developer.untouched_planned_files(planned, set(), [MAIN], set()) == [MAIN]
+
+    # the consumer's verdict on exactly those answers, as the measured attempt 2 had them (the run's state and plan shapes, no stand-in logic)
+    class _Plan:
+        @staticmethod
+        def subtask_by_id(_sid):
+            return type("S", (), {"planned_files": [type("F", (), {"path": p})() for p in planned]})()
+
+    from types import SimpleNamespace
+    deps = SimpleNamespace(classify_result_operation=classify_result_operation, CodeOperation=CodeOperation)
+    import os
+    import tempfile
+    with tempfile.TemporaryDirectory() as root:
+        for path in planned:
+            os.makedirs(os.path.dirname(os.path.join(root, path)), exist_ok=True)
+            open(os.path.join(root, path), "w", encoding="utf-8").close()
+        state = type("St", (), {"identical_rewrites": set(), "all_files_written": {PROTO}})()
+        ctx = type("C", (), {"structured_plan": _Plan(), "current_subtask_id": "s1", "worktree_path": root})()
+        missing = ["MainApplication.java", "ProtocolParser.java"]
+        fixed = [{"filepath": p, "content": None, "edits": None} for p in answered]
+        assert spec_compliance._verified_no_change_proposal(deps, state, ctx, fixed, missing) == [MAIN, PARSER]
+        measured = [{"filepath": p, "content": None, "edits": None} for p in (PROTO, PARSER, MAIN)]   # the pre-fix answer (probe, attempt 2)
+        assert spec_compliance._verified_no_change_proposal(deps, state, ctx, measured, missing) == []

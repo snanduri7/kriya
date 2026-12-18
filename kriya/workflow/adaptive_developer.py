@@ -288,8 +288,22 @@ async def run_adaptive_generation(deps: AdaptiveDeps, state: Any, ctx: Any, reco
             + (f". The last build check reported:\n{last_check}" if last_check else "")), result.final_compile_output)
     written = set(result.written_revisions)
     untouched = [{"filepath": path, "content": None, "edits": None}
-                 for path in planned_existing if path not in written and path in set(scope.writable)]
+                 for path in untouched_planned_files(planned_existing, written, scope.writable, state.all_files_written)]
     return untouched, {path: result.modified_files[path] for path in sorted(written)}
+
+
+def untouched_planned_files(planned_existing: Sequence[str], written_now: Any, writable: Sequence[str],
+                            candidate_written: Any) -> List[str]:
+    """The planned existing files this attempt answers as NO CHANGE: in the unit's write scope, not written by this conversation, and
+    not already changed by the unit's candidate. ADAPTIVE-REPAIR-CARRIED-WRITE-NO-CHANGE-001 (MEASURED 2026-12-18, Priority-2 kit, FAIL
+    control): after the sealed acceptance check refused a candidate whose gates had passed, the targeted repair conversation ran on that
+    kept candidate and did not rewrite Protocol.java (attempt 1 had fixed it). Answering it NO CHANGE contradicted the candidate
+    (state.all_files_written holds it), so spec_compliance._verified_no_change_proposal rejected the whole proposal ("a file the unit wrote
+    and now calls unchanged is not an assessment of the base"), and the correct no-change answers for the two other files became
+    INCOMPLETE GENERATION before the acceptance check could judge the repair. A file the candidate already changed is delivered by the
+    candidate, never assessed as unchanged."""
+    scope, now, carried = set(writable), set(written_now), set(candidate_written)
+    return [path for path in planned_existing if path in scope and path not in now and path not in carried]
 
 
 class AdaptiveOutcome(Exception):
