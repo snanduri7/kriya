@@ -784,7 +784,10 @@ def test_a_final_authority_refusal_in_prepare_reopens_the_owner_on_the_current_c
 
     prepared_units = dict((load_prepared_candidate(str(b_root)) or {}).get("accepted_units") or {})
     if case == "repaired":
-        assert len(recovery_requests) == 1 and B_ORACLE_OUTPUT in recovery_requests[0] and B_FILE in recovery_requests[0], recovery_requests
+        # AUTHORITY-OUTPUT-CONFIDENTIALITY-001: the reopened owner learns the refused requirement and that the check named its file, never the
+        # hidden check's own line
+        assert len(recovery_requests) == 1 and B_ORACLE_OUTPUT not in recovery_requests[0], recovery_requests
+        assert f'It names these files of the candidate: ["{B_FILE}"]' in recovery_requests[0], recovery_requests
         assert far.FINAL_AUTHORITY_REPAIR_ACCEPTED in b_prepare, "the accepted repair is a typed recovery event of B's prepare"
         b_final = [verdict for authority, mode, verdict in judged if authority == "mr-b" and mode == "prepare"]
         # admission (base), s2's early check (s1's file refused: not s2's), the final gate, s1's repaired early check, the final gate again
@@ -815,9 +818,11 @@ def test_a_final_authority_refusal_in_prepare_reopens_the_owner_on_the_current_c
     if case == "unavailable":
         assert not recovery_requests and far.FINAL_AUTHORITY_REPAIR_INELIGIBLE in b_prepare and ab.AUTHORITY_EXECUTION_UNAVAILABLE in b_prepare
         return
-    # EARLY-REQUIREMENT-ACCEPTANCE-001: the one unit owns the refused file, so the refusal is ITS retry, inside the unit, with the authority's
-    # output - never a final-gate reopen. Its repeated identical candidate is never judged again (the verdict is reused).
-    assert recovery_requests and all(EARLY_HEADER in r and B_ORACLE_OUTPUT in r for r in recovery_requests), recovery_requests
+    # EARLY-REQUIREMENT-ACCEPTANCE-001: the one unit owns the refused file, so the refusal is ITS retry, inside the unit - never a final-gate
+    # reopen. Its repeated identical candidate is never judged again (the verdict is reused). AUTHORITY-OUTPUT-CONFIDENTIALITY-001: the retry
+    # carries the refusal and the named file, never the hidden check's output.
+    assert recovery_requests and all(EARLY_HEADER in r and B_ORACLE_OUTPUT not in r and f'["{B_FILE}"]' in r for r in recovery_requests), \
+        recovery_requests
     assert not any(RECOVERY_HEADER in r for r in recovery_requests), "no final-gate reopen: the unit itself was refused"
     assert far.FINAL_AUTHORITY_REPAIR_ACCEPTED not in b_prepare
     b_judged = [verdict for authority, mode, verdict in judged if authority == "mr-b" and mode == "prepare" and verdict != "unavailable"]
@@ -891,8 +896,10 @@ def test_a_final_authority_refusal_naming_no_file_reopens_only_a_corroborated_at
         state = coordinator.state()
     events = (coordinator.state()["repositories"]["libb"].get("prepare_result") or {}).get("plan_recovery_events") or []
     final = [event for event in events if event.get("classification") == "FINAL_AUTHORITY_RECOVERY"]
-    assert triage_prompts and all(B_UNNAMED_OUTPUT in prompt for prompt in triage_prompts), "the attribution owner's triage saw the refusal"
-    assert all(RECOVERY_HEADER not in r or B_UNNAMED_OUTPUT in r for r in recovery_requests)
+    # AUTHORITY-OUTPUT-CONFIDENTIALITY-001: the triage and the reopened owner see the refused requirement, never the hidden check's output
+    assert triage_prompts and all("refused the complete candidate" in prompt and "- REQ-2:" in prompt and B_UNNAMED_OUTPUT not in prompt
+                                  for prompt in triage_prompts), "the attribution owner's triage saw the refusal, not the hidden output"
+    assert all(B_UNNAMED_OUTPUT not in r for r in recovery_requests)
     reopened = [r for r in recovery_requests if RECOVERY_HEADER in r]
     b_judged = [verdict for authority, verdict in judged if authority == "mr-b"]
     if case == "corroborated":
@@ -1147,9 +1154,12 @@ def test_a_plain_generate_whose_final_candidate_the_authority_refuses_is_repaire
                       bind_engine=runner._bind("a"), planner_text=_planner_text(A_FILE, "REQ-1", plan), callback=decide)   # pylint: disable=protected-access
     legacy = json.dumps(run.result.legacy_result, default=str)
     # EARLY-REQUIREMENT-ACCEPTANCE-001: the refusal is now caught INSIDE the owning unit (its sole/planned-file owner), while its retry budget
-    # remains - the unit's retry gets the authority's output (fenced, untrusted) and repairs; the final gate still runs its OWN fresh check.
+    # remains - the unit's retry gets the refusal and the file the check named (never its output: AUTHORITY-OUTPUT-CONFIDENTIALITY-001) and
+    # repairs; the final gate still runs its OWN fresh check.
     assert len(recovery_requests) == 1 and EARLY_HEADER in recovery_requests[0] and RECOVERY_HEADER not in recovery_requests[0], recovery_requests
-    assert A_FILE in recovery_requests[0] and "helper() returns the wrong value" in recovery_requests[0], recovery_requests
+    assert (f'It names these files of the candidate: ["{A_FILE}"]' if shape == "output_names_the_file"
+            else "It names none of the candidate files listed here by path.") in recovery_requests[0], recovery_requests
+    assert "helper() returns the wrong value" not in recovery_requests[0] and "HelperOracleTest" not in recovery_requests[0], recovery_requests
     assert far.FINAL_AUTHORITY_REPAIR_ACCEPTED not in legacy, "no final-gate reopen was needed"
     assert judged == ["FAIL", "FAIL", "PASS", "PASS"], judged   # admission (base), early refusal, early pass, the final gate's fresh check
     assert (a_root / A_FILE).read_text() == A_SOURCE, "only the authority-PASSED bytes reach the workspace"

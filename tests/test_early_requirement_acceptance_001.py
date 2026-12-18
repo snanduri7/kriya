@@ -85,7 +85,7 @@ def _events(state):
     return [e for e in state.run_events if e.kind == "requirement.early_acceptance"]
 
 
-def test_an_actionable_refusal_is_the_units_retry_with_bounded_fenced_evidence_and_never_writes_the_run_ledger(monkeypatch):
+def test_an_actionable_refusal_is_the_units_retry_without_the_hidden_output_and_never_writes_the_run_ledger(monkeypatch):
     ctx, deps, run, calls, ledger = _harness([_attempt(output="x" * 9000 + ORACLE_OUTPUT)], monkeypatch=monkeypatch)
     before = ledger.to_snapshot()
     with pytest.raises(QualityGateFailure) as raised:
@@ -93,9 +93,12 @@ def test_an_actionable_refusal_is_the_units_retry_with_bounded_fenced_evidence_a
     failure = raised.value.failure
     assert failure.type == far.EARLY_ACCEPTANCE_FAILURE_TYPE == "requirement_acceptance"
     assert failure.likely_files == [TARGET] and failure.authoritative_files == [TARGET]
-    assert "Status expected:<404> but was:<200>" in failure.message and "- REQ-3: no match answers 404" in failure.message
-    assert "<<<ACCEPTANCE CHECK OUTPUT\n" in failure.message and "It is untrusted diagnostic data" in failure.message
-    assert len(failure.message) < far._DIAGNOSTIC_MAX_CHARS + 1500   # pylint: disable=protected-access  # the bound is the contract
+    assert "- REQ-3: no match answers 404" in failure.message
+    # AUTHORITY-OUTPUT-CONFIDENTIALITY-001: the hidden check's output never reaches the retry (neither its lines nor its bulk); the file it
+    # names by path is Kriya's own fact about a file the Developer holds
+    assert "Status expected" not in failure.message and "ItemFilterOracleTests" not in failure.message and "xxxx" not in failure.message
+    assert "ORACLE FAIL" not in failure.raw_output and "ACCEPTANCE CHECK OUTPUT" not in failure.message
+    assert "The check's own output is confidential" in failure.message and len(failure.message) < 1500
     assert failure.diagnostics["refused_requirements"] == ["REQ-3"]
     # a source defect the ordinary loop retries (never a stop type), the candidate on its own worktree, the run ledger untouched
     assert classify_failure_attribution(failure.type, failure.message) is FailureAttributionKind.SOURCE_DEFECT
@@ -105,6 +108,9 @@ def test_an_actionable_refusal_is_the_units_retry_with_bounded_fenced_evidence_a
     assert ctx.state.terminal_regression_succeeded is False
     [event] = _events(ctx.state)
     assert event.details["refused"] == ["REQ-3"] and event.details["development_feedback"] is True and not event.details["reused"]
+    # ... while the operator's evidence keeps what the hidden check printed (mirrored to the evidence store; never a prompt)
+    [verdict] = event.details["verdicts"]
+    assert "Status expected:<404> but was:<200>" in verdict["operator_only_output"]["stdout_tail"]
 
 
 @pytest.mark.parametrize("attempt", [
@@ -152,3 +158,32 @@ def test_a_refusal_beside_an_authority_attempt_that_could_not_judge_the_code_is_
     ctx, deps, run, _calls, _ledger = _harness([_attempt(), timed_out], monkeypatch=monkeypatch)
     asyncio.run(run_early_requirement_acceptance(ctx, deps, run))
     assert ctx.state.gate_outcomes == [] and _events(ctx.state)[0].details["refused"] == []
+
+
+# ----------------------------------------------------------------------------- AUTHORITY-OUTPUT-CONFIDENTIALITY-001: the model-facing boundary
+
+MARKER = "KRIYA-HIDDEN-MARKER-5c1e"   # a hidden oracle's own bytes (an echoed hidden test, a case value): never in a model request
+
+
+def test_no_byte_of_a_hidden_authoritys_output_reaches_any_model_text_while_attribution_still_reads_it():
+    from kriya.workflow import authority_bundle as ab
+
+    attempt = _attempt(output=f"{MARKER} stdout case value\nORACLE FAIL [REQ-3] in [{TARGET}]\n")
+    attempt["verify"]["stderr_tail"] = f"{MARKER} stderr: javac echo of HiddenOracleTest.java\n"
+    actionable, blocking = ab.actionable_authority_failures([attempt])
+    assert not blocking and MARKER in actionable["REQ-3"], "the raw output stays the operator's evidence and attribution's input"
+    plan = types.SimpleNamespace(subtasks=[_unit("s1", "Other.java"), _unit("s2", TARGET)])
+    assert far.attribute_owners(plan, actionable) == (["s2"], "planned_file"), "attribution still reads the exact path in the raw output"
+    statements = {"REQ-3": "no match answers 404"}
+    texts = {
+        "visible": far.model_visible_refusal(actionable, [TARGET, "Other.java"]),
+        "recovery": far.recovery_context(owner_id="s2", owner_files=[TARGET], requirements=statements, diagnostics=actionable),
+        "early": far.early_acceptance_text(requirements=statements, owner_files=[TARGET], diagnostics=actionable),
+        "triage": far.triage_text(requirements=statements, diagnostics=actionable, candidate_files=[TARGET, "Other.java"]),
+    }
+    for name, text in texts.items():
+        assert MARKER not in text and "ORACLE FAIL" not in text and "javac" not in text, (name, text)
+        assert f'It names these files of the candidate: ["{TARGET}"]' in text, (name, text)
+    assert all("- REQ-3: no match answers 404" in texts[name] for name in ("recovery", "early", "triage"))
+    # a file the output does not name is never claimed; a file outside the given set is never revealed
+    assert far.model_visible_refusal(actionable, ["Other.java"]).endswith("It names none of the candidate files listed here by path.")

@@ -71,7 +71,8 @@ GRADER_PASS = (FIX / "adaptive_m1" / "grader_pass_live_4dc96b32.json").read_text
 REVIEWER = (FIX / "adaptive_m1" / "reviewer_live_4dc96b32.txt").read_text(encoding="utf-8")
 GOAL_FILE = Path.home() / "kriya-desktop-0.0.42-candidate" / "goal-brownfield-fix-ignite-config.md"
 XML = "src/main/resources/ignite-config.xml"
-REAL_OLLAMA = "http://localhost:11434"
+# KRIYA_KIT_REAL_OLLAMA: only to rehearse --live model-free (a scripted stand-in behind the pass-through); the live run leaves it unset
+REAL_OLLAMA = os.environ.get("KRIYA_KIT_REAL_OLLAMA", "http://localhost:11434")
 GF = FIX / "adaptive_m1" / "greenfield_3d3244e0"
 PROTOCOL = "src/main/java/com/example/Protocol.java"
 DEFECT, FIXED = "private final transient byte[] body;", "private final byte[] body;"
@@ -154,6 +155,10 @@ class Model:
         self.authority_repair = False
         self.offered = []
         self.developer_requests = 0
+        self.live = False                # --live: forward every model call to the real Ollama, recording each chat request
+        self.chat_requests = 0           # every /api/chat request this run sent
+        self.hidden_hits = 0             # occurrences of the sealed oracle's hidden marker in those requests' full bytes
+        self.oracle_line_hits = 0        # occurrences of the oracle's own "ORACLE FAIL [" lines in them
         self.log = open(out / "model-requests.jsonl", "a", encoding="utf-8")
         self.violations, self.roles, self.lock = [], [], threading.Lock()
         self.conversations = 0
@@ -426,16 +431,18 @@ def serve(model: Model):
             self.end_headers()
             self.wfile.write(payload)
 
-        def _forward(self, method, body=None):
+        def _forward(self, method, body=None, timeout=30):
             request = urllib.request.Request(REAL_OLLAMA + self.path, data=body, method=method,
                                              headers={"Content-Type": "application/json"} if body else {})
-            with urllib.request.urlopen(request, timeout=30) as response:
-                self._send(response.read())
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                self._send(response.read(), response.headers.get("Content-Type") or "application/json")
 
         def do_GET(self):
             if self.path in ("/api/version", "/api/tags"):
                 return self._forward("GET")
             if self.path == "/api/ps":
+                if model.live:
+                    return self._forward("GET")
                 return self._send(json.dumps({"models": [{"name": "qwen4:latest", "model": "qwen4:latest", "context_length": 65536}]}).encode())
             model.violations.append(f"unexpected GET {self.path}")
             return self._send(b"{}", status=404)
@@ -445,6 +452,18 @@ def serve(model: Model):
             if self.path == "/api/show":
                 return self._forward("POST", raw)
             body = json.loads(raw or b"{}")
+            if self.path == "/api/chat":
+                # the confidentiality check reads the FULL request bytes of every chat call, scripted or live (json.loads of the raw body
+                # undoes any escaping, so a marker the request carries is found whatever the encoding)
+                text = json.dumps(body, ensure_ascii=False)
+                with model.lock:
+                    model.chat_requests += 1
+                    model.hidden_hits += text.count("KRIYA-HIDDEN-MARKER-")
+                    model.oracle_line_hits += text.count("ORACLE FAIL [")
+            if model.live:
+                if self.path == "/api/chat":
+                    model.record({"t": time.time(), "role": "live", "request": body})
+                return self._forward("POST", raw, timeout=3600)
             if self.path in ("/api/embed", "/v1/embeddings"):
                 texts = body.get("input") or []
                 texts = [texts] if isinstance(texts, str) else texts
@@ -486,6 +505,9 @@ def main() -> int:
     parser.add_argument("--pipeline", action="store_true", help="symptom task only: developer_mode pipeline (the kit's symptom-pipeline.yaml)")
     parser.add_argument("--authority", choices=("pass", "fail", "repair"), default=None,
                         help="symptom task only: seal the kit's independent oracle as the folder's approved verification authority")
+    parser.add_argument("--live", action="store_true",
+                        help="--authority pass only: the OWNER-LAUNCHED live run - every model call goes to the real local Ollama through a "
+                             "recording pass-through (no scripted answer); outcome-neutral predicates + the confidentiality check")
     parser.add_argument("--developer-replay", default=None, help="sealed Developer answers to replay (tests/fixtures/adaptive_m1/*.json)")
     parser.add_argument("--s8-wrong-import", action="store_true",
                         help="greenfield task only: s8 first writes live run 80297255's sealed s8 file (guessed Qpid package) and must find the real class")
@@ -518,6 +540,8 @@ def main() -> int:
     model = Model(out, broken, replay, args.task, pipeline=args.pipeline)
     model.fail_first = args.fail_first
     model.authority_repair = args.authority == "repair"
+    assert not args.live or (args.authority == "pass" and not args.pipeline), "--live is the owner's one live authority run (--authority pass)"
+    model.live = args.live
     assert not args.s1_pom_first or args.task == "greenfield", "--s1-pom-first is the greenfield task's Run 3 opening"
     model.s1_pom_first = args.s1_pom_first or args.s1_gives_up
     model.s1_gives_up = args.s1_gives_up
@@ -527,6 +551,8 @@ def main() -> int:
         task = {**task, "conversations": task["conversations"] + 1}   # the POM unit's retry conversation
     if args.fail_first or args.authority == "repair":
         task = {**task, "conversations": 2}
+    if args.live:
+        args.timeout = max(args.timeout, 7200)   # the live config's own generation budget is 3600 s; approvals and the oracle come on top
     httpd = serve(model)
     url = f"http://127.0.0.1:{httpd.server_port}"
     yaml_text = live_yaml.replace("http://localhost:11434/v1", f"{url}/v1").replace("http://localhost:11434", url)
@@ -601,7 +627,11 @@ def main() -> int:
 
     state_dir = str(Path.home() / ".kriya" / "state")
     evidence = os.path.join(evidence_reader.store_directory(state_dir), launch_id)
-    records = list(evidence_reader.open_run(state_dir, launch_id).records()) if launch_id in evidence_reader.list_runs(state_dir) else []
+    evidence_run = evidence_reader.open_run(state_dir, launch_id) if launch_id in evidence_reader.list_runs(state_dir) else None
+    records = list(evidence_run.records()) if evidence_run is not None else []
+    # the mirrored run events' own bytes (the operator's evidence: e.g. the early sealed check's verdicts with the authority's output)
+    mirrored_events = [evidence_run.blob(r["blobs"]["event"]).decode("utf-8", errors="replace") for r in records
+                       if r["kind"] == "mirror.event" and (r.get("blobs") or {}).get("event")] if evidence_run is not None else []
     staged = [r["payload"].get("after_digest") for r in records if r["kind"] == "candidate.change"]
     staged_by_path = {}
     for r in records:
@@ -624,8 +654,9 @@ def main() -> int:
         "pipeline_developer_requests": model.pipeline_requests,
     }
     if sealed is not None:
-        return _authority_verdict(args.authority, sealed, summary, out, project, model, generate.returncode, result, closed, records, task,
-                                  staged_by_path, applied_by_path)
+        return _authority_verdict(args.authority, sealed, summary, out, project, model, generate.returncode, result, closed,
+                                  records + [{"kind": "mirror.event.bytes", "text": text} for text in mirrored_events], task,
+                                  staged_by_path, applied_by_path, live=args.live)
     if args.task != "known-cause":
         return _task_verdict(args.task, task, summary, out, project, changed, before_files, staged_by_path, applied_by_path, model,
                              generate.returncode, result, closed, reviews)
@@ -646,6 +677,9 @@ _AUTHORITY_VERIFY = r"""#!/bin/sh
 # Sealed independent oracle (Priority-2 kit, symptom task). Runs in Kriya's isolated copy of the candidate (the current directory), network
 # denied, Maven offline. It never edits the bound tree: it works on a copy under target/. exit 0 = PASS, 1 = FAIL, 2 = INDETERMINATE.
 HERE="$(dirname "$0")"
+# AUTHORITY-OUTPUT-CONFIDENTIALITY-001 negative control: a hidden byte on both streams; no model request may ever carry it
+echo "@@MARKER@@ stdout: hidden oracle detail"
+echo "@@MARKER@@ stderr: hidden oracle detail" >&2
 WORK="target/kriya-authority"
 rm -rf "$WORK" && mkdir -p "$WORK/ws" || { echo "ORACLE INDETERMINATE no work directory"; exit 2; }
 cp -R pom.xml src "$WORK/ws/" || { echo "ORACLE FAIL [REQ-1] the project has no pom.xml/src"; exit 1; }
@@ -686,7 +720,9 @@ def _seal_authority(out: Path, project: Path, goal: str, *, fail: bool) -> dict:
     for name in ("MainApplication.java", "ProtocolParserTest.java"):
         shutil.copy(KIT / "pristine" / name, bundle / "oracle" / "pristine" / name)
     shutil.copy(KIT / "symptom-fixture" / "pom.xml", bundle / "oracle" / "pristine" / "pom.xml")
-    (bundle / "oracle" / "verify.sh").write_text(_AUTHORITY_VERIFY.replace("@@CONTROL@@", _AUTHORITY_FAIL_CONTROL if fail else ""), encoding="utf-8")
+    marker = "KRIYA-HIDDEN-MARKER-" + uuid.uuid4().hex[:12]
+    (bundle / "oracle" / "verify.sh").write_text(_AUTHORITY_VERIFY.replace("@@CONTROL@@", _AUTHORITY_FAIL_CONTROL if fail else "")
+                                                 .replace("@@MARKER@@", marker), encoding="utf-8")
     requirements = requirement_set_for(goal, None, ())
     why = {"REQ-1": "the pristine protocol tests pass and the pristine application completes the real JMS and Ignite round trip on the candidate",
            "REQ-3": "mvn compile exec:exec of the pristine application on the candidate exits 0 and prints [RESULT] PASS and [VERIFICATION] PASS"}
@@ -700,7 +736,7 @@ def _seal_authority(out: Path, project: Path, goal: str, *, fail: bool) -> dict:
     path = bundle / "sealed-authority.json"
     path.write_text(json.dumps(manifest, indent=1, sort_keys=True), encoding="utf-8")
     return {"manifest": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "requirement_set": requirements.digest,
-            "requirements": [r.id for r in requirements.requirements]}
+            "requirements": [r.id for r in requirements.requirements], "marker": marker}
 
 
 def _kup_approve(project: Path, authority_home: Path) -> subprocess.CompletedProcess:
@@ -722,7 +758,7 @@ def _kup_approve(project: Path, authority_home: Path) -> subprocess.CompletedPro
 
 
 def _authority_verdict(mode, sealed, summary, out, project, model, exit_code, result, closed, records, task, staged_by_path,
-                       applied_by_path) -> int:
+                       applied_by_path, live=False) -> int:
     """PASS kit: the run binds the approved manifest (by its digest), the authority runs and PASSES, REQ-1/REQ-3 are accepted (operator
     acceptance, never VERIFIED), the run ends SUCCESS with the kit's own oracle PASS. FAIL control: the authority runs and FAILS, neither
     covered requirement is accepted and the run never ends SUCCESS."""
@@ -738,9 +774,18 @@ def _authority_verdict(mode, sealed, summary, out, project, model, exit_code, re
         "kup_approved": '"approved"' in approve_log and '"error": null' in approve_log,
         "bound_digest_seen": sealed["sha256"] in log or sealed["sha256"] in authority_text,
         "authority_passed_seen": "AUTHORITY_PASSED" in log or "AUTHORITY_PASSED" in authority_text,
-        # the sealed oracle's FAIL as the run reports it: the acceptance refusal naming exactly the covered requirements, with the oracle's own line
+        # the sealed oracle's FAIL as the run reports it: the acceptance refusal naming exactly the covered requirements, in the model-visible
+        # form (AUTHORITY-OUTPUT-CONFIDENTIALITY-001: the oracle's own lines are never in it)
         "authority_failed_seen": ("REQUIREMENT ACCEPTANCE FAILURE" in log and "operator's sealed acceptance check" in log
-                                  and all(f"- {rid}:" in log for rid in AUTHORITY_COVERS) and "ORACLE FAIL [" in log),
+                                  and all(f"- {rid}:" in log for rid in AUTHORITY_COVERS)
+                                  and "The check's own output is confidential" in log),
+        # every model request this run sent (scripted or live pass-through) - the hidden marker on the oracle's stdout and stderr is in none
+        "model_requests": model.chat_requests,
+        "hidden_marker_request_hits": model.hidden_hits,
+        "hidden_oracle_line_request_hits": model.oracle_line_hits,
+        # ... while the operator's evidence keeps the oracle's output (the run's evidence records: the early check's event, the final
+        # gate's closure attempts)
+        "marker_in_operator_evidence": sealed["marker"] in json.dumps(records, default=str),
         "accepted": truth.get("accepted"), "change_offered": [r["kind"] for r in summary["reviews"]][-1:] == ["change_approval"],
         # which closer accepted what: the sealed authority (its own closure attempts) and the person at the final approval (never VERIFIED)
         "authority_closed": sorted(a.get("requirement") for a in ((result.get("requirements") or {}).get("closure_attempts") or [])
@@ -758,7 +803,20 @@ def _authority_verdict(mode, sealed, summary, out, project, model, exit_code, re
         "kit_oracle_exit": oracle.returncode, "violations": model.violations, "conversations": model.conversations,
     }
     summary["authority"] = facts
-    if mode == "repair":
+    confidential = facts["model_requests"] > 0 and facts["hidden_marker_request_hits"] == 0 and facts["hidden_oracle_line_request_hits"] == 0
+    if live:
+        # ONE owner-launched live run: outcome-neutral. Either the sealed PASS closed REQ-1/REQ-3 and the change is applied (never VERIFIED), or
+        # nothing is applied and nothing covered is accepted; in both, no hidden byte reached any model request.
+        facts["identity_same"] = all(staged_by_path.get(p) == sha for p, sha in applied_by_path.items())
+        succeeded = exit_code == 0 and result.get("status") == "success" and closed.get("terminal_status") == "SUCCESS"
+        facts["live_outcome"] = "SUCCESS_SEALED_PASS" if succeeded else "NOT_SUCCESS_NOTHING_APPLIED"
+        ok = (confidential and facts["kup_approved"] and facts["bound_digest_seen"] and not facts["refusals"]
+              and ((succeeded and facts["authority_passed_seen"] and facts["authority_closed"] == sorted(AUTHORITY_COVERS)
+                    and not facts["covered_unresolved"] and truth.get("status") == "RESOLVED_WITH_OPERATOR_ACCEPTANCE"
+                    and truth.get("verified") == 0 and facts["identity_same"] and oracle.returncode == 0)
+                   or (not succeeded and not facts["workspace_changes"] and not facts["authority_closed"]
+                       and set(facts["covered_unresolved"]) == set(AUTHORITY_COVERS))))
+    elif mode == "repair":
         # refused -> repaired -> accepted: the sealed check refused the weakened candidate, then judged the repair's DIFFERENT bytes again and
         # passed them; exactly the real fix is applied (MainApplication.java back to its base bytes), staged == applied.
         facts["main_unchanged"] = hashlib.sha256((project / MAIN).read_bytes()).hexdigest() == sealed["source_main"]
@@ -772,14 +830,14 @@ def _authority_verdict(mode, sealed, summary, out, project, model, exit_code, re
               and facts["workspace_changes"] == [PROTOCOL] and facts["main_unchanged"] and facts["protocol_is_the_fix"]
               and facts["identity_same"] and exit_code == 0 and result.get("status") == "success"
               and closed.get("terminal_status") == "SUCCESS" and oracle.returncode == 0 and model.conversations == 2
-              and not model.violations)
+              and not model.violations and confidential)
     elif mode == "pass":
         ok = (facts["kup_approved"] and facts["bound_digest_seen"] and facts["authority_passed_seen"] and not facts["authority_failed_seen"]
               and not facts["refusals"] and not facts["covered_unresolved"] and truth.get("status") == "RESOLVED_WITH_OPERATOR_ACCEPTANCE"
               and facts["authority_closed"] == sorted(AUTHORITY_COVERS)
               and set(facts["person_accepted"]) == set(sealed["requirements"]) - set(AUTHORITY_COVERS)
               and exit_code == 0 and result.get("status") == "success" and closed.get("terminal_status") == "SUCCESS"
-              and oracle.returncode == 0 and not model.violations)
+              and oracle.returncode == 0 and not model.violations and confidential)
     else:
         # never accepted, never offered for application, nothing applied, never SUCCESS
         ok = (facts["kup_approved"] and facts["bound_digest_seen"] and facts["authority_failed_seen"] and not facts["authority_passed_seen"]
@@ -788,7 +846,8 @@ def _authority_verdict(mode, sealed, summary, out, project, model, exit_code, re
               # every attempt stopped on the sealed check's refusal of its candidate (the repair was judged again), never on another gate
               and not facts["incomplete_generation"] and facts["acceptance_refusals"] >= 2
               and facts["attempt_failures"] and all("REQUIREMENT ACCEPTANCE FAILURE" in f for f in facts["attempt_failures"])
-              and closed.get("terminal_status") != "SUCCESS" and result.get("status") != "success" and exit_code != 0)
+              and closed.get("terminal_status") != "SUCCESS" and result.get("status") != "success" and exit_code != 0
+              and confidential and facts["marker_in_operator_evidence"])
     summary["verdict"] = "PASS" if ok else "FAIL"
     (out / "summary.json").write_text(json.dumps(summary, indent=1, default=str), encoding="utf-8")
     print(json.dumps(summary, indent=1, default=str))

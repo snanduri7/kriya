@@ -775,3 +775,71 @@ Commits (local, not pushed): f7cc754, 73cfaef, 24edaed, f9538a3, 854ff87, 7d4a35
     through load_authority_bundle with the expected digest (MEASURED).
   - The PASS predicate now requires truth == RESOLVED_WITH_OPERATOR_ACCEPTANCE (it was != ALL_VERIFIED), and the recorded PASS summary meets
     it.
+
+### 12.16 Final certification preparation (owner GO "KRIYA FINAL CERTIFICATION PREPARATION", 2026-12-18, base c59a32b)
+
+**AUTHORITY-OUTPUT-CONFIDENTIALITY-001: CLOSED.**
+
+- Determination: which oracle output is authorized.
+  - The sealed authority is `visibility: hidden`. This is the only value `load_authority_bundle` accepts, and it means "never in a prompt".
+  - Nothing the oracle writes (stdout, stderr, verdict.json) has a canonical authority to disclose it. It can echo hidden assets
+    (MEASURED, B2 2026-12-04: javac echoing the hidden test).
+  - So the oracle's own bytes are CONFIDENTIAL.
+  - AUTHORIZED for a model: Kriya-derived facts about data the Developer already holds. That is the refused requirements and their
+    statements (goal text), the fact that the sealed check refused this candidate, and which of the given candidate files the output names
+    by exact path (the rule `attribute_owners` already uses).
+  - "Sanitized repair diagnostics" is read as exactly that set.
+  - An oracle-declared public channel (a verdict.json field, a manifest flag, public.txt) would be a new disclosure contract. It is not
+    built; it needs an owner ruling (see 2026-12-04 constraint).
+- Producer (MEASURED, pre-fix): `actionable_authority_failures` forwarded stdout_tail and stderr_tail (2000 characters each) into three
+  model requests:
+  - `final_authority_repair.recovery_context` (the reopened owner);
+  - `early_acceptance_text` (the unit's retry);
+  - the final gate's attribution triage.
+  - In the kit's repair run, the oracle's Maven [ERROR] lines and `ORACLE FAIL [REQ-3]` sat inside the retry text
+    (evidence-p2-authority-20261218/postfix/repair/generate.log 218-223).
+- Corrected boundary (one owner): `final_authority_repair.model_visible_refusal(diagnostics, candidate_files)`, the one module that composes every model-facing refusal text (placed there, not in authority_bundle, by the import-direction guard: no new edge).
+  - `recovery_context`, `early_acceptance_text` and the new `final_authority_repair.triage_text` render the refusal only through it.
+  - `actionable_authority_failures` is unchanged. Its raw values stay the operator's evidence and the input of the deterministic
+    `attribute_owners` (model-free; attribution unchanged).
+  - Operator evidence: the final gate's closure attempts, and `requirement.early_acceptance` `verdicts[].operator_only_output`.
+    That second copy was added because the kit's FAIL control MEASURED that a run stopping on early refusals has no final closure
+    attempts. Before this fix, its only copy of the output was the model-facing message.
+- Superseded contract, recorded: the EARLY-REQUIREMENT-ACCEPTANCE-001 "the sealed oracle's output is development feedback" exposure, as
+  ruled out by the 2026-12-04 P2 ruling.
+  - Four `test_mr2_coordinator.py` assertions and one in `test_early_requirement_acceptance_001.py` now assert the hidden line ABSENT and
+    the Kriya-derived facts present.
+  - Scenario C triage now attributes from the requirement statements and the files' code. Its corroboration rule is unchanged.
+- Proof:
+  - B2 reproducer: the preserved seal-578cc3e1 FAIL outputs, replayed through the dev tree. table 21->0, apidiff 9->0, apicompile 15->0,
+    probe 27->0, compile 0->0 hidden items; attribution unchanged in all 5
+    (~/kriya-brownfield/b2-desktop/evidence/confidentiality-20261218-devtree; the original Docker harness re-run was INDETERMINATE, because
+    its Maven cache was never preserved; kept).
+  - Negative control (test): a marker on the oracle's stdout and stderr appears in none of the four model texts, while `attribute_owners`
+    still reads the raw path.
+  - Mutants: 6/6 killed. Raw output restored in recovery_context, early_acceptance_text, the inline triage, triage_text and the boundary
+    itself; attribute_owners fed the sanitized text.
+  - The boundary function and the kits first lived in authority_bundle. tests/architecture/test_import_direction refused the new
+    final_authority_repair -> authority_bundle edge, so the function was moved, body unchanged, into final_authority_repair (no new edge,
+    no allowlist entry). The kits and mutants ran on the pre-move location; the focused and adjacent tests ran again after the move.
+- Kit (`--authority`, a per-run marker on the oracle's stdout and stderr, the FULL bytes of every chat request scanned; MEASURED, evidence
+  ~/kriya-desktop-0.0.45-candidate/evidence-p2-authority-20261218/confidentiality-postfix{,-v2,-v3}):
+  - repair: refused, then repaired, then SUCCESS. 22 requests, 0 marker hits, 0 oracle-line hits; only Protocol.java applied.
+  - pass: SUCCESS, RESOLVED_WITH_OPERATOR_ACCEPTANCE, verified 0. 21 requests, 0 hits.
+  - FAIL control v3: 4 refusals, FAILURE, nothing offered or applied. 33 requests, 0 hits; the marker IS in the operator's evidence.
+  - FAIL v1/v2 stayed FAIL only because of my kit predicate (first it read result closure attempts, then record headers instead of the
+    mirrored event bytes). Product facts were identical; both kept.
+  - Docker: 0 kriya-acq containers and 0 networks after every batch.
+- Live-run readiness: `scripts/adaptive_m1_rehearsal.py --task symptom --authority pass --live`.
+  - It runs the real `kriya generate --launch-id` from the dev venv. A recording pass-through sends every model call to the real local
+    Ollama, with no scripted answer.
+  - Predicates are outcome-neutral: either SUCCESS after a sealed PASS (authority closed REQ-1/REQ-3, RESOLVED_WITH_OPERATOR_ACCEPTANCE,
+    verified 0, staged == applied, kit oracle PASS), or not SUCCESS with nothing applied and REQ-1/REQ-3 unaccepted. In both cases:
+    0 hidden-marker hits across every request, an approved and bound manifest, and no authority refusal.
+  - The same path was rehearsed model-free with a scripted stand-in behind the pass-through (KRIYA_KIT_REAL_OLLAMA): PASS,
+    SUCCESS_SEALED_PASS. Every role was served, no violations.
+  - The live predicate's not-SUCCESS branch is NOT rehearsed. The product behaviour on that branch is the FAIL control above.
+  - The installed desktop 0.0.45 (backend 69e3e07) must NOT be used: it lacks 73aa5d0 and this fix.
+- Release limitation, explicit: a desktop run cannot be resumed (DESKTOP-RESUME-UNSUPPORTED-001, P2 OPEN, fails closed).
+  - A `--launch-id` run refuses `--resume`, and the cockpit's "Run again" starts a new run.
+  - Out of the current implementation scope by owner ruling. It is listed as a known limitation of this release candidate.

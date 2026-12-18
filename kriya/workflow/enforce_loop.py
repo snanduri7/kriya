@@ -2947,9 +2947,13 @@ A structural, PRE-EXECUTION problem (no parseable plan, zero subtasks,
 
             async def _final_authority_attributed_owner(actionable: Mapping[str, str], eligible_ids: Sequence[str]) -> Dict[str, Any]:
                 """The attribution owner's advisory triage over the sealed authority's output and the plan's candidate files, corroborated
-                by final_authority_repair.corroborated_owner. Names only; the record of what was named and why it was (not) accepted."""
-                text = "\n".join(dict.fromkeys(str(value) for value in actionable.values()))
+                by final_authority_repair.corroborated_owner. Names only; the record of what was named and why it was (not) accepted.
+                AUTHORITY-OUTPUT-CONFIDENTIALITY-001: the triage model reads the refused requirements' statements and Kriya's file facts
+                (final_authority_repair.model_visible_refusal), never the hidden authority's output."""
                 known = [path for path in far.mutating_unit_files(plan) if os.path.isfile(os.path.join(plan_workspace_path, path))]
+                text = far.triage_text(requirements={rid: requirement_set.get(rid).text for rid in actionable
+                                                     if requirement_set.get(rid) is not None},
+                                       diagnostics=actionable, candidate_files=known)
                 llm = getattr(getattr(deps.workflow_engine, "developer", None), "llm", None)
                 if llm is None:
                     return {"files": [], "tier": "unavailable", "owner": None, "reason_code": far.ATTRIBUTED_OWNER_NO_FILES}

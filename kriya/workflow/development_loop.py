@@ -1154,8 +1154,13 @@ async def run_early_requirement_acceptance(ctx: StageContext, deps: StageDeps, r
                        "text": far.early_acceptance_text(requirements=statements, owner_files=owner_files, diagnostics=actionable)}
         if key[0]:
             early.judged[key] = refusal
+    # AUTHORITY-OUTPUT-CONFIDENTIALITY-001: the authority's own output (the bounded verify tails) is OPERATOR evidence - this event is
+    # mirrored to the run's evidence store and never rendered into a prompt; the model-facing refusal carries none of it.
     verdicts = [{"requirement": a.get("requirement"), "verdict": a.get("verdict"), "reason_code": a.get("reason_code"),
-                 "closed": bool(a.get("closed"))} for a in attempts if a.get("kind") == "external_acceptance_command"]
+                 "closed": bool(a.get("closed")),
+                 "operator_only_output": {"stdout_tail": (a.get("verify") or {}).get("stdout_tail"),
+                                          "stderr_tail": (a.get("verify") or {}).get("stderr_tail")}}
+                for a in attempts if a.get("kind") == "external_acceptance_command"]
     state.record_event(RunEvent(
         kind="requirement.early_acceptance", attempt=state.attempt_number, source="development_loop.early_acceptance",
         authority=EventAuthority.AUTHORITATIVE,
