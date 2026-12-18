@@ -371,21 +371,36 @@ def test_run5_s1_the_two_valid_siblings_of_a_refused_answer_complete_the_unit_wi
 
 
 @_scripted_success
-def test_a_sibling_answered_after_the_refused_file_was_never_checked_and_is_generated_again(tmp_path):
-    """Negative control (unchecked content is never carried). MEASURED (owner check a-prep/check.v1): the Developer answers this unit's
-    files in the order pom.xml, broker configuration, system.properties, whatever order the plan lists them in. Here the SECOND answer
-    is the unfilled template, so the third file's answer of attempt 1 was never evaluated by the operation contract: only the first
-    file is reused; the third is asked for again."""
+def test_a_sibling_whose_answer_did_not_clear_is_never_reused_and_is_generated_again(tmp_path):
+    """Negative control (content that did not clear the operation contract is never carried). Re-premised 2026-12-18: the contract now evaluates EVERY answer of the refused attempt (a refusal no longer ends the loop), (TRACED to the RETRY-CONTINUITY-001 region, 52e0ad7), so a
+    sibling answered after the refused file is checked and, when it clears, legitimately reused (MEASURED: the earlier premise "never
+    evaluated" no longer holds). The control therefore makes the sibling's own attempt-1 answer fail the contract: only the cleared
+    pom.xml is reused; both refused files are asked for again."""
+    unfilled_config = f'<<<KRIYA:FILE path="{S1_CONFIG}">>>\n{FILE_CONTENT_PLACEHOLDER}\n{CLOSE}\n'
+    unfilled_path = f'<<<KRIYA:FILE path="{PATH}">>>\n{FILE_CONTENT_PLACEHOLDER}\n{CLOSE}\n'
+    workspace, requests, events, result, why = _run_the_s1_unit(tmp_path, {
+        S1_POM: [sentinel(S1_POM, content=POM_TEXT)], S1_CONFIG: [unfilled_config, sentinel(S1_CONFIG, content=CONFIG_TEXT)],
+        PATH: [unfilled_path, sentinel(PATH, content="")]})
+    assert requests[:3] == [S1_POM, S1_CONFIG, PATH], f"the scenario: two refused answers beside one valid sibling - {why}"
+    assert requests.count(S1_POM) == 1, f"the cleared sibling is asked for once - {why}"
+    assert [event.details["paths"] for event in _reused(events)] == [[S1_POM]], f"an answer that did not clear is never reused - {why}"
+    assert requests.count(PATH) == 2 and requests.count(S1_CONFIG) == 2, f"each refused file is generated again - {why}"
+    assert result["quality_gates_passed"] is True, why
+    assert (workspace / S1_POM).read_text() == POM_TEXT and (workspace / S1_CONFIG).read_text() == CONFIG_TEXT, why
+    assert (workspace / PATH).read_bytes() == b"", why
+
+
+@_scripted_success
+def test_a_sibling_answered_after_the_refused_file_is_checked_and_reused_when_it_clears(tmp_path):
+    """The measured current behaviour of the former scenario: the answer after the refused file is evaluated by the contract, clears,
+    and is reused - so it is not generated again."""
     unfilled_config = f'<<<KRIYA:FILE path="{S1_CONFIG}">>>\n{FILE_CONTENT_PLACEHOLDER}\n{CLOSE}\n'
     workspace, requests, events, result, why = _run_the_s1_unit(tmp_path, {
         S1_POM: [sentinel(S1_POM, content=POM_TEXT)], S1_CONFIG: [unfilled_config, sentinel(S1_CONFIG, content=CONFIG_TEXT)],
         PATH: [sentinel(PATH, content="")]})
-    assert requests[:3] == [S1_POM, S1_CONFIG, PATH], f"the scenario: the refused answer is followed by another file's - {why}"
-    assert requests.count(S1_POM) == 1, f"the checked sibling is asked for once - {why}"
-    assert [event.details["paths"] for event in _reused(events)] == [[S1_POM]], f"the unchecked sibling is never reused - {why}"
-    assert requests.count(PATH) == 2, f"the unchecked sibling is generated again - {why}"
+    assert requests == [S1_POM, S1_CONFIG, PATH, S1_CONFIG], why
+    assert [event.details["paths"] for event in _reused(events)] == [[S1_POM, PATH]], why
     assert result["quality_gates_passed"] is True, why
-    assert (workspace / S1_POM).read_text() == POM_TEXT and (workspace / S1_CONFIG).read_text() == CONFIG_TEXT, why
     assert (workspace / PATH).read_bytes() == b"", why
 
 
