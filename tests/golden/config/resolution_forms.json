@@ -258,7 +258,7 @@
  "log_tilde": {
   "load": {
    "error": "ConfigAuthorityError",
-   "message": "Configuration-authority denied (SEC-009) - repository-controlled configuration cannot grant itself Kriya control-plane authority without explicit approval. 1 field(s) rejected:\n  - logging.directory: source=auto_discovered_cwd, classification=security_authority - classification security_authority requires a trusted or explicitly authorized source - see 'kriya authority inspect'/'kriya authority approve'\nRun 'kriya authority inspect' to see pending security-authority fields, or 'kriya authority approve' to grant explicit, digest-bound approval.",
+   "message": "Configuration-authority denied (SEC-009) - repository-controlled configuration cannot grant itself Kriya control-plane authority without explicit approval. 1 field(s) rejected:\n  - logging.directory: source=auto_discovered_cwd, classification=security_authority - classification security_authority requires a trusted or explicitly authorized source - see 'kriya authority inspect'/'kriya authority approve'\nRun 'kriya authority inspect' to see pending security-authority fields, or 'kriya authority approve' to grant explicit, digest-bound approval.\nAn approval covers each field's value and its source as listed above: approve the configuration exactly as this run resolves it (an approval granted with --config does not cover a run that auto-discovers the same file, such as a desktop launch).",
    "violations": [
     {
      "classification": "security_authority",
@@ -321,7 +321,7 @@
  "mcp_paths": {
   "load": {
    "error": "ConfigAuthorityError",
-   "message": "Configuration-authority denied (SEC-009) - repository-controlled configuration cannot grant itself Kriya control-plane authority without explicit approval. 1 field(s) rejected:\n  - mcp.srv: source=auto_discovered_cwd, classification=security_authority - classification security_authority requires a trusted or explicitly authorized source - see 'kriya authority inspect'/'kriya authority approve'\nRun 'kriya authority inspect' to see pending security-authority fields, or 'kriya authority approve' to grant explicit, digest-bound approval.",
+   "message": "Configuration-authority denied (SEC-009) - repository-controlled configuration cannot grant itself Kriya control-plane authority without explicit approval. 1 field(s) rejected:\n  - mcp.srv: source=auto_discovered_cwd, classification=security_authority - classification security_authority requires a trusted or explicitly authorized source - see 'kriya authority inspect'/'kriya authority approve'\nRun 'kriya authority inspect' to see pending security-authority fields, or 'kriya authority approve' to grant explicit, digest-bound approval.\nAn approval covers each field's value and its source as listed above: approve the configuration exactly as this run resolves it (an approval granted with --config does not cover a run that auto-discovers the same file, such as a desktop launch).",
    "violations": [
     {
      "classification": "security_authority",
@@ -483,7 +483,7 @@
  "protected_trust_absolute": {
   "load": {
    "error": "ConfigAuthorityError",
-   "message": "Configuration-authority denied (SEC-009) - repository-controlled configuration cannot grant itself Kriya control-plane authority without explicit approval. 1 field(s) rejected:\n  - llm.base_url: source=auto_discovered_cwd, classification=security_authority - classification security_authority requires a trusted or explicitly authorized source - see 'kriya authority inspect'/'kriya authority approve'\nRun 'kriya authority inspect' to see pending security-authority fields, or 'kriya authority approve' to grant explicit, digest-bound approval.",
+   "message": "Configuration-authority denied (SEC-009) - repository-controlled configuration cannot grant itself Kriya control-plane authority without explicit approval. 1 field(s) rejected:\n  - llm.base_url: source=auto_discovered_cwd, classification=security_authority - classification security_authority requires a trusted or explicitly authorized source - see 'kriya authority inspect'/'kriya authority approve'\nRun 'kriya authority inspect' to see pending security-authority fields, or 'kriya authority approve' to grant explicit, digest-bound approval.\nAn approval covers each field's value and its source as listed above: approve the configuration exactly as this run resolves it (an approval granted with --config does not cover a run that auto-discovers the same file, such as a desktop launch).",
    "violations": [
     {
      "classification": "security_authority",
@@ -526,7 +526,7 @@
  "protected_trust_argument": {
   "load": {
    "error": "ConfigAuthorityError",
-   "message": "Configuration-authority denied (SEC-009) - repository-controlled configuration cannot grant itself Kriya control-plane authority without explicit approval. 1 field(s) rejected:\n  - llm.base_url: source=auto_discovered_cwd, classification=security_authority - classification security_authority requires a trusted or explicitly authorized source - see 'kriya authority inspect'/'kriya authority approve'\nRun 'kriya authority inspect' to see pending security-authority fields, or 'kriya authority approve' to grant explicit, digest-bound approval.",
+   "message": "Configuration-authority denied (SEC-009) - repository-controlled configuration cannot grant itself Kriya control-plane authority without explicit approval. 1 field(s) rejected:\n  - llm.base_url: source=auto_discovered_cwd, classification=security_authority - classification security_authority requires a trusted or explicitly authorized source - see 'kriya authority inspect'/'kriya authority approve'\nRun 'kriya authority inspect' to see pending security-authority fields, or 'kriya authority approve' to grant explicit, digest-bound approval.\nAn approval covers each field's value and its source as listed above: approve the configuration exactly as this run resolves it (an approval granted with --config does not cover a run that auto-discovers the same file, such as a desktop launch).",
    "violations": [
     {
      "classification": "security_authority",
@@ -569,7 +569,7 @@
  "protected_trust_empty": {
   "load": {
    "error": "ConfigAuthorityError",
-   "message": "Configuration-authority denied (SEC-009) - repository-controlled configuration cannot grant itself Kriya control-plane authority without explicit approval. 1 field(s) rejected:\n  - llm.base_url: source=auto_discovered_cwd, classification=security_authority - classification security_authority requires a trusted or explicitly authorized source - see 'kriya authority inspect'/'kriya authority approve'\nRun 'kriya authority inspect' to see pending security-authority fields, or 'kriya authority approve' to grant explicit, digest-bound approval.",
+   "message": "Configuration-authority denied (SEC-009) - repository-controlled configuration cannot grant itself Kriya control-plane authority without explicit approval. 1 field(s) rejected:\n  - llm.base_url: source=auto_discovered_cwd, classification=security_authority - classification security_authority requires a trusted or explicitly authorized source - see 'kriya authority inspect'/'kriya authority approve'\nRun 'kriya authority inspect' to see pending security-authority fields, or 'kriya authority approve' to grant explicit, digest-bound approval.\nAn approval covers each field's value and its source as listed above: approve the configuration exactly as this run resolves it (an approval granted with --config does not cover a run that auto-discovers the same file, such as a desktop launch).",
    "violations": [
     {
      "classification": "security_authority",
@@ -682,7 +682,7 @@
  "protected_unapproved": {
   "load": {
    "error": "ConfigAuthorityError",
-   "message": "Configuration-authority denied (SEC-009) - repository-controlled configuration cannot grant itself Kriya control-plane authority without explicit approval. 1 field(s) rejected:\n  - llm.base_url: source=auto_discovered_cwd, classification=security_authority - classification security_authority requires a trusted or explicitly authorized source - see 'kriya authority inspect'/'kriya authority approve'\nRun 'kriya authority inspect' to see pending security-authority fields, or 'kriya authority approve' to grant explicit, digest-bound approval.",
+   "message": "Configuration-authority denied (SEC-009) - repository-controlled configuration cannot grant itself Kriya control-plane authority without explicit approval. 1 field(s) rejected:\n  - llm.base_url: source=auto_discovered_cwd, classification=security_authority - classification security_authority requires a trusted or explicitly authorized source - see 'kriya authority inspect'/'kriya authority approve'\nRun 'kriya authority inspect' to see pending security-authority fields, or 'kriya authority approve' to grant explicit, digest-bound approval.\nAn approval covers each field's value and its source as listed above: approve the configuration exactly as this run resolves it (an approval granted with --config does not cover a run that auto-discovers the same file, such as a desktop launch).",
    "violations": [
     {
      "classification": "security_authority",
@@ -745,7 +745,7 @@
  "routing_relative": {
   "load": {
    "error": "ConfigAuthorityError",
-   "message": "Configuration-authority denied (SEC-009) - repository-controlled configuration cannot grant itself Kriya control-plane authority without explicit approval. 1 field(s) rejected:\n  - model_policy.routing: source=auto_discovered_cwd, classification=security_authority - classification security_authority requires a trusted or explicitly authorized source - see 'kriya authority inspect'/'kriya authority approve'\nRun 'kriya authority inspect' to see pending security-authority fields, or 'kriya authority approve' to grant explicit, digest-bound approval.",
+   "message": "Configuration-authority denied (SEC-009) - repository-controlled configuration cannot grant itself Kriya control-plane authority without explicit approval. 1 field(s) rejected:\n  - model_policy.routing: source=auto_discovered_cwd, classification=security_authority - classification security_authority requires a trusted or explicitly authorized source - see 'kriya authority inspect'/'kriya authority approve'\nRun 'kriya authority inspect' to see pending security-authority fields, or 'kriya authority approve' to grant explicit, digest-bound approval.\nAn approval covers each field's value and its source as listed above: approve the configuration exactly as this run resolves it (an approval granted with --config does not cover a run that auto-discovers the same file, such as a desktop launch).",
    "violations": [
     {
      "classification": "security_authority",
@@ -788,7 +788,7 @@
  "routing_tilde": {
   "load": {
    "error": "ConfigAuthorityError",
-   "message": "Configuration-authority denied (SEC-009) - repository-controlled configuration cannot grant itself Kriya control-plane authority without explicit approval. 1 field(s) rejected:\n  - model_policy.routing: source=auto_discovered_cwd, classification=security_authority - classification security_authority requires a trusted or explicitly authorized source - see 'kriya authority inspect'/'kriya authority approve'\nRun 'kriya authority inspect' to see pending security-authority fields, or 'kriya authority approve' to grant explicit, digest-bound approval.",
+   "message": "Configuration-authority denied (SEC-009) - repository-controlled configuration cannot grant itself Kriya control-plane authority without explicit approval. 1 field(s) rejected:\n  - model_policy.routing: source=auto_discovered_cwd, classification=security_authority - classification security_authority requires a trusted or explicitly authorized source - see 'kriya authority inspect'/'kriya authority approve'\nRun 'kriya authority inspect' to see pending security-authority fields, or 'kriya authority approve' to grant explicit, digest-bound approval.\nAn approval covers each field's value and its source as listed above: approve the configuration exactly as this run resolves it (an approval granted with --config does not cover a run that auto-discovers the same file, such as a desktop launch).",
    "violations": [
     {
      "classification": "security_authority",
@@ -882,7 +882,7 @@
  "state_outside": {
   "load": {
    "error": "ConfigAuthorityError",
-   "message": "Configuration-authority denied (SEC-009) - repository-controlled configuration cannot grant itself Kriya control-plane authority without explicit approval. 1 field(s) rejected:\n  - paths.state: source=auto_discovered_cwd, classification=security_authority - classification security_authority requires a trusted or explicitly authorized source - see 'kriya authority inspect'/'kriya authority approve'\nRun 'kriya authority inspect' to see pending security-authority fields, or 'kriya authority approve' to grant explicit, digest-bound approval.",
+   "message": "Configuration-authority denied (SEC-009) - repository-controlled configuration cannot grant itself Kriya control-plane authority without explicit approval. 1 field(s) rejected:\n  - paths.state: source=auto_discovered_cwd, classification=security_authority - classification security_authority requires a trusted or explicitly authorized source - see 'kriya authority inspect'/'kriya authority approve'\nRun 'kriya authority inspect' to see pending security-authority fields, or 'kriya authority approve' to grant explicit, digest-bound approval.\nAn approval covers each field's value and its source as listed above: approve the configuration exactly as this run resolves it (an approval granted with --config does not cover a run that auto-discovers the same file, such as a desktop launch).",
    "violations": [
     {
      "classification": "security_authority",
@@ -935,7 +935,7 @@
  "state_tilde": {
   "load": {
    "error": "ConfigAuthorityError",
-   "message": "Configuration-authority denied (SEC-009) - repository-controlled configuration cannot grant itself Kriya control-plane authority without explicit approval. 1 field(s) rejected:\n  - paths.state: source=auto_discovered_cwd, classification=security_authority - classification security_authority requires a trusted or explicitly authorized source - see 'kriya authority inspect'/'kriya authority approve'\nRun 'kriya authority inspect' to see pending security-authority fields, or 'kriya authority approve' to grant explicit, digest-bound approval.",
+   "message": "Configuration-authority denied (SEC-009) - repository-controlled configuration cannot grant itself Kriya control-plane authority without explicit approval. 1 field(s) rejected:\n  - paths.state: source=auto_discovered_cwd, classification=security_authority - classification security_authority requires a trusted or explicitly authorized source - see 'kriya authority inspect'/'kriya authority approve'\nRun 'kriya authority inspect' to see pending security-authority fields, or 'kriya authority approve' to grant explicit, digest-bound approval.\nAn approval covers each field's value and its source as listed above: approve the configuration exactly as this run resolves it (an approval granted with --config does not cover a run that auto-discovers the same file, such as a desktop launch).",
    "violations": [
     {
      "classification": "security_authority",
@@ -1019,7 +1019,7 @@
  "static_paths": {
   "load": {
    "error": "ConfigAuthorityError",
-   "message": "Configuration-authority denied (SEC-009) - repository-controlled configuration cannot grant itself Kriya control-plane authority without explicit approval. 2 field(s) rejected:\n  - static_analysis.providers: source=auto_discovered_cwd, classification=security_authority - classification security_authority requires a trusted or explicitly authorized source - see 'kriya authority inspect'/'kriya authority approve'\n  - static_analysis.waivers: source=auto_discovered_cwd, classification=security_authority - classification security_authority requires a trusted or explicitly authorized source - see 'kriya authority inspect'/'kriya authority approve'\nRun 'kriya authority inspect' to see pending security-authority fields, or 'kriya authority approve' to grant explicit, digest-bound approval.",
+   "message": "Configuration-authority denied (SEC-009) - repository-controlled configuration cannot grant itself Kriya control-plane authority without explicit approval. 2 field(s) rejected:\n  - static_analysis.providers: source=auto_discovered_cwd, classification=security_authority - classification security_authority requires a trusted or explicitly authorized source - see 'kriya authority inspect'/'kriya authority approve'\n  - static_analysis.waivers: source=auto_discovered_cwd, classification=security_authority - classification security_authority requires a trusted or explicitly authorized source - see 'kriya authority inspect'/'kriya authority approve'\nRun 'kriya authority inspect' to see pending security-authority fields, or 'kriya authority approve' to grant explicit, digest-bound approval.\nAn approval covers each field's value and its source as listed above: approve the configuration exactly as this run resolves it (an approval granted with --config does not cover a run that auto-discovers the same file, such as a desktop launch).",
    "violations": [
     {
      "classification": "security_authority",

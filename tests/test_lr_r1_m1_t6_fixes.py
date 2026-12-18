@@ -645,17 +645,53 @@ def test_h_a_failed_terminal_gate_outranks_a_successful_last_unit(tmp_path, monk
     assert [g["gate"] for g in cause["failed_gates"]] == ["terminal_obligations"]
 
 
+@pytest.mark.usefixtures("keep_planned_units")   # T6 family 1: about the boundary BETWEEN planned units, which 7681820 merges
 def test_h_a_successful_enforce_run_has_no_manufactured_failure(tmp_path, monkeypatch):
+    """Every unit passes and the change commits: the run ends SUCCESS and Q9's cause is the last unit as it recorded itself, with no
+    manufactured failure. (The merged-unit default of 7681820 does not apply to this two-unit boundary scenario: T6 family 1.)"""
     from _t6_harness import shop_enforce
 
     observed = shop_enforce(tmp_path, monkeypatch)
     late = [r for r in observed.of("mirror.event") if r["payload"].get("source") == "workflow_controller.enforce"]
     assert late, "the enforce terminal wrote its (non-terminal) events"   # e.g. requirement.verdicts
+    [closed] = observed.of("run.closed")
+    assert closed["payload"]["terminal_status"] == "SUCCESS", closed["payload"]
     assert observed.explained["Q9"]["terminal_cause"] == {
         "failure_category": None, "quality_gates_passed": True, "unit_outcome": "RETURNED"}
 
 
-def _synthetic_q9(tmp_path, monkeypatch, run_id, build, terminal_status):
+_OPEN_TRUTH = {"status": "OPEN_REQUIREMENTS", "verified": 1, "accepted": 0, "total": 2,
+               "unresolved": [{"id": "REQ-2", "outcome": "UNVERIFIED"}]}
+
+
+def _passing_unit(cfg, scope):
+    with scope.unit_scope(cfg, "s1", "structured") as closing:
+        closing.update(failure_category=None, quality_gates_passed=True)
+
+
+def test_h_the_recorded_requirement_truth_explains_an_applied_requirements_open_run(tmp_path, monkeypatch):
+    from kriya.control.run_record import TERMINAL_STATUS_APPLIED_REQUIREMENTS_OPEN
+    from kriya.core.attempt_evidence import explain
+
+    assert explain._APPLIED_REQUIREMENTS_OPEN == TERMINAL_STATUS_APPLIED_REQUIREMENTS_OPEN
+    cause = _synthetic_q9(tmp_path, monkeypatch, "run-open", _passing_unit, "APPLIED_REQUIREMENTS_OPEN",
+                          requirement_truth=_OPEN_TRUTH)["terminal_cause"]
+    assert cause == {"source": "requirement_truth", **_OPEN_TRUTH,
+                     "last_unit": {"failure_category": None, "quality_gates_passed": True, "unit_outcome": "RETURNED"}}
+
+
+def test_h_a_requirement_truth_never_explains_another_terminal_status_or_replaces_a_missing_one(tmp_path, monkeypatch):
+    """Negative controls: a FAILURE run carrying a truth is still the guarded NOT_RECORDED (the truth is the cause only where the
+    result contract makes it so), and an APPLIED_REQUIREMENTS_OPEN run whose close recorded no truth (an older store) stays
+    NOT_RECORDED rather than inventing one."""
+    failed = _synthetic_q9(tmp_path, monkeypatch, "run-failed", _passing_unit, "FAILURE",
+                           requirement_truth=_OPEN_TRUTH)["terminal_cause"]
+    assert failed["status"] == "NOT_RECORDED" and "requirement_truth" not in str(failed.get("source")), failed
+    older = _synthetic_q9(tmp_path / "older", monkeypatch, "run-older", _passing_unit, "APPLIED_REQUIREMENTS_OPEN")["terminal_cause"]
+    assert older["status"] == "NOT_RECORDED" and older["last_unit"]["quality_gates_passed"] is True, older
+
+
+def _synthetic_q9(tmp_path, monkeypatch, run_id, build, terminal_status, requirement_truth=None):
     from _strict_doubles import strict_config
 
     from kriya.core.attempt_evidence import scope
@@ -673,6 +709,7 @@ def _synthetic_q9(tmp_path, monkeypatch, run_id, build, terminal_status):
         pass
     run_record = _Record()
     run_record.terminal_status = terminal_status
+    run_record.requirement_truth = requirement_truth
     cfg = strict_config()
     with scope.run_scope(context):
         scope.ensure_store(cfg)

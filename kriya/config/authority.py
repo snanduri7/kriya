@@ -620,6 +620,13 @@ class ConfigAuthorityError(ValueError):
             "Run 'kriya authority inspect' to see pending security-authority fields, or "
             "'kriya authority approve' to grant explicit, digest-bound approval."
         )
+        # AUTHORITY-CONFIG-SOURCE-BINDING-001: an approval binds each field's value AND its source (is_approval_current_for: a provenance
+        # change invalidates it), so approve with the same resolution the refused run used. A desktop launch passes no --config.
+        lines.append(
+            "An approval covers each field's value and its source as listed above: approve the configuration exactly as this run "
+            "resolves it (an approval granted with --config does not cover a run that auto-discovers the same file, such as a "
+            "desktop launch)."
+        )
         super().__init__("\n".join(lines))
 
 

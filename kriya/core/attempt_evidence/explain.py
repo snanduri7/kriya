@@ -20,6 +20,9 @@ from kriya.core.attempt_evidence import reader
 RECORDED = "RECORDED"
 NOT_RECORDED = "NOT_RECORDED"
 NOT_APPLICABLE = "NOT_APPLICABLE"
+# kriya.control.run_record.TERMINAL_STATUS_APPLIED_REQUIREMENTS_OPEN (the evidence reader does not import the control plane; pinned equal
+# by tests/test_lr_r1_m1_t6_fixes.py).
+_APPLIED_REQUIREMENTS_OPEN = "APPLIED_REQUIREMENTS_OPEN"
 
 QUESTIONS = OrderedDict([
     ("Q1", "What exactly was the model asked?"),
@@ -308,7 +311,15 @@ def _run_terminal_cause(records: List[Mapping[str, Any]], units: List[Mapping[st
         return {"source": "terminal_gates", "failed_gates": [_brief(r, "gate") for r in failed_gates]}
     cause = _terminal_cause(units)
     succeeded = cause.get("quality_gates_passed") is True or cause.get("tool_status") == "completed"
-    terminal_status = (run_closed.get("payload") or {}).get("terminal_status")
+    closed_payload = run_closed.get("payload") or {}
+    terminal_status = closed_payload.get("terminal_status")
+    truth = closed_payload.get("requirement_truth")
+    if terminal_status == _APPLIED_REQUIREMENTS_OPEN and isinstance(truth, Mapping) and truth.get("status"):
+        # EXPLAIN-Q9-REQUIREMENTS-OPEN-CAUSE-001: the result contract ends a committed run APPLIED_REQUIREMENTS_OPEN exactly when its
+        # recorded requirement truth does not permit SUCCESS, so that recorded truth IS the cause (copied, never re-derived).
+        return {"source": "requirement_truth",
+                **{key: truth[key] for key in ("status", "verified", "accepted", "total", "unresolved") if key in truth},
+                "last_unit": cause}
     if succeeded and terminal_status is not None and terminal_status != "SUCCESS":
         guarded = _absent(NOT_RECORDED, f"the run ended {terminal_status} but no recorded controller "
                                         "decision, terminal gate or unit result names why")

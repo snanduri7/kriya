@@ -321,6 +321,9 @@ def close_run(context: Any, load_record: Callable[[], Any]) -> None:
                 "lifecycle_state": getattr(run_record, "lifecycle_state", None),
                 "record_revision": getattr(run_record, "revision", None),
                 "commit_result": getattr(run_record, "commit_result", None),
+                # EXPLAIN-Q9-REQUIREMENTS-OPEN-CAUSE-001: the record's own requirement truth (already normalized: status, counts, and the
+                # bounded unresolved ids/outcomes, no requirement text), the fact that decides APPLIED_REQUIREMENTS_OPEN.
+                "requirement_truth": getattr(run_record, "requirement_truth", None),
                 "model_calls": run.calls,
                 "unit_invocations": dict(run.invocations),
             })
