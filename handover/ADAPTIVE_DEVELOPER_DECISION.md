@@ -661,7 +661,7 @@ manifest runs from a sealed seed.
 
 ### 12.14 Production closure (owner GO "CONTINUE KRIYA PRODUCTION CLOSURE", 2026-12-18)
 
-Commits (local, not pushed): f7cc754, 73cfaef, 24edaed, and the commit carrying this section.
+Commits (local, not pushed): f7cc754, 73cfaef, 24edaed, f9538a3, 854ff87, 7d4a358 (this section), then the Q9 negative-control fix and the T6 synthetic proofs.
 - Docker (MEASURED): after the owner removed the four kriya-acq-proxy containers, the blocked real-Docker tier (r3 poisoning, containment_oci,
   finite_launch; -n 0) ran 100 passed / 4 red. All six r3 tests are green (ADAPTIVE-BRANCH-PREEXISTING-REDS-002 CLOSED). Three reds are the
   four networks kriya-acq-net-<same ids>, which are still on the daemon (the assertion text names them). One finite-launch red saw a fresh
@@ -693,5 +693,7 @@ Commits (local, not pushed): f7cc754, 73cfaef, 24edaed, and the commit carrying 
   - resolution_forms / kup_config_forms: only app digests and config fingerprints, from seven added AppConfig defaults (3621f6c, 2156132
     x2, 77d350f, c755179, f11a399, d18354f); no default changed or removed (MEASURED by dump diff a6fa956 vs HEAD).
   - T6 11 -> 9: family 2 (EDIT-FIRST) and family 3 (plan-scope producer) are test-only and remain CERTIFICATION-MECHANICAL-CLEANUP.
+    Their explain contracts now have their own synthetic positive and negative proofs (mutants killed), which meets the carry bar.
+  - --launch-id -> verification-authority selection -> binder is TRACED, not executed by a test: the kit rehearsal must exercise it.
 - Own regression caught before handover: f7cc754 first emitted the truth on every run.closed (54 kernel goldens). It is narrowed to the one
   status Q9 reads.

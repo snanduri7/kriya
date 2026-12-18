@@ -769,3 +769,67 @@ def test_h_the_deciding_subtask_is_the_last_one_that_did_not_complete(tmp_path, 
     cause = _synthetic_q9(tmp_path, monkeypatch, "run-deciding", build, "FAILURE")["terminal_cause"]
     assert cause["deciding_subtask"]["subtask_id"] == "s2" and cause["deciding_subtask"]["status"] == "needs_review"
 
+
+# -- T6 families 2 and 3: the explain contracts keep their own positive and negative proof while their live scenarios are re-premised ----
+# (T6-SCENARIO-PREMISES-SUPERSEDED-001: EDIT-FIRST-ALTERNATIVES-001 no longer produces a whole-file-only first request that the output budget
+# refuses; MISDIRECTION-RECOVERY-OWNER-001 removed the misdirected-edit route to a plan-scope conflict. The recorder and explain are unchanged.)
+
+def _synthetic_attempt(tmp_path, monkeypatch, run_id, record):
+    from _strict_doubles import strict_config
+
+    from kriya.core.attempt_evidence import scope
+    from kriya.core.attempt_evidence.explain import explain_run
+    from kriya.core.state_paths import ENV_STATE_DIR
+
+    monkeypatch.setenv(ENV_STATE_DIR, str(tmp_path / "state"))
+
+    class _Context:
+        pass
+    context = _Context()
+    context.run_id = run_id
+    cfg = strict_config()
+    with scope.run_scope(context):
+        scope.ensure_store(cfg)
+        with scope.unit_scope(cfg, "u1", "direct"):
+            with scope.attempt_scope(lambda: 1):
+                scope.attempt_opened({"mode": "full_set"})
+                record(scope)
+        scope.close_run(context, lambda: None)
+    return explain_run(str(tmp_path / "state"), run_id)
+
+
+def test_t6_family2_a_call_refused_before_dispatch_is_not_a_missing_response_synthetic(tmp_path, monkeypatch):
+    def refused(scope):
+        with scope.call_scope("developer"):
+            scope.emit("model.request", {"dispatched": False, "refusal_type": "OutputBudgetUnsatisfiableError"})
+    q3 = _synthetic_attempt(tmp_path, monkeypatch, "run-refused", refused)["attempts"][0]["answers"]["Q3"]
+    assert q3 == {"status": "NOT_APPLICABLE", "reason": "provider_not_dispatched: OutputBudgetUnsatisfiableError"}
+
+    def refused_then_dispatched(scope):   # beside a dispatched, answered call it is listed as not dispatched, never as missing
+        with scope.call_scope("developer"):
+            scope.emit("model.request", {"dispatched": False, "refusal_type": "OutputBudgetUnsatisfiableError"})
+        with scope.call_scope("developer"):
+            scope.emit("model.request", {"dispatched": True})
+            scope.emit("model.response", {"finish_reason": "stop"})
+    q3 = _synthetic_attempt(tmp_path / "b", monkeypatch, "run-both", refused_then_dispatched)["attempts"][0]["answers"]["Q3"]
+    assert q3["status"] == "RECORDED" and len(q3["items"]) == 1 and "missing_responses" not in q3, q3
+    assert [r["refusal_type"] for r in q3["not_dispatched"]] == ["OutputBudgetUnsatisfiableError"]
+
+
+def test_t6_family3_a_recorded_plan_scope_conflict_is_explained_synthetic(tmp_path, monkeypatch):
+    conflict = {"reason_code": "PLAN_SCOPE_REVISION_REQUIRED", "required_files": ["app/lib.py"]}
+
+    def failed_with_conflict(scope):
+        scope.emit("diagnosis", {"type": "test"})
+        scope.emit("recovery.decision", {"failure_type": "test", "retry": False, "plan_scope_conflict": conflict})
+    explained = _synthetic_attempt(tmp_path, monkeypatch, "run-conflict", failed_with_conflict)
+    [decision] = explained["attempts"][0]["answers"]["Q6"]["items"]
+    assert decision["plan_scope_conflict"] == conflict and decision["retry"] is False
+    [listed] = explained["Q9"]["plan_scope_conflicts"]
+    assert listed["unit_id"] == "u1" and listed["required_files"] == ["app/lib.py"] and listed["reason_code"] == "PLAN_SCOPE_REVISION_REQUIRED"
+
+    def failed_without_conflict(scope):   # negative control: a decision without a conflict lists none
+        scope.emit("diagnosis", {"type": "test"})
+        scope.emit("recovery.decision", {"failure_type": "test", "retry": True})
+    explained = _synthetic_attempt(tmp_path / "b", monkeypatch, "run-plain", failed_without_conflict)
+    assert explained["Q9"]["plan_scope_conflicts"] == []
