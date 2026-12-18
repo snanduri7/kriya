@@ -1,5 +1,6 @@
 """LR-R1-M1 T6 defect fixes A-F: one test group per defect, each written to
 fail before its fix (design §12 T6; owner authorization 2026-10-05)."""
+import pytest
 from _chaos_harness import CALC, TEST_SUB, benign_roles, chaos_config
 from _t6_harness import direct_run
 
@@ -93,6 +94,7 @@ def test_b_a_proposal_refused_before_staging_is_a_refused_candidate_without_inve
         assert parse["attempt_number"] == attempt["attempt"]
 
 
+@pytest.mark.usefixtures("keep_planned_units")   # T6 family 1: about the boundary BETWEEN planned units, which 7681820 merges
 def test_b_a_verified_no_change_is_not_missing_evidence(tmp_path, monkeypatch):
     from _t6_harness import shop_enforce
 
@@ -129,6 +131,7 @@ def test_b_genuinely_absent_candidate_evidence_stays_not_recorded(tmp_path, monk
     assert q4["status"] == "NOT_RECORDED" and "no candidate" in q4["reason"]
 
 
+@pytest.mark.usefixtures("keep_planned_units")   # T6 family 1: about the boundary BETWEEN planned units, which 7681820 merges
 def test_b_an_unverified_no_change_is_still_no_proposal_never_a_refused_candidate(tmp_path, monkeypatch):
     """A judgment criterion cannot verify NO_CHANGE: the attempt fails, but
     the model still proposed no mutation - no REFUSED candidate is invented."""
@@ -255,6 +258,7 @@ def test_c_an_escaped_exception_is_the_q9_terminal_condition(tmp_path, monkeypat
                                                  "unit_outcome": "EXCEPTION", "error_type": "RuntimeError"}
 
 
+@pytest.mark.usefixtures("keep_planned_units")   # T6 family 1: about the boundary BETWEEN planned units, which 7681820 merges
 def test_c_the_terminal_cause_is_the_last_units_not_an_earlier_ones(tmp_path, monkeypatch):
     """Enforce: s1 succeeds, s2 (an unverifiable NO_CHANGE) fails last; the
     terminal cause is s2's own recorded result."""
@@ -619,6 +623,7 @@ def _shop_integration_plan():
     return EngineeringPlan.model_validate(plan)
 
 
+@pytest.mark.usefixtures("keep_planned_units")   # T6 family 1: about the boundary BETWEEN planned units, which 7681820 merges
 def test_h_a_failed_terminal_gate_outranks_a_successful_last_unit(tmp_path, monkeypatch):
     """Every unit passes (s2 verified NO_CHANGE), then the terminal
     obligations gate fails on a genuine integration violation: the

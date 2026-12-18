@@ -70,6 +70,9 @@ def direct_run(tmp_path: Path, monkeypatch, responder: Callable, files: Mapping[
     return Observed(result, explained, records, runtime, workspace, run)
 
 
+ENFORCE_PLANNER_WINDOW = 16384
+
+
 def enforce_run(tmp_path: Path, monkeypatch, responder: Callable, files: Mapping[str, str], goal: str,
                 plans: Sequence[Callable[[], Any]], *, cfg=None, tools: Mapping[str, Any] = (),
                 prepare_engine: Optional[Callable[[Any], None]] = None, read_evidence: bool = True) -> Observed:
@@ -80,9 +83,15 @@ def enforce_run(tmp_path: Path, monkeypatch, responder: Callable, files: Mapping
     monkeypatch.setenv(ENV_STATE_DIR, str(state))
     workspace = git_workspace(tmp_path, files)
     cfg = cfg or chaos_config()
+    if (cfg.llm.context_window or 0) < ENFORCE_PLANNER_WINDOW:
+        # The Planner is really called here: its request outgrew the chaos runtime's 8192 window at e885aba (PLANNER-REQUIREMENT-COVERAGE-001
+        # example + rule; MEASURED 7239 prompt + 1024 output + 256 margin = 8519), so every run was refused CONTEXT_BUDGET_UNSATISFIABLE
+        # before dispatch and never reached what its test proves. Production serves 65536 (the 0.0.48 kit); a larger caller window is kept.
+        cfg.llm.context_window = ENFORCE_PLANNER_WINDOW
     cfg.paths.skills = str(tmp_path / "skills")
     cfg.paths.memory = str(tmp_path / "memory")
     runtime = ChaosRuntime(responder)
+    runtime.served_window = cfg.llm.context_window      # served == declared (a larger declaration is SERVED_CONTEXT_BELOW_REQUESTED)
     with RuntimeRegistration(runtime):
         engine = chaos_engine(cfg)
         for name, tool in dict(tools).items():

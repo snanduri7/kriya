@@ -84,10 +84,12 @@ def test_a_candidate_caused_test_compile_regression_is_attributed_and_repaired(t
 
     legacy = observed.result.legacy_result
     assert observed.extra["oracle"].calls[-1]["verdict"] == "green"
-    assert legacy["status"] != "success" and "VERIFIER_SEMANTIC_AUTHORITY_REQUIRED: VERIFIER_SEMANTIC_UNATTENDED" in json.dumps(legacy, default=str)
-    assert t4.TEST in json.dumps(legacy, default=str)
-    assert t4.CAST_CALL not in t4.workspace_text(observed, t4.TEST)
-    assert t4.INT_OVERLOAD.strip() not in t4.workspace_text(observed, t4.MAIN)
+    # VERIFIER-AS-DEVELOPMENT-ARTIFACT-001 (87980c7) superseded that stop: the repaired test is a development artifact whose pass settles
+    # nothing, so the run ends applied_requirements_open (REQ-1 unresolved), never success.
+    assert legacy["status"] == "applied_requirements_open" and "VERIFIER_SEMANTIC_AUTHORITY_REQUIRED" not in json.dumps(legacy, default=str)
+    assert legacy["requirement_truth"]["status"] == "OPEN_REQUIREMENTS"
+    assert t4.CAST_CALL in t4.workspace_text(observed, t4.TEST)                 # the attributed repair is what was applied
+    assert t4.INT_OVERLOAD.strip() in t4.workspace_text(observed, t4.MAIN)
 
 
 def test_p2_the_attribution_names_the_compiler_locator_and_the_carried_locus_is_revision_bound(
