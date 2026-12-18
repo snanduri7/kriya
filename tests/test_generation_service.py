@@ -578,7 +578,7 @@ def test_every_generation_collaborator_is_attempts_own_binding_resolved_at_call_
             source = "_" + name if name.startswith("load_") else name
             assert getattr(deps, name) is getattr(attempt, source), name
     assert len(_injected_names(generation_service.GenerationDeps)) == 48   # +_candidate_deps (AGENTIC-CORE SO-4); +member_boundaries_for, boundaries_matching_member_id (SO-INVESTIGATION-SKIP-001)
-    assert len(_injected_names(fallback_decision.FallbackDeps)) == 11
+    assert len(_injected_names(fallback_decision.FallbackDeps)) == 12   # +_declares_native_tools (ADAPTIVE-BRANCH-PREEXISTING-REDS-003)
 
 
 def test_the_forwarders_keep_the_attempt_names_and_kinds():

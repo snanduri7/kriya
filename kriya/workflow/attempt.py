@@ -1194,7 +1194,7 @@ def _fallback_deps() -> "fallback_decision.FallbackDeps":
         _record_fallback_selection=_record_fallback_selection, _raise_fallback_incompatible=_raise_fallback_incompatible,
         load_fallback_model_incompatible=_load_fallback_model_incompatible,
         load_fallback_selection=_load_fallback_selection, load_fallback_incompatibilities=_load_fallback_incompatibilities,
-        declares_native_tools=_declares_native_tools,
+        _declares_native_tools=_declares_native_tools,
     )
 
 

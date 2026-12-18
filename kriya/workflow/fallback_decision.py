@@ -49,7 +49,7 @@ class FallbackDeps:
     load_fallback_selection: Callable[[], Tuple[Any, Any, Any]]
     load_fallback_incompatibilities: Callable[[], Any]
     # ADAPTIVE-DEVELOPER: does this model declare native tool calls (attempt._declares_native_tools, the one owner of that check)
-    declares_native_tools: Callable[[Any, str], bool]
+    _declares_native_tools: Callable[[Any, str], bool]
 
 
 def _fallback_rejection(profile: Any, reasons: List[str]) -> Dict[str, Any]:
@@ -172,7 +172,7 @@ def _select_developer_fallback(deps: FallbackDeps, state: RunState, ctx: Attempt
             state.incompatible_fallbacks[binding.model] = reasons
             newly_rejected.append(deps._fallback_rejection(profile, reasons))
             continue
-        if require_native_tools and not deps.declares_native_tools(ctx.kernel.config, binding.model):
+        if require_native_tools and not deps._declares_native_tools(ctx.kernel.config, binding.model):
             patch_rejected[binding.model] = deps._fallback_rejection(profile, [
                 f"{ADAPTIVE_MODEL_NOT_TOOL_CAPABLE}: the adaptive Developer works through native tool calls and {binding.model} does not "
                 "declare them (llm_chain capabilities.native_tool_calls)"])
