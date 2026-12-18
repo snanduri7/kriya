@@ -134,10 +134,11 @@ async def test_an_open_requirement_never_reads_as_a_verified_or_truthless_succes
     ``record`` policy; kept as ``reported_status``), and the reconciled result and the row are NOT success."""
     cfg, legacy = await _run(tmp_path)
     assert (legacy["status"], legacy["reported_status"], legacy["quality_gates_passed"]) == ("failed", "success", False)
-    assert legacy["requirements"]["outcomes"] == {"REQ-1": "pending"}
+    # c3b8b42 (MR-2): with the model verifier off the final gate anchors a still-PENDING requirement UNVERIFIED (MODEL_VERIFIER_DISABLED)
+    assert legacy["requirements"]["outcomes"] == {"REQ-1": "unverified"}
     assert legacy["requirement_truth"]["status"] == "OPEN_REQUIREMENTS"
     assert [row["id"] for row in legacy["requirement_truth"]["unresolved"]] == ["REQ-1"]
-    assert _requirement_truth_field(legacy)["requirement_truth"]["unresolved"][0]["outcome"] == "pending"
+    assert _requirement_truth_field(legacy)["requirement_truth"]["unresolved"][0]["outcome"] == "unverified"
     enforce_id, _status, _events_list = _enforce_row(cfg)
     unscoped, _scoped, detail = _history(cfg, tmp_path, enforce_id)
     for projected in ({run["run_id"]: run for run in unscoped["runs"]}[enforce_id], detail["run"]):
@@ -159,7 +160,7 @@ async def test_the_truth_is_computed_once_and_no_reader_computes_it_again(tmp_pa
     with patch(f"{C}.requirement_truth", counting), begin_mutating_run(str(tmp_path)):
         result, _ = await _enforce(we, tmp_path, _plan_of(_unit("s1")), goal=GOAL)
     legacy, cfg = result.legacy_result, we.kernel.config
-    assert len(calls) == 1 and calls[0] == {"REQ-1": RequirementOutcome.PENDING}
+    assert len(calls) == 1 and calls[0] == {"REQ-1": RequirementOutcome.UNVERIFIED}  # c3b8b42 anchor
 
     def unavailable(*_args, **_kwargs):
         raise AssertionError("a reader computed the requirement truth again")

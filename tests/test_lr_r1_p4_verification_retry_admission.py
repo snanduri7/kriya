@@ -202,6 +202,7 @@ def _allowlist_plan():
     return EngineeringPlan.model_validate(plan)
 
 
+@pytest.mark.usefixtures("keep_planned_units")   # about retries of a LATER unit (s2); 7681820 would otherwise merge s1+s2 into one unit
 def test_case2_a_unit_that_can_repair_keeps_its_retries(tmp_path):
     """The same failing tests, but s2 may write shop/service.py: the
     Developer can change the inputs, so P4 never suppresses its retries."""

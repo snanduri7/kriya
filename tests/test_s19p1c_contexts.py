@@ -93,13 +93,27 @@ _GIT_READ_LINES_CALLERS = {
     ("kriya/workflow/requirement_closers.py", "_tracked_workspace_paths", "ls-files"),
     ("kriya/workflow/requirement_closers.py", "authoritative_tracked_workspace_paths", "ls-files"),     # W3-3 U2: the contract-sealing listing (typed on failure)
     ("kriya/workflow/requirement_closers.py", "_workspace_head", "rev-parse"),
+    # BROWNFIELD-MARKER-PROVENANCE-001 (4facf3a): `git grep -l -I -F -e <literal>...` over the candidate work tree (argv built in a list literal)
+    ("kriya/workflow/worktree.py", "literals_held_only_by_unchanged_tracked_files", "grep"),
+    # ADAPTIVE-DEVELOPER (a8ad0f0): the governed search lists the tracked files (ls-files, no -m / work-tree compare)
+    ("kriya/workflow/attempt.py", "_adaptive_deps", "ls-files"),
+    # BROWNFIELD-EXISTING-SOURCE-001 (f2a8cc9): `ls-files --error-unmatch -- <path>` (index lookup, no work-tree compare)
+    ("kriya/workflow/worktree.py", "tracked_and_unchanged_at_head", "ls-files"),
+    # MR-2 step D (b7c152a): the upstream's committed base revision before the promotion export
+    ("kriya/workflow/mr_promotion.py", "build", "rev-parse"),
+    # GREENFIELD-AUTHORITY-BASE-001 (c0dfa38): the empty-bootstrap test reads the base commit's parents and its tree (objects only)
+    ("kriya/workflow/requirement_closers.py", "_base_is_empty_bootstrap_commit", "rev-list"),
+    ("kriya/workflow/requirement_closers.py", "_base_is_empty_bootstrap_commit", "ls-tree"),
     ("kriya/workflow/requirement_closers.py", "_oracle_base_revision", "rev-parse"),
     ("kriya/workflow/requirement_closers.py", "mutation_scope_evidence", "rev-parse"),
     ("kriya/workflow/requirement_closers.py", "mutation_scope_evidence", "ls-tree"),
     ("kriya/workflow/requirement_closers.py", "mutation_scope_evidence", "diff"),
     ("kriya/workflow/requirement_closers.py", "mutation_scope_evidence", "ls-files"),
 }
-_FILTER_FREE_READS = {"rev-parse", "ls-tree", "ls-files"}      # MEASURED filter-free (ls-files: no -m / work-tree compare)
+# grep: MEASURED 2026-12-18 in a repository with a spy clean/smudge filter and textconv (positive controls: `git add` and `git diff` invoke
+# the clean filter): work-tree `git grep -l -I -F` invoked none of them. `grep --textconv` would be filter-capable and is not listed.
+_DYNAMIC_ARGV_VERBS = {("kriya/workflow/worktree.py", "literals_held_only_by_unchanged_tracked_files")}
+_FILTER_FREE_READS = {"rev-parse", "ls-tree", "ls-files", "rev-list", "grep"}      # MEASURED filter-free (ls-files: no -m / work-tree compare; rev-list: commit objects only, no work tree, no filter)
 
 
 def _git_read_lines_calls():
@@ -116,7 +130,19 @@ def _git_read_lines_calls():
             for node in ast.walk(function):
                 if isinstance(node, ast.Call) and getattr(node.func, "id", None) in names and len(node.args) > 1:
                     verb = node.args[1].value if isinstance(node.args[1], ast.Constant) else None
+                    if verb is None and isinstance(node.args[1], ast.Starred) and (relpath, function.name) in _DYNAMIC_ARGV_VERBS:
+                        verb = _argv_literal_verb(function, node.args[1].value.id)
                     yield relpath, function.name, verb, inspects
+
+
+def _argv_literal_verb(function, name):
+    """The verb of a ``git_read_lines(path, *name)`` call: the first element of the one list literal ``name`` is bound to in ``function``;
+    a ``--textconv`` anywhere in that literal makes it filter-capable (returned as ``grep --textconv``)."""
+    literals = [node.value for node in ast.walk(function) if isinstance(node, ast.Assign) and isinstance(node.value, ast.List)
+                and any(isinstance(target, ast.Name) and target.id == name for target in node.targets)]
+    assert len(literals) == 1, (function.name, name)
+    items = [element.value for element in literals[0].elts if isinstance(element, ast.Constant)]
+    return items[0] + (" --textconv" if "--textconv" in items else "")
 
 
 def test_every_git_read_lines_verb_is_classified_and_filter_capable_ones_are_inspected():
