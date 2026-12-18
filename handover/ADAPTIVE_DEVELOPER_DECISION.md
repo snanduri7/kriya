@@ -604,3 +604,21 @@ Unproven: whether qwen4 uses the note/lookup and then repairs its own line-130 e
   binder stale/unapplied/pre-staging). The formatter and pom sites are wired to the same recorder and covered by the binder-level rule and
   the unchanged gate/runtime goldens; no dedicated live-shaped scenario for them. Adjacent gates 928 passed, 9 failed - all 9 identical
   on an export of bfc2e90 (ADAPTIVE-BRANCH-PREEXISTING-REDS-002/003). pylint and ruff clean.
+
+### 12.12 Production-readiness reconciliation (owner "Start the plan", 2026-12-18)
+- Architecture guards (REDS-003): an own regression of this branch, not pre-existing on main (all five refused edges absent on main,
+  MEASURED). 7f9a38d fixes it structurally: FallbackDeps.declares_native_tools replaces the function-local model_capabilities import
+  that caused both cycle reds; public re-exports (core.provider_contract, policy.execution); classpath_index made public;
+  KRIYA_DIRECTORY_NAME; patch-point census. tests/architecture 195 passed, mutant killed. The lifecycle smoke [enforce] was stale since
+  c3b8b42 (81414c2). REDS-003 CLOSED.
+- REDS-002: test_b2 was a real silent default-deny in FinalRegressionRunner (7058d28). The runtime goldens depended on order through
+  PolymorphicValidator._failed_seed_keys (b740883). test_oi142_gate_view x3 (red on main) names three Kriya-owned copies (36cf370).
+  test_kernel_seams x3 had stale pins (b740883). Only the docker r3 item stays open, for the owner to remove three leftover proxies.
+- Requirement evidence (Run 18 0/24 verified): this is the designed result. MEASURED: the contract had no authorities; all 24 claims are
+  BEHAVIOR/GENERAL; the model verifier was off. TRACED: REQ-26 ("ProtocolParserTest passes") binds no named test because
+  named_existing_tests only accepts tests already in the base tree (greenfield: none). The runtime-stdout grammar only matches whole
+  "It prints X when executed." statements. Widening it is rejected: a `[RESULT] PASS` literal would "verify" broker delivery and
+  shutdown claims. TRACED: a desktop run CAN bind a sealed authority today through the operator-approved config section
+  `verification_authority` (manifest + sha256; cli._verification_authority_selection); only the argv flag is absent from desktop
+  launches. Proposal (owner ruling pending): turn the kit's oracle into a sealed authority manifest covering the goal's runtime/test
+  requirements, approved in the kit config. No Kriya code change is needed.
