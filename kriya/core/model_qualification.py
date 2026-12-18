@@ -858,8 +858,9 @@ def assess_with_probe(config: Any, *, workspace_root: Optional[str] = None
     """(entries per role, statuses, probes): ``assess_role_bindings`` with every runtime resolved fresh first, once per distinct model, so
     the answer also says whether the model server answered for each model. MEASURED 2026-12-03: resolution does not raise for an
     unreachable server - it returns a fingerprint whose provider_version is model_runtime.UNAVAILABLE (the documented "not reported"
-    value; /api/version is the first probe and failing it ends the probe) with the error in probe_errors; an absent model on a running
-    server reports its version and a "/api/tags: not served" probe error (its binding status, RUNTIME_NOT_EXACT, says it is not there).
+    value; the version probe is the first and failing it ends the probe) with the error in probe_errors; an absent model on a running
+    server reports its version and a "not served" probe error from the installed-models probe (its binding status, RUNTIME_NOT_EXACT, says
+    it is not there).
     So ``answered`` is "the server reported its version" and ``problem`` carries the probe errors verbatim. A resolution that raises is
     seeded as unresolvable, which the assessment reports as not exact (never qualified)."""
     from kriya.core import model_runtime

@@ -953,6 +953,31 @@ def _native_root(base_url: str) -> str:
     return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, path, "", "")).rstrip("/")
 
 
+def installed_models(base_url: str, api_key: str, *, transport: Optional[Transport] = None) -> List[Dict[str, Any]]:
+    """The models a local Ollama server has installed, as the desktop model list shows them (DESKTOP-CONFIG-001 ``models.list``): one
+    native ``GET /api/tags``; no inference, no qualification. Raises whatever the transport raises (an absent server is the caller's to
+    report); non-dict items are skipped; sorted by name."""
+    answer = (transport or _http_json)(f"{_native_root(base_url)}/api/tags", None, api_key)
+    models = []
+    for item in answer.get("models", []) if isinstance(answer.get("models"), list) else []:
+        if not isinstance(item, dict):
+            continue
+        details = item.get("details") if isinstance(item.get("details"), dict) else {}
+        models.append({"name": str(item.get("name") or item.get("model") or ""), "digest": str(item.get("digest") or "")[:12],
+                       "size_bytes": item.get("size") if isinstance(item.get("size"), int) else None,
+                       "family": details.get("family"), "parameter_size": details.get("parameter_size"),
+                       "quantization": details.get("quantization_level"), "modified_at": item.get("modified_at")})
+    return sorted(models, key=lambda m: m["name"])
+
+
+def context_window_option_path(extra_body: Any) -> Optional[str]:
+    """The ``extra_body`` path of the explicit per-request context window when the RAW (as written) ``extra_body`` sets it, else None.
+    That option wins over ``context_window`` (requested_context_window), so an editor must edit it, not the declaration."""
+    section, key = CONTEXT_WINDOW_REQUEST_OPTION
+    options = extra_body.get(section) if isinstance(extra_body, dict) else None
+    return f"extra_body.{section}.{key}" if isinstance(options, dict) and key in options else None
+
+
 def server_pin_parameters(extra_body: Optional[Dict[str, Any]], *,
                           requested_context_window: Optional[int]) -> Dict[str, Any]:
     """The server PARAMETERs that fix a binding's server-only settings: only
@@ -1521,7 +1546,7 @@ register_runtime_adapter(OllamaNativeRuntimeAdapter())
 __all__ = [
     "EXACT_REQUIRED_COMPONENTS", "FINGERPRINT_SCHEMA_VERSION", "MODEL_PROTOCOL_ADAPTER_VERSION",
     "ModelRuntimeFingerprint", "PROBE_ENV_VAR", "UNAVAILABLE", "clear_model_runtime_cache",
-    "CONTEXT_WINDOW_REQUEST_OPTION", "admission_ceiling", "configured_context_window", "context_window_overrides", "endpoint_identity",
+    "CONTEXT_WINDOW_REQUEST_OPTION", "admission_ceiling", "configured_context_window", "context_window_option_path", "installed_models", "context_window_overrides", "endpoint_identity",
     "OllamaRuntimeAdapter", "fingerprint_store_dir", "kriya_protocol_identity", "request_extra_body",
     "requested_context_window",
     "supports_per_request_context_window", "with_context_window", "without_context_window",

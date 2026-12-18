@@ -274,3 +274,50 @@ def test_run_bounds_are_shown_and_saved_through_settings(folder):
     assert result["outcome"] == "saved" and result["changed_protected_fields"] == []
     after = conf.document(ctx, folder)["review"]
     assert after["generation_time_budget_seconds"] == 2700 and after["self_correction_loop_max_turns"] == 6
+
+
+def test_models_list_reads_the_installed_models_through_the_model_runtime(folder, monkeypatch):
+    """Decision (INF-001 seam, final certification 2026-12-18): ``models.list`` reads the installed models only through the model runtime's
+    installed-models read (one native listing at the server root, never at ``/v1``), marks the configured ones, and reports an absent server
+    as a problem string, never a raise."""
+    from kriya.core import model_runtime
+
+    _profile_without_unknown(folder)
+    monkeypatch.setenv("KRIYA_MODEL_RUNTIME_PROBE", "1")
+    calls = []
+
+    def transport(url, payload, api_key):
+        calls.append((url, payload))
+        return {"models": [{"name": "zeta:1", "digest": "f" * 64, "size": 7, "details": {"family": "z"}}, "not-a-dict",
+                           {"model": "qwen3-coder:30b-kriya-60a16193a400", "digest": "a" * 64, "size": "big",
+                            "details": {"family": "qwen3", "parameter_size": "30B", "quantization_level": "Q4"}}]}
+
+    monkeypatch.setattr(model_runtime, "_http_json", transport)
+    conf, ctx = _service(folder)
+    answer = conf.models(ctx, folder)
+    # The listing is the first request; the rest are the qualification assessment's own runtime probes (the existing assessment).
+    assert calls[0] == ("http://localhost:11434/api/tags", None) and not any("/v1/api/" in url for url, _ in calls)
+    assert answer["problem"] is None
+    assert answer["installed"] == [
+        {"name": "qwen3-coder:30b-kriya-60a16193a400", "digest": "a" * 12, "size_bytes": None, "family": "qwen3", "parameter_size": "30B",
+         "quantization": "Q4", "modified_at": None, "configured_as": "primary"},
+        {"name": "zeta:1", "digest": "f" * 12, "size_bytes": 7, "family": "z", "parameter_size": None, "quantization": None, "modified_at": None,
+         "configured_as": None}]
+
+    def absent(url, payload, api_key):
+        raise ValueError("connection refused")
+
+    monkeypatch.setattr(model_runtime, "_http_json", absent)
+    answer = conf.models(ctx, folder)
+    assert answer["installed"] == [] and answer["problem"].startswith("the model server did not answer: connection refused")
+
+
+def test_the_context_window_path_is_the_runtimes_option_only_when_the_raw_document_sets_it():
+    """Decision: the form edits the explicit per-request option only when the document as written sets it (it wins over context_window)."""
+    from kriya.core import model_runtime
+
+    section, key = model_runtime.CONTEXT_WINDOW_REQUEST_OPTION
+    assert model_runtime.context_window_option_path({section: {key: 0}}) == f"extra_body.{section}.{key}"
+    assert model_runtime.context_window_option_path({section: {"temperature": 1}}) is None
+    assert model_runtime.context_window_option_path({section: "x"}) is None
+    assert model_runtime.context_window_option_path(None) is None

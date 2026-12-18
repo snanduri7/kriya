@@ -207,7 +207,7 @@ def derive_verification_contracts(plan: EngineeringPlan) -> Tuple[EngineeringPla
 
 def complete_semantic_dependency_edges(plan: EngineeringPlan) -> Tuple[EngineeringPlan, List[Dict[str, Any]]]:
     """PLAN-DEPENDENCY-COMPLETION-001 (owner GO 0.0.28): a unit that ``requires`` a capability exactly ONE other unit ``provides`` gets that
-    provider in its depends_on when it is missing and the edge closes no cycle.
+    providing unit in its depends_on when it is missing and the edge closes no cycle.
 
     Measured, live 20261211T212328-5bef7c06: the first Planner answer was refused SEMANTIC_DEPENDENCY_EDGE_MISSING ("s8 requires
     'protocol-parser' from 's3' but does not declare that provider in depends_on") and cost a whole Planner round. The Planner's own requires/

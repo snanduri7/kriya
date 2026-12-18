@@ -16,8 +16,8 @@ edits or a whole document; this module:
   this module never gives - and every model binding's qualification status under the saved settings, assessed by the one assessment production
   admission uses (``assess_role_bindings``). Nothing here approves, qualifies, starts a run or bypasses admission.
 
-``models`` performs no inference and no qualification: one ``GET /api/tags`` on the configured local server for the installed list, and the
-existing qualification assessment for the CONFIGURED bindings only.
+``models`` performs no inference and no qualification: the model runtime's installed-models read (model_runtime.installed_models) on the
+configured local server for the installed list, and the existing qualification assessment for the CONFIGURED bindings only.
 """
 from __future__ import annotations
 
@@ -270,17 +270,17 @@ def _keep_history(workspace: str, previous: bytes, digest: str) -> str:
 
 def _binding_view(binding: Any, prefix: str, role: str, raw: Dict[str, Any]) -> Dict[str, Any]:
     """One model binding as the form shows it. ``context_window_path`` is the setting that actually decides the window Kriya requests (an
-    explicit ``extra_body.options.num_ctx`` wins over ``context_window``, model_runtime.requested_context_window), so the form edits that one."""
-    from kriya.core.model_runtime import admission_ceiling, requested_context_window
+    explicit per-request option in the raw ``extra_body`` wins over ``context_window``, model_runtime.requested_context_window), so the form
+    edits that one (model_runtime.context_window_option_path names it)."""
+    from kriya.core.model_runtime import admission_ceiling, context_window_option_path, requested_context_window
 
     extra = getattr(binding, "extra_body", None) or {}
-    options = raw.get("extra_body", {}).get("options", {}) if isinstance(raw.get("extra_body"), dict) else {}
-    num_ctx_set = isinstance(options, dict) and "num_ctx" in options
+    option_path = context_window_option_path(raw.get("extra_body"))
     return {
         "role": role, "path": prefix, "model": binding.model, "temperature": binding.temperature,
         "max_tokens": getattr(binding, "max_tokens", None), "reasoning": bool(getattr(binding, "reasoning", False)),
         "context_window": requested_context_window(extra, getattr(binding, "context_window", None), None),
-        "context_window_path": f"{prefix}.extra_body.options.num_ctx" if num_ctx_set else f"{prefix}.context_window",
+        "context_window_path": f"{prefix}.{option_path}" if option_path else f"{prefix}.context_window",
         "context_ceiling": admission_ceiling(binding), "context_ceiling_path": f"{prefix}.context_policy.max_context_tokens",
         "inference_runtime": getattr(binding, "inference_runtime", None),
         "endpoint": safe_endpoint(getattr(binding, "base_url", "") or ""),
@@ -484,26 +484,14 @@ def _tags(base_url: str, api_key: str) -> Tuple[List[Dict[str, Any]], Optional[s
         return [], "model server probing is disabled (KRIYA_MODEL_RUNTIME_PROBE)"
     if not is_local_url(base_url):
         return [], "the model server is not local; Kriya lists installed models only from a local server"
-    root = base_url.rstrip("/")
-    root = root[:-3] if root.endswith("/v1") else root
     try:
-        answer = model_runtime._http_json(f"{root}/api/tags", None, api_key)  # noqa: SLF001 - the one native-metadata transport
+        return model_runtime.installed_models(base_url, api_key), None
     except Exception as error:  # noqa: BLE001 - an absent server is reported, not raised
         return [], f"the model server did not answer: {redact_text(str(error))[:200]}"
-    models = []
-    for item in answer.get("models", []) if isinstance(answer.get("models"), list) else []:
-        if not isinstance(item, dict):
-            continue
-        details = item.get("details") if isinstance(item.get("details"), dict) else {}
-        models.append({"name": str(item.get("name") or item.get("model") or ""), "digest": str(item.get("digest") or "")[:12],
-                       "size_bytes": item.get("size") if isinstance(item.get("size"), int) else None,
-                       "family": details.get("family"), "parameter_size": details.get("parameter_size"),
-                       "quantization": details.get("quantization_level"), "modified_at": item.get("modified_at")})
-    return sorted(models, key=lambda m: m["name"]), None
 
 
 def models(workspace: str) -> Dict[str, Any]:
-    """``models.list``: the models the folder's configured local Ollama server has installed (one GET /api/tags), and the configured bindings'
+    """``models.list``: the models the folder's configured local model server has installed (model_runtime.installed_models), and the configured bindings'
     qualification status. A model that is installed but not configured has no assessment here: it is assessed once it is selected and saved."""
     try:
         state, cfg = _resolve()
